@@ -1,0 +1,93 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/data/store";
+import { tasks } from "@/db/schema";
+import { and, asc, count, eq } from "drizzle-orm";
+
+const IdParams = z.object({ taskId: z.string().uuid() });
+const UpdateBody = z.object({
+  title: z.string().min(1).max(200).optional(),
+  description: z.string().max(4000).nullable().optional(),
+  columnId: z.string().uuid().optional(),
+  boardId: z.string().uuid().optional(),
+});
+
+export async function PATCH(req: NextRequest, context: { params: Promise<{ taskId: string }> }) {
+  try {
+    const { taskId } = IdParams.parse(await context.params);
+    const json = await req.json();
+    const { title, description, columnId } = UpdateBody.parse(json);
+
+    // Fetch current row for boardId/column logic
+    const current = await db
+      .select({ boardId: tasks.boardId, columnId: tasks.columnId })
+      .from(tasks)
+      .where(eq(tasks.id, taskId))
+      .limit(1);
+    if (current.length === 0) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+
+    const fromColumnId = current[0].columnId as string;
+    const toColumnId = columnId ?? fromColumnId;
+
+    // Update basics
+    await db
+      .update(tasks)
+      .set({ title, description: description ?? null, columnId: toColumnId, updatedAt: new Date() })
+      .where(eq(tasks.id, taskId));
+
+    // If moved, place at end of dest column
+    if (toColumnId !== fromColumnId) {
+      const [{ c }] = await db
+        .select({ c: count() })
+        .from(tasks)
+        .where(eq(tasks.columnId, toColumnId));
+      await db.update(tasks).set({ position: Number(c) }).where(eq(tasks.id, taskId));
+
+      // Reindex from column to compact
+      const src = await db
+        .select({ id: tasks.id })
+        .from(tasks)
+        .where(eq(tasks.columnId, fromColumnId))
+        .orderBy(asc(tasks.position));
+      for (let i = 0; i < src.length; i++) {
+        await db.update(tasks).set({ position: i }).where(eq(tasks.id, src[i].id));
+      }
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+  }
+}
+
+export async function DELETE(_req: NextRequest, context: { params: Promise<{ taskId: string }> }) {
+  try {
+    const { taskId } = IdParams.parse(await context.params);
+
+    // Get column for reindexing after delete
+    const current = await db
+      .select({ columnId: tasks.columnId })
+      .from(tasks)
+      .where(eq(tasks.id, taskId))
+      .limit(1);
+    if (current.length === 0) return NextResponse.json({ ok: true });
+    const fromColumnId = current[0].columnId as string;
+
+    await db.delete(tasks).where(eq(tasks.id, taskId));
+
+    // Reindex the column
+    const rows = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(eq(tasks.columnId, fromColumnId))
+      .orderBy(asc(tasks.position));
+    for (let i = 0; i < rows.length; i++) {
+      await db.update(tasks).set({ position: i }).where(eq(tasks.id, rows[i].id));
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+  }
+}
+

@@ -1,0 +1,425 @@
+"use client";
+import { useEffect, useMemo, useState } from "react";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+  SelectValue,
+} from "@/components/ui/select";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { toast } from "sonner";
+import { useRouter } from "next/navigation";
+import {
+  DndContext,
+  DragEndEvent,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+
+export type ColumnDTO = { id: string; name: string; position?: number };
+export type TaskDTO = { id: string; title: string; description?: string | null; columnId: string; position?: number };
+
+function TaskCard({ id, title, onClick }: { readonly id: string; readonly title: string; readonly onClick?: () => void }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.6 : 1,
+  };
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...attributes}
+      {...listeners}
+      onClick={onClick}
+      onKeyDown={(e) => { if (onClick && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onClick(); } }}
+      role="button"
+      tabIndex={0}
+      className="rounded-md border bg-background p-2 text-sm cursor-grab"
+    >
+      {title}
+    </div>
+  );
+}
+
+export default function BoardClient({ boardName, columns, tasks, boardId, boardOrgId }: { readonly boardName: string; readonly columns: ColumnDTO[]; readonly tasks: TaskDTO[]; readonly boardId: string; readonly boardOrgId: string }) {
+  const [cols] = useState(columns);
+  const [items, setItems] = useState(tasks);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const router = useRouter();
+  const [openCreate, setOpenCreate] = useState(false);
+  const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const CreateSchema = z.object({
+    title: z.string().min(1, "Title is required"),
+    description: z.string().max(4000).optional().nullable(),
+    columnId: z.string().uuid(),
+  });
+  const createForm = useForm<z.infer<typeof CreateSchema>>({
+    resolver: zodResolver(CreateSchema),
+    defaultValues: { title: "", description: "", columnId: cols[0]?.id ?? "" },
+  });
+
+  const EditSchema = CreateSchema;
+  const editForm = useForm<z.infer<typeof EditSchema>>({
+    resolver: zodResolver(EditSchema),
+    defaultValues: { title: "", description: "", columnId: cols[0]?.id ?? "" },
+  });
+
+  useEffect(() => {
+    if (editingTask) {
+      editForm.reset({
+        title: editingTask.title,
+        description: editingTask.description ?? "",
+        columnId: editingTask.columnId,
+      });
+    }
+  }, [editingTask, editForm]);
+
+  const grouped = useMemo(() => {
+    const map: Record<string, TaskDTO[]> = {};
+    for (const c of cols) map[c.id] = [];
+    for (const t of items) {
+      if (!map[t.columnId]) map[t.columnId] = [];
+      map[t.columnId].push(t);
+    }
+    // keep stable order by position then title
+    for (const key of Object.keys(map)) {
+      map[key].sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.title.localeCompare(b.title));
+    }
+    return map;
+  }, [cols, items]);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  async function persistMove(taskId: string, toColumnId: string, newIndex: number) {
+    try {
+      await fetch("/api/tasks/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boardId, taskId, toColumnId, newIndex }),
+      });
+    } catch (e) {
+      // ignore in dev; optimistic UI remains
+      console.warn("persistMove failed", e);
+    }
+  }
+
+  function findContainerId(id: string): string | null {
+    // id might be a task id or a column id
+    if (grouped[id]) return id; // column id
+    const task = items.find((t) => t.id === id);
+    return task ? task.columnId : null;
+  }
+
+  function onDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    setActiveId(null);
+    if (!over) return; // cancelled
+
+    const fromColumnId = findContainerId(String(active.id));
+    const toColumnId = findContainerId(String(over.id)) ?? String(over.id);
+    if (!fromColumnId || !toColumnId) return;
+
+    if (fromColumnId === toColumnId) {
+      // reorder within same column
+      const list = grouped[fromColumnId] ?? [];
+      const oldIndex = list.findIndex((t) => t.id === active.id);
+      const overIndex = list.findIndex((t) => t.id === over.id);
+      if (oldIndex < 0 || overIndex < 0 || oldIndex === overIndex) return;
+
+      const newOrder = arrayMove(list, oldIndex, overIndex);
+      const newItems = items.map((t) => (t.columnId === fromColumnId ? newOrder.find((x) => x.id === t.id) ?? t : t));
+      // reindex positions
+      newOrder.forEach((t, i) => {
+        const idx = newItems.findIndex((z) => z.id === t.id);
+        if (idx >= 0) newItems[idx] = { ...newItems[idx], position: i };
+      });
+      setItems(newItems);
+      persistMove(String(active.id), toColumnId, overIndex);
+    } else {
+      // move across columns; insert at end by default if dropping on a column
+      const targetList = grouped[toColumnId] ?? [];
+      const overIndex = targetList.findIndex((t) => t.id === over.id);
+      const insertIndex = overIndex >= 0 ? overIndex : targetList.length;
+
+      const newItems = items.map((t) => (t.id === active.id ? { ...t, columnId: toColumnId } : t));
+      // reindex target column
+      const after = (grouped[toColumnId] ?? []).slice();
+      const moved = items.find((t) => t.id === active.id);
+      if (!moved) return;
+      // emulate splice
+      after.splice(insertIndex, 0, { ...moved, columnId: toColumnId });
+      after.forEach((t, i) => {
+        const idx = newItems.findIndex((z) => z.id === t.id);
+        if (idx >= 0) newItems[idx] = { ...newItems[idx], position: i, columnId: toColumnId };
+      });
+      setItems(newItems);
+      persistMove(String(active.id), toColumnId, insertIndex);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-semibold">{boardName}</h1>
+          <div className="mt-1 flex gap-2 text-xs text-muted-foreground">
+            {cols.map((c) => (
+              <span key={c.id} className="inline-flex items-center gap-1">
+                {c.name}
+                <Badge variant="secondary">{grouped[c.id]?.length ?? 0}</Badge>
+              </span>
+            ))}
+          </div>
+        </div>
+        <Button variant="default" size="sm" onClick={() => setOpenCreate(true)}>
+          + Add Task
+        </Button>
+      </div>
+
+      {/* Columns */}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragStart={(e) => setActiveId(String(e.active.id))}
+        onDragEnd={onDragEnd}
+        onDragCancel={() => setActiveId(null)}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 lg:gap-4 overflow-x-auto pb-2">
+          {cols.map((c) => {
+            const list = grouped[c.id] ?? [];
+            return (
+              <Card key={c.id} className="min-w-72">
+                <CardHeader className="py-3">
+                  <CardTitle className="text-sm font-medium flex items-center justify-between">
+                    <span>{c.name}</span>
+                    <Badge variant="secondary">{list.length}</Badge>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <SortableContext items={list.map((t) => t.id)}>
+                    {list.length === 0 ? (
+                      <div className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">No tasks</div>
+                    ) : (
+                      list.map((t) => (
+                        <TaskCard key={t.id} id={t.id} title={t.title} onClick={() => setEditingTask(t)} />
+                      ))
+                    )}
+                  </SortableContext>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+
+        <DragOverlay>
+          {activeId ? (
+            <div className="rounded-md border bg-background p-2 text-sm shadow-lg" style={{ width: 260 }}>
+              {items.find((t) => t.id === activeId)?.title}
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
+
+      {/* Create Task Dialog */}
+      <Dialog open={openCreate} onOpenChange={(v) => { setOpenCreate(v); if (!v) createForm.reset(); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New Task</DialogTitle>
+          </DialogHeader>
+          <form
+            onSubmit={createForm.handleSubmit(async (values) => {
+              try {
+                setSubmitting(true);
+                const res = await fetch("/api/tasks", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    boardId,
+                    orgId: boardOrgId,
+                    columnId: values.columnId,
+                    title: values.title,
+                    description: values.description || null,
+                  }),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) throw new Error(data.error || "Failed to create task");
+                const task = data.task as TaskDTO;
+                setItems((prev) => [...prev, task]);
+                toast.success("Task created");
+                setOpenCreate(false);
+                createForm.reset();
+                router.refresh();
+              } catch (e: unknown) {
+                const msg = e instanceof Error ? e.message : String(e);
+                toast.error(msg || "Error creating task");
+              } finally {
+                setSubmitting(false);
+              }
+            })}
+            className="space-y-3"
+          >
+            <div className="space-y-1">
+              <div className="text-sm">Title</div>
+              <Input {...createForm.register("title")} placeholder="Task title" />
+              {createForm.formState.errors.title && (
+                <p className="text-xs text-red-500">{createForm.formState.errors.title.message}</p>
+              )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm">Description</div>
+              <Textarea {...createForm.register("description")} placeholder="Optional details" rows={4} />
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm">Column</div>
+              <Select value={createForm.watch("columnId")} onValueChange={(v) => createForm.setValue("columnId", v)}>
+                <SelectTrigger><SelectValue placeholder="Select column" /></SelectTrigger>
+                <SelectContent>
+                  {cols.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {createForm.formState.errors.columnId && (
+                <p className="text-xs text-red-500">{createForm.formState.errors.columnId.message}</p>
+              )}
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpenCreate(false)} disabled={submitting}>Cancel</Button>
+              <Button type="submit" disabled={submitting}>{submitting ? "Creating..." : "Create"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Task Dialog */}
+      <Dialog open={!!editingTask} onOpenChange={(v) => { if (!v) setEditingTask(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Task</DialogTitle>
+          </DialogHeader>
+          <form
+            onSubmit={editForm.handleSubmit(async (values) => {
+              if (!editingTask) return;
+              try {
+                setSubmitting(true);
+                const res = await fetch(`/api/tasks/${editingTask.id}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    title: values.title,
+                    description: values.description || null,
+                    columnId: values.columnId,
+                    boardId,
+                  }),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update task");
+
+                setItems((prev) => prev.map((t) => (t.id === editingTask.id ? { ...t, title: values.title, description: values.description || null, columnId: values.columnId } : t)));
+                toast.success("Task updated");
+                setEditingTask(null);
+                router.refresh();
+              } catch (e: unknown) {
+                const msg = e instanceof Error ? e.message : String(e);
+                toast.error(msg || "Error updating task");
+              } finally {
+                setSubmitting(false);
+              }
+            })}
+            className="space-y-3"
+          >
+            <div className="space-y-1">
+              <div className="text-sm">Title</div>
+              <Input {...editForm.register("title")} placeholder="Task title" />
+              {editForm.formState.errors.title && (
+                <p className="text-xs text-red-500">{editForm.formState.errors.title.message}</p>
+              )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm">Description</div>
+              <Textarea {...editForm.register("description")} placeholder="Optional details" rows={4} />
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm">Column</div>
+              <Select value={editForm.watch("columnId")} onValueChange={(v) => editForm.setValue("columnId", v)}>
+                <SelectTrigger><SelectValue placeholder="Select column" /></SelectTrigger>
+                <SelectContent>
+                  {cols.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {editForm.formState.errors.columnId && (
+                <p className="text-xs text-red-500">{editForm.formState.errors.columnId.message}</p>
+              )}
+            </div>
+            <DialogFooter className="justify-between">
+              <Button type="button" variant="destructive" disabled={submitting}
+                onClick={async () => {
+                  if (!editingTask) return;
+                  if (!confirm("Delete this task?")) return;
+                  try {
+                    setSubmitting(true);
+                    const res = await fetch(`/api/tasks/${editingTask.id}`, { method: "DELETE" });
+                    const data = await res.json();
+                    if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delete");
+                    setItems((prev) => prev.filter((t) => t.id !== editingTask.id));
+                    toast.success("Task deleted");
+                    setEditingTask(null);
+                    router.refresh();
+                  } catch (e: unknown) {
+                    const msg = e instanceof Error ? e.message : String(e);
+                    toast.error(msg || "Error deleting task");
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+              >Delete</Button>
+              <div className="space-x-2">
+                <Button type="button" variant="outline" onClick={() => setEditingTask(null)} disabled={submitting}>Cancel</Button>
+                <Button type="submit" disabled={submitting}>{submitting ? "Saving..." : "Save"}</Button>
+              </div>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
