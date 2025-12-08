@@ -101,3 +101,50 @@ export const auditLog = pgTable(
   (t) => [index("audit_org_idx").on(t.orgId), index("audit_entity_idx").on(t.entityType, t.entityId)]
 );
 
+
+export const profiles = pgTable(
+  "profiles",
+  {
+    email: text("email").primaryKey(),
+    displayName: text("display_name"),
+    jobTitle: text("job_title"),
+    department: text("department"),
+    phoneNumber: text("phone_number"),
+    bio: text("bio"),
+    avatarUrl: text("avatar_url"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("profiles_email_idx").on(t.email)]
+);
+
+export const companyProfiles = pgTable(
+  "company_profiles",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").notNull().unique(), // One company profile per organization
+    companyName: text("company_name").notNull(),
+    logoUrl: text("logo_url"),
+    tagline: text("tagline"),
+    tradeName: text("trade_name"),
+    gstNumber: text("gst_number"),
+    panNumber: text("pan_number"),
+    address: text("address"),
+    companyEmail: text("company_email"),
+    companyPhone: text("company_phone"),
+    businessType: text("business_type"),
+    website: text("website"),
+    billingAddress: text("billing_address"),
+    shippingAddress: text("shipping_address"),
+    subsidiaryInfo: jsonb("subsidiary_info"), // Array of subsidiary company objects
+    branchInfo: jsonb("branch_info"), // Array of branch objects
+    isDefault: text("is_default").default("false"), // "true" or "false" - marks default company
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("company_profiles_org_idx").on(t.orgId),
+    index("company_profiles_name_idx").on(t.companyName),
+  ]
+);
+
