@@ -1,0 +1,163 @@
+"use client";
+
+import { useState } from "react";
+
+export default function AboutPage() {
+  const [form, setForm] = useState({
+    pan: "",
+    mobile: "",
+    email: "",
+    address: "",
+    city: "",
+    state: "",
+    country: "",
+    pincode: "",
+  });
+
+  const [agreed, setAgreed] = useState(false);
+
+  const handleChange = (
+    e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
+  ) => {
+    setForm({ ...form, [e.target.name]: e.target.value });
+  };
+
+  const handleSubmit = async () => {
+    if (!agreed) {
+      alert("Please agree to the declaration before saving.");
+      return;
+    }
+
+    const res = await fetch("/api/about", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(form),
+    });
+
+    if (res.ok) {
+      alert("About details saved");
+    } else {
+      alert("Error saving details");
+    }
+  };
+
+  const handleCancel = () => {
+    setForm({
+      pan: "",
+      mobile: "",
+      email: "",
+      address: "",
+      city: "",
+      state: "",
+      country: "",
+      pincode: "",
+    });
+    setAgreed(false);
+  };
+
+  return (
+    <div className="max-w-xl mx-auto p-6">
+      <h1 className="text-2xl font-bold mb-4">About</h1>
+
+      <input
+        className="w-full border p-2 mb-3"
+        name="pan"
+        placeholder="PAN (Primary)"
+        value={form.pan}
+        onChange={handleChange}
+      />
+
+      <input
+        className="w-full border p-2 mb-3"
+        name="mobile"
+        placeholder="Mobile Number"
+        value={form.mobile}
+        onChange={handleChange}
+      />
+
+      <input
+        className="w-full border p-2 mb-3"
+        name="email"
+        placeholder="Email ID"
+        value={form.email}
+        onChange={handleChange}
+      />
+
+      <textarea
+        className="w-full border p-2 mb-3"
+        name="address"
+        placeholder="Address"
+        value={form.address}
+        onChange={handleChange}
+      />
+
+      <input
+        className="w-full border p-2 mb-3"
+        name="city"
+        placeholder="City"
+        value={form.city}
+        onChange={handleChange}
+      />
+
+      <input
+        className="w-full border p-2 mb-3"
+        name="state"
+        placeholder="State"
+        value={form.state}
+        onChange={handleChange}
+      />
+
+      <input
+        className="w-full border p-2 mb-3"
+        name="country"
+        placeholder="Country"
+        value={form.country}
+        onChange={handleChange}
+      />
+
+      <input
+        className="w-full border p-2 mb-4"
+        name="pincode"
+        placeholder="Pincode"
+        value={form.pincode}
+        onChange={handleChange}
+      />
+
+      {/* ✅ Agreement Section */}
+      <div className="border rounded-lg p-4 bg-blue-50 flex items-start gap-3 mt-4">
+        <input
+          type="checkbox"
+          checked={agreed}
+          onChange={(e) => setAgreed(e.target.checked)}
+          className="mt-1"
+        />
+        <p className="text-sm text-gray-700">
+          I solemnly agree that I'm ready to sync my data ledger to vendor portal
+          also agreeing for lean, cibil, and statutory compliances.
+        </p>
+      </div>
+
+      {/* ✅ Action Buttons */}
+      <div className="flex justify-end gap-4 mt-6">
+        <button
+          onClick={handleCancel}
+          className="px-5 py-2 border rounded-md text-gray-700 hover:bg-gray-100"
+        >
+          Cancel
+        </button>
+
+        <button
+          onClick={handleSubmit}
+          disabled={!agreed}
+          className={`px-6 py-2 rounded-md text-white flex items-center gap-2 ${
+            agreed
+              ? "bg-blue-600 hover:bg-blue-700"
+              : "bg-blue-300 cursor-not-allowed"
+          }`}
+        >
+          ✓ Save Changes
+        </button>
+      </div>
+    </div>
+  );
+}
