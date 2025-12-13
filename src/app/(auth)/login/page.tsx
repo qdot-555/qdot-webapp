@@ -1,41 +1,324 @@
 "use client";
+
 import Image from "next/image";
-import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useState, useCallback, useEffect, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { FcGoogle } from "react-icons/fc";
 import { BsMicrosoft } from "react-icons/bs";
+import { AlertCircle, ArrowRight, Loader2, Mail, Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
+import { FormField } from "@/components/ui/form-field";
+import { PasswordInput } from "@/components/ui/password-input";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
+import { useFormValidation, type FieldConfig } from "@/lib/hooks/useFormValidation";
+import type { ValidationResult } from "@/lib/validations/form-validation";
 
-type Tab = "email" | "mobile";
+type LoginTab = "email" | "mobile";
+
+interface LoginFormData extends Record<string, unknown> {
+  email: string;
+  phone: string;
+  password: string;
+}
+
+const initialFormData: LoginFormData = {
+  email: "",
+  phone: "",
+  password: "",
+};
+
+/**
+ * Validates email format
+ */
+function validateEmail(input: string): ValidationResult {
+  const trimmed = input.trim();
+  if (!trimmed) return { valid: false, message: "Email address is required" };
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(trimmed)) {
+    return { valid: false, message: "Please enter a valid email address" };
+  }
+  return { valid: true };
+}
+
+/**
+ * Validates phone number format
+ */
+function validatePhone(input: string): ValidationResult {
+  const trimmed = input.trim();
+  if (!trimmed) return { valid: false, message: "Phone number is required" };
+  const digitsOnly = trimmed.replace(/[\s\-\(\)\+]/g, "");
+  if (digitsOnly.length < 7 || !/^\d+$/.test(digitsOnly)) {
+    return { valid: false, message: "Please enter a valid phone number (min. 7 digits)" };
+  }
+  return { valid: true };
+}
+
+/**
+ * Validates that password is provided (login doesn't need strength check)
+ */
+function validatePassword(input: string): ValidationResult {
+  const trimmed = input.trim();
+  if (!trimmed) return { valid: false, message: "Password is required" };
+  return { valid: true };
+}
+
+// Form validators configuration for email tab
+const emailValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
+  email: { validator: (v) => validateEmail(v as string) },
+  password: { validator: (v) => validatePassword(v as string) },
+};
+
+// Form validators configuration for mobile tab
+const mobileValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
+  phone: { validator: (v) => validatePhone(v as string) },
+  password: { validator: (v) => validatePassword(v as string) },
+};
+
+// Error types for specific error handling
+type AuthErrorType =
+  | "not_registered"      // Email/phone not found in database
+  | "invalid_password"    // Account exists but wrong password
+  | "email_not_confirmed" // Email needs verification
+  | "network_error"       // Network/server issues
+  | "generic_error"       // Catch-all for other errors
+  | null;
+
+interface AuthError {
+  type: AuthErrorType;
+  message: string;
+  field?: "email" | "phone" | "password"; // Which field the error relates to
+}
 
 export default function LoginPage() {
-  const [tab, setTab] = useState<Tab>("email");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [password, setPassword] = useState("");
-  const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
   const router = useRouter();
+  const [tab, setTab] = useState<LoginTab>("email");
+  const [isLoading, setIsLoading] = useState(false);
+  const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
+  const [authError, setAuthError] = useState<AuthError | null>(null);
 
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    // Dummy authentication: accept any input and proceed
+  // Form validation hook - validators change based on active tab
+  const {
+    values: formData,
+    errors,
+    touched,
+    setValue,
+    handleBlur,
+    validateAll,
+    firstErrorField,
+    reset,
+    setErrors,
+  } = useFormValidation<LoginFormData>({
+    initialValues: initialFormData,
+    validators: tab === "email" ? emailValidators : mobileValidators,
+    validateOnChange: true,
+    validateOnBlur: true,
+  });
+
+  // Clear errors when switching tabs
+  useEffect(() => {
+    setErrors({});
+    setAuthError(null);
+  }, [tab, setErrors]);
+
+  // Clear auth error when user starts typing
+  const handleChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const { name, value } = e.target;
+      setValue(name as keyof LoginFormData, value);
+      // Clear auth error when user modifies relevant field
+      if (authError?.field === name || authError?.type === "generic_error") {
+        setAuthError(null);
+      }
+    },
+    [setValue, authError]
+  );
+
+  // Handle field blur for validation
+  const handleFieldBlur = useCallback(
+    (fieldName: keyof LoginFormData) => () => {
+      handleBlur(fieldName);
+    },
+    [handleBlur]
+  );
+
+  // Focus the first field with an error
+  const focusFirstError = useCallback(() => {
+    if (firstErrorField) {
+      const element = document.getElementById(firstErrorField as string);
+      element?.focus();
+    }
+  }, [firstErrorField]);
+
+  // Handle tab change
+  const handleTabChange = useCallback((newTab: LoginTab) => {
+    setTab(newTab);
+    // Focus the appropriate input after tab change
+    setTimeout(() => {
+      const inputId = newTab === "email" ? "email" : "phone";
+      document.getElementById(inputId)?.focus();
+    }, 0);
+  }, []);
+
+  /**
+   * Looks up email by phone number from the database.
+   * Returns email if found, or sets appropriate auth error.
+   */
+  async function lookupEmailByPhone(phoneNumber: string): Promise<string | null> {
     try {
-      // Mark a lightweight dev cookie so server-side routes can allow access
-      document.cookie = `dev_auth=1; path=/; max-age=${60 * 60 * 24 * 7}`;
-    } catch {}
-    toast.success("Signed in");
-    router.push("/dashboard");
+      const response = await fetch("/api/auth/lookup-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phoneNumber }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok && data.ok && data.email) {
+        return data.email;
+      }
+
+      if (response.status === 404) {
+        // Phone number not registered - set specific error with signup CTA
+        setAuthError({
+          type: "not_registered",
+          message: "This phone number is not registered.",
+          field: "phone",
+        });
+        return null;
+      }
+
+      // Generic error from server
+      setAuthError({
+        type: "generic_error",
+        message: data.error || "Failed to find account. Please try again.",
+      });
+      return null;
+    } catch {
+      // Network error
+      setAuthError({
+        type: "network_error",
+        message: "Unable to connect. Please check your internet connection and try again.",
+      });
+      return null;
+    }
+  }
+
+  /**
+   * Checks if an email exists in the database before authentication.
+   * This helps distinguish "not registered" vs "wrong password" errors.
+   */
+  async function checkEmailExists(email: string): Promise<boolean> {
+    try {
+      const response = await fetch(
+        `/api/auth/check-email?email=${encodeURIComponent(email)}`
+      );
+      const data = await response.json();
+      return data.ok && data.exists;
+    } catch {
+      // On network error, proceed with auth anyway (Supabase will handle it)
+      return true;
+    }
+  }
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+
+    // Clear any previous auth errors
+    setAuthError(null);
+
+    // Validate all fields based on current tab
+    const isValid = validateAll();
+    if (!isValid) {
+      focusFirstError();
+      toast.error("Please fix the errors in the form");
+      return;
+    }
+
+    setIsLoading(true);
+
+    try {
+      let emailToUse: string;
+
+      if (tab === "mobile") {
+        // Phone login: look up the associated email first
+        const foundEmail = await lookupEmailByPhone(formData.phone.trim());
+        if (!foundEmail) {
+          // Error already set by lookupEmailByPhone
+          setIsLoading(false);
+          return;
+        }
+        emailToUse = foundEmail;
+      } else {
+        // Email login: first check if email exists to provide better error messages
+        emailToUse = formData.email.trim();
+        const emailExists = await checkEmailExists(emailToUse);
+
+        if (!emailExists) {
+          // Email not registered - show specific error with signup CTA
+          setAuthError({
+            type: "not_registered",
+            message: "This email address is not registered.",
+            field: "email",
+          });
+          setIsLoading(false);
+          return;
+        }
+      }
+
+      // Authenticate with Supabase using email + password
+      const supabase = createSupabaseBrowser();
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: emailToUse,
+        password: formData.password,
+      });
+
+      // If we have a user (valid credentials), let them in regardless of email confirmation
+      if (data?.user) {
+        toast.success("Signed in successfully!");
+        router.push("/dashboard");
+        return;
+      }
+
+      // Only handle errors if we don't have a valid user session
+      if (error) {
+        // Handle specific error cases
+        if (error.message.includes("Invalid login credentials")) {
+          // Since we already checked email exists, this must be wrong password
+          setAuthError({
+            type: "invalid_password",
+            message: "Incorrect password. Please try again.",
+            field: "password",
+          });
+        } else {
+          // Generic authentication error
+          setAuthError({
+            type: "generic_error",
+            message: error.message || "Authentication failed. Please try again.",
+          });
+        }
+        setIsLoading(false);
+        return;
+      }
+    } catch {
+      setAuthError({
+        type: "network_error",
+        message: "An unexpected error occurred. Please check your connection and try again.",
+      });
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   /**
    * Initiates OAuth sign-in flow using Supabase Auth.
-   * Supabase handles the redirect to the provider's consent screen
-   * and manages the callback, tokens, and session automatically.
+   * Supabase handles the redirect to the provider's consent screen.
+   * The callback route handles session exchange, profile check, and redirect.
+   * - New users (no profile) → /onboarding
+   * - Existing users → /dashboard
    */
   async function handleOAuthSignIn(provider: "google" | "azure") {
     setIsOAuthLoading(provider === "azure" ? "microsoft" : "google");
@@ -44,7 +327,9 @@ export default function LoginPage() {
       const { error } = await supabase.auth.signInWithOAuth({
         provider,
         options: {
-          redirectTo: `${window.location.origin}/dashboard`,
+          // Redirect to auth callback which handles profile check
+          // and redirects appropriately (new users to onboarding, existing to dashboard)
+          redirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
         },
       });
       if (error) {
@@ -92,13 +377,13 @@ export default function LoginPage() {
                 variant="outline"
                 size="icon"
                 onClick={() => handleOAuthSignIn("google")}
-                disabled={isOAuthLoading !== null}
+                disabled={isOAuthLoading !== null || isLoading}
                 aria-label="Sign in with Google"
                 title="Sign in with Google"
                 className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
               >
                 {isOAuthLoading === "google" ? (
-                  <span className="h-5 w-5 animate-spin rounded-full border-2 border-gray-300 border-t-blue-600" />
+                  <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
                 ) : (
                   <FcGoogle className="h-5 w-5" />
                 )}
@@ -108,13 +393,13 @@ export default function LoginPage() {
                 variant="outline"
                 size="icon"
                 onClick={() => handleOAuthSignIn("azure")}
-                disabled={isOAuthLoading !== null}
+                disabled={isOAuthLoading !== null || isLoading}
                 aria-label="Sign in with Microsoft"
                 title="Sign in with Microsoft"
                 className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
               >
                 {isOAuthLoading === "microsoft" ? (
-                  <span className="h-5 w-5 animate-spin rounded-full border-2 border-gray-300 border-t-blue-600" />
+                  <Loader2 className="h-5 w-5 animate-spin text-[#00A4EF]" />
                 ) : (
                   <BsMicrosoft className="h-5 w-5 text-[#00A4EF]" />
                 )}
@@ -128,72 +413,259 @@ export default function LoginPage() {
               <div className="flex-1 border-t border-gray-200" />
             </div>
 
-            {/* Authentication Tabs */}
-            <div role="tablist" aria-label="Authentication method" className="mb-4 grid grid-cols-2 gap-2 rounded-md bg-muted p-1">
+            {/* Authentication Method Tabs */}
+            <div
+              role="tablist"
+              aria-label="Authentication method"
+              className="mb-4 grid grid-cols-2 gap-2 rounded-md bg-muted p-1"
+            >
               <button
                 role="tab"
+                id="tab-mobile"
                 aria-selected={tab === "mobile"}
-                className={`text-sm rounded-md px-3 py-2 ${tab === "mobile" ? "bg-background shadow" : "opacity-70 hover:opacity-100"}`}
-                onClick={() => setTab("mobile")}
+                aria-controls="tabpanel-mobile"
+                tabIndex={tab === "mobile" ? 0 : -1}
+                className={`flex items-center justify-center gap-2 text-sm rounded-md px-3 py-2 font-medium transition-all ${
+                  tab === "mobile"
+                    ? "bg-background shadow text-foreground"
+                    : "text-muted-foreground hover:text-foreground hover:bg-background/50"
+                }`}
+                onClick={() => handleTabChange("mobile")}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight") handleTabChange("email");
+                  if (e.key === "ArrowLeft") handleTabChange("mobile");
+                }}
                 type="button"
+                disabled={isLoading}
               >
-                Sign in with Mobile
+                <Phone className="h-4 w-4" />
+                Mobile
               </button>
               <button
                 role="tab"
+                id="tab-email"
                 aria-selected={tab === "email"}
-                className={`text-sm rounded-md px-3 py-2 ${tab === "email" ? "bg-background shadow" : "opacity-70 hover:opacity-100"}`}
-                onClick={() => setTab("email")}
+                aria-controls="tabpanel-email"
+                tabIndex={tab === "email" ? 0 : -1}
+                className={`flex items-center justify-center gap-2 text-sm rounded-md px-3 py-2 font-medium transition-all ${
+                  tab === "email"
+                    ? "bg-background shadow text-foreground"
+                    : "text-muted-foreground hover:text-foreground hover:bg-background/50"
+                }`}
+                onClick={() => handleTabChange("email")}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight") handleTabChange("email");
+                  if (e.key === "ArrowLeft") handleTabChange("mobile");
+                }}
                 type="button"
+                disabled={isLoading}
               >
-                Sign in with Email
+                <Mail className="h-4 w-4" />
+                Email
               </button>
             </div>
 
-            <form onSubmit={onSubmit} className="space-y-4" aria-live="polite">
-              {tab === "mobile" ? (
-                <div className="space-y-2">
-                  <Label htmlFor="phone">Phone number</Label>
-                  <Input
-                    id="phone"
-                    type="tel"
-                    inputMode="tel"
-                    placeholder="+91 98765 43210"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    autoComplete="tel"
-                    required
-                  />
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email address</Label>
-                  <Input
-                    id="email"
-                    type="email"
-                    placeholder="you@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    autoComplete="email"
-                    required
-                  />
+            <form
+              onSubmit={onSubmit}
+              className="space-y-4"
+              aria-label="Sign in form"
+              noValidate
+            >
+              {/* Live region for form-level announcements */}
+              <div aria-live="assertive" aria-atomic="true" className="sr-only">
+                {authError && authError.message}
+                {Object.values(errors).filter(Boolean).length > 0 &&
+                  `Form has ${Object.values(errors).filter(Boolean).length} errors`}
+              </div>
+
+              {/* Auth Error Display - Shows specific error with actionable CTAs */}
+              {authError && (
+                <div
+                  role="alert"
+                  className={`rounded-lg p-4 text-sm ${
+                    authError.type === "not_registered"
+                      ? "bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-200"
+                      : authError.type === "invalid_password"
+                      ? "bg-red-50 border border-red-200 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-200"
+                      : authError.type === "email_not_confirmed"
+                      ? "bg-blue-50 border border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-200"
+                      : "bg-red-50 border border-red-200 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-200"
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="flex-shrink-0 mt-0.5">
+                      {authError.type === "not_registered" && (
+                        <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                      )}
+                      {authError.type === "invalid_password" && (
+                        <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400" />
+                      )}
+                      {authError.type === "email_not_confirmed" && (
+                        <Mail className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                      )}
+                      {(authError.type === "network_error" || authError.type === "generic_error") && (
+                        <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400" />
+                      )}
+                    </div>
+                    <div className="flex-1 space-y-2">
+                      <p className="font-medium">{authError.message}</p>
+
+                      {/* Signup CTA for "not registered" error */}
+                      {authError.type === "not_registered" && (
+                        <div className="flex items-center gap-2 text-sm">
+                          <span>Would you like to create an account?</span>
+                          <Link
+                            href="/signup"
+                            className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300 hover:underline"
+                          >
+                            Sign up
+                            <ArrowRight className="h-3 w-3" />
+                          </Link>
+                        </div>
+                      )}
+
+                      {/* Forgot password reminder for wrong password */}
+                      {authError.type === "invalid_password" && (
+                        <div className="flex items-center gap-2 text-sm">
+                          <span>Can&apos;t remember your password?</span>
+                          <Link
+                            href="/forgot-password"
+                            className="font-semibold text-red-700 dark:text-red-300 hover:underline"
+                          >
+                            Reset it here
+                          </Link>
+                        </div>
+                      )}
+
+                      {/* Resend verification hint for unconfirmed email */}
+                      {authError.type === "email_not_confirmed" && (
+                        <p className="text-sm opacity-80">
+                          Didn&apos;t receive the email? Check your spam folder or contact support.
+                        </p>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
+
+              {/* Tab Panels */}
+              {tab === "mobile" ? (
+                <div
+                  role="tabpanel"
+                  id="tabpanel-mobile"
+                  aria-labelledby="tab-mobile"
+                >
+                  <FormField
+                    id="phone"
+                    label="Phone Number"
+                    required
+                    error={errors.phone}
+                    touched={touched.phone}
+                    showSuccess
+                    disabled={isLoading}
+                    hint="Enter your registered phone number with country code"
+                  >
+                    <Input
+                      name="phone"
+                      type="tel"
+                      inputMode="tel"
+                      placeholder="+91 98765 43210"
+                      value={formData.phone}
+                      onChange={handleChange}
+                      onBlur={handleFieldBlur("phone")}
+                      autoComplete="tel"
+                      autoFocus={tab === "mobile"}
+                      disabled={isLoading}
+                    />
+                  </FormField>
+                </div>
+              ) : (
+                <div
+                  role="tabpanel"
+                  id="tabpanel-email"
+                  aria-labelledby="tab-email"
+                >
+                  <FormField
+                    id="email"
+                    label="Email Address"
+                    required
+                    error={errors.email}
+                    touched={touched.email}
+                    showSuccess
+                    disabled={isLoading}
+                    hint="Enter your registered email address"
+                  >
+                    <Input
+                      name="email"
+                      type="email"
+                      placeholder="you@example.com"
+                      value={formData.email}
+                      onChange={handleChange}
+                      onBlur={handleFieldBlur("email")}
+                      autoComplete="email"
+                      autoFocus={tab === "email"}
+                      disabled={isLoading}
+                    />
+                  </FormField>
+                </div>
+              )}
+
+              {/* Password Input */}
               <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
-                <Input
+                <FormField
                   id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
+                  label="Password"
                   required
-                />
+                  error={errors.password}
+                  touched={touched.password}
+                  disabled={isLoading}
+                >
+                  <PasswordInput
+                    name="password"
+                    placeholder="Enter your password"
+                    value={formData.password}
+                    onChange={handleChange}
+                    onBlur={handleFieldBlur("password")}
+                    autoComplete="current-password"
+                    disabled={isLoading}
+                  />
+                </FormField>
+
+                {/* Forgot Password Link */}
+                <div className="text-right">
+                  <Link
+                    href="/forgot-password"
+                    className="text-xs text-primary hover:underline font-medium"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
               </div>
-              <Button type="submit" className="w-full">
-                Sign in
+
+              {/* Submit Button */}
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={isLoading || isOAuthLoading !== null}
+              >
+                {isLoading ? (
+                  <span className="flex items-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Signing in...
+                  </span>
+                ) : (
+                  "Sign In"
+                )}
               </Button>
             </form>
+
+            {/* Link to signup */}
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+              Don&apos;t have an account?{" "}
+              <Link href="/signup" className="text-primary hover:underline font-medium">
+                Create an account
+              </Link>
+            </p>
           </CardContent>
         </Card>
       </div>
