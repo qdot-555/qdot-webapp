@@ -73,12 +73,7 @@ export const devStore = {
   },
 };
 
-// Helper to check if we should use dev store
-export function isDevMode(): boolean {
-  return process.env.DEV_MODE === "true" || !process.env.DATABASE_URL;
-}
-
-// Constants for dev mode
+// Constants for dev store (used when in-memory storage is needed)
 export const DEV_ORG_ID = "dev-org-id";
 export const DEV_COMPANY_ID = "dev-company-id";
 

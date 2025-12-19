@@ -13,17 +13,18 @@ import {
 } from "@/components/ui/tooltip";
 
 interface HeaderActionsProps {
+  userName: string;
   userEmail: string;
 }
 
-export default function HeaderActions({ userEmail }: HeaderActionsProps) {
+export default function HeaderActions({ userName, userEmail }: HeaderActionsProps) {
   const [profileOpen, setProfileOpen] = useState(false);
 
   return (
     <TooltipProvider>
       <div className="flex items-center gap-3">
         <span className="text-sm text-muted-foreground hidden sm:inline">
-          Welcome, {userEmail}
+          Welcome, {userName}
         </span>
 
         {/* Profile Icon */}
