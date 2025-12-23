@@ -84,7 +84,7 @@ export default function ProfileForm() {
             country: profile.country || "",
             pinCode: profile.pinCode || "",
             pan: profile.pan || "",
-            consentGiven: profile.consentGiven || "false",
+            consentGiven: (profile.consentGiven === "true" ? "true" : "false") as "true" | "false",
             bio: profile.bio || "",
             avatarUrl: profile.avatarUrl || "",
             // Bank Details
@@ -145,7 +145,7 @@ export default function ProfileForm() {
           country: profile.country || "",
           pinCode: profile.pinCode || "",
           pan: profile.pan || "",
-          consentGiven: profile.consentGiven || "false",
+          consentGiven: (profile.consentGiven === "true" ? "true" : "false") as "true" | "false",
           bio: profile.bio || "",
           avatarUrl: profile.avatarUrl || "",
           // Bank Details
