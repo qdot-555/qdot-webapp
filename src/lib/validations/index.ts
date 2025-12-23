@@ -23,6 +23,11 @@ export {
   profileFormDefaults,
   type ProfileFormValues,
   type ProfileData,
+  // Bank details types
+  accountTypeOptions,
+  accountHolderTypeOptions,
+  type AccountType,
+  type AccountHolderType,
   // Company profile
   companyProfileSchema,
   subsidiarySchema,

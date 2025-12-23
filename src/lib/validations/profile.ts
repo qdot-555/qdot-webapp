@@ -10,6 +10,27 @@ import { z } from "zod";
 // ============================================================================
 
 /**
+ * PAN validation regex - Indian Permanent Account Number format
+ * Format: 5 letters + 4 digits + 1 letter (e.g., ABCDE1234F)
+ */
+const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
+
+/**
+ * IFSC validation regex - Indian Financial System Code format
+ * Format: 4 letters (bank code) + 0 + 6 alphanumeric characters (branch code)
+ * Example: SBIN0001234, HDFC0000001
+ */
+const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
+/** Account type options */
+export const accountTypeOptions = ["savings", "current", "salary"] as const;
+export type AccountType = (typeof accountTypeOptions)[number];
+
+/** Account holder type options */
+export const accountHolderTypeOptions = ["primary", "joint"] as const;
+export type AccountHolderType = (typeof accountHolderTypeOptions)[number];
+
+/**
  * Zod schema for personal profile form validation
  */
 export const profileSchema = z.object({
@@ -17,9 +38,56 @@ export const profileSchema = z.object({
   jobTitle: z.string().max(100, "Job title must be 100 characters or less").optional().nullable(),
   department: z.string().max(100, "Department must be 100 characters or less").optional().nullable(),
   phoneNumber: z.string().max(20, "Phone number must be 20 characters or less").optional().nullable(),
+  address: z.string().max(500, "Address must be 500 characters or less").optional().nullable(),
+  city: z.string().max(100, "City must be 100 characters or less").optional().nullable(),
+  state: z.string().max(100, "State must be 100 characters or less").optional().nullable(),
+  country: z.string().max(100, "Country must be 100 characters or less").optional().nullable(),
+  pinCode: z.string().max(20, "Pin code must be 20 characters or less").optional().nullable(),
+  pan: z.string()
+    .max(10, "PAN must be 10 characters")
+    .refine((val) => !val || val === "" || panRegex.test(val.toUpperCase()), {
+      message: "Invalid PAN format (e.g., ABCDE1234F)",
+    })
+    .optional()
+    .nullable(),
+  consentGiven: z.enum(["true", "false"]).optional(),
   bio: z.string().max(500, "Bio must be 500 characters or less").optional().nullable(),
   avatarUrl: z.string().url("Please enter a valid URL").max(500).optional().nullable().or(z.literal("")),
-});
+  // Bank Details
+  bankAccountNumber: z.string()
+    .max(20, "Account number must be 20 characters or less")
+    .regex(/^[0-9]*$/, "Account number must contain only digits")
+    .optional()
+    .nullable()
+    .or(z.literal("")),
+  confirmBankAccountNumber: z.string()
+    .max(20, "Account number must be 20 characters or less")
+    .optional()
+    .nullable()
+    .or(z.literal("")),
+  ifscCode: z.string()
+    .max(11, "IFSC code must be 11 characters")
+    .refine((val) => !val || val === "" || ifscRegex.test(val.toUpperCase()), {
+      message: "Invalid IFSC format (e.g., SBIN0001234)",
+    })
+    .optional()
+    .nullable()
+    .or(z.literal("")),
+  accountType: z.enum(accountTypeOptions).optional().nullable(),
+  accountHolderType: z.enum(accountHolderTypeOptions).optional().nullable(),
+}).refine(
+  (data) => {
+    // If either account number field has a value, they must match
+    if (data.bankAccountNumber && data.confirmBankAccountNumber) {
+      return data.bankAccountNumber === data.confirmBankAccountNumber;
+    }
+    return true;
+  },
+  {
+    message: "Account numbers do not match",
+    path: ["confirmBankAccountNumber"],
+  }
+);
 
 /** Form values inferred from the profile schema */
 export type ProfileFormValues = z.infer<typeof profileSchema>;
@@ -31,8 +99,20 @@ export type ProfileData = {
   jobTitle: string | null;
   department: string | null;
   phoneNumber: string | null;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  country: string | null;
+  pinCode: string | null;
+  pan: string | null;
+  consentGiven: string | null;
   bio: string | null;
   avatarUrl: string | null;
+  // Bank Details
+  bankAccountNumber: string | null;
+  ifscCode: string | null;
+  accountType: AccountType | null;
+  accountHolderType: AccountHolderType | null;
 };
 
 /** Default values for profile form */
@@ -41,8 +121,21 @@ export const profileFormDefaults: ProfileFormValues = {
   jobTitle: "",
   department: "",
   phoneNumber: "",
+  address: "",
+  city: "",
+  state: "",
+  country: "",
+  pinCode: "",
+  pan: "",
+  consentGiven: "false",
   bio: "",
   avatarUrl: "",
+  // Bank Details
+  bankAccountNumber: "",
+  confirmBankAccountNumber: "",
+  ifscCode: "",
+  accountType: null,
+  accountHolderType: null,
 };
 
 // ============================================================================
