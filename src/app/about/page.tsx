@@ -132,7 +132,7 @@ export default function AboutPage() {
           className="mt-1"
         />
         <p className="text-sm text-gray-700">
-          I solemnly agree that I'm ready to sync my data ledger to vendor portal
+          I solemnly agree that I&apos;m ready to sync my data ledger to vendor portal
           also agreeing for lean, cibil, and statutory compliances.
         </p>
       </div>

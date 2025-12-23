@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import {
@@ -19,27 +18,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Loader2, User } from "lucide-react";
-
-const ProfileSchema = z.object({
-  displayName: z.string().min(1, "Full name is required").max(100, "Name must be 100 characters or less"),
-  jobTitle: z.string().max(100, "Job title must be 100 characters or less").optional().nullable(),
-  department: z.string().max(100, "Department must be 100 characters or less").optional().nullable(),
-  phoneNumber: z.string().max(20, "Phone number must be 20 characters or less").optional().nullable(),
-  bio: z.string().max(500, "Bio must be 500 characters or less").optional().nullable(),
-  avatarUrl: z.string().url("Please enter a valid URL").max(500).optional().nullable().or(z.literal("")),
-});
-
-type ProfileFormValues = z.infer<typeof ProfileSchema>;
-
-type ProfileData = {
-  email: string;
-  displayName: string;
-  jobTitle: string | null;
-  department: string | null;
-  phoneNumber: string | null;
-  bio: string | null;
-  avatarUrl: string | null;
-};
+import {
+  profileSchema,
+  profileFormDefaults,
+  getInitials,
+  type ProfileFormValues,
+  type ProfileData,
+} from "@/lib/validations";
 
 interface ProfileModalProps {
   open: boolean;
@@ -58,15 +43,8 @@ export default function ProfileModal({ open, onOpenChange }: ProfileModalProps) 
     watch,
     formState: { errors, isSubmitting },
   } = useForm<ProfileFormValues>({
-    resolver: zodResolver(ProfileSchema),
-    defaultValues: {
-      displayName: "",
-      jobTitle: "",
-      department: "",
-      phoneNumber: "",
-      bio: "",
-      avatarUrl: "",
-    },
+    resolver: zodResolver(profileSchema),
+    defaultValues: profileFormDefaults,
   });
 
   const watchedAvatarUrl = watch("avatarUrl");
@@ -133,15 +111,6 @@ export default function ProfileModal({ open, onOpenChange }: ProfileModalProps) 
 
   const handleCancel = () => {
     onOpenChange(false);
-  };
-
-  const getInitials = (name: string) => {
-    return name
-      .split(" ")
-      .map((n) => n[0])
-      .join("")
-      .toUpperCase()
-      .slice(0, 2);
   };
 
   return (

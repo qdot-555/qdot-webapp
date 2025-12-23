@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,36 +9,22 @@ import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { toast } from "sonner";
 import { Loader2, User } from "lucide-react";
-
-const Schema = z.object({
-  displayName: z.string().min(1, "Name is required").max(100),
-  jobTitle: z.string().max(100).optional().nullable(),
-  department: z.string().max(100).optional().nullable(),
-  phoneNumber: z.string().max(20).optional().nullable(),
-  bio: z.string().max(500).optional().nullable(),
-  avatarUrl: z.string().url().max(500).optional().nullable().or(z.literal("")),
-});
-
-type FormValues = z.infer<typeof Schema>;
-
-type Profile = {
-  email: string;
-  displayName: string;
-  jobTitle: string | null;
-  department: string | null;
-  phoneNumber: string | null;
-  bio: string | null;
-  avatarUrl: string | null;
-};
+import {
+  profileSchema,
+  profileFormDefaults,
+  getInitials,
+  type ProfileFormValues,
+  type ProfileData,
+} from "@/lib/validations";
 
 export default function ProfileForm() {
   const [email, setEmail] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
   const [avatarPreview, setAvatarPreview] = useState<string>("");
 
-  const { register, handleSubmit, reset, watch, formState: { errors, isSubmitting } } = useForm<FormValues>({
-    resolver: zodResolver(Schema),
-    defaultValues: { displayName: "", jobTitle: "", department: "", phoneNumber: "", bio: "", avatarUrl: "" },
+  const { register, handleSubmit, reset, watch, formState: { errors, isSubmitting } } = useForm<ProfileFormValues>({
+    resolver: zodResolver(profileSchema),
+    defaultValues: profileFormDefaults,
   });
 
   const watchedAvatarUrl = watch("avatarUrl");
@@ -60,7 +45,7 @@ export default function ProfileForm() {
         const res = await fetch("/api/profile", { cache: "no-store" });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load profile");
-        const profile: Profile = data.profile;
+        const profile: ProfileData = data.profile;
         if (mounted) {
           setEmail(profile.email);
           setAvatarPreview(profile.avatarUrl || "");
@@ -82,7 +67,7 @@ export default function ProfileForm() {
     return () => { mounted = false; };
   }, [reset]);
 
-  const onSubmit = async (values: FormValues) => {
+  const onSubmit = async (values: ProfileFormValues) => {
     try {
       const res = await fetch("/api/profile", {
         method: "PATCH",
@@ -95,10 +80,6 @@ export default function ProfileForm() {
     } catch (e) {
       toast.error(String(e));
     }
-  };
-
-  const getInitials = (name: string) => {
-    return name.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2);
   };
 
   if (loading) {
