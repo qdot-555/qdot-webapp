@@ -114,8 +114,16 @@ export const profiles = pgTable(
     city: text("city"),
     state: text("state"),
     country: text("country"),
+    address: text("address"),
+    pan: text("pan"),
+    consentGiven: text("consent_given").default("false"), // "true" or "false"
     bio: text("bio"),
     avatarUrl: text("avatar_url"),
+    // Bank Details
+    bankAccountNumber: text("bank_account_number"),
+    ifscCode: text("ifsc_code"),
+    accountType: text("account_type"), // "savings" | "current" | "salary"
+    accountHolderType: text("account_holder_type"), // "primary" | "joint"
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

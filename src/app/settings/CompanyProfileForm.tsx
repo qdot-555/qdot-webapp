@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
-import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,74 +10,21 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { toast } from "sonner";
 import { Loader2, Building2, Plus, Trash2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
-
-const SubsidiarySchema = z.object({
-  name: z.string().min(1, "Subsidiary name is required"),
-  businessType: z.string().optional(),
-  website: z.string().url().optional().or(z.literal("")),
-  isDefault: z.boolean().optional(),
-});
-
-const BranchSchema = z.object({
-  name: z.string().min(1, "Branch name is required"),
-  address: z.string().optional(),
-  phone: z.string().optional(),
-  email: z.string().email().optional().or(z.literal("")),
-});
-
-const Schema = z.object({
-  companyName: z.string().min(1, "Company name is required").max(200),
-  logoUrl: z.string().url().max(500).optional().nullable().or(z.literal("")),
-  tagline: z.string().max(500).optional().nullable(),
-  tradeName: z.string().max(200).optional().nullable(),
-  gstNumber: z.string().max(50).optional().nullable(),
-  panNumber: z.string().max(20).optional().nullable(),
-  address: z.string().max(500).optional().nullable(),
-  companyEmail: z.string().email().max(100).optional().nullable().or(z.literal("")),
-  companyPhone: z.string().max(20).optional().nullable(),
-  businessType: z.string().max(100).optional().nullable(),
-  website: z.string().url().max(200).optional().nullable().or(z.literal("")),
-  billingAddress: z.string().max(500).optional().nullable(),
-  shippingAddress: z.string().max(500).optional().nullable(),
-  subsidiaryInfo: z.array(SubsidiarySchema).optional().nullable(),
-  branchInfo: z.array(BranchSchema).optional().nullable(),
-  isDefault: z.enum(["true", "false"]).optional(),
-});
-
-type FormValues = z.infer<typeof Schema>;
-
-type CompanyProfile = {
-  id: string;
-  orgId: string;
-  companyName: string;
-  logoUrl: string | null;
-  tagline: string | null;
-  tradeName: string | null;
-  gstNumber: string | null;
-  panNumber: string | null;
-  address: string | null;
-  companyEmail: string | null;
-  companyPhone: string | null;
-  businessType: string | null;
-  website: string | null;
-  billingAddress: string | null;
-  shippingAddress: string | null;
-  subsidiaryInfo: { name: string; businessType?: string; website?: string; isDefault?: boolean }[] | null;
-  branchInfo: { name: string; address?: string; phone?: string; email?: string }[] | null;
-  isDefault: string | null;
-};
+import {
+  companyProfileSchema,
+  companyProfileFormDefaults,
+  getInitials,
+  type CompanyProfileFormValues,
+  type CompanyProfileData,
+} from "@/lib/validations";
 
 export default function CompanyProfileForm() {
   const [loading, setLoading] = useState<boolean>(true);
   const [logoPreview, setLogoPreview] = useState<string>("");
 
-  const { register, handleSubmit, reset, watch, control, formState: { errors, isSubmitting } } = useForm<FormValues>({
-    resolver: zodResolver(Schema),
-    defaultValues: {
-      companyName: "", logoUrl: "", tagline: "", tradeName: "", gstNumber: "", panNumber: "",
-      address: "", companyEmail: "", companyPhone: "", businessType: "", website: "",
-      billingAddress: "", shippingAddress: "", subsidiaryInfo: [], branchInfo: [], isDefault: "false",
-    },
+  const { register, handleSubmit, reset, watch, control, formState: { errors, isSubmitting } } = useForm<CompanyProfileFormValues>({
+    resolver: zodResolver(companyProfileSchema),
+    defaultValues: companyProfileFormDefaults,
   });
 
   const { fields: subsidiaryFields, append: appendSubsidiary, remove: removeSubsidiary } = useFieldArray({
@@ -107,7 +53,7 @@ export default function CompanyProfileForm() {
         const res = await fetch("/api/company-profile", { cache: "no-store" });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load company profile");
-        const profile: CompanyProfile = data.companyProfile;
+        const profile: CompanyProfileData = data.companyProfile;
         if (mounted) {
           setLogoPreview(profile.logoUrl || "");
           reset({
@@ -138,7 +84,7 @@ export default function CompanyProfileForm() {
     return () => { mounted = false; };
   }, [reset]);
 
-  const onSubmit = async (values: FormValues) => {
+  const onSubmit = async (values: CompanyProfileFormValues) => {
     try {
       const res = await fetch("/api/company-profile", {
         method: "PATCH",
@@ -151,10 +97,6 @@ export default function CompanyProfileForm() {
     } catch (e) {
       toast.error(String(e));
     }
-  };
-
-  const getInitials = (name: string) => {
-    return name.split(" ").map((n) => n[0]).join("").toUpperCase().slice(0, 2);
   };
 
   if (loading) {

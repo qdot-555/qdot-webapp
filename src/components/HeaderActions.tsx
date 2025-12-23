@@ -3,74 +3,114 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Settings, User } from "lucide-react";
+import { ChevronDown, LogOut, Settings, User } from "lucide-react";
 import ProfileModal from "@/components/ProfileModal";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 interface HeaderActionsProps {
   userName: string;
   userEmail: string;
 }
 
+/**
+ * Get initials from a user name (first letter of first and last name)
+ */
+function getInitials(name: string): string {
+  return name
+    .split(" ")
+    .map((n) => n[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2);
+}
+
 export default function HeaderActions({ userName, userEmail }: HeaderActionsProps) {
   const [profileOpen, setProfileOpen] = useState(false);
 
   return (
-    <TooltipProvider>
+    <>
       <div className="flex items-center gap-3">
-        <span className="text-sm text-muted-foreground hidden sm:inline">
+        {/* Welcome message - visible on larger screens */}
+        <span className="text-sm text-muted-foreground hidden md:inline">
           Welcome, {userName}
         </span>
 
-        {/* Profile Icon */}
-        <Tooltip>
-          <TooltipTrigger asChild>
+        {/* User Dropdown Menu */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon"
-              onClick={() => setProfileOpen(true)}
-              aria-label="Open profile"
+              className="relative flex items-center gap-2 px-2 py-1.5 h-auto"
+              aria-label="Open user menu"
             >
-              <User className="h-5 w-5" />
-              <span className="sr-only">Open profile</span>
+              <Avatar className="h-8 w-8">
+                <AvatarFallback className="text-xs font-medium bg-primary/10 text-primary">
+                  {getInitials(userName)}
+                </AvatarFallback>
+              </Avatar>
+              {/* Show name on small screens where welcome isn't visible */}
+              <span className="text-sm font-medium hidden sm:inline md:hidden max-w-[120px] truncate">
+                {userName}
+              </span>
+              <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              <span className="sr-only">Open user menu</span>
             </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>Profile</p>
-          </TooltipContent>
-        </Tooltip>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            {/* User Info Header */}
+            <DropdownMenuLabel className="font-normal">
+              <div className="flex flex-col space-y-1">
+                <p className="text-sm font-medium leading-none">{userName}</p>
+                <p className="text-xs leading-none text-muted-foreground truncate">
+                  {userEmail}
+                </p>
+              </div>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
 
-        {/* Settings Icon */}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Link href="/settings" aria-label="Open settings" className="inline-flex">
-              <Button variant="ghost" size="icon">
-                <Settings className="h-5 w-5" />
-                <span className="sr-only">Open settings</span>
-              </Button>
-            </Link>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>Settings</p>
-          </TooltipContent>
-        </Tooltip>
+            {/* Navigation Items */}
+            <DropdownMenuGroup>
+              <DropdownMenuItem
+                onSelect={() => setProfileOpen(true)}
+                className="cursor-pointer"
+              >
+                <User className="mr-2 h-4 w-4" aria-hidden="true" />
+                <span>Profile</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild className="cursor-pointer">
+                <Link href="/settings">
+                  <Settings className="mr-2 h-4 w-4" aria-hidden="true" />
+                  <span>Settings</span>
+                </Link>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
 
-        {/* Logout Button */}
-        <form action="/logout" method="post">
-          <Button type="submit" variant="outline">
-            Logout
-          </Button>
-        </form>
-
-        {/* Profile Modal */}
-        <ProfileModal open={profileOpen} onOpenChange={setProfileOpen} />
+            {/* Logout */}
+            <DropdownMenuItem asChild className="cursor-pointer text-destructive focus:text-destructive">
+              <form action="/logout" method="post" className="w-full">
+                <button type="submit" className="flex w-full items-center">
+                  <LogOut className="mr-2 h-4 w-4" aria-hidden="true" />
+                  <span>Log out</span>
+                </button>
+              </form>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-    </TooltipProvider>
+
+      {/* Profile Modal */}
+      <ProfileModal open={profileOpen} onOpenChange={setProfileOpen} />
+    </>
   );
 }
 

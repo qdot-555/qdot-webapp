@@ -5,17 +5,41 @@ import { db } from "@/data/store";
 import { profiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
+const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
+const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
 const PatchSchema = z.object({
   displayName: z.string().min(1, "Name is required").max(100),
   jobTitle: z.string().max(100).optional().nullable(),
   department: z.string().max(100).optional().nullable(),
   phoneNumber: z.string().max(20).optional().nullable(),
-  pinCode: z.string().max(20).optional().nullable(),
+  address: z.string().max(500).optional().nullable(),
   city: z.string().max(100).optional().nullable(),
   state: z.string().max(100).optional().nullable(),
   country: z.string().max(100).optional().nullable(),
+  pinCode: z.string().max(20).optional().nullable(),
+  pan: z.string()
+    .max(10)
+    .refine((val) => !val || val === "" || panRegex.test(val.toUpperCase()), {
+      message: "Invalid PAN format",
+    })
+    .optional()
+    .nullable(),
+  consentGiven: z.enum(["true", "false"]).optional(),
   bio: z.string().max(500).optional().nullable(),
   avatarUrl: z.string().url().max(500).optional().nullable().or(z.literal("")),
+  // Bank Details
+  bankAccountNumber: z.string().max(20).optional().nullable().or(z.literal("")),
+  ifscCode: z.string()
+    .max(11)
+    .refine((val) => !val || val === "" || ifscRegex.test(val.toUpperCase()), {
+      message: "Invalid IFSC format",
+    })
+    .optional()
+    .nullable()
+    .or(z.literal("")),
+  accountType: z.enum(["savings", "current", "salary"]).optional().nullable(),
+  accountHolderType: z.enum(["primary", "joint"]).optional().nullable(),
 });
 
 export async function GET() {
@@ -36,12 +60,20 @@ export async function GET() {
           jobTitle: profiles.jobTitle,
           department: profiles.department,
           phoneNumber: profiles.phoneNumber,
-          pinCode: profiles.pinCode,
+          address: profiles.address,
           city: profiles.city,
           state: profiles.state,
           country: profiles.country,
+          pinCode: profiles.pinCode,
+          pan: profiles.pan,
+          consentGiven: profiles.consentGiven,
           bio: profiles.bio,
           avatarUrl: profiles.avatarUrl,
+          // Bank Details
+          bankAccountNumber: profiles.bankAccountNumber,
+          ifscCode: profiles.ifscCode,
+          accountType: profiles.accountType,
+          accountHolderType: profiles.accountHolderType,
           createdAt: profiles.createdAt,
           updatedAt: profiles.updatedAt,
         })
@@ -56,12 +88,20 @@ export async function GET() {
       jobTitle: "",
       department: "",
       phoneNumber: "",
-      pinCode: "",
+      address: "",
       city: "",
       state: "",
       country: "",
+      pinCode: "",
+      pan: "",
+      consentGiven: "false",
       bio: "",
       avatarUrl: "",
+      // Bank Details
+      bankAccountNumber: "",
+      ifscCode: "",
+      accountType: null,
+      accountHolderType: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -92,7 +132,10 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: false, error: parse.error.message }, { status: 400 });
   }
 
-  const { displayName, jobTitle, department, phoneNumber, pinCode, city, state, country, bio, avatarUrl } = parse.data;
+  const {
+    displayName, jobTitle, department, phoneNumber, address, city, state, country, pinCode, pan, consentGiven, bio, avatarUrl,
+    bankAccountNumber, ifscCode, accountType, accountHolderType
+  } = parse.data;
 
   try {
     const existing = (
@@ -109,12 +152,20 @@ export async function PATCH(req: NextRequest) {
       jobTitle: jobTitle ?? null,
       department: department ?? null,
       phoneNumber: phoneNumber ?? null,
-      pinCode: pinCode ?? null,
+      address: address ?? null,
       city: city ?? null,
       state: state ?? null,
       country: country ?? null,
+      pinCode: pinCode ?? null,
+      pan: pan ? pan.toUpperCase() : null,
+      consentGiven: consentGiven ?? "false",
       bio: bio ?? null,
       avatarUrl: avatarUrl ?? null,
+      // Bank Details
+      bankAccountNumber: bankAccountNumber ?? null,
+      ifscCode: ifscCode ? ifscCode.toUpperCase() : null,
+      accountType: accountType ?? null,
+      accountHolderType: accountHolderType ?? null,
       updatedAt: now,
     };
 
@@ -124,12 +175,20 @@ export async function PATCH(req: NextRequest) {
       jobTitle: profiles.jobTitle,
       department: profiles.department,
       phoneNumber: profiles.phoneNumber,
-      pinCode: profiles.pinCode,
+      address: profiles.address,
       city: profiles.city,
       state: profiles.state,
       country: profiles.country,
+      pinCode: profiles.pinCode,
+      pan: profiles.pan,
+      consentGiven: profiles.consentGiven,
       bio: profiles.bio,
       avatarUrl: profiles.avatarUrl,
+      // Bank Details
+      bankAccountNumber: profiles.bankAccountNumber,
+      ifscCode: profiles.ifscCode,
+      accountType: profiles.accountType,
+      accountHolderType: profiles.accountHolderType,
       createdAt: profiles.createdAt,
       updatedAt: profiles.updatedAt,
     };
