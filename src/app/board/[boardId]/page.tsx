@@ -30,15 +30,13 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
     .orderBy(asc(tasks.position));
 
   return (
-    <main className="p-4 sm:p-6 space-y-4">
-      <BoardClient
-        boardName={boardRow?.name ?? "Board"}
-        boardId={boardId}
-        boardOrgId={boardRow?.orgId ?? ""}
-        columns={cols}
-        tasks={taskRows}
-      />
-    </main>
+    <BoardClient
+      boardName={boardRow?.name ?? "Board"}
+      boardId={boardId}
+      boardOrgId={boardRow?.orgId ?? ""}
+      columns={cols}
+      tasks={taskRows}
+    />
   );
 }
 

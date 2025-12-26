@@ -193,9 +193,9 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   }
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col h-[calc(100vh-3.5rem)]">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between p-4 sm:p-6 pb-0">
         <div>
           <h1 className="text-xl font-semibold">{boardName}</h1>
           <div className="mt-1 flex gap-2 text-xs text-muted-foreground">
@@ -220,18 +220,18 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
         onDragEnd={onDragEnd}
         onDragCancel={() => setActiveId(null)}
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 lg:gap-4 overflow-x-auto pb-2">
+        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 lg:gap-4 p-4 sm:p-6 pt-4 overflow-hidden">
           {cols.map((c) => {
             const list = grouped[c.id] ?? [];
             return (
-              <Card key={c.id} className="min-w-72">
-                <CardHeader className="py-3">
+              <Card key={c.id} className="min-w-72 flex flex-col h-full">
+                <CardHeader className="py-3 flex-shrink-0">
                   <CardTitle className="text-sm font-medium flex items-center justify-between">
                     <span>{c.name}</span>
                     <Badge variant="secondary">{list.length}</Badge>
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-2">
+                <CardContent className="flex-1 overflow-y-auto space-y-2">
                   <SortableContext items={list.map((t) => t.id)}>
                     {list.length === 0 ? (
                       <div className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">No tasks</div>

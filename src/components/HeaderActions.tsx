@@ -13,6 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import AppDrawer from "@/components/AppDrawer";
 
 interface HeaderActionsProps {
   userName: string;
@@ -33,7 +34,7 @@ function getInitials(name: string): string {
 
 export default function HeaderActions({ userName, userEmail }: HeaderActionsProps) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-2 sm:gap-3">
         {/* Welcome message - visible on larger screens */}
         <span className="text-sm text-muted-foreground hidden md:inline">
           Welcome, {userName}
@@ -104,6 +105,12 @@ export default function HeaderActions({ userName, userEmail }: HeaderActionsProp
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+
+        {/* Separator - visible on larger screens */}
+        <div className="hidden sm:block h-6 w-px bg-border" aria-hidden="true" />
+
+        {/* App Drawer - Google-style apps grid */}
+        <AppDrawer />
     </div>
   );
 }
