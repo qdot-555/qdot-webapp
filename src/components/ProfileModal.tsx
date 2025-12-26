@@ -115,8 +115,8 @@ export default function ProfileModal({ open, onOpenChange }: ProfileModalProps) 
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[500px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-[500px] max-h-[90vh] flex flex-col overflow-hidden">
+        <DialogHeader className="flex-shrink-0">
           <DialogTitle>Edit Profile</DialogTitle>
           <DialogDescription>Update your personal information and preferences.</DialogDescription>
         </DialogHeader>
@@ -126,8 +126,10 @@ export default function ProfileModal({ open, onOpenChange }: ProfileModalProps) 
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {/* Avatar Section */}
+          <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col flex-1 min-h-0">
+            {/* Scrollable Form Content */}
+            <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+              {/* Avatar Section */}
             <div className="flex items-center gap-4">
               <Avatar className="h-16 w-16">
                 {avatarPreview ? (
@@ -241,8 +243,10 @@ export default function ProfileModal({ open, onOpenChange }: ProfileModalProps) 
                 {watch("bio")?.length || 0}/500 characters
               </p>
             </div>
+            </div>
 
-            <DialogFooter className="gap-2 sm:gap-0">
+            {/* Sticky Footer */}
+            <DialogFooter className="flex-shrink-0 gap-2 sm:gap-0 pt-4 border-t mt-4">
               <Button type="button" variant="outline" onClick={handleCancel} disabled={isSubmitting}>
                 Cancel
               </Button>

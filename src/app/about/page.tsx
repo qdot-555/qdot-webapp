@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
+import { Button } from "@/components/ui/button";
 
 export default function AboutPage() {
   const [form, setForm] = useState({
@@ -56,10 +58,28 @@ export default function AboutPage() {
   };
 
   return (
-    <div className="max-w-xl mx-auto p-6">
+    <div className="max-w-xl mx-auto p-6 h-full">
       <h1 className="text-2xl font-bold mb-4">About</h1>
 
-      <input
+      <StickyFormLayout
+        maxHeight="calc(100vh - 200px)"
+        actions={
+          <FormActions
+            secondaryAction={
+              <Button variant="outline" onClick={handleCancel}>
+                Cancel
+              </Button>
+            }
+            primaryAction={
+              <Button onClick={handleSubmit} disabled={!agreed}>
+                ✓ Save Changes
+              </Button>
+            }
+          />
+        }
+      >
+        <div className="space-y-3">
+          <input
         className="w-full border p-2 mb-3"
         name="pan"
         placeholder="PAN (Primary)"
@@ -123,41 +143,21 @@ export default function AboutPage() {
         onChange={handleChange}
       />
 
-      {/* ✅ Agreement Section */}
-      <div className="border rounded-lg p-4 bg-blue-50 flex items-start gap-3 mt-4">
-        <input
-          type="checkbox"
-          checked={agreed}
-          onChange={(e) => setAgreed(e.target.checked)}
-          className="mt-1"
-        />
-        <p className="text-sm text-gray-700">
-          I solemnly agree that I&apos;m ready to sync my data ledger to vendor portal
-          also agreeing for lean, cibil, and statutory compliances.
-        </p>
-      </div>
-
-      {/* ✅ Action Buttons */}
-      <div className="flex justify-end gap-4 mt-6">
-        <button
-          onClick={handleCancel}
-          className="px-5 py-2 border rounded-md text-gray-700 hover:bg-gray-100"
-        >
-          Cancel
-        </button>
-
-        <button
-          onClick={handleSubmit}
-          disabled={!agreed}
-          className={`px-6 py-2 rounded-md text-white flex items-center gap-2 ${
-            agreed
-              ? "bg-blue-600 hover:bg-blue-700"
-              : "bg-blue-300 cursor-not-allowed"
-          }`}
-        >
-          ✓ Save Changes
-        </button>
-      </div>
+          {/* ✅ Agreement Section */}
+          <div className="border rounded-lg p-4 bg-blue-50 flex items-start gap-3 mt-4">
+            <input
+              type="checkbox"
+              checked={agreed}
+              onChange={(e) => setAgreed(e.target.checked)}
+              className="mt-1"
+            />
+            <p className="text-sm text-gray-700">
+              I solemnly agree that I&apos;m ready to sync my data ledger to vendor portal
+              also agreeing for lean, cibil, and statutory compliances.
+            </p>
+          </div>
+        </div>
+      </StickyFormLayout>
     </div>
   );
 }
