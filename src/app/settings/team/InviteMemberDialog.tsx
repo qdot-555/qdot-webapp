@@ -244,6 +244,7 @@ export default function InviteMemberDialog({
     form.reset();
   };
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- React Hook Form's watch() is required for reactive role selection
   const selectedRole = form.watch("role");
   const RoleIcon = roleInfo[selectedRole]?.icon || User;
 

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import { toast } from "sonner";
 import { CheckCircle2, ArrowRight, User, Building2, Rocket, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -229,9 +230,11 @@ export default function OnboardingPage() {
           <>
             <CardHeader className="text-center">
               {userInfo?.avatarUrl ? (
-                <img
+                <Image
                   src={userInfo.avatarUrl}
                   alt="Profile"
+                  width={64}
+                  height={64}
                   className="mx-auto mb-4 h-16 w-16 rounded-full object-cover"
                 />
               ) : (

@@ -134,7 +134,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const { data, isLoading, error } = useWorkspaces();
   const switchWorkspace = useSwitchWorkspace();
 
-  const workspaces = data?.workspaces || [];
+  const workspaces = useMemo(() => data?.workspaces || [], [data?.workspaces]);
   const activeWorkspaceId = data?.activeWorkspaceId;
 
   const activeWorkspace = useMemo(

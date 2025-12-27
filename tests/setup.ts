@@ -25,7 +25,6 @@ vi.mock("next/server", async () => {
 
 // Global test utilities
 declare global {
-  // eslint-disable-next-line no-var
   var testDb: {
     profiles: Map<string, unknown>;
     workspaces: Map<string, unknown>;

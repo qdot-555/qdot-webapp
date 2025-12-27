@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -63,6 +63,20 @@ const roleConfig = {
 // ============================================================================
 // Sub-components
 // ============================================================================
+
+function ExpiryDisplay({ expiresAt }: { expiresAt?: string }) {
+  const fallbackDate = useMemo(() => new Date(), []);
+  const expiryDate = expiresAt ? new Date(expiresAt) : fallbackDate;
+
+  return (
+    <motion.div variants={staggerItem} className="flex items-center gap-2 text-sm text-muted-foreground">
+      <Clock className="h-4 w-4" />
+      <span>
+        Expires {formatDistanceToNow(expiryDate, { addSuffix: true })}
+      </span>
+    </motion.div>
+  );
+}
 
 function LoadingState() {
   return (
@@ -436,12 +450,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
                   </motion.div>
 
                   {/* Expiry */}
-                  <motion.div variants={staggerItem} className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Clock className="h-4 w-4" />
-                    <span>
-                      Expires {formatDistanceToNow(new Date(invitation?.expiresAt || Date.now()), { addSuffix: true })}
-                    </span>
-                  </motion.div>
+                  <ExpiryDisplay expiresAt={invitation?.expiresAt} />
                 </motion.div>
               </CardContent>
             </Card>
