@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,7 +50,9 @@ function TaskCard({ id, title, onClick }: { readonly id: string; readonly title:
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.6 : 1,
+    opacity: isDragging ? 0.5 : 1,
+    scale: isDragging ? 1.02 : 1,
+    cursor: isDragging ? 'grabbing' : 'pointer',
   };
   return (
     <div
@@ -63,9 +64,28 @@ function TaskCard({ id, title, onClick }: { readonly id: string; readonly title:
       onKeyDown={(e) => { if (onClick && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onClick(); } }}
       role="button"
       tabIndex={0}
-      className="rounded-md border bg-background p-2 text-sm cursor-grab"
+      className={`
+        group relative rounded-lg border p-3 text-sm
+        bg-white dark:bg-slate-800
+        shadow-sm hover:shadow-md
+        transition-all duration-200 ease-out
+        hover:border-primary/30 hover:-translate-y-0.5
+        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring
+        ${isDragging ? 'shadow-lg ring-2 ring-primary/20' : ''}
+      `}
     >
-      {title}
+      {/* Drag handle indicator */}
+      <div className="absolute left-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-40 transition-opacity pointer-events-none">
+        <svg className="h-4 w-4 text-muted-foreground" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="9" cy="6" r="1.5" />
+          <circle cx="15" cy="6" r="1.5" />
+          <circle cx="9" cy="12" r="1.5" />
+          <circle cx="15" cy="12" r="1.5" />
+          <circle cx="9" cy="18" r="1.5" />
+          <circle cx="15" cy="18" r="1.5" />
+        </svg>
+      </div>
+      <span className="block pl-4">{title}</span>
     </div>
   );
 }
@@ -193,22 +213,36 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-3.5rem)]">
+    <div className="flex flex-col h-[calc(100vh-3.5rem)] bg-muted/30">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 sm:p-6 pb-0">
+      <div className="flex items-center justify-between p-4 sm:p-6 pb-2 bg-background border-b">
         <div>
-          <h1 className="text-xl font-semibold">{boardName}</h1>
-          <div className="mt-1 flex gap-2 text-xs text-muted-foreground">
-            {cols.map((c) => (
-              <span key={c.id} className="inline-flex items-center gap-1">
-                {c.name}
-                <Badge variant="secondary">{grouped[c.id]?.length ?? 0}</Badge>
-              </span>
-            ))}
+          <h1 className="text-xl font-bold tracking-tight">{boardName}</h1>
+          <div className="mt-2 flex flex-wrap gap-3 text-xs">
+            {cols.map((c, index) => {
+              const accentColors = ['bg-slate-500', 'bg-blue-500', 'bg-emerald-500'];
+              return (
+                <span key={c.id} className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span className={`w-2 h-2 rounded-full ${accentColors[index % accentColors.length]}`} />
+                  {c.name}
+                  <Badge variant="secondary" className="h-4 text-[10px] px-1.5">
+                    {grouped[c.id]?.length ?? 0}
+                  </Badge>
+                </span>
+              );
+            })}
           </div>
         </div>
-        <Button variant="default" size="sm" onClick={() => setOpenCreate(true)}>
-          + Add Task
+        <Button
+          variant="default"
+          size="sm"
+          onClick={() => setOpenCreate(true)}
+          className="shadow-sm hover:shadow-md transition-shadow"
+        >
+          <svg className="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+          </svg>
+          Add Task
         </Button>
       </div>
 
@@ -220,37 +254,79 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
         onDragEnd={onDragEnd}
         onDragCancel={() => setActiveId(null)}
       >
-        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 lg:gap-4 p-4 sm:p-6 pt-4 overflow-hidden">
-          {cols.map((c) => {
+        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5 p-4 sm:p-6 pt-4 overflow-hidden">
+          {cols.map((c, index) => {
             const list = grouped[c.id] ?? [];
+            // Color coding based on column position (common kanban pattern)
+            const columnColors = [
+              { bg: 'bg-slate-50 dark:bg-slate-900/50', border: 'border-slate-200 dark:border-slate-800', accent: 'bg-slate-500' },
+              { bg: 'bg-blue-50 dark:bg-blue-950/30', border: 'border-blue-200 dark:border-blue-900', accent: 'bg-blue-500' },
+              { bg: 'bg-emerald-50 dark:bg-emerald-950/30', border: 'border-emerald-200 dark:border-emerald-900', accent: 'bg-emerald-500' },
+            ];
+            const colorScheme = columnColors[index % columnColors.length];
+
             return (
-              <Card key={c.id} className="min-w-72 flex flex-col h-full">
-                <CardHeader className="py-3 flex-shrink-0">
-                  <CardTitle className="text-sm font-medium flex items-center justify-between">
-                    <span>{c.name}</span>
-                    <Badge variant="secondary">{list.length}</Badge>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="flex-1 overflow-y-auto space-y-2">
+              <div
+                key={c.id}
+                className={`
+                  min-w-72 flex flex-col h-full rounded-xl border-2
+                  ${colorScheme.bg} ${colorScheme.border}
+                  transition-colors duration-200
+                `}
+              >
+                {/* Column Header */}
+                <div className="p-3 pb-2 flex-shrink-0">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <div className={`w-2 h-2 rounded-full ${colorScheme.accent}`} />
+                      <h3 className="font-semibold text-sm tracking-tight">{c.name}</h3>
+                    </div>
+                    <Badge
+                      variant="secondary"
+                      className="h-5 min-w-[20px] justify-center text-xs font-medium"
+                    >
+                      {list.length}
+                    </Badge>
+                  </div>
+                </div>
+
+                {/* Tasks Container */}
+                <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-2">
                   <SortableContext items={list.map((t) => t.id)}>
                     {list.length === 0 ? (
-                      <div className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">No tasks</div>
+                      <div className="rounded-lg border-2 border-dashed border-muted-foreground/20 p-4 text-center">
+                        <p className="text-xs text-muted-foreground">No tasks yet</p>
+                        <p className="text-xs text-muted-foreground/60 mt-1">Drag tasks here or create new</p>
+                      </div>
                     ) : (
                       list.map((t) => (
                         <TaskCard key={t.id} id={t.id} title={t.title} onClick={() => setEditingTask(t)} />
                       ))
                     )}
                   </SortableContext>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             );
           })}
         </div>
 
         <DragOverlay>
           {activeId ? (
-            <div className="rounded-md border bg-background p-2 text-sm shadow-lg" style={{ width: 260 }}>
-              {items.find((t) => t.id === activeId)?.title}
+            <div
+              className="rounded-lg border-2 border-primary/30 bg-card p-3 text-sm shadow-2xl ring-2 ring-primary/10 rotate-2"
+              style={{ width: 280 }}
+            >
+              <div className="flex items-center gap-2">
+                <svg className="h-4 w-4 text-muted-foreground/60" viewBox="0 0 24 24" fill="currentColor">
+                  <circle cx="9" cy="6" r="1.5" />
+                  <circle cx="15" cy="6" r="1.5" />
+                  <circle cx="9" cy="12" r="1.5" />
+                  <circle cx="15" cy="12" r="1.5" />
+                  <circle cx="9" cy="18" r="1.5" />
+                  <circle cx="15" cy="18" r="1.5" />
+                </svg>
+                <span>{items.find((t) => t.id === activeId)?.title}</span>
+              </div>
             </div>
           ) : null}
         </DragOverlay>
