@@ -119,16 +119,29 @@ export default function OnboardingPage() {
 
         if (user?.email) {
           const metadata = user.user_metadata || {};
-          const displayName = metadata.full_name || metadata.name || user.email.split("@")[0];
+          // Get display name from various possible sources
+          const displayName =
+            metadata.display_name ||
+            metadata.full_name ||
+            metadata.name ||
+            user.email.split("@")[0];
+
           setUserInfo({
             email: user.email,
             displayName: displayName,
             avatarUrl: metadata.avatar_url || metadata.picture,
           });
-          // Pre-fill the form with available user info
+
+          // Pre-fill the form with all available user info from metadata
+          // These fields are stored during signup in user_metadata
           setValues((prev) => ({
             ...prev,
             displayName: displayName,
+            phoneNumber: metadata.phone_number || prev.phoneNumber,
+            pinCode: metadata.pin_code || prev.pinCode,
+            city: metadata.city || prev.city,
+            state: metadata.state || prev.state,
+            country: metadata.country || prev.country,
           }));
         }
       } catch (error) {

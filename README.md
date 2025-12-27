@@ -16,6 +16,7 @@ A modern, JIRA-like task management web application built with Next.js 15, featu
   - [Step 5: Run the Application](#step-5-run-the-application)
 - [Environment Variables Reference](#environment-variables-reference)
 - [Setting Up Supabase (Optional)](#setting-up-supabase-optional)
+- [Setting Up Email (SMTP) for Invitations](#setting-up-email-smtp-for-invitations)
 - [Available Scripts](#available-scripts)
 - [Project Structure](#project-structure)
 - [Troubleshooting](#troubleshooting)
@@ -301,6 +302,13 @@ DEV_MODE=true
 | `UPSTASH_REDIS_REST_TOKEN` | No | Upstash Redis token |
 | `SENTRY_DSN` | No | Sentry DSN for error monitoring |
 | `SENTRY_ENV` | No | Sentry environment name |
+| `SMTP_HOST` | For Email | SMTP server hostname (e.g., smtp.gmail.com) |
+| `SMTP_PORT` | For Email | SMTP port (typically 587 for TLS, 465 for SSL) |
+| `SMTP_USER` | For Email | SMTP authentication username |
+| `SMTP_PASS` | For Email | SMTP authentication password |
+| `SMTP_FROM_EMAIL` | For Email | Sender email address |
+| `SMTP_FROM_NAME` | No | Sender display name (default: "TaskPilot") |
+| `SMTP_SECURE` | No | Set to `"true"` for SSL (port 465) |
 
 ---
 
@@ -364,6 +372,69 @@ npm run dev
 ```
 
 Now the app will use your Supabase database instead of in-memory storage!
+
+---
+
+## Setting Up Email (SMTP) for Invitations
+
+> **Skip this section** if you're only using development mode. In development, invitation emails are logged to the console instead of being sent.
+
+TaskPilot uses SMTP to send invitation emails when you invite team members to your organization. You can use any SMTP provider.
+
+### Supported SMTP Providers
+
+| Provider | SMTP Host | Port | Notes |
+|----------|-----------|------|-------|
+| **Gmail** | `smtp.gmail.com` | 587 | Requires [App Password](https://support.google.com/accounts/answer/185833) |
+| **AWS SES** | `email-smtp.{region}.amazonaws.com` | 587 | Requires SES setup |
+| **SendGrid** | `smtp.sendgrid.net` | 587 | Use API key as password |
+| **Outlook/Office365** | `smtp.office365.com` | 587 | Use your account credentials |
+| **Mailgun** | `smtp.mailgun.org` | 587 | Use SMTP credentials from dashboard |
+
+### Configuration
+
+Add these environment variables to your `.env.local`:
+
+```env
+# SMTP Configuration
+SMTP_HOST=smtp.gmail.com          # Your SMTP server
+SMTP_PORT=587                      # Usually 587 for TLS, 465 for SSL
+SMTP_USER=your-email@gmail.com    # SMTP username
+SMTP_PASS=your-app-password       # SMTP password (use App Password for Gmail)
+SMTP_FROM_EMAIL=no-reply@yourdomain.com  # Sender email address
+SMTP_FROM_NAME=TaskPilot          # Sender display name
+SMTP_SECURE=false                 # Set to "true" for SSL (port 465)
+```
+
+### Gmail Setup (Step-by-Step)
+
+1. **Enable 2-Factor Authentication** on your Google account
+2. **Generate an App Password:**
+   - Go to [Google Account Security](https://myaccount.google.com/security)
+   - Under "Signing in to Google", click "App passwords"
+   - Select "Mail" and "Other (Custom name)"
+   - Name it "TaskPilot" and click "Generate"
+   - Copy the 16-character password
+3. **Configure environment variables:**
+   ```env
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=your-email@gmail.com
+   SMTP_PASS=xxxx-xxxx-xxxx-xxxx  # Your App Password
+   SMTP_FROM_EMAIL=your-email@gmail.com
+   SMTP_FROM_NAME=TaskPilot
+   SMTP_SECURE=false
+   ```
+
+### Testing Email Configuration
+
+After configuring SMTP:
+1. Restart your development server
+2. Go to Settings → Team Members
+3. Click "Invite Member" and send a test invitation
+4. Check your email inbox for the invitation
+
+> 💡 **Tip:** In development mode without SMTP configured, invitation emails are printed to the server console. You can copy the invitation link from there.
 
 ---
 

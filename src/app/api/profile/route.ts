@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getServerUser } from "@/lib/auth";
+import { getServerUser, AppUser } from "@/lib/auth";
 import { db } from "@/data/store";
 import { profiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -201,9 +201,15 @@ export async function PATCH(req: NextRequest) {
         .returning(returnFields);
       return NextResponse.json({ ok: true, profile: updated[0] });
     } else {
+      // New profile requires userId - get it from authenticated user
       const inserted = await db
         .insert(profiles)
-        .values({ email: normalizedEmail, ...updateData, createdAt: now })
+        .values({
+          userId: user.id,
+          email: normalizedEmail,
+          ...updateData,
+          createdAt: now
+        })
         .returning(returnFields);
       return NextResponse.json({ ok: true, profile: inserted[0] });
     }

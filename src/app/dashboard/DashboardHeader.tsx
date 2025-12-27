@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { LayoutGrid } from "lucide-react";
+import { LayoutGrid, ChevronRight } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
+import WorkspaceSwitcher from "@/components/workspace/WorkspaceSwitcher";
 
 interface DashboardHeaderProps {
   userName: string;
@@ -11,7 +12,7 @@ interface DashboardHeaderProps {
 
 /**
  * Dashboard header/navbar component
- * Displays the app branding and header actions (app drawer, user menu)
+ * Displays the app branding, workspace switcher, and header actions
  */
 export default function DashboardHeader({
   userName,
@@ -20,8 +21,8 @@ export default function DashboardHeader({
   return (
     <header className="sticky top-0 z-40 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <div className="flex h-14 items-center justify-between px-4 lg:px-6">
-        {/* Left side - Logo/Brand */}
-        <div className="flex items-center gap-3">
+        {/* Left side - Logo/Brand + Workspace Switcher */}
+        <div className="flex items-center gap-2">
           <Link
             href="/dashboard"
             className="flex items-center gap-2 font-semibold hover:opacity-80 transition-opacity"
@@ -29,6 +30,12 @@ export default function DashboardHeader({
             <LayoutGrid className="h-5 w-5 text-primary" />
             <span className="hidden sm:inline">TaskPilot</span>
           </Link>
+
+          {/* Separator */}
+          <ChevronRight className="h-4 w-4 text-muted-foreground/50 hidden sm:block" />
+
+          {/* Workspace Switcher */}
+          <WorkspaceSwitcher />
         </div>
 
         {/* Right side - Header Actions */}
