@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState, useEffect, useCallback, type FormEvent } from "react";
+import { useState, useEffect, useCallback, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { FcGoogle } from "react-icons/fc";
@@ -71,7 +71,7 @@ const formValidators: Partial<Record<keyof SignupFormData, FieldConfig>> = {
   },
 };
 
-export default function SignupPage() {
+function SignupPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectUrl = searchParams.get("redirect");
@@ -658,5 +658,42 @@ export default function SignupPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+function SignupPageFallback() {
+  return (
+    <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
+      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 p-8 text-white">
+        <div className="max-w-md space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="h-8 w-8 rounded bg-white/20 animate-pulse" />
+            <div className="h-6 w-32 rounded bg-white/20 animate-pulse" />
+          </div>
+          <div className="h-4 w-full rounded bg-white/20 animate-pulse" />
+          <div className="h-4 w-3/4 rounded bg-white/20 animate-pulse" />
+        </div>
+      </div>
+      <div className="flex items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-4">
+          <div className="h-8 w-32 rounded bg-muted animate-pulse" />
+          <div className="h-4 w-48 rounded bg-muted animate-pulse" />
+          <div className="space-y-3 mt-6">
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function SignupPage() {
+  return (
+    <Suspense fallback={<SignupPageFallback />}>
+      <SignupPageContent />
+    </Suspense>
   );
 }
