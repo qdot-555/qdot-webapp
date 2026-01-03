@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { organizations, memberships, invitations, profiles, workspaces } from "@/db/schema";
+import { organizations, memberships, invitations, profiles, workspaces, invitationBranches, branchMemberships, branches } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import {
@@ -164,6 +164,44 @@ export async function POST(
       .returning();
     console.log(`[POST /api/invitations/${token}/accept] Membership created: ${newMembership.id}`);
 
+    // Get branch assignments from invitation and create branch memberships
+    const invBranchAssignments = await db
+      .select({
+        branchId: invitationBranches.branchId,
+        branchRole: invitationBranches.branchRole,
+        isPrimary: invitationBranches.isPrimary,
+        branchName: branches.name,
+      })
+      .from(invitationBranches)
+      .innerJoin(branches, eq(branches.id, invitationBranches.branchId))
+      .where(eq(invitationBranches.invitationId, inv.id));
+
+    let assignedBranches: Array<{ id: string; name: string; role: string; isPrimary: boolean }> = [];
+
+    if (invBranchAssignments.length > 0) {
+      console.log(`[POST /api/invitations/${token}/accept] Creating ${invBranchAssignments.length} branch memberships...`);
+
+      // Create branch memberships
+      await db.insert(branchMemberships).values(
+        invBranchAssignments.map((ba) => ({
+          branchId: ba.branchId,
+          membershipId: newMembership.id,
+          role: ba.branchRole,
+          isPrimary: ba.isPrimary,
+          assignedByUserId: inv.invitedByUserId, // The inviter assigned these branches
+        }))
+      );
+
+      assignedBranches = invBranchAssignments.map((ba) => ({
+        id: ba.branchId,
+        name: ba.branchName,
+        role: ba.branchRole,
+        isPrimary: ba.isPrimary,
+      }));
+
+      console.log(`[POST /api/invitations/${token}/accept] Branch memberships created`);
+    }
+
     // Mark invitation as accepted
     console.log(`[POST /api/invitations/${token}/accept] Marking invitation as accepted...`);
     await db
@@ -199,6 +237,7 @@ export async function POST(
           slug: org[0].slug,
         } : null,
         workspaceId: orgWorkspace[0]?.id,
+        branches: assignedBranches,
       },
     });
   } catch (error) {

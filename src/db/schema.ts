@@ -12,6 +12,10 @@ export const membershipStatusEnum = pgEnum("membership_status", ["pending", "act
 export const invitationStatusEnum = pgEnum("invitation_status", ["pending", "accepted", "declined", "expired", "revoked"]);
 export const signupSourceEnum = pgEnum("signup_source", ["direct", "invitation"]);
 
+// Branch-related enums
+export const branchTypeEnum = pgEnum("branch_type", ["department", "office", "team", "custom"]);
+export const branchRoleEnum = pgEnum("branch_role", ["branch_admin", "branch_member"]);
+
 // ============================================================================
 // WORKSPACES TABLE (NEW)
 // Central entity for multi-tenancy - represents both personal and org workspaces
@@ -298,6 +302,89 @@ export const companyProfiles = pgTable(
     index("company_profiles_org_idx").on(t.orgId),
     index("idx_company_profiles_workspace").on(t.workspaceId),
     index("company_profiles_name_idx").on(t.companyName),
+  ]
+);
+
+// ============================================================================
+// BRANCHES TABLE (NEW)
+// Hierarchical branch structure for organizations (departments, offices, teams)
+// ============================================================================
+
+export const branches = pgTable(
+  "branches",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").notNull(),  // Organization this branch belongs to
+    parentBranchId: uuid("parent_branch_id"),  // Self-referencing for hierarchy (null = root branch)
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    description: text("description"),
+    type: branchTypeEnum("type").notNull().default("team"),  // department | office | team | custom
+    position: integer("position").notNull().default(0),  // Ordering within parent
+    depth: integer("depth").notNull().default(0),  // Hierarchy depth (0 = root)
+    path: text("path"),  // Materialized path for efficient subtree queries (e.g., '/root-id/parent-id/self-id')
+    settings: jsonb("settings").default({}),  // Future extensibility (color, icon, etc.)
+    isActive: boolean("is_active").notNull().default(true),
+    createdByUserId: uuid("created_by_user_id").notNull(),  // User who created this branch
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_branches_org").on(t.orgId),
+    index("idx_branches_parent").on(t.parentBranchId),
+    index("idx_branches_org_active").on(t.orgId, t.isActive),
+    index("idx_branches_type").on(t.orgId, t.type),
+    index("idx_branches_path").on(t.path),
+    index("idx_branches_depth").on(t.orgId, t.depth),
+    index("idx_branches_hierarchy").on(t.orgId, t.parentBranchId, t.position),
+    uniqueIndex("idx_branches_org_slug").on(t.orgId, t.slug),
+    uniqueIndex("idx_branches_org_parent_name").on(t.orgId, t.parentBranchId, t.name),
+  ]
+);
+
+// ============================================================================
+// BRANCH MEMBERSHIPS TABLE (NEW)
+// Many-to-many relationship between organization members and branches
+// ============================================================================
+
+export const branchMemberships = pgTable(
+  "branch_memberships",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    branchId: uuid("branch_id").notNull(),  // References branches(id)
+    membershipId: uuid("membership_id").notNull(),  // References memberships(id)
+    role: branchRoleEnum("role").notNull().default("branch_member"),  // branch_admin | branch_member
+    isPrimary: boolean("is_primary").notNull().default(false),  // User's default/primary branch
+    assignedAt: timestamp("assigned_at", { withTimezone: true }).notNull().defaultNow(),
+    assignedByUserId: uuid("assigned_by_user_id"),  // Who assigned this member to the branch
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_branch_memberships_branch").on(t.branchId),
+    index("idx_branch_memberships_membership").on(t.membershipId),
+    uniqueIndex("idx_branch_memberships_unique").on(t.branchId, t.membershipId),
+    index("idx_branch_memberships_primary").on(t.membershipId, t.isPrimary),
+  ]
+);
+
+// ============================================================================
+// INVITATION BRANCHES TABLE (NEW)
+// Track which branches an invitation targets (for Phase 2 integration)
+// ============================================================================
+
+export const invitationBranches = pgTable(
+  "invitation_branches",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    invitationId: uuid("invitation_id").notNull(),  // References invitations(id)
+    branchId: uuid("branch_id").notNull(),  // References branches(id)
+    branchRole: branchRoleEnum("branch_role").notNull().default("branch_member"),
+    isPrimary: boolean("is_primary").notNull().default(false),
+  },
+  (t) => [
+    index("idx_invitation_branches_invitation").on(t.invitationId),
+    index("idx_invitation_branches_branch").on(t.branchId),
+    uniqueIndex("idx_invitation_branches_unique").on(t.invitationId, t.branchId),
   ]
 );
 

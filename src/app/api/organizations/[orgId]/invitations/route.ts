@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { organizations, memberships, invitations, profiles } from "@/db/schema";
+import { organizations, memberships, invitations, profiles, branches, invitationBranches } from "@/db/schema";
 import { eq, and, or, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import {
@@ -17,11 +17,19 @@ type RouteContext = {
   params: Promise<{ orgId: string }>;
 };
 
+// Schema for branch assignment in invitation
+const BranchAssignmentSchema = z.object({
+  branchId: z.string().uuid(),
+  role: z.enum(["branch_admin", "branch_member"]).default("branch_member"),
+  isPrimary: z.boolean().default(false),
+});
+
 // Schema for creating an invitation
 const CreateInvitationSchema = z.object({
   email: z.string().email("Invalid email address"),
   role: z.enum(["admin", "member", "viewer"]).default("member"),
   expirationDays: z.number().min(1).max(30).optional(),
+  branches: z.array(BranchAssignmentSchema).optional(),
 });
 
 /**
@@ -115,6 +123,38 @@ export async function GET(
 
     const inviterMap = new Map(inviters.map((p) => [p.id, p]));
 
+    // Get branch assignments for all invitations
+    const invitationIds = invitationList.map((inv) => inv.id);
+    let branchAssignmentsMap = new Map<string, Array<{ id: string; name: string; role: string; isPrimary: boolean }>>();
+
+    if (invitationIds.length > 0) {
+      const branchAssignments = await db
+        .select({
+          invitationId: invitationBranches.invitationId,
+          branchId: invitationBranches.branchId,
+          branchRole: invitationBranches.branchRole,
+          isPrimary: invitationBranches.isPrimary,
+          branchName: branches.name,
+        })
+        .from(invitationBranches)
+        .innerJoin(branches, eq(branches.id, invitationBranches.branchId))
+        .where(
+          sql`${invitationBranches.invitationId} IN (${sql.join(invitationIds.map((id) => sql`${id}::uuid`), sql`, `)})`
+        );
+
+      // Group by invitation ID
+      for (const assignment of branchAssignments) {
+        const existing = branchAssignmentsMap.get(assignment.invitationId) || [];
+        existing.push({
+          id: assignment.branchId,
+          name: assignment.branchName,
+          role: assignment.branchRole,
+          isPrimary: assignment.isPrimary,
+        });
+        branchAssignmentsMap.set(assignment.invitationId, existing);
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       invitations: invitationList.map((inv) => ({
@@ -125,6 +165,7 @@ export async function GET(
         expiresAt: inv.expiresAt?.toISOString(),
         createdAt: inv.createdAt?.toISOString(),
         invitedBy: inviterMap.get(inv.invitedByUserId) || null,
+        branches: branchAssignmentsMap.get(inv.id) || [],
       })),
     });
   } catch (error) {
@@ -166,7 +207,7 @@ export async function POST(
     );
   }
 
-  const { email: rawEmail, role, expirationDays } = parse.data;
+  const { email: rawEmail, role, expirationDays, branches: branchAssignments } = parse.data;
   const email = rawEmail.toLowerCase().trim();
 
   // Validate email format
@@ -205,6 +246,58 @@ export async function POST(
         { ok: false, error: "Only admins can send invitations" },
         { status: 403 }
       );
+    }
+
+    // Validate branch assignments if provided
+    let validatedBranches: Array<{ id: string; name: string; role: "branch_admin" | "branch_member"; isPrimary: boolean }> = [];
+    if (branchAssignments && branchAssignments.length > 0) {
+      // Get all requested branch IDs
+      const branchIds = branchAssignments.map((b) => b.branchId);
+
+      // Verify all branches exist and belong to this org
+      const existingBranches = await db
+        .select({ id: branches.id, name: branches.name, isActive: branches.isActive })
+        .from(branches)
+        .where(
+          and(
+            eq(branches.orgId, orgId),
+            sql`${branches.id} IN (${sql.join(branchIds.map((id) => sql`${id}::uuid`), sql`, `)})`
+          )
+        );
+
+      const existingBranchMap = new Map(existingBranches.map((b) => [b.id, b]));
+
+      // Check all requested branches exist and are active
+      for (const assignment of branchAssignments) {
+        const branch = existingBranchMap.get(assignment.branchId);
+        if (!branch) {
+          return NextResponse.json(
+            { ok: false, error: `Branch not found: ${assignment.branchId}` },
+            { status: 400 }
+          );
+        }
+        if (!branch.isActive) {
+          return NextResponse.json(
+            { ok: false, error: `Branch is not active: ${branch.name}` },
+            { status: 400 }
+          );
+        }
+        validatedBranches.push({
+          id: branch.id,
+          name: branch.name,
+          role: assignment.role,
+          isPrimary: assignment.isPrimary,
+        });
+      }
+
+      // Ensure only one primary branch
+      const primaryCount = branchAssignments.filter((b) => b.isPrimary).length;
+      if (primaryCount > 1) {
+        return NextResponse.json(
+          { ok: false, error: "Only one branch can be marked as primary" },
+          { status: 400 }
+        );
+      }
     }
 
     // Check if user is already a member
@@ -285,6 +378,18 @@ export async function POST(
       })
       .returning();
 
+    // Create invitation branch assignments if any
+    if (validatedBranches.length > 0) {
+      await db.insert(invitationBranches).values(
+        validatedBranches.map((b) => ({
+          invitationId: invitation.id,
+          branchId: b.id,
+          branchRole: b.role,
+          isPrimary: b.isPrimary,
+        }))
+      );
+    }
+
     // Get organization name for response
     const org = await db
       .select({ name: organizations.name })
@@ -327,6 +432,12 @@ export async function POST(
         createdAt: invitation.createdAt?.toISOString(),
         invitationUrl,
         organization: org[0]?.name,
+        branches: validatedBranches.map((b) => ({
+          id: b.id,
+          name: b.name,
+          role: b.role,
+          isPrimary: b.isPrimary,
+        })),
       },
     });
   } catch (error) {

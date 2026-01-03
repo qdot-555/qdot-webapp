@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { organizations, invitations, profiles } from "@/db/schema";
+import { organizations, invitations, profiles, invitationBranches, branches } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import {
   validateTokenFormat,
@@ -119,7 +119,20 @@ export async function GET(
       .where(eq(profiles.userId, inv.invitedByUserId))
       .limit(1);
 
-    console.log(`[GET /api/invitations/${token}] Returning valid invitation for org: ${org[0].name}`);
+    // Get branch assignments for this invitation
+    const branchAssignments = await db
+      .select({
+        branchId: invitationBranches.branchId,
+        branchRole: invitationBranches.branchRole,
+        isPrimary: invitationBranches.isPrimary,
+        branchName: branches.name,
+        branchType: branches.type,
+      })
+      .from(invitationBranches)
+      .innerJoin(branches, eq(branches.id, invitationBranches.branchId))
+      .where(eq(invitationBranches.invitationId, inv.id));
+
+    console.log(`[GET /api/invitations/${token}] Returning valid invitation for org: ${org[0].name} with ${branchAssignments.length} branches`);
 
     return NextResponse.json({
       ok: true,
@@ -139,6 +152,13 @@ export async function GET(
           displayName: inviter[0].displayName,
           avatarUrl: inviter[0].avatarUrl,
         } : null,
+        branches: branchAssignments.map((ba) => ({
+          id: ba.branchId,
+          name: ba.branchName,
+          type: ba.branchType,
+          role: ba.branchRole,
+          isPrimary: ba.isPrimary,
+        })),
       },
     });
   } catch (error) {

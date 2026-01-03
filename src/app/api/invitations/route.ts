@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { organizations, invitations, profiles } from "@/db/schema";
-import { eq, and, or } from "drizzle-orm";
+import { organizations, invitations, profiles, invitationBranches, branches } from "@/db/schema";
+import { eq, and, or, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { getEffectiveInvitationStatus } from "@/lib/invitation-tokens";
 
@@ -80,12 +80,46 @@ export async function GET(req: NextRequest) {
 
     const orgMap = new Map(orgs.map((o) => [o.id, o]));
 
+    // Get branch assignments for all invitations
+    const invitationIds = userInvitations.map((inv) => inv.id);
+    let branchAssignmentsMap = new Map<string, Array<{ id: string; name: string; type: string; role: string; isPrimary: boolean }>>();
+
+    if (invitationIds.length > 0) {
+      const branchAssignments = await db
+        .select({
+          invitationId: invitationBranches.invitationId,
+          branchId: invitationBranches.branchId,
+          branchRole: invitationBranches.branchRole,
+          isPrimary: invitationBranches.isPrimary,
+          branchName: branches.name,
+          branchType: branches.type,
+        })
+        .from(invitationBranches)
+        .innerJoin(branches, eq(branches.id, invitationBranches.branchId))
+        .where(
+          sql`${invitationBranches.invitationId} IN (${sql.join(invitationIds.map((id) => sql`${id}::uuid`), sql`, `)})`
+        );
+
+      // Group by invitation ID
+      for (const assignment of branchAssignments) {
+        const existing = branchAssignmentsMap.get(assignment.invitationId) || [];
+        existing.push({
+          id: assignment.branchId,
+          name: assignment.branchName,
+          type: assignment.branchType,
+          role: assignment.branchRole,
+          isPrimary: assignment.isPrimary,
+        });
+        branchAssignmentsMap.set(assignment.invitationId, existing);
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       invitations: userInvitations.map((inv) => {
         const org = orgMap.get(inv.orgId);
         const expiresAt = inv.expiresAt ? new Date(inv.expiresAt) : new Date();
-        
+
         return {
           id: inv.id,
           email: inv.email,
@@ -98,6 +132,7 @@ export async function GET(req: NextRequest) {
             name: org.name,
             logoUrl: org.logoUrl,
           } : null,
+          branches: branchAssignmentsMap.get(inv.id) || [],
         };
       }),
     });

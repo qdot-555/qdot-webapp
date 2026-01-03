@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { memberships, profiles, organizations } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { memberships, profiles, branches, branchMemberships } from "@/db/schema";
+import { eq, and, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 
 type RouteContext = {
@@ -11,6 +11,11 @@ type RouteContext = {
 /**
  * GET /api/organizations/[orgId]/members
  * List organization members (requires active membership)
+ *
+ * Query params:
+ * - page: Page number (default: 1)
+ * - perPage: Items per page (default: 50, max: 100)
+ * - includeBranches: Include branch assignments (default: false)
  */
 export async function GET(
   req: NextRequest,
@@ -23,11 +28,12 @@ export async function GET(
 
   const { orgId } = await context.params;
 
-  // Parse pagination params
+  // Parse query params
   const searchParams = req.nextUrl.searchParams;
   const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
-  const perPage = Math.min(100, Math.max(1, parseInt(searchParams.get("perPage") || "20", 10)));
+  const perPage = Math.min(100, Math.max(1, parseInt(searchParams.get("perPage") || "50", 10)));
   const offset = (page - 1) * perPage;
+  const includeBranches = searchParams.get("includeBranches") === "true";
 
   try {
     // Verify user has access to this organization
@@ -64,17 +70,61 @@ export async function GET(
       })
       .from(memberships)
       .leftJoin(profiles, eq(profiles.userId, memberships.userId))
-      .where(eq(memberships.orgId, orgId))
+      .where(and(eq(memberships.orgId, orgId), eq(memberships.status, "active")))
       .limit(perPage)
       .offset(offset);
 
     // Get total count for pagination
     const countResult = await db
-      .select({ count: memberships.id })
+      .select({ count: sql<number>`count(*)::int` })
       .from(memberships)
-      .where(eq(memberships.orgId, orgId));
+      .where(and(eq(memberships.orgId, orgId), eq(memberships.status, "active")));
 
-    const total = countResult.length;
+    const total = countResult[0]?.count || 0;
+
+    // Optionally fetch branch assignments for all members in one query
+    let memberBranchMap = new Map<string, Array<{
+      branchId: string;
+      branchName: string;
+      branchType: string;
+      branchSlug: string;
+      role: string;
+      isPrimary: boolean;
+    }>>();
+
+    if (includeBranches && members.length > 0) {
+      const memberIds = members.map((m) => m.id);
+
+      const branchAssignments = await db
+        .select({
+          membershipId: branchMemberships.membershipId,
+          branchId: branchMemberships.branchId,
+          role: branchMemberships.role,
+          isPrimary: branchMemberships.isPrimary,
+          branchName: branches.name,
+          branchType: branches.type,
+          branchSlug: branches.slug,
+        })
+        .from(branchMemberships)
+        .innerJoin(branches, eq(branches.id, branchMemberships.branchId))
+        .where(
+          sql`${branchMemberships.membershipId} IN (${sql.join(memberIds.map((id) => sql`${id}::uuid`), sql`, `)})`
+        );
+
+      // Group assignments by member
+      for (const assignment of branchAssignments) {
+        const existing = memberBranchMap.get(assignment.membershipId) || [];
+        existing.push({
+          branchId: assignment.branchId,
+          branchName: assignment.branchName,
+          branchType: assignment.branchType,
+          branchSlug: assignment.branchSlug,
+          role: assignment.role,
+          isPrimary: assignment.isPrimary,
+        });
+        memberBranchMap.set(assignment.membershipId, existing);
+      }
+    }
 
     const memberList = members.map((m) => ({
       id: m.id,
@@ -85,11 +135,13 @@ export async function GET(
       role: m.role,
       status: m.status,
       joinedAt: m.createdAt?.toISOString(),
+      ...(includeBranches && { branches: memberBranchMap.get(m.id) || [] }),
     }));
 
     return NextResponse.json({
       ok: true,
       members: memberList,
+      currentUserRole: userMembership[0].role,
       pagination: {
         total,
         page,

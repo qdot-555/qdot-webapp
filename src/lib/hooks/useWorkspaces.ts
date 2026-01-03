@@ -123,15 +123,40 @@ export function useOrganization(orgId: string | undefined) {
   });
 }
 
+export interface MemberBranchInfo {
+  branchId: string;
+  branchName: string;
+  branchType: string;
+  branchSlug: string;
+  role: string;
+  isPrimary: boolean;
+}
+
+export interface OrganizationMemberWithBranches extends OrganizationMember {
+  branches?: MemberBranchInfo[];
+}
+
+interface UseOrganizationMembersOptions {
+  includeBranches?: boolean;
+}
+
 /**
  * Fetch organization members
  */
-export function useOrganizationMembers(orgId: string | undefined) {
+export function useOrganizationMembers(
+  orgId: string | undefined,
+  options?: UseOrganizationMembersOptions
+) {
+  const includeBranches = options?.includeBranches ?? false;
+
   return useQuery({
-    queryKey: organizationKeys.members(orgId || ""),
+    queryKey: [...organizationKeys.members(orgId || ""), { includeBranches }],
     queryFn: async () => {
-      if (!orgId) return { ok: false, members: [] };
-      const res = await fetch(`/api/organizations/${orgId}/members`);
+      if (!orgId) return { ok: false, members: [], currentUserRole: "member" };
+      const params = new URLSearchParams();
+      if (includeBranches) params.set("includeBranches", "true");
+      const url = `/api/organizations/${orgId}/members${params.toString() ? `?${params}` : ""}`;
+      const res = await fetch(url);
       if (!res.ok) throw new Error("Failed to fetch members");
       return res.json();
     },

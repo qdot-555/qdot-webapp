@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { FormError } from "@/components/ui/form-error";
 import {
   Dialog,
   DialogContent,
@@ -112,6 +113,7 @@ export default function CreateOrganizationDialog({
 }: CreateOrganizationDialogProps) {
   const [step, setStep] = useState<Step>("form");
   const [createdOrgName, setCreatedOrgName] = useState("");
+  const [apiError, setApiError] = useState<string | null>(null);
 
   const createOrg = useCreateOrganization();
 
@@ -124,12 +126,17 @@ export default function CreateOrganizationDialog({
   });
 
   const handleSubmit = async (data: CreateOrgFormData) => {
+    // Clear previous error
+    setApiError(null);
+
     try {
       await createOrg.mutateAsync(data);
       setCreatedOrgName(data.name);
       setStep("success");
-    } catch {
-      // Error handled by mutation
+    } catch (err) {
+      // Show error inline in the dialog
+      const errorMessage = err instanceof Error ? err.message : "Failed to create organization";
+      setApiError(errorMessage);
     }
   };
 
@@ -139,6 +146,7 @@ export default function CreateOrganizationDialog({
     setTimeout(() => {
       setStep("form");
       setCreatedOrgName("");
+      setApiError(null);
       form.reset();
     }, 200);
   };
@@ -166,6 +174,9 @@ export default function CreateOrganizationDialog({
               </DialogHeader>
 
               <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4 mt-4">
+                {/* API Error Display */}
+                <FormError message={apiError} />
+
                 {/* Name Input */}
                 <div className="space-y-2">
                   <Label htmlFor="name">Organization name</Label>

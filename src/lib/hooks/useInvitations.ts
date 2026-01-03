@@ -8,6 +8,14 @@ import { organizationKeys } from "./useWorkspaces";
 // Types
 // ============================================================================
 
+export interface BranchAssignment {
+  id: string;
+  name: string;
+  type?: "department" | "office" | "team" | "custom";
+  role: "branch_admin" | "branch_member";
+  isPrimary: boolean;
+}
+
 export interface Invitation {
   id: string;
   email: string;
@@ -23,6 +31,7 @@ export interface Invitation {
     name: string;
     slug: string;
   };
+  branches?: BranchAssignment[];
 }
 
 export interface InvitationDetails {
@@ -32,18 +41,28 @@ export interface InvitationDetails {
       id: string;
       name: string;
       slug: string;
+      logoUrl?: string;
+      description?: string;
     };
-    inviter: {
+    invitedBy?: {
       displayName?: string;
-      email: string;
+      avatarUrl?: string;
     };
+    branches: BranchAssignment[];
   };
+}
+
+export interface BranchAssignmentInput {
+  branchId: string;
+  role?: "branch_admin" | "branch_member";
+  isPrimary?: boolean;
 }
 
 export interface CreateInvitationInput {
   email: string;
   role: "admin" | "member" | "viewer";
   expirationDays?: number;
+  branches?: BranchAssignmentInput[];
 }
 
 // ============================================================================

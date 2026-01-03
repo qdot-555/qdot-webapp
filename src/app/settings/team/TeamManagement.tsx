@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Users, Mail, Settings, Building2, AlertCircle } from "lucide-react";
+import { Users, Mail, Settings, Building2, AlertCircle, GitBranch } from "lucide-react";
 import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
 import { fadeInUp, pageTransition } from "@/lib/animations";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,6 +12,7 @@ import Link from "next/link";
 import MembersTab from "./MembersTab";
 import InvitationsTab from "./InvitationsTab";
 import OrgSettingsTab from "./OrgSettingsTab";
+import BranchesTab from "./BranchesTab";
 import CreateOrganizationDialog from "@/components/workspace/CreateOrganizationDialog";
 
 // ============================================================================
@@ -158,10 +159,14 @@ export default function TeamManagement() {
       className="space-y-6"
     >
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full max-w-md grid-cols-3">
+        <TabsList className="grid w-full max-w-lg grid-cols-4">
           <TabsTrigger value="members" className="gap-2">
             <Users className="h-4 w-4" />
             <span className="hidden sm:inline">Members</span>
+          </TabsTrigger>
+          <TabsTrigger value="branches" className="gap-2">
+            <GitBranch className="h-4 w-4" />
+            <span className="hidden sm:inline">Branches</span>
           </TabsTrigger>
           <TabsTrigger value="invitations" className="gap-2">
             <Mail className="h-4 w-4" />
@@ -184,6 +189,9 @@ export default function TeamManagement() {
           >
             <TabsContent value="members" className="mt-0">
               <MembersTab orgId={orgId} />
+            </TabsContent>
+            <TabsContent value="branches" className="mt-0">
+              <BranchesTab orgId={orgId} />
             </TabsContent>
             <TabsContent value="invitations" className="mt-0">
               <InvitationsTab orgId={orgId} />

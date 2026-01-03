@@ -239,7 +239,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
 
   const invitation = data?.invitation;
   const organization = invitation?.organization;
-  const inviter = invitation?.inviter;
+  const inviter = invitation?.invitedBy;
   const role = invitation?.role as keyof typeof roleConfig;
   const roleInfo = roleConfig[role] || roleConfig.member;
   const RoleIcon = roleInfo.icon;
@@ -414,7 +414,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
               </motion.div>
               <h1 className="text-2xl font-bold mb-2">You&apos;re invited!</h1>
               <p className="text-muted-foreground">
-                {inviter?.displayName || inviter?.email || "Someone"} has invited you to join their team
+                {inviter?.displayName || "Someone"} has invited you to join their team
               </p>
             </div>
 
