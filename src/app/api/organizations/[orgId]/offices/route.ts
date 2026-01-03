@@ -125,7 +125,7 @@ export async function POST(
   const parse = CreateOfficeSchema.safeParse(json);
   if (!parse.success) {
     return NextResponse.json(
-      { ok: false, error: parse.error.errors[0].message },
+      { ok: false, error: parse.error.issues[0].message },
       { status: 400 }
     );
   }
