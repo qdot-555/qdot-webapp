@@ -293,7 +293,7 @@ export const companyProfiles = pgTable(
     billingAddress: text("billing_address"),
     shippingAddress: text("shipping_address"),
     subsidiaryInfo: jsonb("subsidiary_info"), // Array of subsidiary company objects
-    branchInfo: jsonb("branch_info"), // Array of branch objects
+    branchInfo: jsonb("branch_info"), // DEPRECATED: Use branches table with type='office' instead. See /api/organizations/[orgId]/offices
     isDefault: text("is_default").default("false"), // "true" or "false" - marks default company
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

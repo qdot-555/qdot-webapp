@@ -31,12 +31,10 @@ export {
   // Company profile
   companyProfileSchema,
   subsidiarySchema,
-  branchSchema,
   companyProfileFormDefaults,
   type CompanyProfileFormValues,
   type CompanyProfileData,
   type SubsidiaryInfo,
-  type BranchInfo,
   // Utilities
   getInitials,
 } from "./profile";

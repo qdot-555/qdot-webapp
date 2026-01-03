@@ -17,6 +17,7 @@ import {
   BarChart3,
   UserCircle,
   Lock,
+  GitBranch,
   type LucideIcon,
 } from "lucide-react";
 
@@ -92,6 +93,7 @@ export const userProfilesItems: NavItem[] = [
 /** Core settings section items */
 export const settingsItems: NavItem[] = [
   { title: "Organization", href: "/settings/organization", icon: Building2 },
+  { title: "Organization Structure", href: "/settings/organization-structure", icon: GitBranch },
   { title: "Team", href: "/settings/team", icon: Users },
   { title: "Password", href: "/settings/password", icon: Lock },
 ];

@@ -13,13 +13,8 @@ const SubsidiaryInfoSchema = z.object({
   isDefault: z.boolean().optional(),
 });
 
-// Validation schema for branch info
-const BranchInfoSchema = z.object({
-  name: z.string().min(1, "Branch name is required"),
-  address: z.string().optional(),
-  phone: z.string().optional(),
-  email: z.string().email().optional().or(z.literal("")),
-});
+// NOTE: branchInfo has been deprecated in favor of the branches table
+// Branch offices are now managed through /api/organizations/[orgId]/offices
 
 const PatchSchema = z.object({
   companyName: z.string().min(1, "Company name is required").max(200),
@@ -36,7 +31,6 @@ const PatchSchema = z.object({
   billingAddress: z.string().max(500).optional().nullable(),
   shippingAddress: z.string().max(500).optional().nullable(),
   subsidiaryInfo: z.array(SubsidiaryInfoSchema).optional().nullable(),
-  branchInfo: z.array(BranchInfoSchema).optional().nullable(),
   isDefault: z.enum(["true", "false"]).optional(),
 });
 
@@ -68,7 +62,6 @@ export async function GET() {
           billingAddress: companyProfiles.billingAddress,
           shippingAddress: companyProfiles.shippingAddress,
           subsidiaryInfo: companyProfiles.subsidiaryInfo,
-          branchInfo: companyProfiles.branchInfo,
           isDefault: companyProfiles.isDefault,
           createdAt: companyProfiles.createdAt,
           updatedAt: companyProfiles.updatedAt,
@@ -94,7 +87,6 @@ export async function GET() {
       billingAddress: "",
       shippingAddress: "",
       subsidiaryInfo: [],
-      branchInfo: [],
       isDefault: "false",
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -150,7 +142,6 @@ export async function PATCH(req: NextRequest) {
       billingAddress: data.billingAddress ?? null,
       shippingAddress: data.shippingAddress ?? null,
       subsidiaryInfo: data.subsidiaryInfo ?? null,
-      branchInfo: data.branchInfo ?? null,
       isDefault: data.isDefault ?? "false",
       updatedAt: now,
     };
@@ -172,7 +163,6 @@ export async function PATCH(req: NextRequest) {
       billingAddress: companyProfiles.billingAddress,
       shippingAddress: companyProfiles.shippingAddress,
       subsidiaryInfo: companyProfiles.subsidiaryInfo,
-      branchInfo: companyProfiles.branchInfo,
       isDefault: companyProfiles.isDefault,
       createdAt: companyProfiles.createdAt,
       updatedAt: companyProfiles.updatedAt,

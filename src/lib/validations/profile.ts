@@ -150,13 +150,9 @@ export const subsidiarySchema = z.object({
   isDefault: z.boolean().optional(),
 });
 
-/** Schema for branch office entries */
-export const branchSchema = z.object({
-  name: z.string().min(1, "Branch name is required"),
-  address: z.string().optional(),
-  phone: z.string().optional(),
-  email: z.string().email("Please enter a valid email").optional().or(z.literal("")),
-});
+// NOTE: branchSchema and BranchInfo have been deprecated
+// Branch offices are now managed through the branches table with type='office'
+// See /api/organizations/[orgId]/offices endpoints
 
 /**
  * Zod schema for company profile form validation
@@ -176,7 +172,6 @@ export const companyProfileSchema = z.object({
   billingAddress: z.string().max(500, "Billing address must be 500 characters or less").optional().nullable(),
   shippingAddress: z.string().max(500, "Shipping address must be 500 characters or less").optional().nullable(),
   subsidiaryInfo: z.array(subsidiarySchema).optional().nullable(),
-  branchInfo: z.array(branchSchema).optional().nullable(),
   isDefault: z.enum(["true", "false"]).optional(),
 });
 
@@ -185,9 +180,6 @@ export type CompanyProfileFormValues = z.infer<typeof companyProfileSchema>;
 
 /** Subsidiary entry type */
 export type SubsidiaryInfo = z.infer<typeof subsidiarySchema>;
-
-/** Branch entry type */
-export type BranchInfo = z.infer<typeof branchSchema>;
 
 /** Company profile data structure returned from API */
 export type CompanyProfileData = {
@@ -207,7 +199,6 @@ export type CompanyProfileData = {
   billingAddress: string | null;
   shippingAddress: string | null;
   subsidiaryInfo: SubsidiaryInfo[] | null;
-  branchInfo: BranchInfo[] | null;
   isDefault: string | null;
 };
 
@@ -227,7 +218,6 @@ export const companyProfileFormDefaults: CompanyProfileFormValues = {
   billingAddress: "",
   shippingAddress: "",
   subsidiaryInfo: [],
-  branchInfo: [],
   isDefault: "false",
 };
 

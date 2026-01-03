@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
 import { toast } from "sonner";
-import { Loader2, Building2, Plus, Trash2 } from "lucide-react";
+import { Loader2, Building2, Plus, Trash2, Edit, MapPin } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   companyProfileSchema,
@@ -18,10 +18,48 @@ import {
   type CompanyProfileFormValues,
   type CompanyProfileData,
 } from "@/lib/validations";
+import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
+import {
+  useOfficeBranches,
+  useCreateOffice,
+  useUpdateOffice,
+  useDeleteOffice,
+  type Office,
+  type OfficeContact,
+} from "@/lib/hooks/useOfficeBranches";
+
+// Office editing state
+interface OfficeFormData {
+  name: string;
+  address: string;
+  phone: string;
+  email: string;
+}
 
 export default function CompanyProfileForm() {
   const [loading, setLoading] = useState<boolean>(true);
   const [logoPreview, setLogoPreview] = useState<string>("");
+
+  // Office management state
+  const [editingOffice, setEditingOffice] = useState<Office | null>(null);
+  const [officeFormData, setOfficeFormData] = useState<OfficeFormData>({
+    name: "",
+    address: "",
+    phone: "",
+    email: "",
+  });
+
+  // Get organization ID from workspace
+  const { data: workspaceData } = useWorkspaces();
+  const workspaces = workspaceData?.workspaces || [];
+  const activeWorkspace = workspaces.find((w) => w.id === workspaceData?.activeWorkspaceId);
+  const orgId = activeWorkspace?.orgId || "";
+
+  // Fetch offices from branches table
+  const { data: offices = [], isLoading: officesLoading } = useOfficeBranches(orgId);
+  const createOffice = useCreateOffice(orgId);
+  const updateOffice = useUpdateOffice(orgId, editingOffice?.id || "");
+  const deleteOffice = useDeleteOffice(orgId);
 
   const { register, handleSubmit, reset, watch, control, formState: { errors, isSubmitting } } = useForm<CompanyProfileFormValues>({
     resolver: zodResolver(companyProfileSchema),
@@ -30,10 +68,6 @@ export default function CompanyProfileForm() {
 
   const { fields: subsidiaryFields, append: appendSubsidiary, remove: removeSubsidiary } = useFieldArray({
     control, name: "subsidiaryInfo",
-  });
-
-  const { fields: branchFields, append: appendBranch, remove: removeBranch } = useFieldArray({
-    control, name: "branchInfo",
   });
 
   const watchedLogoUrl = watch("logoUrl");
@@ -72,7 +106,6 @@ export default function CompanyProfileForm() {
             billingAddress: profile.billingAddress || "",
             shippingAddress: profile.shippingAddress || "",
             subsidiaryInfo: profile.subsidiaryInfo || [],
-            branchInfo: profile.branchInfo || [],
             isDefault: (profile.isDefault as "true" | "false") || "false",
           });
         }
@@ -97,6 +130,71 @@ export default function CompanyProfileForm() {
       toast.success("Company profile updated successfully");
     } catch (e) {
       toast.error(String(e));
+    }
+  };
+
+  // Office management handlers
+  const handleAddOffice = () => {
+    setEditingOffice(null);
+    setOfficeFormData({ name: "", address: "", phone: "", email: "" });
+  };
+
+  const handleEditOffice = (office: Office) => {
+    setEditingOffice(office);
+    setOfficeFormData({
+      name: office.name,
+      address: office.contact?.address || "",
+      phone: office.contact?.phone || "",
+      email: office.contact?.email || "",
+    });
+  };
+
+  const handleSaveOffice = async () => {
+    if (!officeFormData.name.trim()) {
+      toast.error("Office name is required");
+      return;
+    }
+
+    const contact: OfficeContact = {
+      address: officeFormData.address || undefined,
+      phone: officeFormData.phone || undefined,
+      email: officeFormData.email || undefined,
+    };
+
+    try {
+      if (editingOffice) {
+        // Update existing office
+        await updateOffice.mutateAsync({
+          name: officeFormData.name,
+          contact,
+        });
+        setEditingOffice(null);
+      } else {
+        // Create new office
+        await createOffice.mutateAsync({
+          name: officeFormData.name,
+          contact,
+        });
+      }
+      setOfficeFormData({ name: "", address: "", phone: "", email: "" });
+    } catch (error) {
+      // Error handling is done in the mutation hooks
+    }
+  };
+
+  const handleCancelOfficeEdit = () => {
+    setEditingOffice(null);
+    setOfficeFormData({ name: "", address: "", phone: "", email: "" });
+  };
+
+  const handleDeleteOffice = async (officeId: string) => {
+    if (!confirm("Are you sure you want to delete this office? This action cannot be undone.")) {
+      return;
+    }
+    try {
+      await deleteOffice.mutateAsync(officeId);
+    } catch (error) {
+      // Error handling is done in the mutation hook
     }
   };
 
@@ -237,32 +335,181 @@ export default function CompanyProfileForm() {
         ))}
       </div>
 
-      {/* Branch Information */}
+      {/* Branch Offices - Now using branches table */}
       <div>
-        <div className="flex items-center justify-between mb-2">
-          <Label>Branch Offices</Label>
-          <Button type="button" variant="outline" size="sm" onClick={() => appendBranch({ name: "", address: "", phone: "", email: "" })}>
-            <Plus className="h-4 w-4 mr-1" /> Add Branch
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <Label className="text-base">Branch Offices</Label>
+            <p className="text-sm text-muted-foreground mt-1">
+              Manage your organization's office locations. These are synced with Organization Structure.
+            </p>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={handleAddOffice}>
+            <Plus className="h-4 w-4 mr-1" /> Add Office
           </Button>
         </div>
-        {branchFields.length === 0 && <p className="text-sm text-muted-foreground">No branch offices added.</p>}
-        {branchFields.map((field, index) => (
-          <Card key={field.id} className="mb-2">
-            <CardContent className="pt-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-2">
-                <Input placeholder="Branch name" {...register(`branchInfo.${index}.name`)} />
-                <Input placeholder="Phone" {...register(`branchInfo.${index}.phone`)} />
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                <Input placeholder="Email" {...register(`branchInfo.${index}.email`)} />
-                <div className="flex gap-2">
-                  <Input placeholder="Address" {...register(`branchInfo.${index}.address`)} className="flex-1" />
-                  <Button type="button" variant="ghost" size="icon" onClick={() => removeBranch(index)}><Trash2 className="h-4 w-4" /></Button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
+
+        {officesLoading ? (
+          <div className="flex items-center justify-center py-8">
+            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          </div>
+        ) : offices.length === 0 && !editingOffice && !officeFormData.name ? (
+          <p className="text-sm text-muted-foreground py-4">No branch offices added yet.</p>
+        ) : (
+          <div className="space-y-2">
+            {/* Existing offices */}
+            {offices.map((office) => (
+              <Card key={office.id} className="mb-2">
+                <CardContent className="pt-4">
+                  {editingOffice?.id === office.id ? (
+                    // Edit mode
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <Input
+                          placeholder="Office name *"
+                          value={officeFormData.name}
+                          onChange={(e) => setOfficeFormData({ ...officeFormData, name: e.target.value })}
+                        />
+                        <Input
+                          placeholder="Phone"
+                          value={officeFormData.phone}
+                          onChange={(e) => setOfficeFormData({ ...officeFormData, phone: e.target.value })}
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <Input
+                          placeholder="Email"
+                          type="email"
+                          value={officeFormData.email}
+                          onChange={(e) => setOfficeFormData({ ...officeFormData, email: e.target.value })}
+                        />
+                        <Input
+                          placeholder="Address"
+                          value={officeFormData.address}
+                          onChange={(e) => setOfficeFormData({ ...officeFormData, address: e.target.value })}
+                        />
+                      </div>
+                      <div className="flex gap-2 justify-end">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleCancelOfficeEdit}
+                          disabled={updateOffice.isPending}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={handleSaveOffice}
+                          disabled={updateOffice.isPending}
+                        >
+                          {updateOffice.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                          Save Changes
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    // View mode
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <MapPin className="h-4 w-4 text-muted-foreground" />
+                          <h4 className="font-medium">{office.name}</h4>
+                        </div>
+                        <div className="text-sm text-muted-foreground space-y-0.5 ml-6">
+                          {office.contact?.address && <p>{office.contact.address}</p>}
+                          {office.contact?.phone && <p>Phone: {office.contact.phone}</p>}
+                          {office.contact?.email && <p>Email: {office.contact.email}</p>}
+                          {office.memberCount > 0 && (
+                            <p className="text-xs text-primary mt-1">
+                              {office.memberCount} {office.memberCount === 1 ? "member" : "members"} assigned
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleEditOffice(office)}
+                        >
+                          <Edit className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleDeleteOffice(office.id)}
+                          disabled={deleteOffice.isPending}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            ))}
+
+            {/* New office form */}
+            {!editingOffice && officeFormData.name && (
+              <Card className="mb-2 border-primary">
+                <CardContent className="pt-4">
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <Input
+                        placeholder="Office name *"
+                        value={officeFormData.name}
+                        onChange={(e) => setOfficeFormData({ ...officeFormData, name: e.target.value })}
+                      />
+                      <Input
+                        placeholder="Phone"
+                        value={officeFormData.phone}
+                        onChange={(e) => setOfficeFormData({ ...officeFormData, phone: e.target.value })}
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <Input
+                        placeholder="Email"
+                        type="email"
+                        value={officeFormData.email}
+                        onChange={(e) => setOfficeFormData({ ...officeFormData, email: e.target.value })}
+                      />
+                      <Input
+                        placeholder="Address"
+                        value={officeFormData.address}
+                        onChange={(e) => setOfficeFormData({ ...officeFormData, address: e.target.value })}
+                      />
+                    </div>
+                    <div className="flex gap-2 justify-end">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleCancelOfficeEdit}
+                        disabled={createOffice.isPending}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleSaveOffice}
+                        disabled={createOffice.isPending}
+                      >
+                        {createOffice.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                        Add Office
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          </div>
+        )}
       </div>
         </div>
       </StickyFormLayout>
