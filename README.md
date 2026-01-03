@@ -4,6 +4,8 @@ A modern, JIRA-like task management web application built with Next.js 15, featu
 
 > 🎯 **New to this project?** Follow the [Quick Start Guide](#-quick-start-5-minutes) to get running in under 5 minutes!
 
+> 🤖 **AI Coding Assistant?** Start with the [AI Agent Quick Reference](docs/AI_QUICK_REFERENCE.md) for development guidelines and patterns.
+
 ## 📋 Table of Contents
 
 - [Quick Start (5 minutes)](#-quick-start-5-minutes)
@@ -593,9 +595,23 @@ task-management/
 
 ## Technical Documentation
 
-For deeper understanding of the codebase:
+📚 **[Complete Documentation Index](./docs/INDEX.md)** - Find all documentation organized by category and task
 
-- **[TECHNICAL_OVERVIEW.md](./docs/TECHNICAL_OVERVIEW.md)** - Complete architecture overview, all dependencies explained, and design decisions
+### Quick Links
+
+#### For AI Coding Assistants
+- **[AI_QUICK_REFERENCE.md](./docs/AI_QUICK_REFERENCE.md)** ⭐ **START HERE** - Quick reference card (2-min read)
+- **[API Route Template](./src/app/api/_templates/route.template.ts)** - Copy-paste template for new endpoints
+- **[Code Review Checklist](./docs/AI_CODE_REVIEW_CHECKLIST.md)** - Pre-submission checklist
+- **[Centralized Types](./src/types/index.ts)** - All shared TypeScript types
+
+#### For Human Developers
+- **[TECHNICAL_OVERVIEW.md](./docs/TECHNICAL_OVERVIEW.md)** - Complete architecture overview
+- **[MULTI_TENANCY_SPEC.md](./docs/MULTI_TENANCY_SPEC.md)** - Multi-tenancy architecture
+- **[IMPLEMENTATION_SUMMARY.md](./docs/IMPLEMENTATION_SUMMARY.md)** - Recent improvements
+
+#### All Documentation
+See **[docs/INDEX.md](./docs/INDEX.md)** for the complete documentation index organized by category, task, and reading order.
 
 ---
 

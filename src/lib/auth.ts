@@ -47,7 +47,24 @@ export type WorkspaceContext = {
 
 /**
  * Returns the current authenticated user from Supabase session.
- * Returns null if not authenticated.
+ *
+ * This function should be called at the start of EVERY API route to verify authentication.
+ * It extracts the user from the Supabase JWT token stored in cookies.
+ *
+ * @returns User object with id and email, or null if not authenticated
+ *
+ * @example
+ * ```typescript
+ * export async function GET(req: NextRequest) {
+ *   const user = await getServerUser();
+ *   if (!user) {
+ *     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+ *   }
+ *   // ... rest of logic
+ * }
+ * ```
+ *
+ * @see getUserContext for getting full user context with workspace info
  */
 export async function getServerUser(): Promise<AppUser | null> {
   const supabase = await createSupabaseServer();
@@ -64,7 +81,30 @@ export async function getServerUser(): Promise<AppUser | null> {
 
 /**
  * Returns the full user context including profile and active workspace.
- * Useful for APIs that need workspace-scoped operations.
+ *
+ * Use this function when you need workspace-scoped operations. It provides:
+ * - User authentication info (id, email)
+ * - User profile data (displayName, avatarUrl, etc.)
+ * - Active workspace context (id, type, role, etc.)
+ *
+ * @returns UserContext object or null if not authenticated
+ *
+ * @example
+ * ```typescript
+ * export async function GET(req: NextRequest) {
+ *   const ctx = await getUserContext();
+ *   if (!ctx?.activeWorkspace) {
+ *     return NextResponse.json({ ok: false, error: "No active workspace" }, { status: 400 });
+ *   }
+ *
+ *   const workspaceId = ctx.activeWorkspace.id;
+ *   const boards = await db.select().from(boards).where(eq(boards.workspaceId, workspaceId));
+ *   // ...
+ * }
+ * ```
+ *
+ * @see getServerUser for simple authentication check
+ * @see validateWorkspaceAccess for validating access to a specific workspace
  */
 export async function getUserContext(): Promise<UserContext | null> {
   const user = await getServerUser();
@@ -112,7 +152,30 @@ export async function getUserContext(): Promise<UserContext | null> {
 }
 
 /**
- * Get workspace details with user's role
+ * Get workspace details with user's role.
+ *
+ * This function validates that a user has access to a specific workspace and returns
+ * the workspace context including the user's role.
+ *
+ * For personal workspaces: User must be the owner
+ * For organization workspaces: User must have active membership
+ *
+ * @param userId - The user ID to check access for
+ * @param workspaceId - The workspace ID to validate access to
+ * @returns WorkspaceContext with role information, or null if no access
+ *
+ * @example
+ * ```typescript
+ * const workspace = await getWorkspaceWithRole(user.id, workspaceId);
+ * if (!workspace) {
+ *   return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+ * }
+ *
+ * // Use workspace context
+ * console.log(`User has ${workspace.role} role in ${workspace.workspaceName}`);
+ * ```
+ *
+ * @internal This is typically called by validateWorkspaceAccess
  */
 export async function getWorkspaceWithRole(
   userId: string,
@@ -183,8 +246,49 @@ export async function getWorkspaceWithRole(
 }
 
 /**
- * Validate that a user has access to a workspace and return the context.
- * Used by workspace middleware to validate requests.
+ * Validates that a user has access to a specific workspace.
+ *
+ * This function checks:
+ * 1. For personal workspaces: User must be the owner
+ * 2. For organization workspaces: User must have active membership
+ *
+ * Use this when you need to validate access to a workspace that may be different
+ * from the user's active workspace (e.g., when switching workspaces or accessing
+ * a workspace via URL parameter).
+ *
+ * @param userId - The user ID to check access for
+ * @param workspaceId - The workspace ID to validate access to
+ * @returns WorkspaceContext with role information, or null if no access
+ *
+ * @example
+ * ```typescript
+ * export async function GET(
+ *   req: NextRequest,
+ *   { params }: { params: Promise<{ workspaceId: string }> }
+ * ) {
+ *   const user = await getServerUser();
+ *   if (!user) {
+ *     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+ *   }
+ *
+ *   const { workspaceId } = await params;
+ *   const workspace = await validateWorkspaceAccess(user.id, workspaceId);
+ *   if (!workspace) {
+ *     return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+ *   }
+ *
+ *   // Check permissions
+ *   if (!canWriteInWorkspace(workspace.role)) {
+ *     return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+ *   }
+ *
+ *   // ... rest of logic
+ * }
+ * ```
+ *
+ * @see getUserContext for getting the user's active workspace
+ * @see canWriteInWorkspace for checking write permissions
+ * @see canManageWorkspace for checking admin permissions
  */
 export async function validateWorkspaceAccess(
   userId: string,
@@ -194,21 +298,91 @@ export async function validateWorkspaceAccess(
 }
 
 /**
- * Check if user can perform write operations in workspace
+ * Check if user can perform write operations in workspace.
+ *
+ * Write operations include:
+ * - Creating tasks, boards, columns
+ * - Updating existing items
+ * - Deleting items they created
+ *
+ * Roles with write access: owner, admin, member
+ * Roles without write access: viewer
+ *
+ * @param role - The user's role in the workspace
+ * @returns true if user can write, false otherwise
+ *
+ * @example
+ * ```typescript
+ * const workspace = await validateWorkspaceAccess(user.id, workspaceId);
+ * if (!workspace) {
+ *   return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+ * }
+ *
+ * if (!canWriteInWorkspace(workspace.role)) {
+ *   return NextResponse.json(
+ *     { ok: false, error: "You don't have permission to create items" },
+ *     { status: 403 }
+ *   );
+ * }
+ *
+ * // Proceed with write operation
+ * await db.insert(tasks).values({ ... });
+ * ```
  */
 export function canWriteInWorkspace(role: WorkspaceContext["role"]): boolean {
   return ["owner", "admin", "member"].includes(role);
 }
 
 /**
- * Check if user can manage workspace (admin operations)
+ * Check if user can manage workspace (admin operations).
+ *
+ * Management operations include:
+ * - Inviting/removing members
+ * - Changing workspace settings
+ * - Managing roles (except owner role)
+ * - Creating/deleting boards
+ *
+ * Roles with management access: owner, admin
+ * Roles without management access: member, viewer
+ *
+ * @param role - The user's role in the workspace
+ * @returns true if user can manage, false otherwise
+ *
+ * @example
+ * ```typescript
+ * if (!canManageWorkspace(workspace.role)) {
+ *   return NextResponse.json(
+ *     { ok: false, error: "Only admins can invite members" },
+ *     { status: 403 }
+ *   );
+ * }
+ * ```
  */
 export function canManageWorkspace(role: WorkspaceContext["role"]): boolean {
   return ["owner", "admin"].includes(role);
 }
 
 /**
- * Check if user is workspace owner
+ * Check if user is workspace owner.
+ *
+ * Owner-only operations include:
+ * - Deleting the workspace
+ * - Transferring ownership
+ * - Changing workspace type
+ * - Managing admin roles
+ *
+ * @param role - The user's role in the workspace
+ * @returns true if user is owner, false otherwise
+ *
+ * @example
+ * ```typescript
+ * if (!isWorkspaceOwner(workspace.role)) {
+ *   return NextResponse.json(
+ *     { ok: false, error: "Only the workspace owner can delete the workspace" },
+ *     { status: 403 }
+ *   );
+ * }
+ * ```
  */
 export function isWorkspaceOwner(role: WorkspaceContext["role"]): boolean {
   return role === "owner";

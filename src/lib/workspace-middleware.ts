@@ -25,10 +25,42 @@ export interface WorkspaceRequest {
 }
 
 /**
- * Extracts workspace ID from request in order of precedence:
- * 1. X-Workspace-Id header
- * 2. taskpilot_workspace cookie
- * 3. workspace query parameter
+ * Extracts workspace ID from request in order of precedence.
+ *
+ * The workspace ID is extracted from the request in the following order:
+ * 1. X-Workspace-Id header (highest priority - for API calls)
+ * 2. taskpilot_workspace cookie (for browser requests)
+ * 3. workspace query parameter (fallback)
+ *
+ * This allows clients to specify the workspace context in multiple ways:
+ * - API clients can use the header
+ * - Browser clients automatically use the cookie
+ * - Direct links can use query parameters
+ *
+ * @param req - The Next.js request object
+ * @returns The workspace ID if found, null otherwise
+ *
+ * @example
+ * ```typescript
+ * export async function GET(req: NextRequest) {
+ *   const user = await getServerUser();
+ *   if (!user) {
+ *     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+ *   }
+ *
+ *   const workspaceId = await extractWorkspaceId(req);
+ *   if (!workspaceId) {
+ *     return NextResponse.json({ ok: false, error: "No workspace specified" }, { status: 400 });
+ *   }
+ *
+ *   const workspace = await validateWorkspaceAccess(user.id, workspaceId);
+ *   // ...
+ * }
+ * ```
+ *
+ * @see WORKSPACE_HEADER_NAME for the header name
+ * @see WORKSPACE_COOKIE_NAME for the cookie name
+ * @see WORKSPACE_QUERY_PARAM for the query parameter name
  */
 export async function extractWorkspaceId(req: NextRequest): Promise<string | null> {
   // 1. Check header first (highest priority for API calls)
@@ -54,7 +86,35 @@ export async function extractWorkspaceId(req: NextRequest): Promise<string | nul
 }
 
 /**
- * Sets the workspace cookie
+ * Sets the workspace cookie to persist workspace context across requests.
+ *
+ * This function is typically called when:
+ * - User switches to a different workspace
+ * - User logs in and their active workspace is set
+ * - User creates a new workspace and it becomes active
+ *
+ * The cookie is:
+ * - HttpOnly (not accessible via JavaScript)
+ * - Secure in production (HTTPS only)
+ * - SameSite=Lax (CSRF protection)
+ * - Valid for 30 days
+ *
+ * @param workspaceId - The workspace ID to store in the cookie
+ *
+ * @example
+ * ```typescript
+ * // After switching workspace
+ * await setWorkspaceCookie(newWorkspaceId);
+ *
+ * // Update user's active workspace in database
+ * await db.update(profiles)
+ *   .set({ activeWorkspaceId: newWorkspaceId })
+ *   .where(eq(profiles.userId, user.id));
+ *
+ * return NextResponse.json({ ok: true, message: "Workspace switched" });
+ * ```
+ *
+ * @see clearWorkspaceCookie to remove the cookie
  */
 export async function setWorkspaceCookie(workspaceId: string): Promise<void> {
   const cookieStore = await cookies();
@@ -68,7 +128,19 @@ export async function setWorkspaceCookie(workspaceId: string): Promise<void> {
 }
 
 /**
- * Clears the workspace cookie
+ * Clears the workspace cookie.
+ *
+ * This function is typically called when:
+ * - User logs out
+ * - User's workspace access is revoked
+ * - Workspace is deleted
+ *
+ * @example
+ * ```typescript
+ * // On logout
+ * await clearWorkspaceCookie();
+ * await supabase.auth.signOut();
+ * ```
  */
 export async function clearWorkspaceCookie(): Promise<void> {
   const cookieStore = await cookies();
@@ -76,7 +148,30 @@ export async function clearWorkspaceCookie(): Promise<void> {
 }
 
 /**
- * Response helper to include workspace context in response headers
+ * Adds workspace context to response headers.
+ *
+ * This helper function adds workspace information to the response headers,
+ * which can be useful for:
+ * - Client-side workspace context synchronization
+ * - Debugging and logging
+ * - API clients that need workspace info
+ *
+ * Headers added:
+ * - X-Workspace-Id: The workspace ID
+ * - X-Workspace-Type: "personal" or "organization"
+ * - X-Workspace-Role: User's role in the workspace
+ *
+ * @param response - The Next.js response object to modify
+ * @param workspace - The workspace context to add to headers
+ * @returns The modified response object
+ *
+ * @example
+ * ```typescript
+ * const response = NextResponse.json({ ok: true, data: items });
+ * return addWorkspaceToResponse(response, workspace);
+ * ```
+ *
+ * @see withWorkspace which automatically adds these headers
  */
 export function addWorkspaceToResponse(
   response: NextResponse,
@@ -90,7 +185,42 @@ export function addWorkspaceToResponse(
 
 /**
  * Validates workspace access for a request.
- * Returns user and workspace context if valid, or null if invalid.
+ *
+ * This is a convenience function that combines:
+ * 1. User authentication (getServerUser)
+ * 2. Workspace ID extraction (extractWorkspaceId)
+ * 3. Workspace access validation (validateWorkspaceAccess)
+ *
+ * Use this when you need both user and workspace context in a single call.
+ *
+ * @param req - The Next.js request object
+ * @returns Object with user and workspace context, or null if validation fails
+ *
+ * @example
+ * ```typescript
+ * export async function GET(req: NextRequest) {
+ *   const context = await validateRequestWorkspace(req);
+ *   if (!context) {
+ *     return NextResponse.json(
+ *       { ok: false, error: "Unauthorized or invalid workspace" },
+ *       { status: 401 }
+ *     );
+ *   }
+ *
+ *   const { user, workspace } = context;
+ *
+ *   // Use workspace context for queries
+ *   const items = await db
+ *     .select()
+ *     .from(tasks)
+ *     .where(eq(tasks.workspaceId, workspace.workspaceId));
+ *
+ *   return NextResponse.json({ ok: true, data: items });
+ * }
+ * ```
+ *
+ * @see withWorkspace for a higher-order function wrapper
+ * @see getUserContext for getting user's active workspace
  */
 export async function validateRequestWorkspace(
   req: NextRequest
@@ -117,9 +247,53 @@ export async function validateRequestWorkspace(
 }
 
 /**
- * API route handler wrapper that requires workspace context.
- * Note: This is a higher-order function for workspace-scoped routes.
- * For most cases, use validateRequestWorkspace directly in route handlers.
+ * Higher-order function that wraps API route handlers with workspace validation.
+ *
+ * This wrapper automatically:
+ * 1. Validates user authentication
+ * 2. Extracts and validates workspace context
+ * 3. Returns appropriate error responses if validation fails
+ * 4. Adds workspace headers to successful responses
+ * 5. Passes validated context to your handler
+ *
+ * **Note:** For most cases, it's clearer to use validateRequestWorkspace directly
+ * in your route handler. Use this wrapper only when you have many similar routes
+ * that all need workspace validation.
+ *
+ * @param handler - Your route handler function that receives validated context
+ * @returns Wrapped handler with automatic workspace validation
+ *
+ * @example
+ * ```typescript
+ * // Using withWorkspace wrapper
+ * export const GET = withWorkspace(async (req, { user, workspace }) => {
+ *   // user and workspace are guaranteed to be valid here
+ *   const items = await db
+ *     .select()
+ *     .from(tasks)
+ *     .where(eq(tasks.workspaceId, workspace.workspaceId));
+ *
+ *   return NextResponse.json({ ok: true, data: items });
+ * });
+ *
+ * // Equivalent without wrapper (more explicit, recommended)
+ * export async function GET(req: NextRequest) {
+ *   const context = await validateRequestWorkspace(req);
+ *   if (!context) {
+ *     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+ *   }
+ *
+ *   const { user, workspace } = context;
+ *   const items = await db
+ *     .select()
+ *     .from(tasks)
+ *     .where(eq(tasks.workspaceId, workspace.workspaceId));
+ *
+ *   return NextResponse.json({ ok: true, data: items });
+ * }
+ * ```
+ *
+ * @see validateRequestWorkspace for manual validation (recommended)
  */
 export function withWorkspace<T>(
   handler: (
