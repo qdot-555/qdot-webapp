@@ -202,18 +202,16 @@ profiles (user profile data)
 
 | Library | Version | Purpose | Why Chosen |
 |---------|---------|---------|------------|
-| **Drizzle ORM** | ^0.44.5 | TypeScript ORM | Type-safe SQL with excellent TypeScript integration. Lightweight, fast, and supports migrations. Chosen over Prisma for better performance and smaller bundle size |
+| **Drizzle ORM** | ^0.45.1 | TypeScript ORM | Type-safe SQL with excellent TypeScript integration. Lightweight, fast, and supports migrations. Chosen over Prisma for better performance and smaller bundle size |
 | **drizzle-kit** | ^0.31.5 | Migration tooling | Official Drizzle migration and schema management tool |
 | **postgres** | ^3.4.7 | PostgreSQL driver | Modern, fast PostgreSQL driver for Node.js. Better performance than pg for prepared statements |
-| **pg** | ^8.16.3 | PostgreSQL driver | Legacy driver, used as fallback for certain operations |
 
 ### Authentication & Security
 
 | Library | Version | Purpose | Why Chosen |
 |---------|---------|---------|------------|
-| **@supabase/supabase-js** | ^2.58.0 | Supabase client | Full-featured BaaS with built-in auth, real-time, and PostgreSQL |
-| **@supabase/ssr** | ^0.7.0 | Server-side Supabase | Proper server-side session handling in Next.js App Router |
-| **@supabase/auth-helpers-nextjs** | ^0.10.0 | Auth integration | Streamlines Supabase auth with Next.js, handles cookies and sessions |
+| **@supabase/supabase-js** | ^2.89.0 | Supabase client | Full-featured BaaS with built-in auth, real-time, and PostgreSQL |
+| **@supabase/ssr** | ^0.8.0 | Server-side Supabase | Proper server-side session handling in Next.js App Router |
 | **@upstash/ratelimit** | ^2.0.6 | Rate limiting | Serverless-friendly rate limiting with Redis backend |
 | **@upstash/redis** | ^1.35.4 | Redis client | Serverless Redis client, works with Upstash's edge-optimized infrastructure |
 
@@ -272,7 +270,7 @@ profiles (user profile data)
 
 | Library | Version | Purpose | Why Chosen |
 |---------|---------|---------|------------|
-| **@sentry/nextjs** | ^10.15.0 | Error monitoring | Industry-leading error tracking with excellent Next.js integration |
+| **@sentry/nextjs** | ^10.32.0 | Error monitoring | Industry-leading error tracking with excellent Next.js integration |
 
 ### Development Dependencies
 

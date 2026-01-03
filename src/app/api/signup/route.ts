@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/data/store";
-import { profiles } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { getServerUser } from "@/lib/auth";
+import { setupUserProfile } from "@/lib/user-setup";
 
 const SignupSchema = z.object({
   email: z.string().email("Valid email is required"),
@@ -14,7 +13,18 @@ const SignupSchema = z.object({
   country: z.string().max(100).optional().nullable(),
 });
 
+/**
+ * POST /api/signup
+ * Create or update user profile during signup.
+ * Automatically creates a personal workspace for new users.
+ */
 export async function POST(req: NextRequest) {
+  // Get authenticated user from Supabase
+  const user = await getServerUser();
+  if (!user) {
+    return NextResponse.json({ ok: false, error: "Unauthorized. Please sign in first." }, { status: 401 });
+  }
+
   let json: unknown;
   try {
     json = await req.json();
@@ -30,72 +40,37 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { displayName, phoneNumber, pinCode, city, state, country } = parse.data;
-  // Normalize email to lowercase for consistent lookups
-  const email = parse.data.email.toLowerCase().trim();
+  const { email, displayName, phoneNumber, pinCode, city, state, country } = parse.data;
+
+  // Verify email matches authenticated user
+  const normalizedEmail = email.toLowerCase().trim();
+  if (normalizedEmail !== user.email.toLowerCase().trim()) {
+    return NextResponse.json(
+      { ok: false, error: "Email must match your authenticated account" },
+      { status: 400 }
+    );
+  }
 
   try {
-    // Check if profile already exists
-    const existing = (
-      await db
-        .select({ email: profiles.email })
-        .from(profiles)
-        .where(eq(profiles.email, email))
-        .limit(1)
-    )[0];
+    // Setup user profile and personal workspace
+    const result = await setupUserProfile({
+      userId: user.id,
+      email: normalizedEmail,
+      displayName,
+      phoneNumber,
+      pinCode,
+      city,
+      state,
+      country,
+      signupSource: "direct",
+    });
 
-    const now = new Date();
-
-    if (existing) {
-      // Update existing profile
-      const updated = await db
-        .update(profiles)
-        .set({
-          displayName,
-          phoneNumber,
-          pinCode,
-          city: city ?? null,
-          state: state ?? null,
-          country: country ?? null,
-          updatedAt: now,
-        })
-        .where(eq(profiles.email, email))
-        .returning({
-          email: profiles.email,
-          displayName: profiles.displayName,
-          phoneNumber: profiles.phoneNumber,
-          pinCode: profiles.pinCode,
-          city: profiles.city,
-          state: profiles.state,
-          country: profiles.country,
-        });
-      return NextResponse.json({ ok: true, profile: updated[0] });
-    } else {
-      // Create new profile
-      const inserted = await db
-        .insert(profiles)
-        .values({
-          email,
-          displayName,
-          phoneNumber,
-          pinCode,
-          city: city ?? null,
-          state: state ?? null,
-          country: country ?? null,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning({
-          email: profiles.email,
-          displayName: profiles.displayName,
-          phoneNumber: profiles.phoneNumber,
-          pinCode: profiles.pinCode,
-          city: profiles.city,
-          state: profiles.state,
-          country: profiles.country,
-        });
-      return NextResponse.json({ ok: true, profile: inserted[0] }, { status: 201 });
-    }
+    return NextResponse.json({
+      ok: true,
+      profile: result.profile,
+      workspace: result.workspace,
+      isNewUser: result.isNewUser,
+    }, { status: result.isNewUser ? 201 : 200 });
   } catch (e) {
     console.error("Signup profile creation error:", e);
     return NextResponse.json({ ok: false, error: "Failed to create profile" }, { status: 500 });

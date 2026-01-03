@@ -1,10 +1,8 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, LogOut, Settings, User } from "lucide-react";
-import ProfileModal from "@/components/ProfileModal";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -15,6 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import AppDrawer from "@/components/AppDrawer";
 
 interface HeaderActionsProps {
   userName: string;
@@ -34,11 +33,8 @@ function getInitials(name: string): string {
 }
 
 export default function HeaderActions({ userName, userEmail }: HeaderActionsProps) {
-  const [profileOpen, setProfileOpen] = useState(false);
-
   return (
-    <>
-      <div className="flex items-center gap-3">
+    <div className="flex items-center gap-2 sm:gap-3">
         {/* Welcome message - visible on larger screens */}
         <span className="text-sm text-muted-foreground hidden md:inline">
           Welcome, {userName}
@@ -79,12 +75,15 @@ export default function HeaderActions({ userName, userEmail }: HeaderActionsProp
 
             {/* Navigation Items */}
             <DropdownMenuGroup>
-              <DropdownMenuItem
-                onSelect={() => setProfileOpen(true)}
-                className="cursor-pointer"
-              >
-                <User className="mr-2 h-4 w-4" aria-hidden="true" />
-                <span>Profile</span>
+              <DropdownMenuItem asChild className="cursor-pointer">
+                <a
+                  href="/profile/standalone"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <User className="mr-2 h-4 w-4" aria-hidden="true" />
+                  <span>Profile</span>
+                </a>
               </DropdownMenuItem>
               <DropdownMenuItem asChild className="cursor-pointer">
                 <Link href="/settings">
@@ -106,11 +105,13 @@ export default function HeaderActions({ userName, userEmail }: HeaderActionsProp
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
 
-      {/* Profile Modal */}
-      <ProfileModal open={profileOpen} onOpenChange={setProfileOpen} />
-    </>
+        {/* Separator - visible on larger screens */}
+        <div className="hidden sm:block h-6 w-px bg-border" aria-hidden="true" />
+
+        {/* App Drawer - Google-style apps grid */}
+        <AppDrawer />
+    </div>
   );
 }
 

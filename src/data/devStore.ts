@@ -48,7 +48,6 @@ interface DevStore {
 
 // Extend globalThis to include our dev store
 declare global {
-  // eslint-disable-next-line no-var
   var __devStore: DevStore | undefined;
 }
 

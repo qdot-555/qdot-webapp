@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
 import { toast } from "sonner";
 import { Loader2, User, Camera, Eye, EyeOff } from "lucide-react";
 import {
@@ -172,8 +173,53 @@ export default function ProfileForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-      {/* Profile Header */}
+    <form onSubmit={handleSubmit(onSubmit)} className="h-full">
+      <StickyFormLayout
+        maxHeight="calc(100vh - 280px)"
+        actions={
+          <FormActions
+            secondaryAction={
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleCancel}
+                disabled={isSubmitting}
+              >
+                Cancel
+              </Button>
+            }
+            primaryAction={
+              <Button type="submit" disabled={isSubmitting}>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  <>
+                    <svg
+                      className="mr-2 h-4 w-4"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M5 13l4 4L19 7"
+                      />
+                    </svg>
+                    Save Changes
+                  </>
+                )}
+              </Button>
+            }
+          />
+        }
+      >
+        <div className="space-y-6">
+          {/* Profile Header */}
       <div className="flex items-start gap-4 pb-4 border-b">
         <div className="relative">
           <Avatar className="h-16 w-16">
@@ -620,43 +666,8 @@ export default function ProfileForm() {
           </div>
         </TabsContent>
       </Tabs>
-
-      {/* Form Actions */}
-      <div className="flex justify-end gap-3 pt-4 border-t">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={handleCancel}
-          disabled={isSubmitting}
-        >
-          Cancel
-        </Button>
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Saving...
-            </>
-          ) : (
-            <>
-              <svg
-                className="mr-2 h-4 w-4"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M5 13l4 4L19 7"
-                />
-              </svg>
-              Save Changes
-            </>
-          )}
-        </Button>
-      </div>
+        </div>
+      </StickyFormLayout>
     </form>
   );
 }

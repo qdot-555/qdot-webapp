@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
 import { toast } from "sonner";
 import { Loader2, Building2, Plus, Trash2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -104,8 +105,26 @@ export default function CompanyProfileForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-      {/* Logo and Basic Info */}
+    <form onSubmit={handleSubmit(onSubmit)} className="h-full">
+      <StickyFormLayout
+        maxHeight="calc(100vh - 280px)"
+        actions={
+          <FormActions
+            secondaryAction={
+              <Button type="button" variant="outline" onClick={() => reset()} disabled={isSubmitting}>
+                Cancel
+              </Button>
+            }
+            primaryAction={
+              <Button type="submit" disabled={isSubmitting}>
+                {isSubmitting ? <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</> : "Save Changes"}
+              </Button>
+            }
+          />
+        }
+      >
+        <div className="space-y-6">
+          {/* Logo and Basic Info */}
       <div className="flex items-start gap-6">
         <Avatar className="h-20 w-20 shrink-0 border">
           {logoPreview ? <AvatarImage src={logoPreview} alt="Company logo" /> : null}
@@ -245,14 +264,8 @@ export default function CompanyProfileForm() {
           </Card>
         ))}
       </div>
-
-      {/* Action Buttons */}
-      <div className="flex gap-2 justify-end">
-        <Button type="button" variant="outline" onClick={() => reset()} disabled={isSubmitting}>Cancel</Button>
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</> : "Save Changes"}
-        </Button>
-      </div>
+        </div>
+      </StickyFormLayout>
     </form>
   );
 }

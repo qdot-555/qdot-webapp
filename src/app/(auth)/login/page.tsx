@@ -2,12 +2,12 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState, useCallback, useEffect, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useCallback, useEffect, type FormEvent, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { FcGoogle } from "react-icons/fc";
 import { BsMicrosoft } from "react-icons/bs";
-import { AlertCircle, ArrowRight, Loader2, Mail, Phone } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, Loader2, Mail, Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -93,12 +93,23 @@ interface AuthError {
   field?: "email" | "phone" | "password"; // Which field the error relates to
 }
 
-export default function LoginPage() {
+function LoginPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [tab, setTab] = useState<LoginTab>("email");
   const [isLoading, setIsLoading] = useState(false);
   const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
   const [authError, setAuthError] = useState<AuthError | null>(null);
+
+  // Check for special messages from signup flow
+  const message = searchParams.get("message");
+  const errorParam = searchParams.get("error");
+  const redirectUrl = searchParams.get("redirect");
+  const invitationPending = searchParams.get("invitation") === "pending";
+  const showCheckEmailMessage = message === "check-email";
+
+  // Check if this is an invitation-related login
+  const isInvitationLogin = invitationPending || (redirectUrl?.includes("/invite/") ?? false);
 
   // Form validation hook - validators change based on active tab
   const {
@@ -279,7 +290,8 @@ export default function LoginPage() {
       // If we have a user (valid credentials), let them in regardless of email confirmation
       if (data?.user) {
         toast.success("Signed in successfully!");
-        router.push("/dashboard");
+        // Redirect to the original destination if provided, otherwise go to dashboard
+        router.push(redirectUrl || "/dashboard");
         return;
       }
 
@@ -324,12 +336,14 @@ export default function LoginPage() {
     setIsOAuthLoading(provider === "azure" ? "microsoft" : "google");
     try {
       const supabase = createSupabaseBrowser();
+      // Use the redirect URL if provided, otherwise default to dashboard
+      const nextUrl = redirectUrl || "/dashboard";
       const { error } = await supabase.auth.signInWithOAuth({
         provider,
         options: {
           // Redirect to auth callback which handles profile check
-          // and redirects appropriately (new users to onboarding, existing to dashboard)
-          redirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
+          // and redirects appropriately (new users to onboarding, existing to destination)
+          redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextUrl)}`,
         },
       });
       if (error) {
@@ -370,6 +384,55 @@ export default function LoginPage() {
             <CardDescription>Welcome back to {process.env.APP_NAME || "TaskPilot"}</CardDescription>
           </CardHeader>
           <CardContent>
+            {/* Check Email Message - shown after successful signup */}
+            {showCheckEmailMessage && (
+              <div
+                role="alert"
+                className="mb-6 rounded-lg p-4 bg-green-50 border border-green-200 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-200"
+              >
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="h-5 w-5 flex-shrink-0 mt-0.5 text-green-600 dark:text-green-400" />
+                  <div className="space-y-1">
+                    <p className="font-medium">Account created successfully!</p>
+                    <p className="text-sm opacity-90">
+                      We&apos;ve sent a verification link to your email. Please check your inbox and click the link to verify your account before signing in.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Error from URL param - shown when redirected with error */}
+            {errorParam && !showCheckEmailMessage && (
+              <div
+                role="alert"
+                className="mb-6 rounded-lg p-4 bg-red-50 border border-red-200 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-200"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="h-5 w-5 flex-shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+                  <p className="font-medium">{errorParam}</p>
+                </div>
+              </div>
+            )}
+
+            {/* Invitation Banner - shown when user came from invitation link */}
+            {isInvitationLogin && !showCheckEmailMessage && !errorParam && (
+              <div
+                role="alert"
+                className="mb-6 rounded-lg p-4 bg-blue-50 border border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-200"
+              >
+                <div className="flex items-start gap-3">
+                  <Mail className="h-5 w-5 flex-shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                  <div className="space-y-1">
+                    <p className="font-medium">You have a pending invitation!</p>
+                    <p className="text-sm opacity-90">
+                      Sign in to accept your organization invitation. After signing in, you&apos;ll be redirected back to complete the process.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* OAuth Buttons */}
             <div className="mb-6 flex gap-3 justify-center">
               <Button
@@ -673,3 +736,38 @@ export default function LoginPage() {
   );
 }
 
+function LoginPageFallback() {
+  return (
+    <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
+      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 p-8 text-white">
+        <div className="max-w-md space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="h-8 w-8 rounded bg-white/20 animate-pulse" />
+            <div className="h-6 w-32 rounded bg-white/20 animate-pulse" />
+          </div>
+          <div className="h-4 w-full rounded bg-white/20 animate-pulse" />
+          <div className="h-4 w-3/4 rounded bg-white/20 animate-pulse" />
+        </div>
+      </div>
+      <div className="flex items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-4">
+          <div className="h-8 w-24 rounded bg-muted animate-pulse" />
+          <div className="h-4 w-48 rounded bg-muted animate-pulse" />
+          <div className="space-y-3 mt-6">
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<LoginPageFallback />}>
+      <LoginPageContent />
+    </Suspense>
+  );
+}

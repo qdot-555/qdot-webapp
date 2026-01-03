@@ -6,7 +6,6 @@
 import {
   Home,
   LayoutGrid,
-  User,
   Building2,
   Users,
   Store,
@@ -92,8 +91,8 @@ export const userProfilesItems: NavItem[] = [
 
 /** Core settings section items */
 export const settingsItems: NavItem[] = [
-  { title: "Profile", href: "/settings/profile", icon: User },
   { title: "Organization", href: "/settings/organization", icon: Building2 },
+  { title: "Team", href: "/settings/team", icon: Users },
   { title: "Password", href: "/settings/password", icon: Lock },
 ];
 

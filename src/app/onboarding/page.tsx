@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import { toast } from "sonner";
 import { CheckCircle2, ArrowRight, User, Building2, Rocket, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { FormField } from "@/components/ui/form-field";
+import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
 import { useFormValidation, type FieldConfig } from "@/lib/hooks/useFormValidation";
 import {
@@ -118,16 +120,29 @@ export default function OnboardingPage() {
 
         if (user?.email) {
           const metadata = user.user_metadata || {};
-          const displayName = metadata.full_name || metadata.name || user.email.split("@")[0];
+          // Get display name from various possible sources
+          const displayName =
+            metadata.display_name ||
+            metadata.full_name ||
+            metadata.name ||
+            user.email.split("@")[0];
+
           setUserInfo({
             email: user.email,
             displayName: displayName,
             avatarUrl: metadata.avatar_url || metadata.picture,
           });
-          // Pre-fill the form with available user info
+
+          // Pre-fill the form with all available user info from metadata
+          // These fields are stored during signup in user_metadata
           setValues((prev) => ({
             ...prev,
             displayName: displayName,
+            phoneNumber: metadata.phone_number || prev.phoneNumber,
+            pinCode: metadata.pin_code || prev.pinCode,
+            city: metadata.city || prev.city,
+            state: metadata.state || prev.state,
+            country: metadata.country || prev.country,
           }));
         }
       } catch (error) {
@@ -215,9 +230,11 @@ export default function OnboardingPage() {
           <>
             <CardHeader className="text-center">
               {userInfo?.avatarUrl ? (
-                <img
+                <Image
                   src={userInfo.avatarUrl}
                   alt="Profile"
+                  width={64}
+                  height={64}
                   className="mx-auto mb-4 h-16 w-16 rounded-full object-cover"
                 />
               ) : (
@@ -284,17 +301,46 @@ export default function OnboardingPage() {
             <CardContent>
               <form
                 onSubmit={handleProfileSubmit}
-                className="space-y-4"
                 aria-label="Complete profile form"
                 noValidate
               >
-                {/* Live region for form-level announcements */}
-                <div aria-live="assertive" aria-atomic="true" className="sr-only">
-                  {Object.values(errors).filter(Boolean).length > 0 &&
-                    `Form has ${Object.values(errors).filter(Boolean).length} errors`}
-                </div>
+                <StickyFormLayout
+                  maxHeight="calc(100vh - 350px)"
+                  actions={
+                    <div className="flex gap-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={handleSkip}
+                        disabled={isLoading}
+                        className="flex-1"
+                      >
+                        Skip for now
+                      </Button>
+                      <Button type="submit" disabled={isLoading} className="flex-1">
+                        {isLoading ? (
+                          <span className="flex items-center gap-2">
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            Saving...
+                          </span>
+                        ) : (
+                          <>
+                            Complete Profile
+                            <ArrowRight className="ml-2 h-4 w-4" />
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  }
+                >
+                  <div className="space-y-4">
+                    {/* Live region for form-level announcements */}
+                    <div aria-live="assertive" aria-atomic="true" className="sr-only">
+                      {Object.values(errors).filter(Boolean).length > 0 &&
+                        `Form has ${Object.values(errors).filter(Boolean).length} errors`}
+                    </div>
 
-                {/* Account Information Section - matches standard signup form */}
+                    {/* Account Information Section - matches standard signup form */}
                 <fieldset className="space-y-4">
                   <legend className="text-sm font-medium text-muted-foreground mb-2">
                     Account Information
@@ -517,32 +563,8 @@ export default function OnboardingPage() {
                     />
                   </FormField>
                 </fieldset>
-
-                {/* Action Buttons */}
-                <div className="flex gap-3 pt-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleSkip}
-                    disabled={isLoading}
-                    className="flex-1"
-                  >
-                    Skip for now
-                  </Button>
-                  <Button type="submit" disabled={isLoading} className="flex-1">
-                    {isLoading ? (
-                      <span className="flex items-center gap-2">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Saving...
-                      </span>
-                    ) : (
-                      <>
-                        Complete Profile
-                        <ArrowRight className="ml-2 h-4 w-4" />
-                      </>
-                    )}
-                  </Button>
-                </div>
+                  </div>
+                </StickyFormLayout>
               </form>
             </CardContent>
           </>

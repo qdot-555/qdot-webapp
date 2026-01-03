@@ -1,0 +1,37 @@
+import { redirect } from "next/navigation";
+import { getServerUser } from "@/lib/auth";
+import { db } from "@/data/store";
+import { profiles } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import DashboardHeader from "../dashboard/DashboardHeader";
+
+export default async function BoardLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const user = await getServerUser();
+  if (!user) redirect("/login");
+
+  // Fetch user profile for header
+  const normalizedEmail = user.email.toLowerCase().trim();
+  const profileRow = await db
+    .select({ displayName: profiles.displayName })
+    .from(profiles)
+    .where(eq(profiles.email, normalizedEmail))
+    .limit(1)
+    .then((rows) => rows[0]);
+
+  const displayName = profileRow?.displayName || user.email;
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden">
+      {/* Top Navigation Bar */}
+      <DashboardHeader userName={displayName} userEmail={user.email} />
+
+      {/* Page Content */}
+      <div className="flex-1 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+

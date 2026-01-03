@@ -2,12 +2,12 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState, useEffect, useCallback, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useEffect, useCallback, type FormEvent, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { FcGoogle } from "react-icons/fc";
 import { BsMicrosoft } from "react-icons/bs";
-import { Loader2 } from "lucide-react";
+import { Loader2, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -71,11 +71,17 @@ const formValidators: Partial<Record<keyof SignupFormData, FieldConfig>> = {
   },
 };
 
-export default function SignupPage() {
+function SignupPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectUrl = searchParams.get("redirect");
+  const invitationPending = searchParams.get("invitation") === "pending";
   const [isLoading, setIsLoading] = useState(false);
   const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+
+  // Check if this is an invitation-related signup
+  const isInvitationSignup = invitationPending || (redirectUrl?.includes("/invite/") ?? false);
 
   // Form validation hook
   const {
@@ -163,6 +169,8 @@ export default function SignupPage() {
     setIsLoading(true);
     try {
       const supabase = createSupabaseBrowser();
+
+      // Include profile data in user metadata for profile creation during email confirmation
       const { data, error } = await supabase.auth.signUp({
         email: formData.email as string,
         password: formData.password as string,
@@ -170,48 +178,77 @@ export default function SignupPage() {
           data: {
             display_name: formData.name as string,
             phone_number: formData.phoneNumber as string,
+            pin_code: formData.pinCode as string,
+            city: (formData.city as string) || null,
+            state: (formData.state as string) || null,
+            country: (formData.country as string) || null,
           },
+          // Email confirmation link will redirect here
+          emailRedirectTo: `${window.location.origin}/auth/confirm`,
         },
       });
 
       if (error) {
-        toast.error(error.message);
+        // Handle specific error cases
+        if (error.message.includes("already registered") || error.message.includes("already exists")) {
+          toast.error("This email is already registered. Please sign in instead.");
+          setErrors((prev) => ({
+            ...prev,
+            email: "This email is already registered. Please sign in instead.",
+          }));
+        } else {
+          toast.error(error.message);
+        }
         setIsLoading(false);
         return;
       }
 
-      // Create profile in database
-      const profileRes = await fetch("/api/signup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: formData.email,
-          displayName: formData.name,
-          phoneNumber: formData.phoneNumber,
-          pinCode: formData.pinCode,
-          city: formData.city || null,
-          state: formData.state || null,
-          country: formData.country || null,
-        }),
-      });
-
-      if (!profileRes.ok) {
-        const profileError = await profileRes.json();
-        toast.error(profileError.error || "Failed to create profile");
-        setIsLoading(false);
-        return;
-      }
-
-      toast.success("Account created successfully!");
-
-      // Check if email confirmation is required
+      // Check if email confirmation is required (no session means confirmation needed)
       if (data.user && !data.session) {
-        toast.info("Please check your email to verify your account");
-        router.push("/login");
+        // Email confirmation is enabled - profile will be created when user confirms email
+        toast.success("Account created! Please check your email to verify your account.");
+        // Preserve the redirect URL and invitation context when going to login page
+        let loginUrl = "/login?message=check-email";
+        if (redirectUrl) {
+          loginUrl += `&redirect=${encodeURIComponent(redirectUrl)}`;
+        }
+        if (isInvitationSignup) {
+          loginUrl += "&invitation=pending";
+        }
+        router.push(loginUrl);
+      } else if (data.session) {
+        // Email confirmation is disabled - create profile now since we have a session
+        const profileRes = await fetch("/api/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: formData.email,
+            displayName: formData.name,
+            phoneNumber: formData.phoneNumber,
+            pinCode: formData.pinCode,
+            city: formData.city || null,
+            state: formData.state || null,
+            country: formData.country || null,
+          }),
+        });
+
+        if (!profileRes.ok) {
+          const profileError = await profileRes.json();
+          console.error("Profile creation error:", profileError);
+          // Don't fail the whole signup - user is authenticated, they can complete profile later
+          toast.warning("Account created but profile setup incomplete. You can complete it later.");
+        } else {
+          toast.success("Account created successfully!");
+        }
+
+        // Redirect to intended destination or onboarding
+        router.push(redirectUrl || "/onboarding");
       } else {
-        router.push("/onboarding");
+        // Edge case: no user and no session
+        toast.error("Something went wrong. Please try again.");
       }
-    } catch {
+    } catch (err) {
+      console.error("Signup error:", err);
       toast.error("Failed to create account. Please try again.");
     } finally {
       setIsLoading(false);
@@ -222,12 +259,14 @@ export default function SignupPage() {
     setIsOAuthLoading(provider === "azure" ? "microsoft" : "google");
     try {
       const supabase = createSupabaseBrowser();
+      // Use the redirect URL if provided, otherwise default to onboarding
+      const nextUrl = redirectUrl || "/onboarding";
       const { error } = await supabase.auth.signInWithOAuth({
         provider,
         options: {
           // Redirect to auth callback which will handle profile creation
-          // and redirect to onboarding for new users
-          redirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
+          // and redirect to the intended destination
+          redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextUrl)}`,
         },
       });
       if (error) {
@@ -267,6 +306,24 @@ export default function SignupPage() {
             <CardDescription>Fill in your details to register for {process.env.APP_NAME || "TaskPilot"}</CardDescription>
           </CardHeader>
           <CardContent>
+            {/* Invitation Banner - shown when user came from invitation link */}
+            {isInvitationSignup && (
+              <div
+                role="alert"
+                className="mb-6 rounded-lg p-4 bg-blue-50 border border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-200"
+              >
+                <div className="flex items-start gap-3">
+                  <Mail className="h-5 w-5 flex-shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                  <div className="space-y-1">
+                    <p className="font-medium">You have a pending invitation!</p>
+                    <p className="text-sm opacity-90">
+                      Create an account to accept your organization invitation. After signing up, you&apos;ll be redirected to complete the process.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* OAuth Buttons */}
             <div className="mb-6 flex gap-3 justify-center">
               <Button
@@ -601,5 +658,42 @@ export default function SignupPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+function SignupPageFallback() {
+  return (
+    <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
+      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 p-8 text-white">
+        <div className="max-w-md space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="h-8 w-8 rounded bg-white/20 animate-pulse" />
+            <div className="h-6 w-32 rounded bg-white/20 animate-pulse" />
+          </div>
+          <div className="h-4 w-full rounded bg-white/20 animate-pulse" />
+          <div className="h-4 w-3/4 rounded bg-white/20 animate-pulse" />
+        </div>
+      </div>
+      <div className="flex items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-4">
+          <div className="h-8 w-32 rounded bg-muted animate-pulse" />
+          <div className="h-4 w-48 rounded bg-muted animate-pulse" />
+          <div className="space-y-3 mt-6">
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+            <div className="h-10 w-full rounded bg-muted animate-pulse" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function SignupPage() {
+  return (
+    <Suspense fallback={<SignupPageFallback />}>
+      <SignupPageContent />
+    </Suspense>
   );
 }

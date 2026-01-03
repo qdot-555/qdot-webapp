@@ -1,42 +1,145 @@
-import { pgTable, uuid, text, timestamp, integer, pgEnum, jsonb, index } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, integer, pgEnum, jsonb, index, uniqueIndex, boolean } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
+// ============================================================================
+// ENUMS
+// ============================================================================
+
 export const priorityEnum = pgEnum("priority", ["low", "medium", "high", "urgent"]);
+export const workspaceTypeEnum = pgEnum("workspace_type", ["personal", "organization"]);
+export const membershipRoleEnum = pgEnum("membership_role", ["owner", "admin", "member", "viewer"]);
+export const membershipStatusEnum = pgEnum("membership_status", ["pending", "active", "suspended", "removed"]);
+export const invitationStatusEnum = pgEnum("invitation_status", ["pending", "accepted", "declined", "expired", "revoked"]);
+export const signupSourceEnum = pgEnum("signup_source", ["direct", "invitation"]);
+
+// ============================================================================
+// WORKSPACES TABLE (NEW)
+// Central entity for multi-tenancy - represents both personal and org workspaces
+// ============================================================================
+
+export const workspaces = pgTable(
+  "workspaces",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    type: workspaceTypeEnum("type").notNull(),
+    ownerUserId: uuid("owner_user_id"),  // For personal workspaces - references auth.users
+    orgId: uuid("org_id"),               // For organization workspaces - references organizations
+    name: text("name").notNull(),
+    slug: text("slug").unique(),
+    description: text("description"),
+    iconUrl: text("icon_url"),
+    settings: jsonb("settings").default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_workspaces_owner").on(t.ownerUserId),
+    index("idx_workspaces_org").on(t.orgId),
+    uniqueIndex("idx_workspaces_slug").on(t.slug),
+    index("idx_workspaces_type").on(t.type),
+  ]
+);
+
+// ============================================================================
+// ORGANIZATIONS TABLE (MODIFIED)
+// Added: ownerUserId, slug, description, logoUrl, settings, updatedAt
+// ============================================================================
 
 export const organizations = pgTable(
   "organizations",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     name: text("name").notNull(),
+    ownerUserId: uuid("owner_user_id"),  // User who created this org (limited to 1 per user)
+    slug: text("slug").unique(),
+    description: text("description"),
+    logoUrl: text("logo_url"),
+    settings: jsonb("settings").default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("org_name_idx").on(t.name)]
+  (t) => [
+    index("org_name_idx").on(t.name),
+    uniqueIndex("idx_org_owner").on(t.ownerUserId),  // One org per user
+    index("idx_organizations_slug").on(t.slug),
+  ]
 );
+
+// ============================================================================
+// INVITATIONS TABLE (NEW)
+// Track pending and historical invitations to organizations
+// ============================================================================
+
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").notNull(),  // Organization being invited to
+    email: text("email").notNull(),   // Invitee email (may not have account yet)
+    role: membershipRoleEnum("role").notNull().default("member"),
+    token: text("token").notNull().unique(),  // Secure token for invitation link
+    status: invitationStatusEnum("status").notNull().default("pending"),
+    invitedByUserId: uuid("invited_by_user_id").notNull(),  // Who sent the invite
+    acceptedByUserId: uuid("accepted_by_user_id"),  // User who accepted (set after)
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("idx_invitations_org").on(t.orgId),
+    index("idx_invitations_email").on(t.email),
+    uniqueIndex("idx_invitations_token").on(t.token),
+    index("idx_invitations_status").on(t.status),
+    index("idx_invitations_expires").on(t.expiresAt),
+  ]
+);
+
+// ============================================================================
+// MEMBERSHIPS TABLE (MODIFIED)
+// Added: workspaceId, status, invitedByUserId, invitationId, updatedAt
+// ============================================================================
 
 export const memberships = pgTable(
   "memberships",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     orgId: uuid("org_id").notNull(),
-    userId: uuid("user_id").notNull(), // references auth.users(id) in Supabase (cannot FK here)
-    role: text("role").notNull().default("member"), // owner | admin | member | viewer
+    workspaceId: uuid("workspace_id"),  // Links to the org's workspace
+    userId: uuid("user_id").notNull(),  // references auth.users(id) in Supabase
+    role: membershipRoleEnum("role").notNull().default("member"),
+    status: membershipStatusEnum("status").notNull().default("active"),
+    invitedByUserId: uuid("invited_by_user_id"),  // Who invited this member
+    invitationId: uuid("invitation_id"),  // Link to original invitation
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("m_org_user_idx").on(t.orgId, t.userId),
     index("m_user_idx").on(t.userId),
+    index("idx_memberships_workspace").on(t.workspaceId),
+    index("idx_memberships_status").on(t.status),
   ]
 );
+
+// ============================================================================
+// BOARDS TABLE (MODIFIED)
+// Added: workspaceId for multi-tenant isolation
+// ============================================================================
 
 export const boards = pgTable(
   "boards",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    orgId: uuid("org_id").notNull(),
+    orgId: uuid("org_id"),  // Kept for backward compatibility (nullable for personal workspaces)
+    workspaceId: uuid("workspace_id"),  // Primary isolation key
     name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("boards_org_idx").on(t.orgId)]
+  (t) => [
+    index("boards_org_idx").on(t.orgId),
+    index("idx_boards_workspace").on(t.workspaceId),
+  ]
 );
 
 export const columns = pgTable(
@@ -50,11 +153,17 @@ export const columns = pgTable(
   (t) => [index("columns_board_pos_idx").on(t.boardId, t.position)]
 );
 
+// ============================================================================
+// TASKS TABLE (MODIFIED)
+// Added: workspaceId for multi-tenant isolation
+// ============================================================================
+
 export const tasks = pgTable(
   "tasks",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    orgId: uuid("org_id").notNull(),
+    orgId: uuid("org_id"),  // Kept for backward compatibility (nullable for personal workspaces)
+    workspaceId: uuid("workspace_id"),  // Primary isolation key
     boardId: uuid("board_id").notNull(),
     columnId: uuid("column_id").notNull(),
     title: text("title").notNull(),
@@ -68,6 +177,7 @@ export const tasks = pgTable(
   },
   (t) => [
     index("tasks_org_idx").on(t.orgId),
+    index("idx_tasks_workspace").on(t.workspaceId),
     index("tasks_board_col_pos_idx").on(t.boardId, t.columnId, t.position),
     index("tasks_assignee_idx").on(t.assigneeUserId),
     index("tasks_due_idx").on(t.dueDate),
@@ -86,11 +196,17 @@ export const comments = pgTable(
   (t) => [index("comments_task_idx").on(t.taskId)]
 );
 
+// ============================================================================
+// AUDIT LOG TABLE (MODIFIED)
+// Added: workspaceId for multi-tenant isolation
+// ============================================================================
+
 export const auditLog = pgTable(
   "audit_log",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    orgId: uuid("org_id").notNull(),
+    orgId: uuid("org_id"),  // Kept for backward compatibility (nullable)
+    workspaceId: uuid("workspace_id"),  // Primary isolation key
     actorUserId: uuid("actor_user_id").notNull(),
     entityType: text("entity_type").notNull(),
     entityId: uuid("entity_id").notNull(),
@@ -98,14 +214,25 @@ export const auditLog = pgTable(
     meta: jsonb("meta"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("audit_org_idx").on(t.orgId), index("audit_entity_idx").on(t.entityType, t.entityId)]
+  (t) => [
+    index("audit_org_idx").on(t.orgId),
+    index("idx_audit_workspace").on(t.workspaceId),
+    index("audit_entity_idx").on(t.entityType, t.entityId),
+  ]
 );
 
+
+// ============================================================================
+// PROFILES TABLE (MODIFIED)
+// Changed: primary key from email to id, added userId, signupSource, activeWorkspaceId
+// ============================================================================
 
 export const profiles = pgTable(
   "profiles",
   {
-    email: text("email").primaryKey(),
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: uuid("user_id").notNull().unique(),  // Links to auth.users
+    email: text("email").notNull().unique(),
     displayName: text("display_name"),
     jobTitle: text("job_title"),
     department: text("department"),
@@ -124,17 +251,30 @@ export const profiles = pgTable(
     ifscCode: text("ifsc_code"),
     accountType: text("account_type"), // "savings" | "current" | "salary"
     accountHolderType: text("account_holder_type"), // "primary" | "joint"
+    // Multi-tenancy fields
+    signupSource: signupSourceEnum("signup_source").default("direct"),  // How user signed up
+    activeWorkspaceId: uuid("active_workspace_id"),  // User's current workspace
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("profiles_email_idx").on(t.email)]
+  (t) => [
+    index("profiles_email_idx").on(t.email),
+    uniqueIndex("idx_profiles_user_id").on(t.userId),
+    index("idx_profiles_active_workspace").on(t.activeWorkspaceId),
+  ]
 );
+
+// ============================================================================
+// COMPANY PROFILES TABLE (MODIFIED)
+// Added: workspaceId for multi-tenant isolation
+// ============================================================================
 
 export const companyProfiles = pgTable(
   "company_profiles",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    orgId: uuid("org_id").notNull().unique(), // One company profile per organization
+    orgId: uuid("org_id").unique(), // One company profile per organization (nullable for personal)
+    workspaceId: uuid("workspace_id"),  // Primary isolation key
     companyName: text("company_name").notNull(),
     logoUrl: text("logo_url"),
     tagline: text("tagline"),
@@ -156,6 +296,7 @@ export const companyProfiles = pgTable(
   },
   (t) => [
     index("company_profiles_org_idx").on(t.orgId),
+    index("idx_company_profiles_workspace").on(t.workspaceId),
     index("company_profiles_name_idx").on(t.companyName),
   ]
 );
