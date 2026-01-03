@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -20,10 +20,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { fadeInUp, staggerContainer, staggerItem } from "@/lib/animations";
 import { useOrganization } from "@/lib/hooks/useWorkspaces";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 
 // ============================================================================
 // Schema
@@ -47,7 +49,11 @@ interface OrgSettingsTabProps {
 export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
-  
+  const [deleteStep, setDeleteStep] = useState<"check" | "confirm" | "deleting">("check");
+  const [deletionInfo, setDeletionInfo] = useState<any>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { data, isLoading } = useOrganization(orgId);
   const org = data?.organization;
@@ -97,6 +103,81 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
   const handleSubmit = (data: OrgSettingsFormData) => {
     updateOrg.mutate(data);
   };
+
+  // Check deletion status when dialog opens
+  const handleCheckDeletion = async () => {
+    try {
+      setDeleteError(null);
+      const res = await fetch(`/api/organizations/${orgId}/deletion-check`);
+
+      if (!res.ok) {
+        const error = await res.json();
+        setDeleteError(error.error || "Failed to check deletion status");
+        return;
+      }
+
+      const info = await res.json();
+
+      if (!info.canDelete) {
+        setDeleteError(info.errors?.[0] || "Cannot delete organization");
+        return;
+      }
+
+      setDeletionInfo(info);
+      setDeleteStep("confirm");
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Failed to check deletion status");
+    }
+  };
+
+  // Perform deletion
+  const handleDeleteOrganization = async () => {
+    if (deleteConfirmation !== org?.slug) {
+      setDeleteError("Organization slug does not match");
+      return;
+    }
+
+    try {
+      setDeleteError(null);
+      setDeleteStep("deleting");
+
+      const res = await fetch(`/api/organizations/${orgId}`, {
+        method: "DELETE",
+      });
+
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to delete organization");
+      }
+
+      const result = await res.json();
+
+      toast.success("Organization deleted successfully");
+
+      // Invalidate queries and redirect
+      queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+      queryClient.invalidateQueries({ queryKey: ["organizations"] });
+
+      // Redirect to dashboard (personal workspace)
+      router.push("/dashboard");
+      router.refresh();
+
+      setShowDeleteDialog(false);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Failed to delete organization");
+      setDeleteStep("confirm");
+    }
+  };
+
+  // Reset dialog state when it closes
+  useEffect(() => {
+    if (!showDeleteDialog) {
+      setDeleteStep("check");
+      setDeletionInfo(null);
+      setDeleteConfirmation("");
+      setDeleteError(null);
+    }
+  }, [showDeleteDialog]);
 
   if (isLoading) {
     return (
@@ -244,41 +325,116 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
-            <DialogTitle>Delete organization?</DialogTitle>
+            <DialogTitle>Delete Organization</DialogTitle>
             <DialogDescription>
-              This action cannot be undone. This will permanently delete the organization
-              <span className="font-medium text-foreground"> {org?.name}</span>,
-              all workspaces, and remove all members.
+              This action cannot be undone. All data will be permanently deleted.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <Label htmlFor="confirm">
-              Type <span className="font-mono font-bold">{org?.slug}</span> to confirm
-            </Label>
-            <Input
-              id="confirm"
-              value={deleteConfirmation}
-              onChange={(e) => setDeleteConfirmation(e.target.value)}
-              placeholder={org?.slug}
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={deleteConfirmation !== org?.slug}
-              onClick={() => {
-                toast.info("Organization deletion is not implemented yet");
-                setShowDeleteDialog(false);
-              }}
-            >
-              Delete organization
-            </Button>
-          </DialogFooter>
+
+          {deleteError && (
+            <Alert variant="destructive">
+              <AlertDescription>{deleteError}</AlertDescription>
+            </Alert>
+          )}
+
+          {/* Step 1: Initial confirmation */}
+          {deleteStep === "check" && (
+            <div className="space-y-4">
+              <p>
+                Are you sure you want to delete <strong>{org?.name}</strong>?
+              </p>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>
+                  Cancel
+                </Button>
+                <Button variant="destructive" onClick={handleCheckDeletion}>
+                  Continue
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+
+          {/* Step 2: Show deletion summary and confirm */}
+          {deleteStep === "confirm" && deletionInfo && (
+            <div className="space-y-4">
+              <div className="rounded-lg bg-yellow-50 p-4 dark:bg-yellow-900/20">
+                <h4 className="font-semibold text-yellow-800 dark:text-yellow-200 mb-2">
+                  Warning: This will delete:
+                </h4>
+                <ul className="space-y-1 text-sm text-yellow-700 dark:text-yellow-300">
+                  {deletionInfo.summary.members > 0 && (
+                    <li>• {deletionInfo.summary.members} members</li>
+                  )}
+                  {deletionInfo.summary.boards > 0 && (
+                    <li>• {deletionInfo.summary.boards} boards</li>
+                  )}
+                  {deletionInfo.summary.tasks > 0 && (
+                    <li>• {deletionInfo.summary.tasks} tasks</li>
+                  )}
+                  {deletionInfo.summary.branches > 0 && (
+                    <li>• {deletionInfo.summary.branches} branches</li>
+                  )}
+                  {deletionInfo.summary.invitations > 0 && (
+                    <li>• {deletionInfo.summary.invitations} pending invitations</li>
+                  )}
+                  {deletionInfo.summary.workspaces > 0 && (
+                    <li>• {deletionInfo.summary.workspaces} workspaces</li>
+                  )}
+                </ul>
+              </div>
+
+              {deletionInfo.warnings && deletionInfo.warnings.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="font-semibold text-sm">Additional warnings:</h4>
+                  <ul className="space-y-1 text-sm text-muted-foreground">
+                    {deletionInfo.warnings.map((warning: string, i: number) => (
+                      <li key={i}>• {warning}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <Label htmlFor="confirm">
+                  Type <strong className="font-mono">{org?.slug}</strong> to confirm:
+                </Label>
+                <Input
+                  id="confirm"
+                  value={deleteConfirmation}
+                  onChange={(e) => setDeleteConfirmation(e.target.value)}
+                  placeholder={org?.slug}
+                  autoComplete="off"
+                />
+              </div>
+
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={handleDeleteOrganization}
+                  disabled={deleteConfirmation !== org?.slug}
+                >
+                  Delete Organization
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+
+          {/* Step 3: Deleting */}
+          {deleteStep === "deleting" && (
+            <div className="flex items-center justify-center py-8">
+              <div className="text-center space-y-2">
+                <Loader2 className="h-8 w-8 animate-spin text-primary mx-auto" />
+                <p className="text-sm text-muted-foreground">
+                  Deleting organization...
+                </p>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </motion.div>

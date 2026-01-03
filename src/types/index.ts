@@ -280,5 +280,4 @@ export type NonNullableFields<T> = {
 export type { AppUser as User } from "@/lib/auth";
 export type { UserContext as FullUserContext } from "@/lib/auth";
 export type { WorkspaceContext as FullWorkspaceContext } from "@/lib/auth";
-export type { WorkspaceRequest } from "@/lib/workspace-middleware";
 
