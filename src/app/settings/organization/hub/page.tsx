@@ -6,7 +6,7 @@ export default function OrganizationHubPage() {
   return (
     <SettingsPageLayout
       icon={Building2}
-      title="Organization Management"
+      title="Organization Settings"
       description="Manage all aspects of your organization from one central location"
       maxWidth="xl"
     >

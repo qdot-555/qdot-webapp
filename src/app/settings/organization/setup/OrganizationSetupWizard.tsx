@@ -610,7 +610,7 @@ function CompleteStep({ orgName }: { orgName: string }) {
 
       <div className="flex gap-3 justify-center">
         <Button variant="outline" onClick={() => router.push("/settings/organization/hub")}>
-          Organization Hub
+          Organization Settings
         </Button>
         <Button onClick={() => router.push("/dashboard")}>
           Go to Dashboard

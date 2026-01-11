@@ -117,9 +117,9 @@ export const appDrawerItems: AppDrawerItem[] = [
   {
     id: "organization",
     name: "Organization",
-    description: "Company settings and profile",
+    description: "Organization management hub",
     icon: Building2,
-    href: "/settings/organization",
+    href: "/settings/organization/hub",
     color: appColors.orange,
     enabled: true,
   },

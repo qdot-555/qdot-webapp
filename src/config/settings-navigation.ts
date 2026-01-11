@@ -92,10 +92,10 @@ export const userProfilesItems: NavItem[] = [
 
 /** Core settings section items */
 export const settingsItems: NavItem[] = [
-  { title: "Organization Hub", href: "/settings/organization/hub", icon: Building2 },
+  { title: "Organization Settings", href: "/settings/organization/hub", icon: Building2 },
   { title: "Company Profile", href: "/settings/organization", icon: Building2 },
   { title: "Organization Structure", href: "/settings/organization-structure", icon: GitBranch },
-  { title: "Team", href: "/settings/team", icon: Users },
+  { title: "Team Management", href: "/settings/team", icon: Users },
   { title: "Password", href: "/settings/password", icon: Lock },
 ];
 
