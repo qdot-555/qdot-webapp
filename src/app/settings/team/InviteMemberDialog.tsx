@@ -225,12 +225,14 @@ interface InviteMemberDialogProps {
   orgId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onSuccess?: () => void;
 }
 
 export default function InviteMemberDialog({
   orgId,
   open,
   onOpenChange,
+  onSuccess,
 }: InviteMemberDialogProps) {
   const [step, setStep] = useState<Step>("form");
   const [inviteResult, setInviteResult] = useState<{ email: string; url: string } | null>(null);
@@ -312,6 +314,9 @@ export default function InviteMemberDialog({
         url: result.invitation?.invitationUrl || `${window.location.origin}/invite/${result.invitation?.token}`,
       });
       setStep("success");
+
+      // Call onSuccess callback if provided
+      onSuccess?.();
     } catch (err) {
       // Show error inline in the dialog instead of just relying on toast
       const errorMessage = err instanceof Error ? err.message : "Failed to send invitation";

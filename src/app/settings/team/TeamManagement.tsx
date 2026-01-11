@@ -1,14 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Users, Mail, Settings, Building2, AlertCircle } from "lucide-react";
+import { Users, Mail, Settings, Building2, AlertCircle, CheckCircle2, ArrowRight, ArrowLeft } from "lucide-react";
 import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
+import { useOrganizationInvitations } from "@/lib/hooks/useInvitations";
 import { fadeInUp, pageTransition } from "@/lib/animations";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import Link from "next/link";
+import { useSearchParams, useRouter } from "next/navigation";
 import MembersTab from "./MembersTab";
 import InvitationsTab from "./InvitationsTab";
 import OrgSettingsTab from "./OrgSettingsTab";
@@ -100,13 +103,113 @@ function LoadingSkeleton() {
 }
 
 // ============================================================================
+// Wizard Return Banner
+// ============================================================================
+
+function WizardReturnBanner({
+  orgId,
+  onDismiss
+}: {
+  orgId: string;
+  onDismiss: () => void;
+}) {
+  const router = useRouter();
+  const { data: invitationsData } = useOrganizationInvitations(orgId);
+  const pendingInvitations = invitationsData?.invitations?.filter(
+    (inv: { status: string }) => inv.status === "pending"
+  ) || [];
+  const hasInvitations = pendingInvitations.length > 0;
+
+  const handleContinueWizard = () => {
+    // Go to the next step (profile) since they're on team step
+    router.push(`/settings/organization/setup?step=profile`);
+  };
+
+  const handleBackToWizard = () => {
+    router.push(`/settings/organization/setup?step=team`);
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -10 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="mb-6"
+    >
+      <Alert className="border-primary/50 bg-primary/5">
+        <CheckCircle2 className="h-4 w-4 text-primary" />
+        <AlertTitle className="text-primary">Setup Wizard in Progress</AlertTitle>
+        <AlertDescription className="mt-2">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="text-sm">
+              {hasInvitations ? (
+                <>
+                  Great! You&apos;ve sent {pendingInvitations.length} {pendingInvitations.length === 1 ? "invitation" : "invitations"}.
+                  Ready to continue with the setup?
+                </>
+              ) : (
+                <>
+                  You&apos;re setting up your organization. Invite team members or continue to the next step.
+                </>
+              )}
+            </div>
+            <div className="flex gap-2 flex-shrink-0">
+              <Button variant="ghost" size="sm" onClick={onDismiss}>
+                Stay Here
+              </Button>
+              {hasInvitations ? (
+                <Button size="sm" onClick={handleContinueWizard}>
+                  Continue Setup
+                  <ArrowRight className="ml-1 h-3 w-3" />
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" onClick={handleBackToWizard}>
+                  <ArrowLeft className="mr-1 h-3 w-3" />
+                  Back to Wizard
+                </Button>
+              )}
+            </div>
+          </div>
+        </AlertDescription>
+      </Alert>
+    </motion.div>
+  );
+}
+
+// ============================================================================
 // Main Component
 // ============================================================================
 
 export default function TeamManagement() {
+  const searchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState("members");
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
+  const [showWizardBanner, setShowWizardBanner] = useState(false);
+  const [initialBranchFilter, setInitialBranchFilter] = useState<{ branchId: string; branchName: string } | null>(null);
   const { data, isLoading } = useWorkspaces();
+
+  // Read URL parameters for branch filtering and wizard return
+  useEffect(() => {
+    const tab = searchParams.get("tab");
+    const branchId = searchParams.get("branchId");
+    const branchName = searchParams.get("branchName");
+    const fromWizard = searchParams.get("from") === "wizard";
+
+    if (tab) {
+      setActiveTab(tab);
+    }
+
+    if (branchId && branchName) {
+      setInitialBranchFilter({ branchId, branchName });
+    } else {
+      // Clear the filter if URL params are removed
+      setInitialBranchFilter(null);
+    }
+
+    // Show wizard banner if coming from wizard
+    if (fromWizard) {
+      setShowWizardBanner(true);
+    }
+  }, [searchParams]);
 
   // Find workspaces
   const workspaces = data?.workspaces || [];
@@ -157,6 +260,14 @@ export default function TeamManagement() {
       animate="visible"
       className="space-y-6"
     >
+      {/* Show wizard return banner if coming from setup wizard */}
+      {showWizardBanner && (
+        <WizardReturnBanner
+          orgId={orgId}
+          onDismiss={() => setShowWizardBanner(false)}
+        />
+      )}
+
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <TabsList className="grid w-full max-w-lg grid-cols-3">
           <TabsTrigger value="members" className="gap-2">
@@ -183,7 +294,7 @@ export default function TeamManagement() {
             className="mt-6"
           >
             <TabsContent value="members" className="mt-0">
-              <MembersTab orgId={orgId} />
+              <MembersTab orgId={orgId} initialBranchFilter={initialBranchFilter} />
             </TabsContent>
             <TabsContent value="invitations" className="mt-0">
               <InvitationsTab orgId={orgId} />

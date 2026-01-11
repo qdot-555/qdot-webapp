@@ -61,6 +61,7 @@ export async function GET() {
         role: memberships.role,
         orgId: organizations.id,
         orgName: organizations.name,
+        orgCode: organizations.organizationCode,
         orgLogo: organizations.logoUrl,
       })
       .from(workspaces)
@@ -99,6 +100,7 @@ export async function GET() {
         organization: {
           id: w.orgId,
           name: w.orgName,
+          organizationCode: w.orgCode,
           logoUrl: w.orgLogo,
         },
         isActive: w.id === activeWorkspaceId,

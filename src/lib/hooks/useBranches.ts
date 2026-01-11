@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient, QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { organizationKeys } from "./useWorkspaces";
 
 // ============================================================================
 // Types
@@ -129,6 +130,11 @@ export function useCreateBranch(orgId: string) {
       await queryClient.invalidateQueries({
         queryKey: branchKeys.forOrg(orgId),
         exact: false,
+        refetchType: "all",
+      });
+      // Invalidate organization query to update hasCreatedBranches flag
+      await queryClient.invalidateQueries({
+        queryKey: organizationKeys.detail(orgId),
         refetchType: "all",
       });
       toast.success("Branch created!");

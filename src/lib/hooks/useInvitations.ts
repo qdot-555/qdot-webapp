@@ -155,6 +155,11 @@ export function useCreateInvitation(orgId: string) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: invitationKeys.forOrg(orgId) });
+      // Invalidate organization query to update hasInvitedMembers flag
+      queryClient.invalidateQueries({
+        queryKey: organizationKeys.detail(orgId),
+        refetchType: "all",
+      });
       toast.success("Invitation sent!");
     },
     onError: (error: Error) => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -32,6 +33,12 @@ import { useCreateOrganization } from "@/lib/hooks/useWorkspaces";
 
 const createOrgSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters").max(100),
+  organizationCode: z
+    .string()
+    .min(1, "Organization code is required")
+    .max(10, "Organization code must be 10 characters or less")
+    .regex(/^[A-Z0-9-]+$/, "Organization code must contain only uppercase letters, numbers, and hyphens")
+    .transform((val) => val.toUpperCase()),
   description: z.string().max(500).optional(),
 });
 
@@ -45,10 +52,10 @@ type Step = "form" | "success";
 
 function SuccessState({
   orgName,
-  onClose,
+  onGetStarted,
 }: {
   orgName: string;
-  onClose: () => void;
+  onGetStarted: (skipSetup: boolean) => void;
 }) {
   return (
     <motion.div
@@ -85,15 +92,44 @@ function SuccessState({
       <motion.div variants={fadeInUp} initial="hidden" animate="visible">
         <PartyPopper className="h-6 w-6 text-amber-500 mx-auto mb-2" />
         <h3 className="text-lg font-semibold mb-2">Organization Created!</h3>
-        <p className="text-muted-foreground mb-6">
+        <p className="text-muted-foreground mb-4">
           <span className="font-medium text-foreground">{orgName}</span> has been created
           and you&apos;ve been switched to its workspace.
         </p>
+        <p className="text-sm text-muted-foreground mb-6">
+          Let&apos;s get you set up with a quick guided tour. Here&apos;s what we&apos;ll do:
+        </p>
+
+        <div className="space-y-2 mb-6 text-left">
+          <div className="flex items-center gap-2 text-sm">
+            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/10">
+              <span className="text-xs font-medium text-primary">1</span>
+            </div>
+            <span className="font-medium">Invite your team members</span>
+          </div>
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-muted">
+              <span className="text-xs font-medium">2</span>
+            </div>
+            <span>Set up departments (optional)</span>
+          </div>
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-muted">
+              <span className="text-xs font-medium">3</span>
+            </div>
+            <span>Complete company profile (optional)</span>
+          </div>
+        </div>
       </motion.div>
 
-      <Button onClick={onClose} className="w-full">
-        Get Started
-      </Button>
+      <div className="flex gap-2">
+        <Button variant="outline" onClick={() => onGetStarted(true)} className="flex-1">
+          Skip Setup
+        </Button>
+        <Button onClick={() => onGetStarted(false)} className="flex-1">
+          Start Setup
+        </Button>
+      </div>
     </motion.div>
   );
 }
@@ -115,12 +151,14 @@ export default function CreateOrganizationDialog({
   const [createdOrgName, setCreatedOrgName] = useState("");
   const [apiError, setApiError] = useState<string | null>(null);
 
+  const router = useRouter();
   const createOrg = useCreateOrganization();
 
   const form = useForm<CreateOrgFormData>({
     resolver: zodResolver(createOrgSchema),
     defaultValues: {
       name: "",
+      organizationCode: "",
       description: "",
     },
   });
@@ -143,6 +181,24 @@ export default function CreateOrganizationDialog({
   const handleClose = () => {
     onOpenChange(false);
     // Reset after animation
+    setTimeout(() => {
+      setStep("form");
+      setCreatedOrgName("");
+      setApiError(null);
+      form.reset();
+    }, 200);
+  };
+
+  const handleGetStarted = (skipSetup: boolean) => {
+    // Close the dialog
+    onOpenChange(false);
+    // Navigate to setup wizard or hub based on user choice
+    if (skipSetup) {
+      router.push("/settings/organization/hub");
+    } else {
+      router.push("/settings/organization/setup");
+    }
+    // Reset dialog state after navigation
     setTimeout(() => {
       setStep("form");
       setCreatedOrgName("");
@@ -192,6 +248,35 @@ export default function CreateOrganizationDialog({
                   )}
                 </div>
 
+                {/* Organization Code Input */}
+                <div className="space-y-2">
+                  <Label htmlFor="organizationCode" className="flex items-center gap-2">
+                    Organization Code
+                    <span className="text-xs text-muted-foreground font-normal">
+                      (Used in payroll & business operations)
+                    </span>
+                  </Label>
+                  <Input
+                    id="organizationCode"
+                    placeholder="ACME"
+                    maxLength={10}
+                    className="font-mono uppercase"
+                    {...form.register("organizationCode")}
+                    onChange={(e) => {
+                      e.target.value = e.target.value.toUpperCase();
+                      form.register("organizationCode").onChange(e);
+                    }}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Max 10 characters. Only uppercase letters, numbers, and hyphens allowed.
+                  </p>
+                  {form.formState.errors.organizationCode && (
+                    <p className="text-sm text-destructive">
+                      {form.formState.errors.organizationCode.message}
+                    </p>
+                  )}
+                </div>
+
                 {/* Description Input */}
                 <div className="space-y-2">
                   <Label htmlFor="description">Description (optional)</Label>
@@ -226,7 +311,7 @@ export default function CreateOrganizationDialog({
             <SuccessState
               key="success"
               orgName={createdOrgName}
-              onClose={handleClose}
+              onGetStarted={handleGetStarted}
             />
           )}
         </AnimatePresence>

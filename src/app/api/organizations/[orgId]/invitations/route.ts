@@ -390,6 +390,15 @@ export async function POST(
       );
     }
 
+    // Update organization setup tracking - mark hasInvitedMembers as true
+    await db
+      .update(organizations)
+      .set({
+        hasInvitedMembers: true,
+        updatedAt: new Date(),
+      })
+      .where(eq(organizations.id, orgId));
+
     // Get organization name for response
     const org = await db
       .select({ name: organizations.name })

@@ -27,9 +27,19 @@ export interface WorkspacesResponse {
 export interface Organization {
   id: string;
   name: string;
+  organizationCode: string;
   slug: string;
   description?: string;
+  logoUrl?: string;
+  ownerUserId?: string;
+  setupComplete?: boolean;
+  onboardingStep?: string | null;
+  setupCompletedAt?: string | null;
+  hasInvitedMembers?: boolean;
+  hasCreatedBranches?: boolean;
+  hasCompletedProfile?: boolean;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface OrganizationMember {
@@ -227,6 +237,7 @@ export function useRemoveMember(orgId: string) {
 
 export interface CreateOrganizationInput {
   name: string;
+  organizationCode: string;
   slug?: string;
   description?: string;
   logoUrl?: string;

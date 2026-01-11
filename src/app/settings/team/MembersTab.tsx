@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Crown,
@@ -304,9 +304,10 @@ function MembersSkeleton() {
 
 interface MembersTabProps {
   orgId: string;
+  initialBranchFilter?: { branchId: string; branchName: string } | null;
 }
 
-export default function MembersTab({ orgId }: MembersTabProps) {
+export default function MembersTab({ orgId, initialBranchFilter }: MembersTabProps) {
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [memberToRemove, setMemberToRemove] = useState<Member | null>(null);
@@ -326,6 +327,21 @@ export default function MembersTab({ orgId }: MembersTabProps) {
   const availableBranches = branchesData?.branches || [];
   const currentUserRole: Role = data?.currentUserRole || "member";
   const canBulkEdit = currentUserRole === "owner" || currentUserRole === "admin";
+
+  // Apply initial branch filter from URL parameters
+  useEffect(() => {
+    if (initialBranchFilter && availableBranches.length > 0) {
+      // Check if the branch exists in available branches
+      const branchExists = availableBranches.some(b => b.id === initialBranchFilter.branchId);
+      if (branchExists) {
+        setFilters(prev => ({
+          ...prev,
+          branches: [initialBranchFilter.branchId],
+        }));
+        setShowFilters(true);
+      }
+    }
+  }, [initialBranchFilter, availableBranches]);
 
   // Apply filters
   const filteredMembers = useMemo(() => {
@@ -414,6 +430,31 @@ export default function MembersTab({ orgId }: MembersTabProps) {
 
   return (
     <div className="space-y-4">
+      {/* Branch Filter Info Banner */}
+      {initialBranchFilter && filters.branches.includes(initialBranchFilter.branchId) && (
+        <div className="flex items-center justify-between gap-4 p-3 rounded-lg border bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <span className="text-sm font-medium text-blue-900 dark:text-blue-100">
+              Viewing members of: <span className="font-semibold">{initialBranchFilter.branchName}</span>
+            </span>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+            onClick={() => {
+              // Clear the branch filter
+              setFilters(prev => ({ ...prev, branches: [] }));
+              // Clear URL parameters by navigating to clean URL
+              window.history.replaceState({}, '', '/settings/team?tab=members');
+            }}
+          >
+            Clear filter
+          </Button>
+        </div>
+      )}
+
       {/* Selection Mode Bar */}
       {selectionMode && (
         <div className="flex items-center justify-between gap-4 p-3 rounded-lg border bg-primary/5">

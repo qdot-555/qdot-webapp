@@ -27,6 +27,13 @@ type RouteContext = {
 // Schema for updating organization
 const UpdateOrgSchema = z.object({
   name: z.string().min(2).max(100).optional(),
+  organizationCode: z
+    .string()
+    .min(1, "Organization code is required")
+    .max(10, "Organization code must be 10 characters or less")
+    .regex(/^[A-Z0-9-]+$/, "Organization code must contain only uppercase letters, numbers, and hyphens")
+    .transform((val) => val.toUpperCase())
+    .optional(),
   description: z.string().max(500).optional(),
   logoUrl: z.string().url().optional().nullable(),
 });
@@ -72,10 +79,17 @@ export async function GET(
       .select({
         id: organizations.id,
         name: organizations.name,
+        organizationCode: organizations.organizationCode,
         slug: organizations.slug,
         description: organizations.description,
         logoUrl: organizations.logoUrl,
         ownerUserId: organizations.ownerUserId,
+        setupComplete: organizations.setupComplete,
+        onboardingStep: organizations.onboardingStep,
+        setupCompletedAt: organizations.setupCompletedAt,
+        hasInvitedMembers: organizations.hasInvitedMembers,
+        hasCreatedBranches: organizations.hasCreatedBranches,
+        hasCompletedProfile: organizations.hasCompletedProfile,
         createdAt: organizations.createdAt,
         updatedAt: organizations.updatedAt,
       })
@@ -140,25 +154,45 @@ export async function PATCH(
   }
 
   try {
-    // Verify user is the owner
-    const org = await db
-      .select({ ownerUserId: organizations.ownerUserId })
-      .from(organizations)
-      .where(eq(organizations.id, orgId))
+    // Verify user is the owner or admin
+    const membership = await db
+      .select({ role: memberships.role })
+      .from(memberships)
+      .where(and(eq(memberships.orgId, orgId), eq(memberships.userId, user.id)))
       .limit(1);
 
-    if (!org[0]) {
+    if (!membership[0]) {
       return NextResponse.json(
-        { ok: false, error: "Organization not found" },
-        { status: 404 }
+        { ok: false, error: "You are not a member of this organization" },
+        { status: 403 }
       );
     }
 
-    if (org[0].ownerUserId !== user.id) {
+    // Only owner and admin can update organization settings
+    if (membership[0].role !== "owner" && membership[0].role !== "admin") {
       return NextResponse.json(
-        { ok: false, error: "Only the organization owner can update settings" },
+        { ok: false, error: "Only organization owners and admins can update settings" },
         { status: 403 }
       );
+    }
+
+    // If updating organization code, check if it's already taken
+    if (parse.data.organizationCode) {
+      const existingCode = await db
+        .select({ id: organizations.id })
+        .from(organizations)
+        .where(and(
+          eq(organizations.organizationCode, parse.data.organizationCode),
+          sql`${organizations.id} != ${orgId}`
+        ))
+        .limit(1);
+
+      if (existingCode[0]) {
+        return NextResponse.json(
+          { ok: false, error: "Organization code is already taken. Please choose a different code." },
+          { status: 409 }
+        );
+      }
     }
 
     // Update organization
@@ -176,6 +210,7 @@ export async function PATCH(
       organization: {
         id: updated.id,
         name: updated.name,
+        organizationCode: updated.organizationCode,
         slug: updated.slug,
         description: updated.description,
         logoUrl: updated.logoUrl,

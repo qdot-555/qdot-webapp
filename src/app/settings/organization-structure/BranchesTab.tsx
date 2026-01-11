@@ -474,8 +474,13 @@ export default function BranchesTab({ orgId }: BranchesTabProps) {
     : 0;
 
   const handleViewMembers = (branch: Branch) => {
-    // TODO: Navigate to members tab with branch filter
-    console.log("View members for branch:", branch.name);
+    // Navigate to team settings with branch filter applied
+    const params = new URLSearchParams({
+      tab: "members",
+      branchId: branch.id,
+      branchName: branch.name,
+    });
+    window.location.href = `/settings/team?${params.toString()}`;
   };
 
   const handleReorder = async (newOrder: Branch[]) => {

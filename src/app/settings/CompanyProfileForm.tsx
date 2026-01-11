@@ -2,14 +2,17 @@
 import { useEffect, useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useSearchParams, useRouter } from "next/navigation";
+import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { toast } from "sonner";
-import { Loader2, Building2, Plus, Trash2, Edit, MapPin } from "lucide-react";
+import { Loader2, Building2, Plus, Trash2, Edit, MapPin, CheckCircle2, ArrowRight, ArrowLeft } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   companyProfileSchema,
@@ -18,7 +21,7 @@ import {
   type CompanyProfileFormValues,
   type CompanyProfileData,
 } from "@/lib/validations";
-import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
+import { useWorkspaces, useOrganization } from "@/lib/hooks/useWorkspaces";
 import {
   useOfficeBranches,
   useCreateOffice,
@@ -36,9 +39,84 @@ interface OfficeFormData {
   email: string;
 }
 
+// ============================================================================
+// Wizard Return Banner
+// ============================================================================
+
+function WizardReturnBanner({
+  orgId,
+  onDismiss
+}: {
+  orgId: string;
+  onDismiss: () => void;
+}) {
+  const router = useRouter();
+  const { data: orgData } = useOrganization(orgId);
+  const hasCompletedProfile = orgData?.organization?.hasCompletedProfile || false;
+
+  const handleCompleteSetup = () => {
+    router.push(`/settings/organization/setup?step=complete`);
+  };
+
+  const handleBackToWizard = () => {
+    router.push(`/settings/organization/setup?step=profile`);
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -10 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="mb-6"
+    >
+      <Alert className="border-primary/50 bg-primary/5">
+        <CheckCircle2 className="h-4 w-4 text-primary" />
+        <AlertTitle className="text-primary">Setup Wizard in Progress</AlertTitle>
+        <AlertDescription className="mt-2">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="text-sm">
+              {hasCompletedProfile ? (
+                <>
+                  Your company profile is complete. Ready to finish the setup?
+                </>
+              ) : (
+                <>
+                  Complete your company profile or skip to finish the setup wizard.
+                </>
+              )}
+            </div>
+            <div className="flex gap-2 flex-shrink-0">
+              <Button variant="ghost" size="sm" onClick={onDismiss}>
+                Stay Here
+              </Button>
+              {hasCompletedProfile ? (
+                <Button size="sm" onClick={handleCompleteSetup}>
+                  Complete Setup
+                  <ArrowRight className="ml-1 h-3 w-3" />
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" onClick={handleBackToWizard}>
+                  <ArrowLeft className="mr-1 h-3 w-3" />
+                  Back to Wizard
+                </Button>
+              )}
+            </div>
+          </div>
+        </AlertDescription>
+      </Alert>
+    </motion.div>
+  );
+}
+
+// ============================================================================
+// Main Form Component
+// ============================================================================
+
 export default function CompanyProfileForm() {
   const [loading, setLoading] = useState<boolean>(true);
   const [logoPreview, setLogoPreview] = useState<string>("");
+  const [showWizardBanner, setShowWizardBanner] = useState(false);
+  const searchParams = useSearchParams();
+  const router = useRouter();
 
   // Office management state
   const [editingOffice, setEditingOffice] = useState<Office | null>(null);
@@ -54,6 +132,14 @@ export default function CompanyProfileForm() {
   const workspaces = workspaceData?.workspaces || [];
   const activeWorkspace = workspaces.find((w) => w.id === workspaceData?.activeWorkspaceId);
   const orgId = activeWorkspace?.orgId || "";
+
+  // Check if coming from wizard
+  useEffect(() => {
+    const fromWizard = searchParams.get("from") === "wizard";
+    if (fromWizard) {
+      setShowWizardBanner(true);
+    }
+  }, [searchParams]);
 
   // Fetch offices from branches table
   const { data: offices = [], isLoading: officesLoading } = useOfficeBranches(orgId);
@@ -203,25 +289,34 @@ export default function CompanyProfileForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="h-full">
-      <StickyFormLayout
-        maxHeight="calc(100vh - 280px)"
-        actions={
-          <FormActions
-            secondaryAction={
-              <Button type="button" variant="outline" onClick={() => reset()} disabled={isSubmitting}>
-                Cancel
-              </Button>
-            }
-            primaryAction={
-              <Button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</> : "Save Changes"}
-              </Button>
-            }
-          />
-        }
-      >
-        <div className="space-y-6">
+    <div>
+      {/* Show wizard return banner if coming from setup wizard */}
+      {showWizardBanner && orgId && (
+        <WizardReturnBanner
+          orgId={orgId}
+          onDismiss={() => setShowWizardBanner(false)}
+        />
+      )}
+
+      <form onSubmit={handleSubmit(onSubmit)} className="h-full">
+        <StickyFormLayout
+          maxHeight="calc(100vh - 280px)"
+          actions={
+            <FormActions
+              secondaryAction={
+                <Button type="button" variant="outline" onClick={() => reset()} disabled={isSubmitting}>
+                  Cancel
+                </Button>
+              }
+              primaryAction={
+                <Button type="submit" disabled={isSubmitting}>
+                  {isSubmitting ? <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</> : "Save Changes"}
+                </Button>
+              }
+            />
+          }
+        >
+          <div className="space-y-6">
           {/* Logo and Basic Info */}
       <div className="flex items-start gap-6">
         <Avatar className="h-20 w-20 shrink-0 border">
@@ -511,9 +606,10 @@ export default function CompanyProfileForm() {
           </div>
         )}
       </div>
-        </div>
-      </StickyFormLayout>
-    </form>
+          </div>
+        </StickyFormLayout>
+      </form>
+    </div>
   );
 }
 

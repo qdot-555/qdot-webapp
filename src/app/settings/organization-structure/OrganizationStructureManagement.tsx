@@ -1,15 +1,18 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Building2, AlertCircle } from "lucide-react";
+import { Building2, AlertCircle, ArrowLeft, CheckCircle2, ArrowRight } from "lucide-react";
 import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
+import { useBranches } from "@/lib/hooks/useBranches";
 import { fadeInUp } from "@/lib/animations";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import Link from "next/link";
+import { useSearchParams, useRouter } from "next/navigation";
 import BranchesTab from "./BranchesTab";
 import CreateOrganizationDialog from "@/components/workspace/CreateOrganizationDialog";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 // ============================================================================
 // Empty/Error States
@@ -89,12 +92,99 @@ function LoadingSkeleton() {
 }
 
 // ============================================================================
+// Wizard Return Banner
+// ============================================================================
+
+function WizardReturnBanner({
+  orgId,
+  returnStep,
+  onDismiss
+}: {
+  orgId: string;
+  returnStep: string;
+  onDismiss: () => void;
+}) {
+  const router = useRouter();
+  const { data: branchesData } = useBranches(orgId);
+  const branches = branchesData?.branches || [];
+  const hasBranches = branches.length > 0;
+
+  const handleReturnToWizard = () => {
+    // If they have branches, go to the next step (team), otherwise stay on structure
+    const nextStep = hasBranches ? "team" : returnStep;
+    router.push(`/settings/organization/setup?step=${nextStep}`);
+  };
+
+  const handleContinueToTeam = () => {
+    router.push(`/settings/organization/setup?step=team`);
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -10 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="mb-6"
+    >
+      <Alert className="border-primary/50 bg-primary/5">
+        <CheckCircle2 className="h-4 w-4 text-primary" />
+        <AlertTitle className="text-primary">Setup Wizard in Progress</AlertTitle>
+        <AlertDescription className="mt-2">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="text-sm">
+              {hasBranches ? (
+                <>
+                  Great! You&apos;ve created {branches.length} {branches.length === 1 ? "branch" : "branches"}.
+                  Ready to continue with team invitations?
+                </>
+              ) : (
+                <>
+                  You&apos;re setting up your organization. Create at least one branch to continue with the setup wizard.
+                </>
+              )}
+            </div>
+            <div className="flex gap-2 flex-shrink-0">
+              <Button variant="ghost" size="sm" onClick={onDismiss}>
+                Stay Here
+              </Button>
+              {hasBranches ? (
+                <Button size="sm" onClick={handleContinueToTeam}>
+                  Continue to Team
+                  <ArrowRight className="ml-1 h-3 w-3" />
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" onClick={handleReturnToWizard}>
+                  <ArrowLeft className="mr-1 h-3 w-3" />
+                  Back to Wizard
+                </Button>
+              )}
+            </div>
+          </div>
+        </AlertDescription>
+      </Alert>
+    </motion.div>
+  );
+}
+
+// ============================================================================
 // Main Component
 // ============================================================================
 
 export default function OrganizationStructureManagement() {
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
+  const [showWizardBanner, setShowWizardBanner] = useState(false);
+  const [returnStep, setReturnStep] = useState<string | null>(null);
   const { data, isLoading, error } = useWorkspaces();
+  const searchParams = useSearchParams();
+
+  // Check if user came from wizard
+  useEffect(() => {
+    const fromWizard = searchParams.get("from") === "wizard";
+    const step = searchParams.get("returnStep");
+    if (fromWizard && step) {
+      setShowWizardBanner(true);
+      setReturnStep(step);
+    }
+  }, [searchParams]);
 
   if (isLoading) {
     return <LoadingSkeleton />;
@@ -157,6 +247,17 @@ export default function OrganizationStructureManagement() {
     return <NoOrganization onCreateOrg={() => setShowCreateOrgDialog(true)} />;
   }
 
-  return <BranchesTab orgId={orgId} />;
+  return (
+    <div>
+      {showWizardBanner && returnStep && (
+        <WizardReturnBanner
+          orgId={orgId}
+          returnStep={returnStep}
+          onDismiss={() => setShowWizardBanner(false)}
+        />
+      )}
+      <BranchesTab orgId={orgId} />
+    </div>
+  );
 }
 

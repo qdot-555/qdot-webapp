@@ -70,6 +70,7 @@ interface BranchDialogProps {
   onOpenChange: (open: boolean) => void;
   branch?: Branch | null;
   parentBranches?: Branch[];
+  onSuccess?: () => void;
 }
 
 // ============================================================================
@@ -82,6 +83,7 @@ export default function BranchDialog({
   onOpenChange,
   branch,
   parentBranches = [],
+  onSuccess,
 }: BranchDialogProps) {
   const isEditing = !!branch;
   const [apiError, setApiError] = useState<string | null>(null);
@@ -143,6 +145,9 @@ export default function BranchDialog({
         await createBranch.mutateAsync(input);
       }
       onOpenChange(false);
+
+      // Call onSuccess callback if provided
+      onSuccess?.();
     } catch (err) {
       // Show error inline in the dialog
       const errorMessage = err instanceof Error ? err.message : "Failed to save branch";

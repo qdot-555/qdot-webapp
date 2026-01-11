@@ -8,6 +8,12 @@ import { getServerUser } from "@/lib/auth";
 // Schema for creating organization
 const CreateOrgSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters").max(100),
+  organizationCode: z
+    .string()
+    .min(1, "Organization code is required")
+    .max(10, "Organization code must be 10 characters or less")
+    .regex(/^[A-Z0-9-]+$/, "Organization code must contain only uppercase letters, numbers, and hyphens")
+    .transform((val) => val.toUpperCase()),
   slug: z.string().min(2).max(50).regex(/^[a-z0-9-]+$/, "Slug must be lowercase alphanumeric with hyphens").optional(),
   description: z.string().max(500).optional(),
   logoUrl: z.string().url().optional(),
@@ -91,7 +97,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { name, slug, description, logoUrl } = parse.data;
+  const { name, organizationCode, slug, description, logoUrl } = parse.data;
 
   try {
     // Check if user already owns an organization
@@ -108,6 +114,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Check if organization code is already taken
+    const existingCode = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.organizationCode, organizationCode))
+      .limit(1);
+
+    if (existingCode[0]) {
+      return NextResponse.json(
+        { ok: false, error: "Organization code is already taken. Please choose a different code." },
+        { status: 409 }
+      );
+    }
+
     // Generate slug if not provided
     const orgSlug = slug || `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now()}`;
 
@@ -119,6 +139,7 @@ export async function POST(req: NextRequest) {
       .insert(organizations)
       .values({
         name,
+        organizationCode,
         slug: orgSlug,
         description,
         logoUrl,
@@ -169,6 +190,7 @@ export async function POST(req: NextRequest) {
       organization: {
         id: newOrg.id,
         name: newOrg.name,
+        organizationCode: newOrg.organizationCode,
         slug: newOrg.slug,
         description: newOrg.description,
         logoUrl: newOrg.logoUrl,

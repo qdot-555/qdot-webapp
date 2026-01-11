@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { memberships, branches, branchMemberships } from "@/db/schema";
+import { memberships, branches, branchMemberships, organizations } from "@/db/schema";
 import { eq, and, sql, desc, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 
@@ -313,6 +313,15 @@ export async function POST(
         createdByUserId: user.id,
       })
       .returning();
+
+    // Update organization setup tracking - mark hasCreatedBranches as true
+    await db
+      .update(organizations)
+      .set({
+        hasCreatedBranches: true,
+        updatedAt: new Date(),
+      })
+      .where(eq(organizations.id, orgId));
 
     return NextResponse.json({
       ok: true,

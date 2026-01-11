@@ -33,6 +33,12 @@ import { useRouter } from "next/navigation";
 
 const orgSettingsSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters").max(100),
+  organizationCode: z
+    .string()
+    .min(1, "Organization code is required")
+    .max(10, "Organization code must be 10 characters or less")
+    .regex(/^[A-Z0-9-]+$/, "Organization code must contain only uppercase letters, numbers, and hyphens")
+    .transform((val) => val.toUpperCase()),
   description: z.string().max(500).optional(),
 });
 
@@ -62,15 +68,17 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
     resolver: zodResolver(orgSettingsSchema),
     defaultValues: {
       name: org?.name || "",
+      organizationCode: org?.organizationCode || "",
       description: org?.description || "",
     },
   });
 
   // Update form when org data loads
   if (org && !form.formState.isDirty) {
-    if (form.getValues("name") !== org.name) {
+    if (form.getValues("name") !== org.name || form.getValues("organizationCode") !== org.organizationCode) {
       form.reset({
         name: org.name,
+        organizationCode: org.organizationCode || "",
         description: org.description || "",
       });
     }
@@ -232,6 +240,34 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
               </div>
 
               <div className="space-y-2">
+                <Label htmlFor="organizationCode" className="flex items-center gap-2">
+                  Organization Code
+                  <span className="text-xs text-muted-foreground font-normal">
+                    (Used in payroll & business operations)
+                  </span>
+                </Label>
+                <Input
+                  id="organizationCode"
+                  placeholder="ACME"
+                  maxLength={10}
+                  className="font-mono uppercase"
+                  {...form.register("organizationCode")}
+                  onChange={(e) => {
+                    e.target.value = e.target.value.toUpperCase();
+                    form.register("organizationCode").onChange(e);
+                  }}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Max 10 characters. Only uppercase letters, numbers, and hyphens allowed.
+                </p>
+                {form.formState.errors.organizationCode && (
+                  <p className="text-sm text-destructive">
+                    {form.formState.errors.organizationCode.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2">
                 <Label htmlFor="description">Description (optional)</Label>
                 <Textarea
                   id="description"
@@ -271,6 +307,12 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
             <CardTitle>Organization Info</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
+            <div className="flex justify-between text-sm">
+              <span className="text-muted-foreground">Organization Code</span>
+              <code className="bg-muted px-2 py-0.5 rounded text-xs font-mono font-semibold">
+                {org?.organizationCode}
+              </code>
+            </div>
             <div className="flex justify-between text-sm">
               <span className="text-muted-foreground">Slug</span>
               <code className="bg-muted px-2 py-0.5 rounded text-xs">

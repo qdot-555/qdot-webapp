@@ -54,11 +54,23 @@ export const organizations = pgTable(
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     name: text("name").notNull(),
+    organizationCode: text("organization_code").notNull().unique(),  // Short code for payroll/business use (e.g., "ACME", "IBM")
     ownerUserId: uuid("owner_user_id"),  // User who created this org (limited to 1 per user)
     slug: text("slug").unique(),
     description: text("description"),
     logoUrl: text("logo_url"),
     settings: jsonb("settings").default({}),
+
+    // Setup progress tracking
+    setupComplete: boolean("setup_complete").default(false),
+    onboardingStep: text("onboarding_step"),  // 'welcome' | 'team' | 'structure' | 'profile' | 'complete' | null
+    setupCompletedAt: timestamp("setup_completed_at", { withTimezone: true }),
+
+    // Track what's been configured (for progress indicators)
+    hasInvitedMembers: boolean("has_invited_members").default(false),
+    hasCreatedBranches: boolean("has_created_branches").default(false),
+    hasCompletedProfile: boolean("has_completed_profile").default(false),
+
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -66,6 +78,7 @@ export const organizations = pgTable(
     index("org_name_idx").on(t.name),
     uniqueIndex("idx_org_owner").on(t.ownerUserId),  // One org per user
     index("idx_organizations_slug").on(t.slug),
+    uniqueIndex("idx_org_code").on(t.organizationCode),  // Unique organization code
   ]
 );
 
