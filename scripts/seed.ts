@@ -15,7 +15,7 @@ async function main() {
 
   // Create org
   const orgId = randomUUID();
-  await db.insert(organizations).values({ id: orgId, name: "Demo Org" });
+  await db.insert(organizations).values({ id: orgId, name: "Demo Org", organizationCode: "DEMO-ORG" });
 
   // Create board
   const boardId = randomUUID();
