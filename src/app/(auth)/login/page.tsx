@@ -16,6 +16,7 @@ import { PasswordInput } from "@/components/ui/password-input";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
 import { useFormValidation, type FieldConfig } from "@/lib/hooks/useFormValidation";
 import type { ValidationResult } from "@/lib/validations/form-validation";
+import AuthLoadingOverlay, { type AuthLoadingStep } from "@/components/auth/AuthLoadingOverlay";
 
 type LoginTab = "email" | "mobile";
 
@@ -100,6 +101,8 @@ function LoginPageContent() {
   const [isLoading, setIsLoading] = useState(false);
   const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
   const [authError, setAuthError] = useState<AuthError | null>(null);
+  const [isAuthSuccess, setIsAuthSuccess] = useState(false);
+  const [authLoadingStep, setAuthLoadingStep] = useState<AuthLoadingStep>("authenticating");
 
   // Check for special messages from signup flow
   const message = searchParams.get("message");
@@ -289,9 +292,19 @@ function LoginPageContent() {
 
       // If we have a user (valid credentials), let them in regardless of email confirmation
       if (data?.user) {
+        // Show loading overlay with success state
+        setIsAuthSuccess(true);
+        setAuthLoadingStep("loading-profile");
         toast.success("Signed in successfully!");
-        // Redirect to the original destination if provided, otherwise go to dashboard
-        router.push(redirectUrl || "/dashboard");
+
+        // Brief delay to show loading state, then redirect
+        setTimeout(() => {
+          setAuthLoadingStep("loading-workspace");
+          setTimeout(() => {
+            setAuthLoadingStep("redirecting");
+            router.push(redirectUrl || "/dashboard");
+          }, 400);
+        }, 400);
         return;
       }
 
@@ -358,7 +371,11 @@ function LoginPageContent() {
   }
 
   return (
-    <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
+    <>
+      {/* Auth Loading Overlay - shown after successful authentication */}
+      <AuthLoadingOverlay isVisible={isAuthSuccess} step={authLoadingStep} />
+
+      <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
       {/* Branding Area */}
       <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 p-8 text-white">
         <div className="max-w-md space-y-4">
@@ -732,7 +749,8 @@ function LoginPageContent() {
           </CardContent>
         </Card>
       </div>
-    </div>
+      </div>
+    </>
   );
 }
 

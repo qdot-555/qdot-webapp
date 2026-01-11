@@ -26,6 +26,7 @@ import {
   validateConfirmPassword,
   validateOptionalText,
 } from "@/lib/validations/form-validation";
+import AuthLoadingOverlay, { type AuthLoadingStep } from "@/components/auth/AuthLoadingOverlay";
 
 interface SignupFormData extends Record<string, unknown> {
   name: string;
@@ -79,6 +80,8 @@ function SignupPageContent() {
   const [isLoading, setIsLoading] = useState(false);
   const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [isAuthSuccess, setIsAuthSuccess] = useState(false);
+  const [authLoadingStep, setAuthLoadingStep] = useState<AuthLoadingStep>("authenticating");
 
   // Check if this is an invitation-related signup
   const isInvitationSignup = invitationPending || (redirectUrl?.includes("/invite/") ?? false);
@@ -241,8 +244,14 @@ function SignupPageContent() {
           toast.success("Account created successfully!");
         }
 
-        // Redirect to intended destination or onboarding
-        router.push(redirectUrl || "/onboarding");
+        // Show loading overlay and redirect to intended destination or onboarding
+        setIsAuthSuccess(true);
+        setAuthLoadingStep("loading-workspace");
+
+        setTimeout(() => {
+          setAuthLoadingStep("redirecting");
+          router.push(redirectUrl || "/onboarding");
+        }, 500);
       } else {
         // Edge case: no user and no session
         toast.error("Something went wrong. Please try again.");
@@ -280,7 +289,11 @@ function SignupPageContent() {
   }
 
   return (
-    <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
+    <>
+      {/* Auth Loading Overlay - shown after successful signup */}
+      <AuthLoadingOverlay isVisible={isAuthSuccess} step={authLoadingStep} />
+
+      <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
       {/* Branding Area */}
       <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 p-8 text-white">
         <div className="max-w-md space-y-4">
@@ -657,7 +670,8 @@ function SignupPageContent() {
           </CardContent>
         </Card>
       </div>
-    </div>
+      </div>
+    </>
   );
 }
 
