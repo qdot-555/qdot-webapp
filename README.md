@@ -1,29 +1,34 @@
 # TaskPilot - Task Management Application
 
-A modern, JIRA-like task management web application built with Next.js 15, featuring Kanban boards with drag-and-drop functionality, real-time collaboration, and enterprise-grade authentication.
+A modern, JIRA-like task management web application built with Next.js 16, featuring Kanban boards with drag-and-drop functionality, real-time collaboration, and enterprise-grade authentication.
 
 > 🎯 **New to this project?** Follow the [Quick Start Guide](#-quick-start-5-minutes) to get running in under 5 minutes!
 
-> 🤖 **AI Coding Assistant?** Start with the [AI Agent Quick Reference](docs/AI_QUICK_REFERENCE.md) for development guidelines and patterns.
+> 🤖 **AI Coding Assistant?** Start with the [AI Agent Quick Reference](apps/taskpilot/docs/AI_QUICK_REFERENCE.md) for development guidelines and patterns.
+
+> 📚 **Documentation?** Run `yarn docs:dev` to view the full documentation site.
+
+## 📁 Monorepo Structure
+
+This is a Yarn Workspaces monorepo containing:
+
+```
+task-management/
+├── apps/
+│   ├── taskpilot/     # Main Next.js application
+│   └── docs/          # VitePress documentation site
+├── packages/          # Shared packages (future)
+├── package.json       # Root workspace configuration
+└── README.md
+```
 
 ## 📋 Table of Contents
 
 - [Quick Start (5 minutes)](#-quick-start-5-minutes)
-- [Getting Started (Detailed)](#getting-started-detailed)
-  - [Prerequisites](#prerequisites)
-  - [Step 1: Install Node.js](#step-1-install-nodejs)
-  - [Step 2: Clone the Repository](#step-2-clone-the-repository)
-  - [Step 3: Install Dependencies](#step-3-install-dependencies)
-  - [Step 4: Environment Setup](#step-4-environment-setup)
-  - [Step 5: Run the Application](#step-5-run-the-application)
-- [Environment Variables Reference](#environment-variables-reference)
-- [Setting Up Supabase (Optional)](#setting-up-supabase-optional)
-- [Setting Up Email (SMTP) for Invitations](#setting-up-email-smtp-for-invitations)
 - [Available Scripts](#available-scripts)
 - [Project Structure](#project-structure)
-- [Troubleshooting](#troubleshooting)
-- [Technical Documentation](#technical-documentation)
-- [Learn More](#learn-more)
+- [Environment Setup](#environment-setup)
+- [Documentation](#documentation)
 - [Deployment](#deployment)
 
 ---
@@ -37,21 +42,17 @@ For developers who want to get started immediately with **development mode** (no
 git clone <repository-url>
 cd task-management
 
-# 2. Install dependencies (this downloads all required packages)
-npm install
+# 2. Install dependencies (all workspaces)
+yarn install
 
 # 3. Create environment file
-# On Windows (PowerShell):
-New-Item -Path .env.local -ItemType File
-# On Mac/Linux:
-touch .env.local
+cp apps/taskpilot/.env.example apps/taskpilot/.env.local
 
-# 4. Add minimal configuration to .env.local (copy these 2 lines):
+# 4. Edit apps/taskpilot/.env.local and set:
 # DEV_MODE=true
-# APP_NAME=TaskPilot
 
 # 5. Start the development server
-npm run dev
+yarn dev
 
 # 6. Open http://localhost:3000 in your browser
 # 7. Login with any email/password (development mode accepts anything)
@@ -517,85 +518,82 @@ If you're stuck:
 
 ## Available Scripts
 
-> **What are npm scripts?** These are shortcuts for common commands. You run them with `npm run <script-name>`.
+Run these from the root directory using `yarn <script-name>`.
 
-### Daily Development Commands
+### Main Application (TaskPilot)
 
-| Command | What it Does | When to Use |
-|---------|--------------|-------------|
-| `npm run dev` | Starts the app on localhost:3000 | Every time you start working |
-| `npm run lint` | Checks code for common mistakes | Before committing code |
-| `npm run typecheck` | Checks TypeScript for errors | Before committing code |
-| `npm run test` | Runs all tests once | Before committing code |
-| `npm run test:watch` | Runs tests and re-runs on file changes | While writing tests |
+| Command | What it Does |
+|---------|--------------|
+| `yarn dev` | Start TaskPilot dev server on localhost:3000 |
+| `yarn build` | Build TaskPilot for production |
+| `yarn start` | Run production build |
+| `yarn lint` | Run linter |
+| `yarn typecheck` | Run TypeScript type checking |
+| `yarn test` | Run tests |
 
-### Build & Deployment Commands
+### Documentation (VitePress)
 
-| Command | What it Does | When to Use |
-|---------|--------------|-------------|
-| `npm run build` | Creates optimized production files | Before deploying |
-| `npm run start` | Runs the production build | Testing production build locally |
-| `npm run coverage` | Runs tests and shows coverage report | Checking test coverage |
+| Command | What it Does |
+|---------|--------------|
+| `yarn docs:dev` | Start docs dev server |
+| `yarn docs:build` | Build docs for production |
+| `yarn docs:preview` | Preview built docs |
 
-### Database Commands
+### Workspace-Specific Commands
 
-> ⚠️ These commands require `DATABASE_URL` to be configured in `.env.local`
+You can also run commands in specific workspaces:
 
-| Command | What it Does | When to Use |
-|---------|--------------|-------------|
-| `npm run drizzle:generate` | Creates migration files from schema changes | After modifying `src/db/schema.ts` |
-| `npm run drizzle:push` | Applies schema changes to database | After generating migrations |
-| `npm run db:rls` | Sets up Row Level Security in Supabase | Initial database setup |
-| `npm run db:seed` | Adds sample data to the database | After initial setup or to reset data |
+```bash
+# Run command in taskpilot workspace
+yarn workspace taskpilot <command>
+
+# Run command in docs workspace
+yarn workspace docs <command>
+```
 
 ---
 
 ## Project Structure
 
-> **Where do I find things?** Here's a quick guide to the important folders:
-
 ```
 task-management/
-├── src/                  # 📁 Main source code (you'll work here most)
-│   ├── app/              #    Pages and API endpoints (Next.js App Router)
-│   │   ├── (auth)/       #    Login/authentication pages
-│   │   ├── api/          #    Backend API routes
-│   │   ├── board/        #    Kanban board pages
-│   │   ├── dashboard/    #    Dashboard page
-│   │   └── settings/     #    User settings pages
-│   ├── components/       #    Reusable UI components
-│   │   └── ui/           #    Base components (Button, Card, Dialog, etc.)
-│   ├── data/             #    Database queries and data stores
-│   ├── db/               #    Database schema definitions
-│   ├── domain/           #    Business logic
-│   └── lib/              #    Utility functions and configurations
-├── tests/                # 🧪 Test files
-├── scripts/              # 🔧 Database setup scripts
-├── drizzle/              # 📊 Database migration files
-├── public/               # 🖼️ Static assets (images, icons)
-├── docs/                 # 📚 Documentation
-├── .env.local            # 🔐 Your local environment variables (not in Git)
-├── package.json          # 📦 Project dependencies and scripts
-└── README.md             # 📖 This file!
+├── apps/
+│   ├── taskpilot/            # 📱 Main Next.js application
+│   │   ├── src/
+│   │   │   ├── app/          # Next.js App Router pages & API
+│   │   │   ├── components/   # React components
+│   │   │   ├── lib/          # Utilities and hooks
+│   │   │   ├── db/           # Database schema
+│   │   │   └── data/         # Data access layer
+│   │   ├── drizzle/          # Database migrations
+│   │   ├── tests/            # Test files
+│   │   ├── docs/             # Markdown documentation
+│   │   └── package.json
+│   └── docs/                 # 📚 VitePress documentation site
+│       ├── .vitepress/       # VitePress configuration
+│       ├── guide/            # User guides
+│       ├── api/              # API reference
+│       └── package.json
+├── packages/                 # 📦 Shared packages (future)
+├── package.json              # Root workspace configuration
+└── README.md
 ```
-
-### Key Files to Know
-
-| File | Purpose |
-|------|---------|
-| `src/app/page.tsx` | Landing page |
-| `src/app/layout.tsx` | Main layout wrapper |
-| `src/db/schema.ts` | Database table definitions |
-| `src/components/ui/` | All base UI components |
-| `package.json` | Dependencies and npm scripts |
-
-> 📖 For detailed architecture documentation, see [docs/TECHNICAL_OVERVIEW.md](./docs/TECHNICAL_OVERVIEW.md)
 
 ---
 
-## Technical Documentation
+## Documentation
 
-📚 **[Complete Documentation Index](./docs/INDEX.md)** - Find all documentation organized by category and task
+This project has two types of documentation:
+
+1. **VitePress Site** (`apps/docs/`) - Interactive documentation site
+   ```bash
+   yarn docs:dev  # Start at http://localhost:5173
+   ```
+
+2. **Markdown Docs** (`apps/taskpilot/docs/`) - Development documentation
+   - [Technical Overview](apps/taskpilot/docs/TECHNICAL_OVERVIEW.md)
+   - [AI Quick Reference](apps/taskpilot/docs/AI_QUICK_REFERENCE.md)
+   - [Multi-Tenancy Spec](apps/taskpilot/docs/MULTI_TENANCY_SPEC.md)
 
 ### Quick Links
 
