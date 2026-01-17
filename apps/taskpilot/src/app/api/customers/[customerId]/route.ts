@@ -81,7 +81,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   const parse = updateCustomerSchema.safeParse(json);
   if (!parse.success) {
     return NextResponse.json(
-      { ok: false, error: parse.error.errors[0]?.message || "Validation failed" },
+      { ok: false, error: parse.error.issues[0]?.message || "Validation failed" },
       { status: 400 }
     );
   }

@@ -5,6 +5,16 @@ import { boards, columns, organizations, tasks } from "@/db/schema";
 
 dotenv.config({ path: ".env.local" });
 
+// Generate a short unique identifier for org deep links
+function generateOrgIdentifier(): string {
+  const chars = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let result = "";
+  for (let i = 0; i < 8; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
+}
+
 async function main() {
   if (!process.env.DATABASE_URL) {
     console.error("DATABASE_URL is not set. Please set it in .env.local");
@@ -15,7 +25,12 @@ async function main() {
 
   // Create org
   const orgId = randomUUID();
-  await db.insert(organizations).values({ id: orgId, name: "Demo Org", organizationCode: "DEMO-ORG" });
+  await db.insert(organizations).values({
+    id: orgId,
+    name: "Demo Org",
+    organizationCode: "DEMO-ORG",
+    orgIdentifier: generateOrgIdentifier(),
+  });
 
   // Create board
   const boardId = randomUUID();

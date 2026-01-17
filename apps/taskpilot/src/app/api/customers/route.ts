@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
   const parse = createCustomerSchema.safeParse(json);
   if (!parse.success) {
     return NextResponse.json(
-      { ok: false, error: parse.error.errors[0]?.message || "Validation failed" },
+      { ok: false, error: parse.error.issues[0]?.message || "Validation failed" },
       { status: 400 }
     );
   }
