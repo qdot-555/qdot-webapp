@@ -39,3 +39,17 @@ export {
   getInitials,
 } from "./profile";
 
+// Customer validation schemas and types
+export {
+  customerSchema,
+  customerFormDefaults,
+  createCustomerSchema,
+  updateCustomerSchema,
+  balanceTypeOptions,
+  type CustomerFormValues,
+  type CustomerData,
+  type BalanceType,
+  type CreateCustomerInput,
+  type UpdateCustomerInput,
+} from "./customer";
+

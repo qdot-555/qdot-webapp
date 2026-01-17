@@ -403,3 +403,54 @@ export const invitationBranches = pgTable(
   ]
 );
 
+// ============================================================================
+// BALANCE TYPE ENUM
+// Used for customer opening balance (debit or credit)
+// ============================================================================
+
+export const balanceTypeEnum = pgEnum("balance_type", ["debit", "credit"]);
+
+// ============================================================================
+// CUSTOMERS TABLE (NEW)
+// Customer profiles with individual and company information
+// ============================================================================
+
+export const customers = pgTable(
+  "customers",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").notNull(),  // Organization this customer belongs to
+    workspaceId: uuid("workspace_id"),  // Primary isolation key for multi-tenancy
+
+    // Individual Customer Details (Required)
+    customerName: text("customer_name").notNull(),
+    phoneNumber: text("phone_number").notNull(),
+    email: text("email").notNull(),
+
+    // Company Details (Optional)
+    companyName: text("company_name"),
+    companyAddress: text("company_address"),
+    companyPhone: text("company_phone"),
+    gstin: text("gstin"),  // GST Identification Number
+
+    // Financial Fields (Optional)
+    openingBalance: text("opening_balance"),  // Stored as string to preserve decimal precision
+    balanceType: balanceTypeEnum("balance_type"),  // "debit" or "credit"
+
+    // Metadata
+    isActive: boolean("is_active").notNull().default(true),
+    createdByUserId: uuid("created_by_user_id").notNull(),  // User who created this customer
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_customers_org").on(t.orgId),
+    index("idx_customers_workspace").on(t.workspaceId),
+    index("idx_customers_name").on(t.customerName),
+    index("idx_customers_email").on(t.email),
+    index("idx_customers_company").on(t.companyName),
+    index("idx_customers_gstin").on(t.gstin),
+    index("idx_customers_active").on(t.orgId, t.isActive),
+  ]
+);
+

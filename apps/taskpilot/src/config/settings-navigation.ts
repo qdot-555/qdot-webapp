@@ -18,6 +18,7 @@ import {
   UserCircle,
   Lock,
   GitBranch,
+  UserPlus,
   type LucideIcon,
 } from "lucide-react";
 
@@ -96,6 +97,7 @@ export const settingsItems: NavItem[] = [
   { title: "Company Profile", href: "/settings/organization", icon: Building2 },
   { title: "Organization Structure", href: "/settings/organization-structure", icon: GitBranch },
   { title: "Team Management", href: "/settings/team", icon: Users },
+  { title: "Customer Management", href: "/settings/customers", icon: UserPlus },
   { title: "Password", href: "/settings/password", icon: Lock },
 ];
 
