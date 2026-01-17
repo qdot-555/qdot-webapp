@@ -54,8 +54,9 @@ export const organizations = pgTable(
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     name: text("name").notNull(),
-    organizationCode: text("organization_code").notNull().unique(),  // Short code for payroll/business use (e.g., "ACME", "IBM")
-    ownerUserId: uuid("owner_user_id"),  // User who created this org (limited to 1 per user)
+    organizationCode: text("organization_code").notNull(),  // Short code for internal business use (e.g., "ACME", "IBM") - NOT globally unique
+    orgIdentifier: text("org_identifier").notNull().unique(),  // Auto-generated unique identifier for deep links (e.g., "xK9mN2pQ")
+    ownerUserId: uuid("owner_user_id"),  // User who created this org (users can create multiple organizations)
     slug: text("slug").unique(),
     description: text("description"),
     logoUrl: text("logo_url"),
@@ -76,9 +77,10 @@ export const organizations = pgTable(
   },
   (t) => [
     index("org_name_idx").on(t.name),
-    uniqueIndex("idx_org_owner").on(t.ownerUserId),  // One org per user
+    index("idx_org_owner").on(t.ownerUserId),  // Index for owner lookups (non-unique: users can own multiple orgs)
     index("idx_organizations_slug").on(t.slug),
-    uniqueIndex("idx_org_code").on(t.organizationCode),  // Unique organization code
+    index("idx_org_code").on(t.organizationCode),  // Non-unique index for organization code lookups
+    uniqueIndex("idx_org_identifier").on(t.orgIdentifier),  // Unique index for deep link identifier
   ]
 );
 

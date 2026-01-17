@@ -470,13 +470,25 @@ ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS
 ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS
     updated_at TIMESTAMPTZ DEFAULT NOW();
 
--- Add constraint: one organization per user
-CREATE UNIQUE INDEX idx_org_owner_unique ON public.organizations(owner_user_id)
+-- Add org_identifier for deep links (auto-generated, globally unique)
+ALTER TABLE public.organizations ADD COLUMN IF NOT EXISTS
+    org_identifier TEXT NOT NULL DEFAULT '';
+
+-- Index for owner lookups (non-unique: users can own multiple organizations)
+CREATE INDEX idx_org_owner ON public.organizations(owner_user_id)
     WHERE owner_user_id IS NOT NULL;
 
 -- Index for slug lookups
 CREATE INDEX idx_organizations_slug ON public.organizations(slug);
+
+-- Index for organization code lookups (non-unique: for internal business use)
+CREATE INDEX idx_org_code ON public.organizations(organization_code);
+
+-- Unique index for org_identifier (used for deep links)
+CREATE UNIQUE INDEX idx_org_identifier ON public.organizations(org_identifier);
 ```
+
+**Note:** The `organization_code` field is for internal business use (payroll, invoices) and is NOT globally unique. Multiple organizations can use the same code. The `org_identifier` is auto-generated using nanoid and is globally unique, used for deep links like `/org/xK9mN2pQ`.
 
 #### 5.3.3 `memberships` Table (Modified)
 
@@ -2170,7 +2182,7 @@ const stepsBySource = {
 | **Invitation token theft** | Single-use tokens, 7-day expiry, email verification |
 | **Session hijacking** | HttpOnly cookies, secure flag, SameSite |
 | **Enumeration attacks** | Rate limiting on invitation endpoints |
-| **Unauthorized org creation** | Database constraint (1 org per user) |
+| **Unauthorized org creation** | Authentication required, unique organization codes |
 | **Member impersonation** | JWT validation on every request |
 
 ### 12.2 Security Checklist

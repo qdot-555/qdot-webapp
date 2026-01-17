@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { nanoid } from "nanoid";
 import { db } from "@/data/store";
 import { organizations, workspaces, memberships, profiles } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+
+// Generate a URL-safe unique identifier for deep links
+function generateOrgIdentifier(): string {
+  return nanoid(10); // 10 characters, URL-safe
+}
 
 // Schema for creating organization
 const CreateOrgSchema = z.object({
@@ -74,7 +80,8 @@ export async function GET() {
 
 /**
  * POST /api/organizations
- * Create a new organization (limited to 1 per user)
+ * Create a new organization
+ * Users can create multiple organizations (no limit)
  */
 export async function POST(req: NextRequest) {
   const user = await getServerUser();
@@ -100,36 +107,11 @@ export async function POST(req: NextRequest) {
   const { name, organizationCode, slug, description, logoUrl } = parse.data;
 
   try {
-    // Check if user already owns an organization
-    const existingOrg = await db
-      .select({ id: organizations.id })
-      .from(organizations)
-      .where(eq(organizations.ownerUserId, user.id))
-      .limit(1);
-
-    if (existingOrg[0]) {
-      return NextResponse.json(
-        { ok: false, error: "You already own an organization. Only 1 organization per user is allowed." },
-        { status: 409 }
-      );
-    }
-
-    // Check if organization code is already taken
-    const existingCode = await db
-      .select({ id: organizations.id })
-      .from(organizations)
-      .where(eq(organizations.organizationCode, organizationCode))
-      .limit(1);
-
-    if (existingCode[0]) {
-      return NextResponse.json(
-        { ok: false, error: "Organization code is already taken. Please choose a different code." },
-        { status: 409 }
-      );
-    }
-
     // Generate slug if not provided
     const orgSlug = slug || `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now()}`;
+
+    // Generate unique org_identifier for deep links
+    const orgIdentifier = generateOrgIdentifier();
 
     // Create organization, workspace, and membership in a transaction-like sequence
     const now = new Date();
@@ -140,6 +122,7 @@ export async function POST(req: NextRequest) {
       .values({
         name,
         organizationCode,
+        orgIdentifier,
         slug: orgSlug,
         description,
         logoUrl,
@@ -191,10 +174,13 @@ export async function POST(req: NextRequest) {
         id: newOrg.id,
         name: newOrg.name,
         organizationCode: newOrg.organizationCode,
+        orgIdentifier: newOrg.orgIdentifier,
         slug: newOrg.slug,
         description: newOrg.description,
         logoUrl: newOrg.logoUrl,
         createdAt: newOrg.createdAt?.toISOString(),
+        // Deep link URL for sharing
+        deepLink: `/org/${newOrg.orgIdentifier}`,
       },
       workspace: {
         id: newWorkspace.id,

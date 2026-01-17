@@ -7,14 +7,33 @@ import { toast } from "sonner";
 // Types
 // ============================================================================
 
+/**
+ * Organization statistics (only available for owner/admin users)
+ * These counts are displayed in the WorkspaceSwitcher for organizations
+ * where the user has sufficient permissions.
+ */
+export interface OrganizationStats {
+  /** Number of active members in the organization */
+  memberCount: number;
+  /** Number of active branches (departments, offices, teams) */
+  branchCount: number;
+  /** Number of boards in the organization */
+  boardCount: number;
+}
+
 export interface Workspace {
   id: string;
   name: string;
   slug: string;
   type: "personal" | "organization";
   orgId?: string;
+  /** Organization identifier for deep links (e.g., "xK9mN2pQ") */
+  orgIdentifier?: string;
+  /** Deep link URL for the organization (e.g., "/org/xK9mN2pQ") */
+  deepLink?: string;
   role?: "owner" | "admin" | "member" | "viewer";
-  memberCount?: number;
+  /** Organization statistics - only present for org workspaces where user is owner/admin */
+  stats?: OrganizationStats;
   createdAt: string;
 }
 
@@ -28,6 +47,10 @@ export interface Organization {
   id: string;
   name: string;
   organizationCode: string;
+  /** Unique identifier for deep links (e.g., "xK9mN2pQ") */
+  orgIdentifier?: string;
+  /** Deep link URL for the organization (e.g., "/org/xK9mN2pQ") */
+  deepLink?: string;
   slug: string;
   description?: string;
   logoUrl?: string;

@@ -5,7 +5,7 @@ import { motion } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Building2, Loader2, Save, AlertTriangle, Trash2 } from "lucide-react";
+import { Building2, Loader2, Save, AlertTriangle, Trash2, Copy, Check, Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -58,11 +58,25 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
   const [deleteStep, setDeleteStep] = useState<"check" | "confirm" | "deleting">("check");
   const [deletionInfo, setDeletionInfo] = useState<any>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const router = useRouter();
   const queryClient = useQueryClient();
   const { data, isLoading } = useOrganization(orgId);
   const org = data?.organization;
+
+  // Generate deep link URL
+  const deepLinkUrl = org?.deepLink
+    ? `${typeof window !== 'undefined' ? window.location.origin : ''}${org.deepLink}`
+    : null;
+
+  const handleCopyDeepLink = async () => {
+    if (!deepLinkUrl) return;
+    await navigator.clipboard.writeText(deepLinkUrl);
+    setCopied(true);
+    toast.success("Organization link copied!");
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   const form = useForm<OrgSettingsFormData>({
     resolver: zodResolver(orgSettingsSchema),
@@ -296,6 +310,61 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
                 </Button>
               </div>
             </form>
+          </CardContent>
+        </Card>
+      </motion.div>
+
+      {/* Share Organization Link */}
+      <motion.div variants={staggerItem}>
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Link2 className="h-5 w-5" />
+              Share Organization Link
+            </CardTitle>
+            <CardDescription>
+              Share this link to let members quickly switch to this organization
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {deepLinkUrl ? (
+              <div className="flex items-center gap-2">
+                <div className="flex-1 flex items-center gap-2 rounded-lg border bg-muted/50 p-3">
+                  <input
+                    type="text"
+                    value={deepLinkUrl}
+                    readOnly
+                    className="flex-1 bg-transparent text-sm text-muted-foreground truncate outline-none font-mono"
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant={copied ? "default" : "outline"}
+                  onClick={handleCopyDeepLink}
+                  className="shrink-0"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="mr-1 h-4 w-4" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="mr-1 h-4 w-4" />
+                      Copy Link
+                    </>
+                  )}
+                </Button>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Deep link not available for this organization.
+              </p>
+            )}
+            <p className="mt-3 text-xs text-muted-foreground">
+              When users click this link, they&apos;ll be prompted to log in if needed,
+              then automatically switched to this organization.
+            </p>
           </CardContent>
         </Card>
       </motion.div>

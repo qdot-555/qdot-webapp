@@ -12,6 +12,11 @@ import {
   Plus,
   Settings,
   Loader2,
+  Users,
+  GitBranch,
+  LayoutGrid,
+  Copy,
+  Link2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -24,6 +29,12 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   dropdownVariants,
   staggerContainer,
   staggerItem,
@@ -32,6 +43,7 @@ import {
 import { useWorkspaces, useSwitchWorkspace, type Workspace } from "@/lib/hooks/useWorkspaces";
 import Link from "next/link";
 import CreateOrganizationDialog from "./CreateOrganizationDialog";
+import { toast } from "sonner";
 
 // ============================================================================
 // Sub-components
@@ -41,63 +53,216 @@ interface WorkspaceItemProps {
   workspace: Workspace;
   isActive: boolean;
   onSelect: () => void;
+  onCopyLink?: () => void;
   isSwitching: boolean;
+  copiedId?: string | null;
 }
 
-function WorkspaceItem({ workspace, isActive, onSelect, isSwitching }: WorkspaceItemProps) {
-  const Icon = workspace.type === "personal" ? User : Building2;
-  
+// ============================================================================
+// Organization Statistics Configuration
+// ============================================================================
+
+/**
+ * Color and styling configuration for organization statistics
+ * Uses colors consistent with the TaskPilot design system
+ */
+const statsConfig = {
+  members: {
+    icon: Users,
+    label: "Team Members",
+    description: "Active members in your organization",
+    color: "text-blue-500 dark:text-blue-400",
+    bgColor: "bg-blue-500/10 dark:bg-blue-500/20",
+    hoverBg: "hover:bg-blue-500/15 dark:hover:bg-blue-500/25",
+  },
+  branches: {
+    icon: GitBranch,
+    label: "Branches",
+    description: "Departments, offices & teams",
+    color: "text-emerald-500 dark:text-emerald-400",
+    bgColor: "bg-emerald-500/10 dark:bg-emerald-500/20",
+    hoverBg: "hover:bg-emerald-500/15 dark:hover:bg-emerald-500/25",
+  },
+  boards: {
+    icon: LayoutGrid,
+    label: "Boards",
+    description: "Task boards for your projects",
+    color: "text-amber-500 dark:text-amber-400",
+    bgColor: "bg-amber-500/10 dark:bg-amber-500/20",
+    hoverBg: "hover:bg-amber-500/15 dark:hover:bg-amber-500/25",
+  },
+} as const;
+
+type StatType = keyof typeof statsConfig;
+
+interface StatItemProps {
+  type: StatType;
+  count: number;
+}
+
+/**
+ * Single stat item with icon and count for organization statistics
+ * Features color-coded icons, hover effects, and descriptive tooltips
+ */
+function StatItem({ type, count }: StatItemProps) {
+  const config = statsConfig[type];
+  const Icon = config.icon;
+
   return (
-    <motion.button
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <motion.div
+          className={cn(
+            "flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors cursor-default",
+            config.bgColor,
+            config.hoverBg
+          )}
+          whileHover={{ scale: 1.05 }}
+          whileTap={{ scale: 0.98 }}
+        >
+          <Icon className={cn("h-3 w-3", config.color)} />
+          <span className={cn("text-[10px] font-semibold tabular-nums", config.color)}>
+            {count}
+          </span>
+        </motion.div>
+      </TooltipTrigger>
+      <TooltipContent
+        side="bottom"
+        className="text-xs px-3 py-2"
+        sideOffset={4}
+      >
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium">{count} {config.label}</span>
+          <span className="text-muted-foreground text-[10px]">{config.description}</span>
+        </div>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * Organization statistics display component
+ * Shows member, branch, and board counts as color-coded badges with icons
+ * Only rendered for owner/admin users who have stats available
+ */
+function OrganizationStatsDisplay({ stats }: { stats: Workspace["stats"] }) {
+  if (!stats) return null;
+
+  return (
+    <TooltipProvider delayDuration={200}>
+      <motion.div
+        className="flex items-center gap-1.5 mt-1.5"
+        initial={{ opacity: 0, y: -4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2, delay: 0.1 }}
+      >
+        <StatItem type="members" count={stats.memberCount} />
+        <StatItem type="branches" count={stats.branchCount} />
+        <StatItem type="boards" count={stats.boardCount} />
+      </motion.div>
+    </TooltipProvider>
+  );
+}
+
+function WorkspaceItem({ workspace, isActive, onSelect, onCopyLink, isSwitching, copiedId }: WorkspaceItemProps) {
+  const Icon = workspace.type === "personal" ? User : Building2;
+  const hasStats = workspace.type === "organization" && workspace.stats;
+  const hasDeepLink = workspace.type === "organization" && workspace.deepLink;
+  const isCopied = copiedId === workspace.id;
+
+  const handleCopyClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onCopyLink?.();
+  };
+
+  return (
+    <motion.div
       variants={staggerItem}
-      onClick={onSelect}
-      disabled={isSwitching}
-      className={cn(
-        "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm",
-        "transition-colors hover:bg-accent focus:bg-accent focus:outline-none",
-        "disabled:opacity-50 disabled:cursor-not-allowed",
-        isActive && "bg-accent"
-      )}
-      whileHover={{ x: 2 }}
-      whileTap={{ scale: 0.98 }}
+      className="group relative"
     >
-      <div className={cn(
-        "flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
-        workspace.type === "personal" 
-          ? "bg-primary/10 text-primary" 
-          : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
-      )}>
-        <Icon className="h-4 w-4" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
-          <span className="font-medium truncate">{workspace.name}</span>
-          {isActive && (
-            <motion.div
-              initial={{ scale: 0 }}
-              animate={{ scale: 1 }}
-              transition={{ type: "spring", stiffness: 500, damping: 30 }}
-            >
-              <Check className="h-4 w-4 text-primary shrink-0" />
-            </motion.div>
-          )}
+      <motion.button
+        onClick={onSelect}
+        disabled={isSwitching}
+        className={cn(
+          "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm",
+          "transition-colors hover:bg-accent focus:bg-accent focus:outline-none",
+          "disabled:opacity-50 disabled:cursor-not-allowed",
+          isActive && "bg-accent"
+        )}
+        whileHover={{ x: 2 }}
+        whileTap={{ scale: 0.98 }}
+      >
+        <div className={cn(
+          "flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
+          workspace.type === "personal"
+            ? "bg-primary/10 text-primary"
+            : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+        )}>
+          <Icon className="h-4 w-4" />
         </div>
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="capitalize">{workspace.type}</span>
-          {workspace.role && workspace.role !== "owner" && (
-            <>
-              <span>•</span>
-              <Badge variant="outline" className="h-4 px-1 text-[10px] font-normal">
-                {workspace.role}
-              </Badge>
-            </>
-          )}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="font-medium truncate">{workspace.name}</span>
+            {isActive && (
+              <motion.div
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ type: "spring", stiffness: 500, damping: 30 }}
+              >
+                <Check className="h-4 w-4 text-primary shrink-0" />
+              </motion.div>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="capitalize">{workspace.type}</span>
+            {workspace.role && workspace.role !== "owner" && (
+              <>
+                <span>•</span>
+                <Badge variant="outline" className="h-4 px-1 text-[10px] font-normal">
+                  {workspace.role}
+                </Badge>
+              </>
+            )}
+          </div>
+          {/* Organization Statistics (only for owner/admin users) */}
+          {hasStats && <OrganizationStatsDisplay stats={workspace.stats} />}
         </div>
-      </div>
-      {isSwitching && (
-        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        {isSwitching && (
+          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        )}
+      </motion.button>
+
+      {/* Copy Deep Link Button - only for organizations */}
+      {hasDeepLink && !isSwitching && (
+        <TooltipProvider delayDuration={300}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <motion.button
+                onClick={handleCopyClick}
+                initial={{ opacity: 0, scale: 0.8 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className={cn(
+                  "absolute right-2 top-1/2 -translate-y-1/2",
+                  "flex h-7 w-7 items-center justify-center rounded-md",
+                  "opacity-0 group-hover:opacity-100 transition-opacity",
+                  "hover:bg-accent-foreground/10",
+                  isCopied && "text-green-500"
+                )}
+              >
+                {isCopied ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Link2 className="h-3.5 w-3.5 text-muted-foreground" />
+                )}
+              </motion.button>
+            </TooltipTrigger>
+            <TooltipContent side="left" className="text-xs">
+              {isCopied ? "Link copied!" : "Copy organization link"}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       )}
-    </motion.button>
+    </motion.div>
   );
 }
 
@@ -130,6 +295,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const [search, setSearch] = useState("");
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const { data, isLoading, error } = useWorkspaces();
   const switchWorkspace = useSwitchWorkspace();
@@ -153,9 +319,6 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const personalWorkspaces = filteredWorkspaces.filter((w) => w.type === "personal");
   const orgWorkspaces = filteredWorkspaces.filter((w) => w.type === "organization");
 
-  // Check if user already has an organization (limit: 1 per user)
-  const hasOrganization = orgWorkspaces.length > 0;
-
   const handleSelect = async (workspace: Workspace) => {
     if (workspace.id === activeWorkspaceId) {
       setOpen(false);
@@ -168,6 +331,15 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
     } finally {
       setSwitchingId(null);
     }
+  };
+
+  const handleCopyDeepLink = async (workspace: Workspace) => {
+    if (!workspace.deepLink) return;
+    const url = `${window.location.origin}${workspace.deepLink}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedId(workspace.id);
+    toast.success("Organization link copied!");
+    setTimeout(() => setCopiedId(null), 2000);
   };
 
   const handleCreateOrg = () => {
@@ -281,6 +453,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                             isActive={workspace.id === activeWorkspaceId}
                             onSelect={() => handleSelect(workspace)}
                             isSwitching={switchingId === workspace.id}
+                            copiedId={copiedId}
                           />
                         ))}
                       </div>
@@ -298,7 +471,9 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                             workspace={workspace}
                             isActive={workspace.id === activeWorkspaceId}
                             onSelect={() => handleSelect(workspace)}
+                            onCopyLink={() => handleCopyDeepLink(workspace)}
                             isSwitching={switchingId === workspace.id}
+                            copiedId={copiedId}
                           />
                         ))}
                       </div>
@@ -309,17 +484,15 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
 
               {/* Footer Actions */}
               <div className="border-t p-2 space-y-1">
-                {!hasOrganization && (
-                  <motion.button
-                    onClick={handleCreateOrg}
-                    whileHover={{ x: 2 }}
-                    whileTap={{ scale: 0.98 }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>Create organization</span>
-                  </motion.button>
-                )}
+                <motion.button
+                  onClick={handleCreateOrg}
+                  whileHover={{ x: 2 }}
+                  whileTap={{ scale: 0.98 }}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Create organization</span>
+                </motion.button>
                 {activeWorkspace?.type === "organization" && (
                   <Link href="/settings/team" onClick={() => setOpen(false)}>
                     <motion.div

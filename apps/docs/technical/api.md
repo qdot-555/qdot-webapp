@@ -274,8 +274,10 @@ Content-Type: application/json
     "id": "org_xyz789",
     "name": "Acme Corporation",
     "organizationCode": "ACME",
+    "orgIdentifier": "xK9mN2pQ",
     "slug": "acme-corp",
-    "createdAt": "2025-01-15T10:00:00Z"
+    "createdAt": "2025-01-15T10:00:00Z",
+    "deepLink": "/org/xK9mN2pQ"
   },
   "workspace": {
     "id": "ws_def456",
@@ -291,8 +293,29 @@ Content-Type: application/json
 ```
 
 **Notes:**
-- Limited to 1 organization per user
+- Users can create multiple organizations
+- `organizationCode` is for internal business use (not globally unique)
+- `orgIdentifier` is auto-generated and globally unique (used for deep links)
 - Automatically creates workspace and owner membership
+- User is automatically switched to the new organization's workspace
+
+#### Organization Deep Links
+
+```http
+GET /org/{orgIdentifier}
+```
+
+Deep links allow users to quickly switch to an organization by sharing a URL.
+
+**Behavior:**
+- If user is not logged in → redirect to login, then back to deep link
+- If user has access → switch to organization workspace, redirect to dashboard
+- If user doesn't have access → show "You are not part of this organization" message
+
+**Example:**
+```
+https://taskpilot.app/org/xK9mN2pQ
+```
 
 #### Delete Organization
 

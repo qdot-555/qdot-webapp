@@ -13,6 +13,16 @@ TaskPilot supports a hybrid workspace model:
 
 [Learn more about Workspaces →](/features/workspaces)
 
+### 📊 [Organization Statistics](/features/organization-statistics)
+
+At-a-glance organizational metrics in the WorkspaceSwitcher:
+- **Member Count** - Total active members in the organization
+- **Branch Count** - Departments, offices, and teams
+- **Board Count** - Total boards for task management
+- **Permission-Based** - Only visible to owners and admins
+
+[Learn more about Organization Statistics →](/features/organization-statistics)
+
 ### 🔐 [Authentication](/features/authentication)
 
 Secure, flexible authentication system:
@@ -64,6 +74,7 @@ Profile management for individuals and organizations:
 | Team Members | ❌ | ✅ |
 | Role-Based Access | N/A | ✅ |
 | Invitations | ❌ | ✅ |
+| Organization Statistics | N/A | ✅ (Owner/Admin only) |
 
 ## Technical Architecture
 

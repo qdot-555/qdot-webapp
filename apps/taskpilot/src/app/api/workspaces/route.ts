@@ -1,9 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { workspaces, memberships, profiles, organizations } from "@/db/schema";
+import { workspaces, memberships, profiles, organizations, branches, boards } from "@/db/schema";
 import { eq, and, or, sql } from "drizzle-orm";
 import { getServerUser, getUserContext } from "@/lib/auth";
+
+// ============================================================================
+// Types
+// ============================================================================
+
+/**
+ * Organization statistics (only available for owner/admin users)
+ */
+interface OrganizationStats {
+  memberCount: number;
+  branchCount: number;
+  boardCount: number;
+}
 
 // Schema for creating personal workspace
 const CreateWorkspaceSchema = z.object({
@@ -62,6 +75,7 @@ export async function GET() {
         orgId: organizations.id,
         orgName: organizations.name,
         orgCode: organizations.organizationCode,
+        orgIdentifier: organizations.orgIdentifier,
         orgLogo: organizations.logoUrl,
       })
       .from(workspaces)
@@ -75,6 +89,71 @@ export async function GET() {
         )
       );
 
+    // =========================================================================
+    // Fetch Organization Statistics (only for owner/admin users)
+    // =========================================================================
+
+    // Get org IDs where user has owner or admin role
+    const adminOrgIds = orgWorkspaces
+      .filter((w) => w.role === "owner" || w.role === "admin")
+      .map((w) => w.orgId);
+
+    // Fetch statistics for organizations where user is owner/admin
+    const orgStatsMap = new Map<string, OrganizationStats>();
+
+    if (adminOrgIds.length > 0) {
+      // Fetch member counts for each org
+      const memberCounts = await db
+        .select({
+          orgId: memberships.orgId,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(memberships)
+        .where(
+          and(
+            sql`${memberships.orgId} IN (${sql.join(adminOrgIds.map((id) => sql`${id}::uuid`), sql`, `)})`,
+            eq(memberships.status, "active")
+          )
+        )
+        .groupBy(memberships.orgId);
+
+      // Fetch branch counts for each org
+      const branchCounts = await db
+        .select({
+          orgId: branches.orgId,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(branches)
+        .where(
+          and(
+            sql`${branches.orgId} IN (${sql.join(adminOrgIds.map((id) => sql`${id}::uuid`), sql`, `)})`,
+            eq(branches.isActive, true)
+          )
+        )
+        .groupBy(branches.orgId);
+
+      // Fetch board counts for each org
+      const boardCounts = await db
+        .select({
+          orgId: boards.orgId,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(boards)
+        .where(
+          sql`${boards.orgId} IN (${sql.join(adminOrgIds.map((id) => sql`${id}::uuid`), sql`, `)})`
+        )
+        .groupBy(boards.orgId);
+
+      // Build stats map
+      for (const orgId of adminOrgIds) {
+        orgStatsMap.set(orgId, {
+          memberCount: memberCounts.find((c) => c.orgId === orgId)?.count || 0,
+          branchCount: branchCounts.find((c) => c.orgId === orgId)?.count || 0,
+          boardCount: boardCounts.find((c) => c.orgId === orgId)?.count || 0,
+        });
+      }
+    }
+
     // Format response
     const workspaceList = [
       ...personalWorkspaces.map((w) => ({
@@ -86,6 +165,7 @@ export async function GET() {
         role: "owner" as const,
         orgId: undefined as string | undefined,
         organization: undefined,
+        stats: undefined as OrganizationStats | undefined,
         isActive: w.id === activeWorkspaceId,
         createdAt: w.createdAt?.toISOString(),
       })),
@@ -97,12 +177,17 @@ export async function GET() {
         iconUrl: w.iconUrl,
         role: w.role,
         orgId: w.orgId,
+        orgIdentifier: w.orgIdentifier,
+        deepLink: `/org/${w.orgIdentifier}`,
         organization: {
           id: w.orgId,
           name: w.orgName,
           organizationCode: w.orgCode,
+          orgIdentifier: w.orgIdentifier,
           logoUrl: w.orgLogo,
         },
+        // Include stats only for owner/admin users
+        stats: orgStatsMap.get(w.orgId),
         isActive: w.id === activeWorkspaceId,
         createdAt: w.createdAt?.toISOString(),
       })),

@@ -13,6 +13,7 @@ import {
   Loader2,
   MoreHorizontal,
   RefreshCw,
+  Link2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -38,8 +39,15 @@ import {
   useCancelInvitation,
   type Invitation,
 } from "@/lib/hooks/useInvitations";
+import { useOrganization } from "@/lib/hooks/useWorkspaces";
 import InviteMemberDialog from "./InviteMemberDialog";
 import { toast } from "sonner";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 // ============================================================================
 // Sub-components
@@ -175,12 +183,18 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
   const [showInviteDialog, setShowInviteDialog] = useState(false);
   const [invitationToCancel, setInvitationToCancel] = useState<Invitation | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedOrgLink, setCopiedOrgLink] = useState(false);
 
   const { data, isLoading, refetch } = useOrganizationInvitations(orgId);
+  const { data: orgData } = useOrganization(orgId);
   const cancelInvitation = useCancelInvitation(orgId);
 
   const invitations: Invitation[] = data?.invitations || [];
   const pendingInvitations = invitations.filter((i) => i.status === "pending");
+
+  // Deep link for organization
+  const deepLink = orgData?.organization?.deepLink;
+  const deepLinkUrl = deepLink ? `${window.location.origin}${deepLink}` : null;
 
   const handleCopyLink = async (invitation: Invitation) => {
     const url = `${window.location.origin}/invite/${(invitation as unknown as { token: string }).token}`;
@@ -188,6 +202,14 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
     setCopiedId(invitation.id);
     toast.success("Invite link copied!");
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleCopyOrgLink = async () => {
+    if (!deepLinkUrl) return;
+    await navigator.clipboard.writeText(deepLinkUrl);
+    setCopiedOrgLink(true);
+    toast.success("Organization link copied! Share with existing members to switch workspaces.");
+    setTimeout(() => setCopiedOrgLink(false), 2000);
   };
 
   const handleCancel = async () => {
@@ -210,6 +232,35 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
           </p>
         </div>
         <div className="flex gap-2">
+          {deepLinkUrl && (
+            <TooltipProvider delayDuration={300}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCopyOrgLink}
+                    className={cn(copiedOrgLink && "text-green-600 border-green-600")}
+                  >
+                    {copiedOrgLink ? (
+                      <>
+                        <Check className="mr-2 h-4 w-4" />
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="mr-2 h-4 w-4" />
+                        Share Org Link
+                      </>
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p className="text-xs">Copy shareable link for existing members</p>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
           <Button variant="outline" size="sm" onClick={() => refetch()}>
             <RefreshCw className="mr-2 h-4 w-4" />
             Refresh

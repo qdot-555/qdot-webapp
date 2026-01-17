@@ -132,13 +132,14 @@ Represents a company or team that can have multiple members.
 CREATE TABLE organizations (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name                TEXT NOT NULL,
-    organization_code   TEXT NOT NULL UNIQUE,  -- Short code (e.g., "ACME")
-    owner_user_id       UUID,                  -- Creator (1 org per user)
+    organization_code   TEXT NOT NULL,         -- Short code for internal use (e.g., "ACME") - NOT globally unique
+    org_identifier      TEXT NOT NULL UNIQUE,  -- Auto-generated unique ID for deep links (e.g., "xK9mN2pQ")
+    owner_user_id       UUID,                  -- Creator (users can own multiple orgs)
     slug                TEXT UNIQUE,
     description         TEXT,
     logo_url            TEXT,
     settings            JSONB DEFAULT '{}',
-    
+
     -- Onboarding tracking
     setup_complete      BOOLEAN DEFAULT FALSE,
     onboarding_step     TEXT,  -- 'welcome' | 'team' | 'structure' | 'profile' | 'complete'
@@ -146,16 +147,17 @@ CREATE TABLE organizations (
     has_invited_members BOOLEAN DEFAULT FALSE,
     has_created_branches BOOLEAN DEFAULT FALSE,
     has_completed_profile BOOLEAN DEFAULT FALSE,
-    
+
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Indexes
 CREATE INDEX org_name_idx ON organizations(name);
-CREATE UNIQUE INDEX idx_org_owner ON organizations(owner_user_id);  -- One org per user
+CREATE INDEX idx_org_owner ON organizations(owner_user_id);  -- Index for owner lookups
 CREATE INDEX idx_organizations_slug ON organizations(slug);
-CREATE UNIQUE INDEX idx_org_code ON organizations(organization_code);
+CREATE INDEX idx_org_code ON organizations(organization_code);  -- Non-unique index for code lookups
+CREATE UNIQUE INDEX idx_org_identifier ON organizations(org_identifier);  -- Unique index for deep links
 ```
 
 ### Memberships

@@ -40,7 +40,7 @@ User (auth.users)
 - **Shared access** through team memberships
 - **Role-based permissions** (Owner, Admin, Member, Viewer)
 - **Ideal for** team collaboration and company projects
-- **Limit**: One organization per user (owner)
+- **Multiple organizations**: Users can create and own multiple organizations
 
 ## User Workflows
 
@@ -196,7 +196,6 @@ Workspace behavior can be configured via environment variables:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `ORG_LIMIT_PER_USER` | Max organizations a user can create | `1` |
 | `INVITATION_EXPIRY_DAYS` | Days until invitation expires | `7` |
 
 ## Related Documentation
