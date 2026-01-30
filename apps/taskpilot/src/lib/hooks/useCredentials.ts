@@ -1,0 +1,335 @@
+/**
+ * Hook for managing organization credentials
+ * Provides CRUD operations for credential management with encryption support
+ */
+
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+// ============================================================================
+// Types
+// ============================================================================
+
+export interface CredentialEntry {
+  id: string;
+  orgId: string;
+  serialNumber: number;
+  companyName: string;
+  userIdValue: string | null;
+  password: string | null; // Masked or decrypted
+  hasPassword: boolean;
+  applicationRefNo: string | null;
+  fssLicenseNo: string | null;
+  phoneNumber: string | null;
+  mailId: string | null;
+  notes: string | null;
+  customValues: Record<string, string | null>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomColumn {
+  id: string;
+  orgId: string;
+  columnName: string;
+  columnType: "text" | "number" | "date" | "url" | "email" | "boolean" | "password";
+  position: number;
+  isRequired: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateCredentialInput {
+  orgId: string;
+  companyName: string;
+  userIdValue?: string | null;
+  password?: string | null;
+  applicationRefNo?: string | null;
+  fssLicenseNo?: string | null;
+  phoneNumber?: string | null;
+  mailId?: string | null;
+  notes?: string | null;
+  customValues?: Record<string, string | null>;
+}
+
+export interface UpdateCredentialInput {
+  companyName?: string;
+  userIdValue?: string | null;
+  password?: string | null;
+  applicationRefNo?: string | null;
+  fssLicenseNo?: string | null;
+  phoneNumber?: string | null;
+  mailId?: string | null;
+  notes?: string | null;
+  customValues?: Record<string, string | null>;
+}
+
+export interface CreateColumnInput {
+  orgId: string;
+  columnName: string;
+  columnType?: "text" | "number" | "date" | "url" | "email" | "boolean" | "password";
+  isRequired?: boolean;
+}
+
+export interface UpdateColumnInput {
+  columnName?: string;
+  columnType?: "text" | "number" | "date" | "url" | "email" | "boolean" | "password";
+  isRequired?: boolean;
+  position?: number;
+}
+
+// ============================================================================
+// Query Keys
+// ============================================================================
+
+export const credentialKeys = {
+  all: ["credentials"] as const,
+  lists: () => [...credentialKeys.all, "list"] as const,
+  list: (orgId: string) => [...credentialKeys.lists(), orgId] as const,
+  details: () => [...credentialKeys.all, "detail"] as const,
+  detail: (credentialId: string) => [...credentialKeys.details(), credentialId] as const,
+  columns: () => [...credentialKeys.all, "columns"] as const,
+  columnList: (orgId: string) => [...credentialKeys.columns(), orgId] as const,
+};
+
+// ============================================================================
+// Credential Hooks
+// ============================================================================
+
+/**
+ * Fetch all credentials for an organization
+ */
+export function useCredentials(orgId: string | null) {
+  return useQuery({
+    queryKey: credentialKeys.list(orgId || ""),
+    queryFn: async () => {
+      if (!orgId) throw new Error("Organization ID is required");
+      const res = await fetch(`/api/credentials?orgId=${orgId}`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to fetch credentials");
+      }
+      const data = await res.json();
+      return {
+        credentials: data.credentials as CredentialEntry[],
+        customColumns: data.customColumns as CustomColumn[],
+      };
+    },
+    enabled: !!orgId,
+    staleTime: 1000 * 60 * 2,
+  });
+}
+
+/**
+ * Fetch a single credential with optional password reveal
+ */
+export function useCredential(credentialId: string | null, revealPassword = false) {
+  return useQuery({
+    queryKey: [...credentialKeys.detail(credentialId || ""), { revealPassword }],
+    queryFn: async () => {
+      if (!credentialId) throw new Error("Credential ID is required");
+      const url = `/api/credentials/${credentialId}${revealPassword ? "?revealPassword=true" : ""}`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to fetch credential");
+      }
+      const data = await res.json();
+      return data.credential as CredentialEntry;
+    },
+    enabled: !!credentialId,
+  });
+}
+
+/**
+ * Create a new credential
+ */
+export function useCreateCredential() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: CreateCredentialInput) => {
+      const res = await fetch("/api/credentials", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to create credential");
+      }
+      return (await res.json()).credential as CredentialEntry;
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: credentialKeys.list(variables.orgId) });
+      toast.success("Credential created successfully");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
+
+/**
+ * Update an existing credential
+ */
+export function useUpdateCredential(credentialId: string, orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: UpdateCredentialInput) => {
+      const res = await fetch(`/api/credentials/${credentialId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to update credential");
+      }
+      return (await res.json()).credential as CredentialEntry;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: credentialKeys.list(orgId) });
+      queryClient.invalidateQueries({ queryKey: credentialKeys.detail(credentialId) });
+      toast.success("Credential updated successfully");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
+
+/**
+ * Delete a credential
+ */
+export function useDeleteCredential(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (credentialId: string) => {
+      const res = await fetch(`/api/credentials/${credentialId}`, { method: "DELETE" });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to delete credential");
+      }
+      return credentialId;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: credentialKeys.list(orgId) });
+      toast.success("Credential deleted successfully");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
+
+/**
+ * Reveal password for a credential (one-time fetch)
+ */
+export function useRevealPassword() {
+  return useMutation({
+    mutationFn: async (credentialId: string) => {
+      const res = await fetch(`/api/credentials/${credentialId}?revealPassword=true`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to reveal password");
+      }
+      const data = await res.json();
+      return data.credential.password as string | null;
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
+
+// ============================================================================
+// Custom Column Hooks
+// ============================================================================
+
+/**
+ * Fetch custom columns for an organization
+ */
+export function useCredentialColumns(orgId: string | null) {
+  return useQuery({
+    queryKey: credentialKeys.columnList(orgId || ""),
+    queryFn: async () => {
+      if (!orgId) throw new Error("Organization ID is required");
+      const res = await fetch(`/api/credentials/columns?orgId=${orgId}`);
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to fetch columns");
+      }
+      return (await res.json()).columns as CustomColumn[];
+    },
+    enabled: !!orgId,
+  });
+}
+
+/**
+ * Create a new custom column
+ */
+export function useCreateColumn() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: CreateColumnInput) => {
+      const res = await fetch("/api/credentials/columns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to create column");
+      }
+      return (await res.json()).column as CustomColumn;
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: credentialKeys.columnList(variables.orgId) });
+      queryClient.invalidateQueries({ queryKey: credentialKeys.list(variables.orgId) });
+      toast.success("Column created successfully");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
+
+/**
+ * Update a custom column
+ */
+export function useUpdateColumn(columnId: string, orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: UpdateColumnInput) => {
+      const res = await fetch(`/api/credentials/columns/${columnId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to update column");
+      }
+      return (await res.json()).column as CustomColumn;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: credentialKeys.columnList(orgId) });
+      toast.success("Column updated successfully");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
+
+/**
+ * Delete a custom column
+ */
+export function useDeleteColumn(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (columnId: string) => {
+      const res = await fetch(`/api/credentials/columns/${columnId}`, { method: "DELETE" });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to delete column");
+      }
+      return columnId;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: credentialKeys.columnList(orgId) });
+      queryClient.invalidateQueries({ queryKey: credentialKeys.list(orgId) });
+      toast.success("Column deleted successfully");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
+

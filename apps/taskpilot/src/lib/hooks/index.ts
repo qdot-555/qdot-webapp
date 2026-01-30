@@ -7,4 +7,23 @@ export { useEmailAvailability } from "./useEmailAvailability";
 export { useBranches, useCreateBranch, useUpdateBranch, useDeleteBranch, useBranchDetails, branchKeys, type Branch, type CreateBranchInput, type UpdateBranchInput } from "./useBranches";
 export { useMemberBranches, useAddMemberBranches, useUpdateMemberBranches, useRemoveMemberBranches, memberBranchKeys, type MemberBranchAssignment, type AddBranchInput, type UpdateBranchesInput } from "./useMemberBranches";
 export { useCustomers, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, customerKeys } from "./useCustomers";
+export {
+  useCredentials,
+  useCredential,
+  useCreateCredential,
+  useUpdateCredential,
+  useDeleteCredential,
+  useRevealPassword,
+  useCredentialColumns,
+  useCreateColumn,
+  useUpdateColumn,
+  useDeleteColumn,
+  credentialKeys,
+  type CredentialEntry,
+  type CustomColumn,
+  type CreateCredentialInput,
+  type UpdateCredentialInput,
+  type CreateColumnInput,
+  type UpdateColumnInput,
+} from "./useCredentials";
 

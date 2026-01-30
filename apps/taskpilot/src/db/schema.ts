@@ -16,6 +16,9 @@ export const signupSourceEnum = pgEnum("signup_source", ["direct", "invitation"]
 export const branchTypeEnum = pgEnum("branch_type", ["department", "office", "team", "custom"]);
 export const branchRoleEnum = pgEnum("branch_role", ["branch_admin", "branch_member"]);
 
+// Credential column type enum
+export const credentialColumnTypeEnum = pgEnum("credential_column_type", ["text", "number", "date", "url", "email", "boolean", "password"]);
+
 // ============================================================================
 // WORKSPACES TABLE (NEW)
 // Central entity for multi-tenancy - represents both personal and org workspaces
@@ -451,6 +454,82 @@ export const customers = pgTable(
     index("idx_customers_company").on(t.companyName),
     index("idx_customers_gstin").on(t.gstin),
     index("idx_customers_active").on(t.orgId, t.isActive),
+  ]
+);
+
+// ============================================================================
+// CREDENTIAL MANAGEMENT TABLES
+// Secure storage for external application credentials (FSS, portals, etc.)
+// ============================================================================
+
+/**
+ * Custom column definitions for credential entries per organization
+ * Each org can define their own additional columns
+ */
+export const credentialCustomColumns = pgTable(
+  "credential_custom_columns",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").notNull(),
+    columnName: text("column_name").notNull(),
+    columnType: credentialColumnTypeEnum("column_type").notNull().default("text"),
+    position: integer("position").notNull().default(0),
+    isRequired: boolean("is_required").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_credential_custom_columns_org").on(t.orgId),
+    index("idx_credential_custom_columns_position").on(t.orgId, t.position),
+  ]
+);
+
+/**
+ * Main credential entries table
+ * Stores external application credentials with encrypted passwords
+ */
+export const credentialEntries = pgTable(
+  "credential_entries",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").notNull(),
+    serialNumber: integer("serial_number").notNull(),
+    companyName: text("company_name").notNull(),
+    userIdValue: text("user_id_value"),  // The login username
+    passwordEncrypted: text("password_encrypted"),  // Encrypted password
+    applicationRefNo: text("application_ref_no"),
+    fssLicenseNo: text("fss_license_no"),
+    phoneNumber: text("phone_number"),
+    mailId: text("mail_id"),
+    notes: text("notes"),
+    createdByUserId: uuid("created_by_user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_credential_entries_org").on(t.orgId),
+    index("idx_credential_entries_serial").on(t.orgId, t.serialNumber),
+    index("idx_credential_entries_company").on(t.orgId, t.companyName),
+  ]
+);
+
+/**
+ * Custom column values for credential entries
+ * Stores the actual values for custom columns defined per org
+ */
+export const credentialCustomValues = pgTable(
+  "credential_custom_values",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    entryId: uuid("entry_id").notNull(),
+    columnId: uuid("column_id").notNull(),
+    value: text("value"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_credential_custom_values_entry").on(t.entryId),
+    index("idx_credential_custom_values_column").on(t.columnId),
   ]
 );
 
