@@ -74,7 +74,9 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cu
           phoneNumber: credential.phoneNumber || "",
           mailId: credential.mailId || "",
           notes: credential.notes || "",
-          customValues: credential.customValues || {},
+          customValues: Object.fromEntries(
+            Object.entries(credential.customValues || {}).map(([k, v]) => [k, v ?? ""])
+          ),
         });
         setChangePassword(false);
       } else {
