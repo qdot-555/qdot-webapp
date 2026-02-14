@@ -19,6 +19,8 @@ const PatchPreferencesSchema = z.object({
       nav_layout: z.enum(["sidebar", "dropdown"]).optional(),
     })
     .optional(),
+  /** App IDs pinned as shortcuts in the navbar */
+  app_shortcuts: z.array(z.string()).optional(),
   // Add more preference groups as needed - schema is extensible
 }).strict();
 

@@ -18,10 +18,13 @@ export interface CredentialManagerPreferences {
 /** Full preferences structure - extensible for future customizations */
 export interface UserPreferences {
   credential_manager?: CredentialManagerPreferences;
+  /** App IDs pinned as shortcuts in the navbar */
+  app_shortcuts?: string[];
 }
 
 export interface PatchPreferencesInput {
   credential_manager?: Partial<CredentialManagerPreferences>;
+  app_shortcuts?: string[];
 }
 
 // ============================================================================
@@ -55,14 +58,31 @@ export function useUserPreferences() {
   });
 }
 
+export interface UpdatePreferencesOptions {
+  /** When true, skip success toast (e.g. for shortcut toggles) */
+  silent?: boolean;
+}
+
+type MutateArg = PatchPreferencesInput | ({ patch: PatchPreferencesInput } & UpdatePreferencesOptions);
+
+function normalizeMutateArg(arg: MutateArg): { patch: PatchPreferencesInput; silent?: boolean } {
+  if (arg && typeof arg === "object" && "patch" in arg && typeof (arg as { patch: unknown }).patch === "object") {
+    const { patch, silent } = arg as { patch: PatchPreferencesInput; silent?: boolean };
+    return { patch, silent };
+  }
+  return { patch: arg as PatchPreferencesInput };
+}
+
 /**
  * Update user preferences (merges with existing)
+ * @param arg - Patch object, or { patch, silent } for silent updates
  */
 export function useUpdateUserPreferences() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (patch: PatchPreferencesInput) => {
+    mutationFn: async (arg: MutateArg) => {
+      const { patch, silent } = normalizeMutateArg(arg);
       const res = await fetch("/api/preferences", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -73,11 +93,11 @@ export function useUpdateUserPreferences() {
         throw new Error(error.error || "Failed to update preferences");
       }
       const data = await res.json();
-      return data.preferences as UserPreferences;
+      return { preferences: data.preferences as UserPreferences, silent };
     },
-    onSuccess: (data) => {
-      queryClient.setQueryData(userPreferencesKeys.all, data);
-      toast.success("Preferences saved");
+    onSuccess: ({ preferences, silent }) => {
+      queryClient.setQueryData(userPreferencesKeys.all, preferences);
+      if (!silent) toast.success("Preferences saved");
     },
     onError: (error: Error) => toast.error(error.message),
   });
