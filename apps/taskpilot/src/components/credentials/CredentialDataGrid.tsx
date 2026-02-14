@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import {
   useReactTable,
   getCoreRowModel,
@@ -10,21 +10,59 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
-import { Plus, Search, Eye, EyeOff, Pencil, Trash2, Columns, ChevronUp, ChevronDown, Loader2, Download, Upload } from "lucide-react";
+import {
+  Plus,
+  Search,
+  Eye,
+  EyeOff,
+  Pencil,
+  Trash2,
+  Columns,
+  ChevronUp,
+  ChevronDown,
+  Loader2,
+  Download,
+  Upload,
+  PanelLeft,
+  LayoutList,
+  ChevronsUpDown,
+  FolderPlus,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Command,
+  CommandInput,
+  CommandList,
+  CommandEmpty,
+  CommandGroup,
+  CommandItem,
+} from "@/components/ui/command";
 import {
   useCredentials,
+  useCredentialTypes,
   useDeleteCredential,
   useRevealPassword,
+  useUserPreferences,
+  useUpdateUserPreferences,
   type CredentialEntry,
+  type CredentialType,
+  type CredentialTypeColumn,
   type CustomColumn,
-} from "@/lib/hooks/useCredentials";
+} from "@/lib/hooks";
 import { CredentialFormDialog } from "./CredentialFormDialog";
+import { CredentialTypeFormDialog } from "./CredentialTypeFormDialog";
 import { CustomColumnDialog } from "./CustomColumnDialog";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
+import { ExportConfirmDialog } from "./ExportConfirmDialog";
 import { ImportPreviewDialog, type ImportRow } from "./ImportPreviewDialog";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -34,13 +72,52 @@ interface CredentialDataGridProps {
   orgId: string;
 }
 
-// Phone validation regex (must match backend)
 const phoneNumberRegex = /^[+]?[\d\s\-()]+$/;
 
+const FIXED_KEYS: Record<string, keyof CredentialEntry> = {
+  companyName: "companyName",
+  userIdValue: "userIdValue",
+  applicationRefNo: "applicationRefNo",
+  fssLicenseNo: "fssLicenseNo",
+  phoneNumber: "phoneNumber",
+  mailId: "mailId",
+  notes: "notes",
+};
+
+function getCellValue(entry: CredentialEntry, col: CredentialTypeColumn): string | null {
+  if (col.columnKey === "password") {
+    return entry.hasPassword ? "••••••••" : null;
+  }
+  if (FIXED_KEYS[col.columnKey]) {
+    const val = entry[FIXED_KEYS[col.columnKey]];
+    return typeof val === "string" ? val : null;
+  }
+  return entry.customValues?.[col.id] ?? null;
+}
+
 export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
-  const { data, isLoading, error } = useCredentials(orgId);
+  const { data: typesData, isLoading: typesLoading } = useCredentialTypes();
+  const types = typesData ?? [];
+  const [selectedTypeId, setSelectedTypeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (types.length > 0 && !selectedTypeId) {
+      setSelectedTypeId(types[0].id);
+    }
+  }, [types, selectedTypeId]);
+
+  const selectedType = types.find((t) => t.id === selectedTypeId);
+  const typeColumns = selectedType?.columns ?? [];
+
+  const { data, isLoading, error } = useCredentials(orgId, selectedTypeId);
+  const [showExportDialog, setShowExportDialog] = useState(false);
+  const { data: allData } = useCredentials(orgId, undefined, { enabled: showExportDialog });
   const deleteCredential = useDeleteCredential(orgId);
   const revealPassword = useRevealPassword();
+  const { data: preferences } = useUserPreferences();
+  const updatePreferences = useUpdateUserPreferences();
+
+  const navLayout = preferences?.credential_manager?.nav_layout ?? "sidebar";
 
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
@@ -51,8 +128,12 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, string>>({});
   const [loadingPasswords, setLoadingPasswords] = useState<Record<string, boolean>>({});
   const [showImportDialog, setShowImportDialog] = useState(false);
+  const [showTypeFormDialog, setShowTypeFormDialog] = useState(false);
+  const [exportAllMode, setExportAllMode] = useState(false);
+  const [selectedExportTypeIds, setSelectedExportTypeIds] = useState<string[]>([]);
   const [importRows, setImportRows] = useState<ImportRow[]>([]);
   const [isExporting, setIsExporting] = useState(false);
+  const [typeDropdownOpen, setTypeDropdownOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const credentials = data?.credentials || [];
@@ -67,13 +148,11 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
       });
       return;
     }
-
     setLoadingPasswords((prev) => ({ ...prev, [credentialId]: true }));
     try {
       const password = await revealPassword.mutateAsync(credentialId);
       if (password) {
         setRevealedPasswords((prev) => ({ ...prev, [credentialId]: password }));
-        // Auto-hide after 30 seconds
         setTimeout(() => {
           setRevealedPasswords((prev) => {
             const next = { ...prev };
@@ -87,52 +166,183 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
     }
   };
 
-  // Export to Excel
-  const handleExport = () => {
+  const toggleLayout = () => {
+    const next = navLayout === "sidebar" ? "dropdown" : "sidebar";
+    updatePreferences.mutate({ credential_manager: { nav_layout: next } });
+  };
+
+  const performExport = (passwordMap: Record<string, string>, rows: CredentialEntry[], cols: CredentialTypeColumn[], sheetName: string) => {
+    const headers = ["Sl.No", ...cols.map((c) => c.columnName)];
+    const exportData = rows.map((cred) => {
+      const row: (string | number)[] = [cred.serialNumber];
+      cols.forEach((col) => {
+        if (col.columnKey === "password") {
+          row.push(cred.hasPassword ? (passwordMap[cred.id] ?? "********") : "");
+        } else {
+          row.push(getCellValue(cred, col) ?? "");
+        }
+      });
+      return row;
+    });
+    return XLSX.utils.aoa_to_sheet([headers, ...exportData]);
+  };
+
+  const allCredentials = allData?.credentials ?? [];
+
+  const handleExportWithoutPasswords = () => {
     setIsExporting(true);
     try {
-      // Get filtered/sorted rows from the table
-      const rowsToExport = table.getFilteredRowModel().rows.map((row) => row.original);
-
-      // Build data array with headers
-      const headers = [
-        "Sl.No", "Company Name", "User ID", "Password", "App Ref No", "FSS License No", "Phone", "Email",
-        ...customColumns.map((col) => col.columnName),
-      ];
-
-      const exportData = rowsToExport.map((cred) => [
-        cred.serialNumber,
-        cred.companyName,
-        cred.userIdValue || "",
-        cred.hasPassword ? "********" : "",
-        cred.applicationRefNo || "",
-        cred.fssLicenseNo || "",
-        cred.phoneNumber || "",
-        cred.mailId || "",
-        ...customColumns.map((col) => cred.customValues?.[col.id] || ""),
-      ]);
-
-      const ws = XLSX.utils.aoa_to_sheet([headers, ...exportData]);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Credentials");
-
-      // Generate filename with timestamp
-      const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      const filename = `credentials-export-${orgId.slice(0, 8)}-${timestamp}.xlsx`;
-
-      XLSX.writeFile(wb, filename);
-      toast.success(`Exported ${rowsToExport.length} credentials to ${filename}`);
-    } catch (error) {
-      console.error("Export error:", error);
+      if (exportAllMode && selectedExportTypeIds.length > 0) {
+        const wb = XLSX.utils.book_new();
+        const typesToExport = types.filter((t) => selectedExportTypeIds.includes(t.id));
+        for (const type of typesToExport) {
+          const typeCreds = allCredentials.filter((c) => c.credentialTypeId === type.id);
+          const ws = performExport({}, typeCreds, type.columns, type.name);
+          XLSX.utils.book_append_sheet(wb, ws, type.name.slice(0, 31));
+        }
+        const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        XLSX.writeFile(wb, `credentials-export-${orgId.slice(0, 8)}-${timestamp}.xlsx`);
+        toast.success(`Exported ${typesToExport.length} credential type${typesToExport.length !== 1 ? "s" : ""}`);
+      } else {
+        const rowsToExport = credentials;
+        const ws = performExport({}, rowsToExport, typeColumns, selectedType?.name ?? "Credentials");
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, (selectedType?.name ?? "Credentials").slice(0, 31));
+        const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        XLSX.writeFile(wb, `credentials-${selectedType?.slug ?? "export"}-${orgId.slice(0, 8)}-${timestamp}.xlsx`);
+        toast.success(`Exported ${rowsToExport.length} credentials`);
+      }
+    } catch (err) {
+      console.error("Export error:", err);
       toast.error("Failed to export credentials");
     } finally {
       setIsExporting(false);
     }
   };
 
-  // Import from Excel
+  const handleExportWithPasswords = async () => {
+    setIsExporting(true);
+    try {
+      const rowsToExport = exportAllMode ? allCredentials : credentials;
+      const credsWithPass = rowsToExport.filter((c) => c.hasPassword);
+      const passwordMap: Record<string, string> = {};
+      for (const cred of credsWithPass) {
+        try {
+          const p = await revealPassword.mutateAsync(cred.id);
+          if (p) passwordMap[cred.id] = p;
+        } catch {
+          toast.error(`Failed to reveal password for ${cred.companyName}`);
+        }
+      }
+      if (exportAllMode && selectedExportTypeIds.length > 0) {
+        const wb = XLSX.utils.book_new();
+        const typesToExport = types.filter((t) => selectedExportTypeIds.includes(t.id));
+        for (const type of typesToExport) {
+          const typeCreds = allCredentials.filter((c) => c.credentialTypeId === type.id);
+          const ws = performExport(passwordMap, typeCreds, type.columns, type.name);
+          XLSX.utils.book_append_sheet(wb, ws, type.name.slice(0, 31));
+        }
+        const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        XLSX.writeFile(wb, `credentials-export-${orgId.slice(0, 8)}-${timestamp}.xlsx`);
+        toast.success(`Exported ${typesToExport.length} credential type${typesToExport.length !== 1 ? "s" : ""}`);
+      } else {
+        const ws = performExport(passwordMap, rowsToExport, typeColumns, selectedType?.name ?? "Credentials");
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, (selectedType?.name ?? "Credentials").slice(0, 31));
+        const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        XLSX.writeFile(wb, `credentials-${selectedType?.slug ?? "export"}-${orgId.slice(0, 8)}-${timestamp}.xlsx`);
+        toast.success(`Exported ${rowsToExport.length} credentials`);
+      }
+    } catch (err) {
+      console.error("Export error:", err);
+      toast.error("Failed to export credentials");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportClick = () => {
+    setExportAllMode(false);
+    setSelectedExportTypeIds([]);
+    setShowExportDialog(true);
+  };
+
+  const handleExportAllChange = (checked: boolean) => {
+    setExportAllMode(checked);
+    if (checked && selectedExportTypeIds.length === 0) {
+      setSelectedExportTypeIds(types.map((t) => t.id));
+    } else if (!checked) {
+      setSelectedExportTypeIds([]);
+    }
+  };
+
   const handleImportClick = () => {
     fileInputRef.current?.click();
+  };
+
+  const COLUMN_MAPPINGS: Record<string, string[]> = {
+    companyName: ["Company Name", "Assessee Name", "Name", "Name of the firm", "Trade Name", "Particulars", "Name Of the Company"],
+    userIdValue: ["User ID", "User Name", "Traces User ID", "UserName", "User Id"],
+    password: ["Password", "Pasword"],
+    phoneNumber: ["Phone", "Phone Number", "Mobile No", "Mobile Number"],
+    mailId: ["Email", "Mail Id", "Email Id", "E Mail", "Email.ID"],
+    applicationRefNo: ["App Ref No", "Application Ref No", "Application Reference Number", "Acknowledge No", "Enrolment No"],
+    fssLicenseNo: ["FSS License No", "FSS License No"],
+  };
+
+  const mapExcelRowToImport = (row: Record<string, unknown>, typeCols: CredentialTypeColumn[]) => {
+    const getVal = (keys: string[]): string | null => {
+      for (const k of keys) {
+        const v = row[k];
+        if (v !== undefined && v !== "" && v !== null) return String(v).trim();
+      }
+      return null;
+    };
+
+    const companyName = getVal(COLUMN_MAPPINGS.companyName) ?? getVal(["Name", "Assessee Name", "Company Name"]) ?? "";
+    const userIdValue = getVal(COLUMN_MAPPINGS.userIdValue) ?? getVal(["User ID", "User Name"]) ?? null;
+    const password = getVal(COLUMN_MAPPINGS.password) ?? null;
+    const phoneNumber = getVal(COLUMN_MAPPINGS.phoneNumber) ?? null;
+    const mailId = getVal(COLUMN_MAPPINGS.mailId) ?? null;
+    const applicationRefNo = getVal(COLUMN_MAPPINGS.applicationRefNo) ?? null;
+    const fssLicenseNo = getVal(COLUMN_MAPPINGS.fssLicenseNo) ?? null;
+
+    const customValues: Record<string, string | null> = {};
+    for (const col of typeCols) {
+      if (col.columnKey === "custom") {
+        const v = getVal([col.columnName]);
+        if (v) customValues[col.id] = v;
+      } else if (!["companyName", "userIdValue", "password", "phoneNumber", "mailId", "applicationRefNo", "fssLicenseNo", "notes"].includes(col.columnKey)) {
+        const v = getVal([col.columnName]);
+        if (v) customValues[col.id] = v;
+      }
+    }
+
+    let validationError: string | undefined;
+    let isValid = true;
+    if (!companyName) {
+      validationError = "Company/Name is required";
+      isValid = false;
+    } else if (phoneNumber && !phoneNumberRegex.test(phoneNumber)) {
+      validationError = "Invalid phone number format";
+      isValid = false;
+    } else if (mailId && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mailId)) {
+      validationError = "Invalid email format";
+      isValid = false;
+    }
+
+    return {
+      companyName,
+      userIdValue,
+      password,
+      applicationRefNo,
+      fssLicenseNo,
+      phoneNumber,
+      mailId,
+      customValues,
+      validationError,
+      isValid,
+    };
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -153,113 +363,71 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
           return;
         }
 
-        // Map Excel columns to our fields
         const rows: ImportRow[] = jsonData.map((row, index) => {
-          const companyName = String(row["Company Name"] ?? row["company_name"] ?? row["companyName"] ?? "").trim();
-          const userIdValue = String(row["User ID"] ?? row["user_id"] ?? row["userIdValue"] ?? "").trim() || null;
-          const password = String(row["Password"] ?? row["password"] ?? "").trim() || null;
-          const applicationRefNo = String(row["App Ref No"] ?? row["Application Ref No"] ?? row["applicationRefNo"] ?? "").trim() || null;
-          const fssLicenseNo = String(row["FSS License No"] ?? row["fssLicenseNo"] ?? "").trim() || null;
-          const phoneNumber = String(row["Phone"] ?? row["Phone Number"] ?? row["phoneNumber"] ?? "").trim() || null;
-          const mailId = String(row["Email"] ?? row["Mail ID"] ?? row["mailId"] ?? "").trim() || null;
-
-          // Map custom columns
-          const customValues: Record<string, string | null> = {};
-          customColumns.forEach((col) => {
-            const value = row[col.columnName];
-            if (value !== undefined && value !== "") {
-              customValues[col.id] = String(value).trim();
-            }
-          });
-
-          // Validate
-          let validationError: string | undefined;
-          let isValid = true;
-
-          if (!companyName) {
-            validationError = "Company name is required";
-            isValid = false;
-          } else if (phoneNumber && !phoneNumberRegex.test(phoneNumber)) {
-            validationError = "Invalid phone number format";
-            isValid = false;
-          } else if (mailId && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mailId)) {
-            validationError = "Invalid email format";
-            isValid = false;
-          }
-
+          const mapped = mapExcelRowToImport(row, typeColumns);
           return {
-            rowIndex: index + 2, // +2 for 1-based and header row
-            companyName,
-            userIdValue,
-            password,
-            applicationRefNo,
-            fssLicenseNo,
-            phoneNumber,
-            mailId,
-            customValues,
-            validationError,
-            isValid,
+            rowIndex: index + 2,
+            ...mapped,
           };
         });
 
         setImportRows(rows);
         setShowImportDialog(true);
-      } catch (error) {
-        console.error("Import error:", error);
+      } catch (err) {
+        console.error("Import error:", err);
         toast.error("Failed to read Excel file. Please check the file format.");
       }
     };
     reader.readAsArrayBuffer(file);
-
-    // Reset the input so the same file can be selected again
     e.target.value = "";
   };
 
   const columns = useMemo<ColumnDef<CredentialEntry>[]>(() => {
-    const baseColumns: ColumnDef<CredentialEntry>[] = [
+    if (typeColumns.length === 0) {
+      return [
+        { accessorKey: "serialNumber", header: "Sl.No", size: 70 },
+        { accessorKey: "companyName", header: "Company Name", size: 180 },
+        { id: "actions", header: "", size: 80, cell: () => null },
+      ];
+    }
+
+    const dataCols: ColumnDef<CredentialEntry>[] = [
       { accessorKey: "serialNumber", header: "Sl.No", size: 70, enableSorting: true },
-      { accessorKey: "companyName", header: "Company Name", size: 180, enableSorting: true },
-      { accessorKey: "userIdValue", header: "User ID", size: 150 },
-      {
-        id: "password",
-        header: "Password",
-        size: 150,
-        cell: ({ row }) => {
-          const id = row.original.id;
-          const hasPassword = row.original.hasPassword;
-          const revealed = revealedPasswords[id];
-          const isLoading = loadingPasswords[id];
-
-          if (!hasPassword) return <span className="text-muted-foreground">-</span>;
-
-          return (
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-sm">{revealed || "••••••••"}</span>
-              <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => handleRevealPassword(id)} disabled={isLoading}>
-                {isLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              </Button>
-            </div>
-          );
-        },
-      },
-      { accessorKey: "applicationRefNo", header: "App Ref No", size: 120 },
-      { accessorKey: "fssLicenseNo", header: "FSS License No", size: 130 },
-      { accessorKey: "phoneNumber", header: "Phone", size: 120 },
-      { accessorKey: "mailId", header: "Email", size: 180 },
+      ...typeColumns.map((col): ColumnDef<CredentialEntry> => {
+        if (col.columnKey === "password") {
+          return {
+            id: `col_${col.id}`,
+            header: col.columnName,
+            size: 150,
+            cell: ({ row }) => {
+              const id = row.original.id;
+              const hasPassword = row.original.hasPassword;
+              const revealed = revealedPasswords[id];
+              const isLoading = loadingPasswords[id];
+              if (!hasPassword) return <span className="text-muted-foreground">-</span>;
+              return (
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-sm">{revealed || "••••••••"}</span>
+                  <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => handleRevealPassword(id)} disabled={isLoading}>
+                    {isLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </Button>
+                </div>
+              );
+            },
+          };
+        }
+        return {
+          id: `col_${col.id}`,
+          header: col.columnName,
+          size: 120,
+          cell: ({ row }) => {
+            const val = getCellValue(row.original, col);
+            return val || <span className="text-muted-foreground">-</span>;
+          },
+        };
+      }),
     ];
 
-    // Add custom columns
-    const customCols: ColumnDef<CredentialEntry>[] = customColumns.map((col: CustomColumn) => ({
-      id: `custom_${col.id}`,
-      header: col.columnName,
-      size: 120,
-      cell: ({ row }) => {
-        const value = row.original.customValues?.[col.id];
-        return value || <span className="text-muted-foreground">-</span>;
-      },
-    }));
-
-    // Actions column
     const actionsColumn: ColumnDef<CredentialEntry> = {
       id: "actions",
       header: "",
@@ -276,8 +444,8 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
       ),
     };
 
-    return [...baseColumns, ...customCols, actionsColumn];
-  }, [customColumns, revealedPasswords, loadingPasswords]);
+    return [...dataCols, actionsColumn];
+  }, [typeColumns, revealedPasswords, loadingPasswords]);
 
   const table = useReactTable({
     data: credentials,
@@ -295,118 +463,207 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
   }
 
   return (
-    <div className="space-y-4">
-      {/* Hidden file input for import */}
-      <input
-        type="file"
-        ref={fileInputRef}
-        onChange={handleFileSelect}
-        accept=".xlsx,.xls"
-        className="hidden"
-      />
+    <div className="flex gap-4">
+      <input type="file" ref={fileInputRef} onChange={handleFileSelect} accept=".xlsx,.xls" className="hidden" />
 
-      {/* Toolbar */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative w-full sm:max-w-xs">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search credentials..."
-            value={globalFilter}
-            onChange={(e) => setGlobalFilter(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={handleExport} disabled={isExporting || credentials.length === 0}>
-            {isExporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
-            Export
-          </Button>
-          <Button variant="outline" size="sm" onClick={handleImportClick}>
-            <Upload className="mr-2 h-4 w-4" />
-            Import
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setShowColumnDialog(true)}>
-            <Columns className="mr-2 h-4 w-4" />
-            Manage Columns
-          </Button>
-          <Button size="sm" onClick={() => { setEditingCredential(null); setShowFormDialog(true); }}>
-            <Plus className="mr-2 h-4 w-4" />
-            Add Credential
-          </Button>
-        </div>
-      </div>
-
-      {/* Table */}
-      <div className="rounded-md border">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead
-                    key={header.id}
-                    style={{ width: header.getSize() }}
-                    className={cn(header.column.getCanSort() && "cursor-pointer select-none")}
-                    onClick={header.column.getToggleSortingHandler()}
-                  >
-                    <div className="flex items-center gap-1">
-                      {flexRender(header.column.columnDef.header, header.getContext())}
-                      {header.column.getIsSorted() === "asc" && <ChevronUp className="h-3.5 w-3.5" />}
-                      {header.column.getIsSorted() === "desc" && <ChevronDown className="h-3.5 w-3.5" />}
-                    </div>
-                  </TableHead>
+      {/* Sidebar or Dropdown for type selection */}
+      {navLayout === "sidebar" && (
+        <div className="flex w-52 shrink-0 flex-col gap-2 rounded-md border bg-muted/30 p-2">
+          <div className="flex items-center justify-between px-2 py-1">
+            <span className="text-sm font-medium">Credential Types</span>
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={toggleLayout} title="Switch to dropdown view">
+              <LayoutList className="h-4 w-4" />
+            </Button>
+          </div>
+          <ScrollArea className="h-[calc(100vh-340px)] min-h-[120px]">
+            {typesLoading ? (
+              <div className="space-y-1 p-2 pr-4">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <Skeleton key={i} className="h-8 w-full" />
                 ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {isLoading ? (
-              Array.from({ length: 5 }).map((_, i) => (
-                <TableRow key={i}>
-                  {columns.map((_, j) => (
-                    <TableCell key={j}><Skeleton className="h-5 w-full" /></TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : table.getRowModel().rows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
-                  {globalFilter ? "No credentials match your search." : "No credentials yet. Click 'Add Credential' to get started."}
-                </TableCell>
-              </TableRow>
+              </div>
             ) : (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
+              <div className="space-y-0.5 pr-4">
+                {types.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setSelectedTypeId(t.id)}
+                    className={cn(
+                      "w-full rounded-md px-3 py-2 text-left text-sm transition-colors",
+                      selectedTypeId === t.id
+                        ? "bg-primary text-primary-foreground"
+                        : "hover:bg-muted"
+                    )}
+                  >
+                    {t.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </ScrollArea>
+          <Button
+            variant="ghost"
+            className="mt-2 w-full justify-start gap-2 shrink-0 border-t pt-2 text-muted-foreground hover:text-foreground"
+            onClick={() => setShowTypeFormDialog(true)}
+          >
+            <FolderPlus className="h-4 w-4" />
+            Add custom type
+          </Button>
+        </div>
+      )}
+
+      <div className={cn("flex-1 space-y-4", navLayout === "dropdown" && "w-full")}>
+        {navLayout === "dropdown" && (
+          <div className="flex items-center gap-2">
+            <Popover open={typeDropdownOpen} onOpenChange={setTypeDropdownOpen}>
+            <PopoverTrigger asChild>
+              <Button variant="outline" role="combobox" className="w-[280px] justify-between">
+                {selectedType ? selectedType.name : "Select type..."}
+                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-[280px] p-0" align="start">
+              <Command>
+                <CommandInput placeholder="Search types..." />
+                <CommandList>
+                  <CommandEmpty>No type found.</CommandEmpty>
+                  <CommandGroup heading="Add new">
+                    <CommandItem
+                      value="Add custom type"
+                      onSelect={() => {
+                        setTypeDropdownOpen(false);
+                        setShowTypeFormDialog(true);
+                      }}
+                      className="text-muted-foreground"
+                    >
+                      <FolderPlus className="mr-2 h-4 w-4" />
+                      Add custom type
+                    </CommandItem>
+                  </CommandGroup>
+                  <CommandGroup heading="Types">
+                    {types.map((t) => (
+                      <CommandItem
+                        key={t.id}
+                        value={t.name}
+                        onSelect={() => {
+                          setSelectedTypeId(t.id);
+                          setTypeDropdownOpen(false);
+                        }}
+                      >
+                        {t.name}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+          <Button variant="ghost" size="icon" onClick={toggleLayout} title="Switch to sidebar view">
+            <PanelLeft className="h-4 w-4" />
+          </Button>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative w-full sm:max-w-xs">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Search credentials..."
+              value={globalFilter}
+              onChange={(e) => setGlobalFilter(e.target.value)}
+              className="pl-9"
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={handleExportClick} disabled={isExporting || credentials.length === 0}>
+              {isExporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+              Export
+            </Button>
+            <Button variant="outline" size="sm" onClick={handleImportClick}>
+              <Upload className="mr-2 h-4 w-4" />
+              Import
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setShowColumnDialog(true)}>
+              <Columns className="mr-2 h-4 w-4" />
+              Manage Columns
+            </Button>
+            <Button size="sm" onClick={() => { setEditingCredential(null); setShowFormDialog(true); }}>
+              <Plus className="mr-2 h-4 w-4" />
+              Add Credential
+            </Button>
+          </div>
+        </div>
+
+        <div className="rounded-md border">
+          <Table>
+            <TableHeader>
+              {table.getHeaderGroups().map((headerGroup) => (
+                <TableRow key={headerGroup.id}>
+                  {headerGroup.headers.map((header) => (
+                    <TableHead
+                      key={header.id}
+                      style={{ width: header.getSize() }}
+                      className={cn(header.column.getCanSort() && "cursor-pointer select-none")}
+                      onClick={header.column.getToggleSortingHandler()}
+                    >
+                      <div className="flex items-center gap-1">
+                        {flexRender(header.column.columnDef.header, header.getContext())}
+                        {header.column.getIsSorted() === "asc" && <ChevronUp className="h-3.5 w-3.5" />}
+                        {header.column.getIsSorted() === "desc" && <ChevronDown className="h-3.5 w-3.5" />}
+                      </div>
+                    </TableHead>
                   ))}
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {isLoading ? (
+                Array.from({ length: 5 }).map((_, i) => (
+                  <TableRow key={i}>
+                    {columns.map((_, j) => (
+                      <TableCell key={j}><Skeleton className="h-5 w-full" /></TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              ) : table.getRowModel().rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
+                    {globalFilter ? "No credentials match your search." : `No credentials for ${selectedType?.name ?? "this type"} yet. Add one or import from Excel.`}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                table.getRowModel().rows.map((row) => (
+                  <TableRow key={row.id}>
+                    {row.getVisibleCells().map((cell) => (
+                      <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+
+        <div className="text-sm text-muted-foreground">
+          {credentials.length} credential{credentials.length !== 1 ? "s" : ""} in {selectedType?.name ?? "—"}
+        </div>
       </div>
 
-      {/* Summary */}
-      <div className="text-sm text-muted-foreground">
-        {credentials.length} credential{credentials.length !== 1 ? "s" : ""} total
-        {customColumns.length > 0 && ` • ${customColumns.length} custom column${customColumns.length !== 1 ? "s" : ""}`}
-      </div>
-
-      {/* Dialogs */}
       <CredentialFormDialog
         open={showFormDialog}
         onOpenChange={setShowFormDialog}
         orgId={orgId}
         credential={editingCredential}
+        credentialTypeId={selectedTypeId}
+        typeColumns={typeColumns}
         customColumns={customColumns}
       />
-      <CustomColumnDialog
-        open={showColumnDialog}
-        onOpenChange={setShowColumnDialog}
-        orgId={orgId}
-        columns={customColumns}
+      <CredentialTypeFormDialog
+        open={showTypeFormDialog}
+        onOpenChange={setShowTypeFormDialog}
+        onSuccess={(typeId) => setSelectedTypeId(typeId)}
       />
+      <CustomColumnDialog open={showColumnDialog} onOpenChange={setShowColumnDialog} orgId={orgId} columns={customColumns} />
       <DeleteConfirmDialog
         open={!!deletingCredential}
         onOpenChange={(open) => !open && setDeletingCredential(null)}
@@ -424,8 +681,30 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
         open={showImportDialog}
         onOpenChange={setShowImportDialog}
         orgId={orgId}
+        credentialTypeId={selectedTypeId ?? undefined}
         rows={importRows}
+        typeColumns={typeColumns}
         customColumns={customColumns}
+      />
+      <ExportConfirmDialog
+        open={showExportDialog}
+        onOpenChange={(open) => {
+          if (!open) {
+            setExportAllMode(false);
+            setSelectedExportTypeIds([]);
+          }
+          setShowExportDialog(open);
+        }}
+        credentialCount={credentials.length}
+        onExportWithoutPasswords={handleExportWithoutPasswords}
+        onExportWithPasswords={handleExportWithPasswords}
+        isExporting={isExporting}
+        showExportAllOption={types.length > 1}
+        exportAllMode={exportAllMode}
+        onExportAllChange={handleExportAllChange}
+        types={types.map((t) => ({ id: t.id, name: t.name, slug: t.slug }))}
+        selectedTypeIds={selectedExportTypeIds}
+        onSelectedTypeIdsChange={setSelectedExportTypeIds}
       />
     </div>
   );

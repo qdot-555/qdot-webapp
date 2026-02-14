@@ -9,6 +9,8 @@ export { useMemberBranches, useAddMemberBranches, useUpdateMemberBranches, useRe
 export { useCustomers, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, customerKeys } from "./useCustomers";
 export {
   useCredentials,
+  useCredentialTypes,
+  useCreateCredentialType,
   useCredential,
   useCreateCredential,
   useUpdateCredential,
@@ -20,10 +22,21 @@ export {
   useDeleteColumn,
   credentialKeys,
   type CredentialEntry,
+  type CredentialType,
+  type CredentialTypeColumn,
   type CustomColumn,
   type CreateCredentialInput,
   type UpdateCredentialInput,
   type CreateColumnInput,
   type UpdateColumnInput,
+  type CreateCredentialTypeInput,
 } from "./useCredentials";
+export {
+  useUserPreferences,
+  useUpdateUserPreferences,
+  userPreferencesKeys,
+  type UserPreferences,
+  type CredentialManagerPreferences,
+  type PatchPreferencesInput,
+} from "./useUserPreferences";
 

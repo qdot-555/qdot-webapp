@@ -14,12 +14,12 @@ import {
   useUpdateCredential,
   type CredentialEntry,
   type CustomColumn,
+  type CredentialTypeColumn,
   type CreateCredentialInput,
   type UpdateCredentialInput,
 } from "@/lib/hooks/useCredentials";
 import { cn } from "@/lib/utils";
 
-// Phone validation regex (must match backend)
 const phoneNumberRegex = /^[+]?[\d\s\-()]+$/;
 
 interface CredentialFormDialogProps {
@@ -27,10 +27,12 @@ interface CredentialFormDialogProps {
   onOpenChange: (open: boolean) => void;
   orgId: string;
   credential: CredentialEntry | null;
+  credentialTypeId?: string | null;
+  typeColumns?: CredentialTypeColumn[];
   customColumns: CustomColumn[];
 }
 
-export function CredentialFormDialog({ open, onOpenChange, orgId, credential, customColumns }: CredentialFormDialogProps) {
+export function CredentialFormDialog({ open, onOpenChange, orgId, credential, credentialTypeId, typeColumns = [], customColumns }: CredentialFormDialogProps) {
   const isEditing = !!credential;
   const createCredential = useCreateCredential();
   const updateCredential = useUpdateCredential(credential?.id || "", orgId);
@@ -60,11 +62,19 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cu
 
   useEffect(() => {
     if (open) {
-      // Reset validation state when dialog opens
       setErrors({});
       setTouched({});
 
       if (credential) {
+        const customVals: Record<string, string> = {};
+        for (const col of typeColumns) {
+          if ((col.columnKey === "custom" || !["companyName", "userIdValue", "password", "applicationRefNo", "fssLicenseNo", "phoneNumber", "mailId", "notes"].includes(col.columnKey)) && credential.customValues?.[col.id] != null) {
+            customVals[col.id] = credential.customValues[col.id] ?? "";
+          }
+        }
+        Object.entries(credential.customValues || {}).forEach(([k, v]) => {
+          if (!customVals[k]) customVals[k] = v ?? "";
+        });
         setFormData({
           companyName: credential.companyName || "",
           userIdValue: credential.userIdValue || "",
@@ -74,9 +84,7 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cu
           phoneNumber: credential.phoneNumber || "",
           mailId: credential.mailId || "",
           notes: credential.notes || "",
-          customValues: Object.fromEntries(
-            Object.entries(credential.customValues || {}).map(([k, v]) => [k, v ?? ""])
-          ),
+          customValues: customVals,
         });
         setChangePassword(false);
       } else {
@@ -94,7 +102,7 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cu
         setChangePassword(false);
       }
     }
-  }, [open, credential]);
+  }, [open, credential, credentialTypeId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,6 +134,7 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cu
       } else {
         const createData: CreateCredentialInput = {
           orgId,
+          credentialTypeId: credentialTypeId || null,
           companyName: formData.companyName,
           userIdValue: formData.userIdValue || null,
           password: formData.password || null,
@@ -181,74 +190,135 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cu
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
-            {/* Company Name - Required */}
-            <div className="space-y-2">
-              <Label htmlFor="companyName">Company Name *</Label>
-              <Input id="companyName" value={formData.companyName} onChange={(e) => updateField("companyName", e.target.value)} placeholder="Enter company name" required />
-            </div>
-            {/* User ID */}
-            <div className="space-y-2">
-              <Label htmlFor="userIdValue">User ID / Username</Label>
-              <Input id="userIdValue" value={formData.userIdValue} onChange={(e) => updateField("userIdValue", e.target.value)} placeholder="Login username" />
-            </div>
-            {/* Password */}
-            <div className="space-y-2 sm:col-span-2">
-              {isEditing && credential?.hasPassword ? (
-                <>
-                  <div className="flex items-center gap-2">
-                    <Checkbox id="changePassword" checked={changePassword} onCheckedChange={(c) => setChangePassword(c === true)} />
-                    <Label htmlFor="changePassword" className="cursor-pointer">Change password</Label>
+            {typeColumns.length > 0 ? (
+              typeColumns.map((col) => {
+                const isPassword = col.columnKey === "password" || col.isPasswordColumn;
+                const val = col.columnKey === "companyName" ? formData.companyName
+                  : col.columnKey === "userIdValue" ? formData.userIdValue
+                  : col.columnKey === "password" ? formData.password
+                  : col.columnKey === "applicationRefNo" ? formData.applicationRefNo
+                  : col.columnKey === "fssLicenseNo" ? formData.fssLicenseNo
+                  : col.columnKey === "phoneNumber" ? formData.phoneNumber
+                  : col.columnKey === "mailId" ? formData.mailId
+                  : col.columnKey === "notes" ? formData.notes
+                  : formData.customValues[col.id] || "";
+                const onChange = (v: string) => {
+                  if (col.columnKey === "companyName") updateField("companyName", v);
+                  else if (col.columnKey === "userIdValue") updateField("userIdValue", v);
+                  else if (col.columnKey === "password") updateField("password", v);
+                  else if (col.columnKey === "applicationRefNo") updateField("applicationRefNo", v);
+                  else if (col.columnKey === "fssLicenseNo") updateField("fssLicenseNo", v);
+                  else if (col.columnKey === "phoneNumber") updateField("phoneNumber", v);
+                  else if (col.columnKey === "mailId") updateField("mailId", v);
+                  else if (col.columnKey === "notes") updateField("notes", v);
+                  else updateCustomValue(col.id, v);
+                };
+                const isCompanyName = col.columnKey === "companyName";
+                if (col.columnKey === "password" && isEditing && credential?.hasPassword) {
+                  return (
+                    <div key={col.id} className="space-y-2 sm:col-span-2">
+                      <div className="flex items-center gap-2">
+                        <Checkbox id="changePassword" checked={changePassword} onCheckedChange={(c) => setChangePassword(c === true)} />
+                        <Label htmlFor="changePassword" className="cursor-pointer">Change password</Label>
+                      </div>
+                      {changePassword && (
+                        <PasswordInput id="password" value={formData.password} onChange={(e) => updateField("password", e.target.value)} placeholder="Enter new password" />
+                      )}
+                    </div>
+                  );
+                }
+                return (
+                  <div key={col.id} className={cn("space-y-2", (col.columnKey === "mailId" || col.columnKey === "notes") && "sm:col-span-2")}>
+                    <Label htmlFor={col.id} className={col.columnKey === "phoneNumber" && errors.phoneNumber ? "text-destructive" : ""}>
+                      {col.columnName} {isCompanyName && "*"}
+                    </Label>
+                    {isPassword ? (
+                      <PasswordInput id={col.id} value={val} onChange={(e) => onChange(e.target.value)} placeholder={col.columnName} required={isCompanyName} />
+                    ) : col.columnKey === "phoneNumber" ? (
+                      <>
+                        <Input
+                          id={col.id}
+                          type="tel"
+                          value={val}
+                          onChange={(e) => onChange(e.target.value)}
+                          onBlur={handlePhoneBlur}
+                          placeholder="+91 XXXXX XXXXX"
+                          className={cn(touched.phoneNumber && errors.phoneNumber && "border-destructive focus-visible:ring-destructive")}
+                        />
+                        {touched.phoneNumber && errors.phoneNumber && <p className="text-sm text-destructive">{errors.phoneNumber}</p>}
+                      </>
+                    ) : col.columnKey === "mailId" ? (
+                      <Input id={col.id} type="email" value={val} onChange={(e) => onChange(e.target.value)} placeholder="contact@example.com" required={isCompanyName} />
+                    ) : col.columnKey === "notes" ? (
+                      <Textarea id={col.id} value={val} onChange={(e) => onChange(e.target.value)} placeholder="Additional notes..." rows={2} />
+                    ) : col.columnType === "password" ? (
+                      <PasswordInput id={col.id} value={val} onChange={(e) => onChange(e.target.value)} placeholder={col.columnName} required={isCompanyName} />
+                    ) : col.columnType === "date" ? (
+                      <Input id={col.id} type="date" value={val} onChange={(e) => onChange(e.target.value)} required={isCompanyName} />
+                    ) : col.columnType === "number" ? (
+                      <Input id={col.id} type="number" value={val} onChange={(e) => onChange(e.target.value)} placeholder={col.columnName} required={isCompanyName} />
+                    ) : col.columnType === "email" ? (
+                      <Input id={col.id} type="email" value={val} onChange={(e) => onChange(e.target.value)} placeholder={col.columnName} required={isCompanyName} />
+                    ) : col.columnType === "url" ? (
+                      <Input id={col.id} type="url" value={val} onChange={(e) => onChange(e.target.value)} placeholder="https://..." required={isCompanyName} />
+                    ) : (
+                      <Input id={col.id} value={val} onChange={(e) => onChange(e.target.value)} placeholder={col.columnName} required={isCompanyName} />
+                    )}
                   </div>
-                  {changePassword && <PasswordInput id="password" value={formData.password} onChange={(e) => updateField("password", e.target.value)} placeholder="Enter new password" />}
-                </>
-              ) : (
-                <>
-                  <Label htmlFor="password">Password</Label>
-                  <PasswordInput id="password" value={formData.password} onChange={(e) => updateField("password", e.target.value)} placeholder="Enter password (encrypted)" />
-                </>
-              )}
-            </div>
-            {/* Application Ref No */}
-            <div className="space-y-2">
-              <Label htmlFor="applicationRefNo">Application Ref No</Label>
-              <Input id="applicationRefNo" value={formData.applicationRefNo} onChange={(e) => updateField("applicationRefNo", e.target.value)} placeholder="Reference number" />
-            </div>
-            {/* FSS License No */}
-            <div className="space-y-2">
-              <Label htmlFor="fssLicenseNo">FSS License No</Label>
-              <Input id="fssLicenseNo" value={formData.fssLicenseNo} onChange={(e) => updateField("fssLicenseNo", e.target.value)} placeholder="FSS license number" />
-            </div>
-            {/* Phone Number */}
-            <div className="space-y-2">
-              <Label htmlFor="phoneNumber" className={touched.phoneNumber && errors.phoneNumber ? "text-destructive" : ""}>
-                Phone Number
-              </Label>
-              <Input
-                id="phoneNumber"
-                type="tel"
-                value={formData.phoneNumber}
-                onChange={(e) => updateField("phoneNumber", e.target.value)}
-                onBlur={handlePhoneBlur}
-                placeholder="+91 XXXXX XXXXX"
-                className={cn(touched.phoneNumber && errors.phoneNumber && "border-destructive focus-visible:ring-destructive")}
-              />
-              {touched.phoneNumber && errors.phoneNumber && (
-                <p className="text-sm text-destructive">{errors.phoneNumber}</p>
-              )}
-            </div>
-            {/* Email */}
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="mailId">Email ID</Label>
-              <Input id="mailId" type="email" value={formData.mailId} onChange={(e) => updateField("mailId", e.target.value)} placeholder="contact@example.com" />
-            </div>
-            {/* Notes */}
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="notes">Notes</Label>
-              <Textarea id="notes" value={formData.notes} onChange={(e) => updateField("notes", e.target.value)} placeholder="Additional notes..." rows={2} />
-            </div>
+                );
+              })
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="companyName">Company Name *</Label>
+                  <Input id="companyName" value={formData.companyName} onChange={(e) => updateField("companyName", e.target.value)} placeholder="Enter company name" required />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="userIdValue">User ID / Username</Label>
+                  <Input id="userIdValue" value={formData.userIdValue} onChange={(e) => updateField("userIdValue", e.target.value)} placeholder="Login username" />
+                </div>
+                <div className="space-y-2 sm:col-span-2">
+                  {isEditing && credential?.hasPassword ? (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <Checkbox id="changePassword" checked={changePassword} onCheckedChange={(c) => setChangePassword(c === true)} />
+                        <Label htmlFor="changePassword" className="cursor-pointer">Change password</Label>
+                      </div>
+                      {changePassword && <PasswordInput id="password" value={formData.password} onChange={(e) => updateField("password", e.target.value)} placeholder="Enter new password" />}
+                    </>
+                  ) : (
+                    <>
+                      <Label htmlFor="password">Password</Label>
+                      <PasswordInput id="password" value={formData.password} onChange={(e) => updateField("password", e.target.value)} placeholder="Enter password (encrypted)" />
+                    </>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="applicationRefNo">Application Ref No</Label>
+                  <Input id="applicationRefNo" value={formData.applicationRefNo} onChange={(e) => updateField("applicationRefNo", e.target.value)} placeholder="Reference number" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="fssLicenseNo">FSS License No</Label>
+                  <Input id="fssLicenseNo" value={formData.fssLicenseNo} onChange={(e) => updateField("fssLicenseNo", e.target.value)} placeholder="FSS license number" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="phoneNumber" className={touched.phoneNumber && errors.phoneNumber ? "text-destructive" : ""}>Phone Number</Label>
+                  <Input id="phoneNumber" type="tel" value={formData.phoneNumber} onChange={(e) => updateField("phoneNumber", e.target.value)} onBlur={handlePhoneBlur} placeholder="+91 XXXXX XXXXX" className={cn(touched.phoneNumber && errors.phoneNumber && "border-destructive focus-visible:ring-destructive")} />
+                  {touched.phoneNumber && errors.phoneNumber && <p className="text-sm text-destructive">{errors.phoneNumber}</p>}
+                </div>
+                <div className="space-y-2 sm:col-span-2">
+                  <Label htmlFor="mailId">Email ID</Label>
+                  <Input id="mailId" type="email" value={formData.mailId} onChange={(e) => updateField("mailId", e.target.value)} placeholder="contact@example.com" />
+                </div>
+                <div className="space-y-2 sm:col-span-2">
+                  <Label htmlFor="notes">Notes</Label>
+                  <Textarea id="notes" value={formData.notes} onChange={(e) => updateField("notes", e.target.value)} placeholder="Additional notes..." rows={2} />
+                </div>
+              </>
+            )}
 
-            {/* Custom Columns */}
-            {customColumns.length > 0 && (
+            {/* Custom Columns (legacy org-level) - only when no credential type is selected */}
+            {customColumns.length > 0 && !credentialTypeId && !credential?.credentialTypeId && (
               <>
                 <div className="sm:col-span-2">
                   <div className="mb-3 mt-2 border-t pt-3">

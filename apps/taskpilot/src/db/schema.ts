@@ -463,8 +463,66 @@ export const customers = pgTable(
 // ============================================================================
 
 /**
+ * Credential types (sheets) - e.g. Income Tax, TDS, LEI, GST, FSSAI, etc.
+ */
+export const credentialTypes = pgTable(
+  "credential_types",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    position: integer("position").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_credential_types_position").on(t.position)]
+);
+
+/**
+ * Column definitions per credential type
+ * column_key: maps to fixed fields (companyName, userIdValue, password, etc.) or "custom" for credential_type_values
+ */
+export const credentialTypeColumns = pgTable(
+  "credential_type_columns",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    typeId: uuid("type_id").notNull(),
+    columnName: text("column_name").notNull(),
+    columnKey: text("column_key").notNull(),
+    columnType: text("column_type").notNull().default("text"),
+    position: integer("position").notNull().default(0),
+    isPasswordColumn: boolean("is_password_column").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_credential_type_columns_type").on(t.typeId),
+    index("idx_credential_type_columns_position").on(t.typeId, t.position),
+  ]
+);
+
+/**
+ * Type-specific custom values (for columns with column_key = "custom")
+ */
+export const credentialTypeValues = pgTable(
+  "credential_type_values",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    entryId: uuid("entry_id").notNull(),
+    columnId: uuid("column_id").notNull(),
+    value: text("value"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_credential_type_values_entry").on(t.entryId),
+    index("idx_credential_type_values_column").on(t.columnId),
+  ]
+);
+
+/**
  * Custom column definitions for credential entries per organization
- * Each org can define their own additional columns
+ * Each org can define their own additional columns (legacy - used when credential_type_id is null)
  */
 export const credentialCustomColumns = pgTable(
   "credential_custom_columns",
@@ -493,6 +551,7 @@ export const credentialEntries = pgTable(
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     orgId: uuid("org_id").notNull(),
+    credentialTypeId: uuid("credential_type_id"),
     serialNumber: integer("serial_number").notNull(),
     companyName: text("company_name").notNull(),
     userIdValue: text("user_id_value"),  // The login username
@@ -508,6 +567,7 @@ export const credentialEntries = pgTable(
   },
   (t) => [
     index("idx_credential_entries_org").on(t.orgId),
+    index("idx_credential_entries_type").on(t.credentialTypeId),
     index("idx_credential_entries_serial").on(t.orgId, t.serialNumber),
     index("idx_credential_entries_company").on(t.orgId, t.companyName),
   ]
@@ -531,5 +591,22 @@ export const credentialCustomValues = pgTable(
     index("idx_credential_custom_values_entry").on(t.entryId),
     index("idx_credential_custom_values_column").on(t.columnId),
   ]
+);
+
+// ============================================================================
+// USER PREFERENCES
+// Stores user customizations (credential manager layout, etc.) as flexible JSONB
+// ============================================================================
+
+export const userPreferences = pgTable(
+  "user_preferences",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: uuid("user_id").notNull().unique(),
+    preferences: jsonb("preferences").notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_user_preferences_user_id").on(t.userId)]
 );
 

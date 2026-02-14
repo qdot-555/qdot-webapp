@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { credentialEntries, credentialCustomValues, credentialCustomColumns, memberships } from "@/db/schema";
-import { eq, and, sql } from "drizzle-orm";
+import { credentialEntries, credentialCustomValues, credentialCustomColumns, credentialTypeValues, credentialTypeColumns, memberships } from "@/db/schema";
+import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import { encryptPassword } from "@/lib/credential-crypto";
 import { z } from "zod";
 
 // Phone number validation regex
@@ -40,8 +41,6 @@ async function checkAdminAccess(userId: string, orgId: string) {
   return { hasAccess: role === "owner" || role === "admin", role };
 }
 
-const ENCRYPTION_KEY = process.env.CREDENTIAL_ENCRYPTION_KEY || "taskpilot-credential-key-2024";
-
 interface ImportResult {
   success: boolean;
   rowIndex: number;
@@ -67,7 +66,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
   }
 
-  const { orgId, credentials } = json as { orgId: string; credentials: BulkCredential[] };
+  const { orgId, credentialTypeId, credentials } = json as { orgId: string; credentialTypeId?: string; credentials: BulkCredential[] };
 
   if (!orgId) {
     return NextResponse.json({ ok: false, error: "Organization ID is required" }, { status: 400 });
@@ -86,12 +85,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Access denied. Only admins and owners can import credentials." }, { status: 403 });
   }
 
-  // Get custom columns for validation
-  const customCols = await db
-    .select()
-    .from(credentialCustomColumns)
-    .where(eq(credentialCustomColumns.orgId, orgId));
-  const customColIds = new Set(customCols.map(c => c.id));
+  const customCols = await db.select().from(credentialCustomColumns).where(eq(credentialCustomColumns.orgId, orgId));
+  const customColIds = new Set(customCols.map((c) => c.id));
+
+  let typeColumnIds = new Set<string>();
+  if (credentialTypeId) {
+    const typeCols = await db.select({ id: credentialTypeColumns.id }).from(credentialTypeColumns).where(eq(credentialTypeColumns.typeId, credentialTypeId));
+    typeColumnIds = new Set(typeCols.map((c) => c.id));
+  }
 
   const results: ImportResult[] = [];
   let successCount = 0;
@@ -118,17 +119,14 @@ export async function POST(req: NextRequest) {
       // Encrypt password if provided
       let encryptedPassword: string | null = null;
       if (validated.password) {
-        const encryptResult = await db.execute<{ encrypted: string }>(
-          sql`SELECT encrypt_credential_password(${validated.password}, ${ENCRYPTION_KEY}) as encrypted`
-        );
-        encryptedPassword = encryptResult[0]?.encrypted ?? null;
+        encryptedPassword = encryptPassword(validated.password);
       }
 
-      // Insert credential
       const [newEntry] = await db
         .insert(credentialEntries)
         .values({
           orgId,
+          credentialTypeId: credentialTypeId || null,
           serialNumber: 0,
           companyName: validated.companyName,
           userIdValue: validated.userIdValue || null,
@@ -142,14 +140,15 @@ export async function POST(req: NextRequest) {
         })
         .returning();
 
-      // Insert custom values
       if (validated.customValues) {
-        const customInserts = Object.entries(validated.customValues)
-          .filter(([colId, val]) => customColIds.has(colId) && val !== null && val !== undefined)
+        const legacyInserts = Object.entries(validated.customValues)
+          .filter(([colId, val]) => customColIds.has(colId) && val != null)
           .map(([columnId, value]) => ({ entryId: newEntry.id, columnId, value: value as string }));
-        if (customInserts.length > 0) {
-          await db.insert(credentialCustomValues).values(customInserts);
-        }
+        const typeInserts = Object.entries(validated.customValues)
+          .filter(([colId, val]) => typeColumnIds.has(colId) && val != null)
+          .map(([columnId, value]) => ({ entryId: newEntry.id, columnId, value: value as string }));
+        if (legacyInserts.length > 0) await db.insert(credentialCustomValues).values(legacyInserts);
+        if (typeInserts.length > 0) await db.insert(credentialTypeValues).values(typeInserts);
       }
 
       results.push({ success: true, rowIndex: i + 1, companyName: validated.companyName, credentialId: newEntry.id });

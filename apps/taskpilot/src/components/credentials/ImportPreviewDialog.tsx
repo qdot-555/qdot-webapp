@@ -9,7 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { AlertCircle, CheckCircle2, Loader2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { credentialKeys, type CustomColumn } from "@/lib/hooks/useCredentials";
+import { credentialKeys, type CustomColumn, type CredentialTypeColumn } from "@/lib/hooks/useCredentials";
 
 export interface ImportRow {
   rowIndex: number;
@@ -30,11 +30,13 @@ interface ImportPreviewDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   orgId: string;
+  credentialTypeId?: string;
   rows: ImportRow[];
+  typeColumns?: CredentialTypeColumn[];
   customColumns: CustomColumn[];
 }
 
-export function ImportPreviewDialog({ open, onOpenChange, orgId, rows, customColumns }: ImportPreviewDialogProps) {
+export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeId, rows, typeColumns = [], customColumns }: ImportPreviewDialogProps) {
   const [isImporting, setIsImporting] = useState(false);
   const [importResults, setImportResults] = useState<{ success: number; failed: number } | null>(null);
   const queryClient = useQueryClient();
@@ -65,7 +67,7 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, rows, customCol
       const res = await fetch("/api/credentials/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orgId, credentials }),
+        body: JSON.stringify({ orgId, credentialTypeId: credentialTypeId || undefined, credentials }),
       });
 
       const data = await res.json();
@@ -74,7 +76,7 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, rows, customCol
       }
 
       setImportResults({ success: data.summary.success, failed: data.summary.failed });
-      queryClient.invalidateQueries({ queryKey: credentialKeys.list(orgId) });
+      queryClient.invalidateQueries({ queryKey: credentialKeys.lists() });
       
       if (data.summary.failed === 0) {
         toast.success(`Successfully imported ${data.summary.success} credentials`);
@@ -135,6 +137,9 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, rows, customCol
                     <TableHead>Password</TableHead>
                     <TableHead>Phone</TableHead>
                     <TableHead>Email</TableHead>
+                    {typeColumns.map((col) => (
+                      <TableHead key={col.id}>{col.columnName}</TableHead>
+                    ))}
                     {customColumns.map((col) => (
                       <TableHead key={col.id}>{col.columnName}</TableHead>
                     ))}
@@ -157,6 +162,9 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, rows, customCol
                       <TableCell>{row.password ? "••••••••" : "-"}</TableCell>
                       <TableCell>{row.phoneNumber || "-"}</TableCell>
                       <TableCell>{row.mailId || "-"}</TableCell>
+                      {typeColumns.map((col) => (
+                        <TableCell key={col.id}>{row.customValues?.[col.id] || "-"}</TableCell>
+                      ))}
                       {customColumns.map((col) => (
                         <TableCell key={col.id}>{row.customValues?.[col.id] || "-"}</TableCell>
                       ))}
