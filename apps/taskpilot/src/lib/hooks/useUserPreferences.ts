@@ -95,10 +95,33 @@ export function useUpdateUserPreferences() {
       const data = await res.json();
       return { preferences: data.preferences as UserPreferences, silent };
     },
+    onMutate: async (arg: MutateArg) => {
+      const { patch } = normalizeMutateArg(arg);
+      if (patch.app_shortcuts === undefined) return undefined;
+
+      await queryClient.cancelQueries({ queryKey: userPreferencesKeys.all });
+
+      const previous = queryClient.getQueryData<UserPreferences>(userPreferencesKeys.all);
+
+      queryClient.setQueryData<UserPreferences>(userPreferencesKeys.all, (old) => ({
+        ...(old ?? {}),
+        app_shortcuts: patch.app_shortcuts,
+      }));
+
+      return { previous };
+    },
     onSuccess: ({ preferences, silent }) => {
       queryClient.setQueryData(userPreferencesKeys.all, preferences);
       if (!silent) toast.success("Preferences saved");
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error, _arg, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(userPreferencesKeys.all, context.previous);
+      }
+      toast.error(error.message);
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: userPreferencesKeys.all });
+    },
   });
 }
