@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "yarn workspace taskpilot build",
+  "outputDirectory": "apps/taskpilot/.next",
+  "installCommand": "yarn install",
+  "framework": "nextjs"
+}
+

@@ -1,0 +1,169 @@
+/**
+ * App Drawer Configuration
+ * 
+ * Centralized configuration for the Google-style app drawer component.
+ * Add new applications/services here to have them appear in the app drawer.
+ */
+
+import {
+  ClipboardList,
+  LayoutDashboard,
+  Settings,
+  BarChart3,
+  Users,
+  Building2,
+  FileText,
+  type LucideIcon,
+} from "lucide-react";
+
+// ============================================================================
+// Types
+// ============================================================================
+
+/**
+ * Represents an application/service item in the app drawer
+ */
+export interface AppDrawerItem {
+  /** Unique identifier for the app */
+  id: string;
+  /** Display name shown below the icon */
+  name: string;
+  /** Optional description for tooltips */
+  description?: string;
+  /** Lucide icon component */
+  icon: LucideIcon;
+  /** Route path or external URL */
+  href: string;
+  /** Whether this opens in a new tab (for external links) */
+  external?: boolean;
+  /** Optional accent color for the icon background */
+  color?: string;
+  /** Whether the app is currently enabled/visible */
+  enabled?: boolean;
+}
+
+/**
+ * App drawer section for grouping related apps
+ */
+export interface AppDrawerSection {
+  /** Section identifier */
+  id: string;
+  /** Section title (optional, for labeled sections) */
+  title?: string;
+  /** Apps in this section */
+  items: AppDrawerItem[];
+}
+
+// ============================================================================
+// Color Palette (Google-inspired muted colors)
+// ============================================================================
+
+export const appColors = {
+  blue: "bg-blue-100 text-blue-600 dark:bg-blue-950 dark:text-blue-400",
+  green: "bg-green-100 text-green-600 dark:bg-green-950 dark:text-green-400",
+  orange: "bg-orange-100 text-orange-600 dark:bg-orange-950 dark:text-orange-400",
+  purple: "bg-purple-100 text-purple-600 dark:bg-purple-950 dark:text-purple-400",
+  red: "bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400",
+  teal: "bg-teal-100 text-teal-600 dark:bg-teal-950 dark:text-teal-400",
+  yellow: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-400",
+  indigo: "bg-indigo-100 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-400",
+} as const;
+
+// ============================================================================
+// App Configuration
+// ============================================================================
+
+/**
+ * Main applications available in the app drawer
+ * Add new apps here to have them appear in the drawer
+ */
+export const appDrawerItems: AppDrawerItem[] = [
+  {
+    id: "task-bucket",
+    name: "Task Bucket",
+    description: "Manage your tasks and Kanban boards",
+    icon: ClipboardList,
+    href: "/board",
+    color: appColors.blue,
+    enabled: true,
+  },
+  {
+    id: "dashboard",
+    name: "Dashboard",
+    description: "Overview and quick stats",
+    icon: LayoutDashboard,
+    href: "/dashboard",
+    color: appColors.green,
+    enabled: true,
+  },
+  {
+    id: "reports",
+    name: "Reports",
+    description: "Analytics and team reports",
+    icon: BarChart3,
+    href: "/settings/team-reports",
+    color: appColors.purple,
+    enabled: true,
+  },
+  {
+    id: "team",
+    name: "Team",
+    description: "Manage team members",
+    icon: Users,
+    href: "/settings/employee-profile",
+    color: appColors.teal,
+    enabled: true,
+  },
+  {
+    id: "organization",
+    name: "Organization",
+    description: "Organization management hub",
+    icon: Building2,
+    href: "/settings/organization/hub",
+    color: appColors.orange,
+    enabled: true,
+  },
+  {
+    id: "documents",
+    name: "Documents",
+    description: "Document management",
+    icon: FileText,
+    href: "/settings/doc-in-out",
+    color: appColors.yellow,
+    enabled: true,
+  },
+  {
+    id: "settings",
+    name: "Settings",
+    description: "Application settings",
+    icon: Settings,
+    href: "/settings",
+    color: appColors.indigo,
+    enabled: true,
+  },
+  // Future apps can be added here:
+  // {
+  //   id: "calendar",
+  //   name: "Calendar",
+  //   description: "Schedule and events",
+  //   icon: Calendar,
+  //   href: "/calendar",
+  //   color: appColors.red,
+  //   enabled: false, // Set to true when ready
+  // },
+];
+
+/**
+ * Get only enabled app drawer items
+ */
+export function getEnabledApps(): AppDrawerItem[] {
+  return appDrawerItems.filter((app) => app.enabled !== false);
+}
+
+/**
+ * Get an app by its ID
+ */
+export function getAppById(id: string): AppDrawerItem | undefined {
+  return appDrawerItems.find((app) => app.id === id);
+}
+

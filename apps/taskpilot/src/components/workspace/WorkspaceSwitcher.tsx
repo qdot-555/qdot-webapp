@@ -1,0 +1,524 @@
+"use client";
+
+import * as React from "react";
+import { useState, useMemo } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Check,
+  ChevronDown,
+  Building2,
+  User,
+  Search,
+  Plus,
+  Settings,
+  Loader2,
+  Users,
+  GitBranch,
+  LayoutGrid,
+  Copy,
+  Link2,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@/components/ui/badge";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  dropdownVariants,
+  staggerContainer,
+  staggerItem,
+  fadeInScale,
+} from "@/lib/animations";
+import { useWorkspaces, useSwitchWorkspace, type Workspace } from "@/lib/hooks/useWorkspaces";
+import Link from "next/link";
+import CreateOrganizationDialog from "./CreateOrganizationDialog";
+import { toast } from "sonner";
+
+// ============================================================================
+// Sub-components
+// ============================================================================
+
+interface WorkspaceItemProps {
+  workspace: Workspace;
+  isActive: boolean;
+  onSelect: () => void;
+  onCopyLink?: () => void;
+  isSwitching: boolean;
+  copiedId?: string | null;
+}
+
+// ============================================================================
+// Organization Statistics Configuration
+// ============================================================================
+
+/**
+ * Color and styling configuration for organization statistics
+ * Uses colors consistent with the TaskPilot design system
+ */
+const statsConfig = {
+  members: {
+    icon: Users,
+    label: "Team Members",
+    description: "Active members in your organization",
+    color: "text-blue-500 dark:text-blue-400",
+    bgColor: "bg-blue-500/10 dark:bg-blue-500/20",
+    hoverBg: "hover:bg-blue-500/15 dark:hover:bg-blue-500/25",
+  },
+  branches: {
+    icon: GitBranch,
+    label: "Branches",
+    description: "Departments, offices & teams",
+    color: "text-emerald-500 dark:text-emerald-400",
+    bgColor: "bg-emerald-500/10 dark:bg-emerald-500/20",
+    hoverBg: "hover:bg-emerald-500/15 dark:hover:bg-emerald-500/25",
+  },
+  boards: {
+    icon: LayoutGrid,
+    label: "Boards",
+    description: "Task boards for your projects",
+    color: "text-amber-500 dark:text-amber-400",
+    bgColor: "bg-amber-500/10 dark:bg-amber-500/20",
+    hoverBg: "hover:bg-amber-500/15 dark:hover:bg-amber-500/25",
+  },
+} as const;
+
+type StatType = keyof typeof statsConfig;
+
+interface StatItemProps {
+  type: StatType;
+  count: number;
+}
+
+/**
+ * Single stat item with icon and count for organization statistics
+ * Features color-coded icons, hover effects, and descriptive tooltips
+ */
+function StatItem({ type, count }: StatItemProps) {
+  const config = statsConfig[type];
+  const Icon = config.icon;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <motion.div
+          className={cn(
+            "flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors cursor-default",
+            config.bgColor,
+            config.hoverBg
+          )}
+          whileHover={{ scale: 1.05 }}
+          whileTap={{ scale: 0.98 }}
+        >
+          <Icon className={cn("h-3 w-3", config.color)} />
+          <span className={cn("text-[10px] font-semibold tabular-nums", config.color)}>
+            {count}
+          </span>
+        </motion.div>
+      </TooltipTrigger>
+      <TooltipContent
+        side="bottom"
+        className="text-xs px-3 py-2"
+        sideOffset={4}
+      >
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium">{count} {config.label}</span>
+          <span className="text-muted-foreground text-[10px]">{config.description}</span>
+        </div>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * Organization statistics display component
+ * Shows member, branch, and board counts as color-coded badges with icons
+ * Only rendered for owner/admin users who have stats available
+ */
+function OrganizationStatsDisplay({ stats }: { stats: Workspace["stats"] }) {
+  if (!stats) return null;
+
+  return (
+    <TooltipProvider delayDuration={200}>
+      <motion.div
+        className="flex items-center gap-1.5 mt-1.5"
+        initial={{ opacity: 0, y: -4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2, delay: 0.1 }}
+      >
+        <StatItem type="members" count={stats.memberCount} />
+        <StatItem type="branches" count={stats.branchCount} />
+        <StatItem type="boards" count={stats.boardCount} />
+      </motion.div>
+    </TooltipProvider>
+  );
+}
+
+function WorkspaceItem({ workspace, isActive, onSelect, onCopyLink, isSwitching, copiedId }: WorkspaceItemProps) {
+  const Icon = workspace.type === "personal" ? User : Building2;
+  const hasStats = workspace.type === "organization" && workspace.stats;
+  const hasDeepLink = workspace.type === "organization" && workspace.deepLink;
+  const isCopied = copiedId === workspace.id;
+
+  const handleCopyClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onCopyLink?.();
+  };
+
+  return (
+    <motion.div
+      variants={staggerItem}
+      className="group relative"
+    >
+      <motion.button
+        onClick={onSelect}
+        disabled={isSwitching}
+        className={cn(
+          "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm",
+          "transition-colors hover:bg-accent focus:bg-accent focus:outline-none",
+          "disabled:opacity-50 disabled:cursor-not-allowed",
+          isActive && "bg-accent"
+        )}
+        whileHover={{ x: 2 }}
+        whileTap={{ scale: 0.98 }}
+      >
+        <div className={cn(
+          "flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
+          workspace.type === "personal"
+            ? "bg-primary/10 text-primary"
+            : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+        )}>
+          <Icon className="h-4 w-4" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="font-medium truncate">{workspace.name}</span>
+            {isActive && (
+              <motion.div
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ type: "spring", stiffness: 500, damping: 30 }}
+              >
+                <Check className="h-4 w-4 text-primary shrink-0" />
+              </motion.div>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="capitalize">{workspace.type}</span>
+            {workspace.role && workspace.role !== "owner" && (
+              <>
+                <span>•</span>
+                <Badge variant="outline" className="h-4 px-1 text-[10px] font-normal">
+                  {workspace.role}
+                </Badge>
+              </>
+            )}
+          </div>
+          {/* Organization Statistics (only for owner/admin users) */}
+          {hasStats && <OrganizationStatsDisplay stats={workspace.stats} />}
+        </div>
+        {isSwitching && (
+          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+        )}
+      </motion.button>
+
+      {/* Copy Deep Link Button - only for organizations */}
+      {hasDeepLink && !isSwitching && (
+        <TooltipProvider delayDuration={300}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <motion.button
+                onClick={handleCopyClick}
+                initial={{ opacity: 0, scale: 0.8 }}
+                animate={{ opacity: 1, scale: 1 }}
+                className={cn(
+                  "absolute right-2 top-1/2 -translate-y-1/2",
+                  "flex h-7 w-7 items-center justify-center rounded-md",
+                  "opacity-0 group-hover:opacity-100 transition-opacity",
+                  "hover:bg-accent-foreground/10",
+                  isCopied && "text-green-500"
+                )}
+              >
+                {isCopied ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Link2 className="h-3.5 w-3.5 text-muted-foreground" />
+                )}
+              </motion.button>
+            </TooltipTrigger>
+            <TooltipContent side="left" className="text-xs">
+              {isCopied ? "Link copied!" : "Copy organization link"}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )}
+    </motion.div>
+  );
+}
+
+function WorkspaceListSkeleton() {
+  return (
+    <div className="space-y-2 p-2">
+      {[1, 2, 3].map((i) => (
+        <div key={i} className="flex items-center gap-3 px-3 py-2.5">
+          <Skeleton className="h-8 w-8 rounded-md" />
+          <div className="flex-1 space-y-1.5">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-3 w-16" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ============================================================================
+// Main Component
+// ============================================================================
+
+interface WorkspaceSwitcherProps {
+  className?: string;
+}
+
+export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const { data, isLoading, error } = useWorkspaces();
+  const switchWorkspace = useSwitchWorkspace();
+
+  const workspaces = useMemo(() => data?.workspaces || [], [data?.workspaces]);
+  const activeWorkspaceId = data?.activeWorkspaceId;
+
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId),
+    [workspaces, activeWorkspaceId]
+  );
+
+  const filteredWorkspaces = useMemo(() => {
+    if (!search.trim()) return workspaces;
+    const query = search.toLowerCase();
+    return workspaces.filter(
+      (w) => w.name.toLowerCase().includes(query) || w.slug.toLowerCase().includes(query)
+    );
+  }, [workspaces, search]);
+
+  const personalWorkspaces = filteredWorkspaces.filter((w) => w.type === "personal");
+  const orgWorkspaces = filteredWorkspaces.filter((w) => w.type === "organization");
+
+  const handleSelect = async (workspace: Workspace) => {
+    if (workspace.id === activeWorkspaceId) {
+      setOpen(false);
+      return;
+    }
+    setSwitchingId(workspace.id);
+    try {
+      await switchWorkspace.mutateAsync(workspace.id);
+      setOpen(false);
+    } finally {
+      setSwitchingId(null);
+    }
+  };
+
+  const handleCopyDeepLink = async (workspace: Workspace) => {
+    if (!workspace.deepLink) return;
+    const url = `${window.location.origin}${workspace.deepLink}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedId(workspace.id);
+    toast.success("Organization link copied!");
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleCreateOrg = () => {
+    setOpen(false);
+    setShowCreateOrgDialog(true);
+  };
+
+  const ActiveIcon = activeWorkspace?.type === "personal" ? User : Building2;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="Select workspace"
+          className={cn(
+            "h-9 justify-between gap-2 px-3 font-normal",
+            "hover:bg-accent/50 data-[state=open]:bg-accent",
+            className
+          )}
+        >
+          {isLoading ? (
+            <Skeleton className="h-4 w-24" />
+          ) : activeWorkspace ? (
+            <div className="flex items-center gap-2">
+              <div className={cn(
+                "flex h-5 w-5 items-center justify-center rounded",
+                activeWorkspace.type === "personal"
+                  ? "bg-primary/10 text-primary"
+                  : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+              )}>
+                <ActiveIcon className="h-3 w-3" />
+              </div>
+              <span className="max-w-[120px] truncate">{activeWorkspace.name}</span>
+            </div>
+          ) : (
+            <span className="text-muted-foreground">Select workspace</span>
+          )}
+          <ChevronDown className={cn(
+            "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200",
+            open && "rotate-180"
+          )} />
+        </Button>
+      </PopoverTrigger>
+      
+      <AnimatePresence>
+        {open && (
+          <PopoverContent 
+            className="w-72 p-0" 
+            align="start"
+            sideOffset={8}
+            asChild
+            forceMount
+          >
+            <motion.div
+              variants={dropdownVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+            >
+              {/* Search */}
+              <div className="p-2 border-b">
+                <div className="relative">
+                  <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    placeholder="Search workspaces..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="h-8 pl-8 text-sm"
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              {/* Workspace List */}
+              <div className="max-h-[300px] overflow-y-auto">
+                {isLoading ? (
+                  <WorkspaceListSkeleton />
+                ) : error ? (
+                  <div className="p-4 text-center text-sm text-muted-foreground">
+                    Failed to load workspaces
+                  </div>
+                ) : filteredWorkspaces.length === 0 ? (
+                  <motion.div 
+                    variants={fadeInScale}
+                    initial="hidden"
+                    animate="visible"
+                    className="p-4 text-center text-sm text-muted-foreground"
+                  >
+                    No workspaces found
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    variants={staggerContainer}
+                    initial="hidden"
+                    animate="visible"
+                    className="p-2 space-y-4"
+                  >
+                    {/* Personal Workspaces */}
+                    {personalWorkspaces.length > 0 && (
+                      <div>
+                        <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                          Personal
+                        </div>
+                        {personalWorkspaces.map((workspace) => (
+                          <WorkspaceItem
+                            key={workspace.id}
+                            workspace={workspace}
+                            isActive={workspace.id === activeWorkspaceId}
+                            onSelect={() => handleSelect(workspace)}
+                            isSwitching={switchingId === workspace.id}
+                            copiedId={copiedId}
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Organization Workspaces */}
+                    {orgWorkspaces.length > 0 && (
+                      <div>
+                        <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                          Organizations
+                        </div>
+                        {orgWorkspaces.map((workspace) => (
+                          <WorkspaceItem
+                            key={workspace.id}
+                            workspace={workspace}
+                            isActive={workspace.id === activeWorkspaceId}
+                            onSelect={() => handleSelect(workspace)}
+                            onCopyLink={() => handleCopyDeepLink(workspace)}
+                            isSwitching={switchingId === workspace.id}
+                            copiedId={copiedId}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </div>
+
+              {/* Footer Actions */}
+              <div className="border-t p-2 space-y-1">
+                <motion.button
+                  onClick={handleCreateOrg}
+                  whileHover={{ x: 2 }}
+                  whileTap={{ scale: 0.98 }}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Create organization</span>
+                </motion.button>
+                {activeWorkspace?.type === "organization" && (
+                  <Link href="/settings/team" onClick={() => setOpen(false)}>
+                    <motion.div
+                      whileHover={{ x: 2 }}
+                      whileTap={{ scale: 0.98 }}
+                      className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                    >
+                      <Settings className="h-4 w-4" />
+                      <span>Organization Settings</span>
+                    </motion.div>
+                  </Link>
+                )}
+              </div>
+            </motion.div>
+          </PopoverContent>
+        )}
+      </AnimatePresence>
+
+      {/* Create Organization Dialog */}
+      <CreateOrganizationDialog
+        open={showCreateOrgDialog}
+        onOpenChange={setShowCreateOrgDialog}
+      />
+    </Popover>
+  );
+}
+
+export default WorkspaceSwitcher;
+

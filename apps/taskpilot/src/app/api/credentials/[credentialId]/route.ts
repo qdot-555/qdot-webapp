@@ -1,0 +1,191 @@
+import { NextRequest, NextResponse } from "next/server";
+import { db } from "@/data/store";
+import { credentialEntries, credentialCustomValues, memberships } from "@/db/schema";
+import { eq, and, sql } from "drizzle-orm";
+import { getServerUser } from "@/lib/auth";
+import { z } from "zod";
+
+type RouteContext = { params: Promise<{ credentialId: string }> };
+
+const ENCRYPTION_KEY = process.env.CREDENTIAL_ENCRYPTION_KEY || "taskpilot-credential-key-2024";
+
+// Phone number validation regex - allows digits, spaces, hyphens, parentheses, and optional leading +
+const phoneNumberRegex = /^[+]?[\d\s\-()]+$/;
+
+// Validation schema for updating credentials
+const UpdateCredentialSchema = z.object({
+  companyName: z.string().min(1).max(255).optional(),
+  userIdValue: z.string().max(255).optional().nullable(),
+  password: z.string().max(500).optional().nullable(),
+  applicationRefNo: z.string().max(100).optional().nullable(),
+  fssLicenseNo: z.string().max(100).optional().nullable(),
+  phoneNumber: z.string()
+    .max(20)
+    .regex(phoneNumberRegex, "Invalid phone number format. Use only digits, spaces, hyphens, parentheses, and optional + prefix.")
+    .optional()
+    .nullable()
+    .or(z.literal("")),
+  mailId: z.string().email().max(255).optional().nullable().or(z.literal("")),
+  notes: z.string().max(1000).optional().nullable(),
+  customValues: z.record(z.string(), z.string().nullable()).optional(),
+});
+
+async function checkAdminAccess(userId: string, orgId: string) {
+  const membership = await db
+    .select({ role: memberships.role })
+    .from(memberships)
+    .where(and(eq(memberships.orgId, orgId), eq(memberships.userId, userId), eq(memberships.status, "active")))
+    .limit(1);
+  if (!membership[0]) return { hasAccess: false, role: null };
+  const role = membership[0].role;
+  return { hasAccess: role === "owner" || role === "admin", role };
+}
+
+/**
+ * GET /api/credentials/[credentialId]?revealPassword=true
+ * Get a single credential with optional password reveal
+ */
+export async function GET(req: NextRequest, context: RouteContext) {
+  const user = await getServerUser();
+  if (!user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+
+  const { credentialId } = await context.params;
+  const revealPassword = req.nextUrl.searchParams.get("revealPassword") === "true";
+
+  try {
+    const [entry] = await db.select().from(credentialEntries).where(eq(credentialEntries.id, credentialId)).limit(1);
+    if (!entry) return NextResponse.json({ ok: false, error: "Credential not found" }, { status: 404 });
+
+    const { hasAccess } = await checkAdminAccess(user.id, entry.orgId);
+    if (!hasAccess) {
+      return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+    }
+
+    // Get custom values
+    const customVals = await db.select().from(credentialCustomValues).where(eq(credentialCustomValues.entryId, credentialId));
+    const customValuesMap: Record<string, string | null> = {};
+    customVals.forEach(v => { customValuesMap[v.columnId] = v.value; });
+
+    // Decrypt password if requested
+    let decryptedPassword: string | null = null;
+    if (revealPassword && entry.passwordEncrypted) {
+      const result = await db.execute<{ decrypted: string }>(
+        sql`SELECT decrypt_credential_password(${entry.passwordEncrypted}, ${ENCRYPTION_KEY}) as decrypted`
+      );
+      decryptedPassword = result[0]?.decrypted ?? null;
+    }
+
+    return NextResponse.json({
+      ok: true,
+      credential: {
+        ...entry,
+        password: revealPassword ? decryptedPassword : (entry.passwordEncrypted ? "••••••••" : null),
+        hasPassword: !!entry.passwordEncrypted,
+        customValues: customValuesMap,
+      },
+    });
+  } catch (error) {
+    console.error("Error fetching credential:", error);
+    return NextResponse.json({ ok: false, error: "Failed to fetch credential" }, { status: 500 });
+  }
+}
+
+/**
+ * PATCH /api/credentials/[credentialId]
+ * Update a credential entry
+ */
+export async function PATCH(req: NextRequest, context: RouteContext) {
+  const user = await getServerUser();
+  if (!user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+
+  const { credentialId } = await context.params;
+
+  let json: unknown;
+  try { json = await req.json(); } catch { return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 }); }
+
+  const parse = UpdateCredentialSchema.safeParse(json);
+  if (!parse.success) {
+    return NextResponse.json({ ok: false, error: parse.error.issues[0]?.message || "Validation failed" }, { status: 400 });
+  }
+
+  try {
+    const [entry] = await db.select().from(credentialEntries).where(eq(credentialEntries.id, credentialId)).limit(1);
+    if (!entry) return NextResponse.json({ ok: false, error: "Credential not found" }, { status: 404 });
+
+    const { hasAccess } = await checkAdminAccess(user.id, entry.orgId);
+    if (!hasAccess) return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+
+    const validated = parse.data;
+    const updateData: Record<string, unknown> = { updatedAt: new Date() };
+
+    if (validated.companyName !== undefined) updateData.companyName = validated.companyName;
+    if (validated.userIdValue !== undefined) updateData.userIdValue = validated.userIdValue;
+    if (validated.applicationRefNo !== undefined) updateData.applicationRefNo = validated.applicationRefNo;
+    if (validated.fssLicenseNo !== undefined) updateData.fssLicenseNo = validated.fssLicenseNo;
+    if (validated.phoneNumber !== undefined) updateData.phoneNumber = validated.phoneNumber;
+    if (validated.mailId !== undefined) updateData.mailId = validated.mailId;
+    if (validated.notes !== undefined) updateData.notes = validated.notes;
+
+    // Handle password update
+    if (validated.password !== undefined) {
+      if (validated.password) {
+        const encryptResult = await db.execute<{ encrypted: string }>(
+          sql`SELECT encrypt_credential_password(${validated.password}, ${ENCRYPTION_KEY}) as encrypted`
+        );
+        updateData.passwordEncrypted = encryptResult[0]?.encrypted ?? null;
+      } else {
+        updateData.passwordEncrypted = null;
+      }
+    }
+
+    const [updated] = await db.update(credentialEntries).set(updateData).where(eq(credentialEntries.id, credentialId)).returning();
+
+    // Handle custom values
+    if (validated.customValues) {
+      for (const [columnId, value] of Object.entries(validated.customValues)) {
+        const [existing] = await db.select().from(credentialCustomValues)
+          .where(and(eq(credentialCustomValues.entryId, credentialId), eq(credentialCustomValues.columnId, columnId))).limit(1);
+        
+        if (existing) {
+          await db.update(credentialCustomValues).set({ value, updatedAt: new Date() })
+            .where(eq(credentialCustomValues.id, existing.id));
+        } else if (value !== null) {
+          await db.insert(credentialCustomValues).values({ entryId: credentialId, columnId, value });
+        }
+      }
+    }
+
+    return NextResponse.json({ ok: true, credential: { ...updated, hasPassword: !!updated.passwordEncrypted } });
+  } catch (error) {
+    console.error("Error updating credential:", error);
+    return NextResponse.json({ ok: false, error: "Failed to update credential" }, { status: 500 });
+  }
+}
+
+/**
+ * DELETE /api/credentials/[credentialId]
+ * Delete a credential entry
+ */
+export async function DELETE(req: NextRequest, context: RouteContext) {
+  const user = await getServerUser();
+  if (!user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+
+  const { credentialId } = await context.params;
+
+  try {
+    const [entry] = await db.select().from(credentialEntries).where(eq(credentialEntries.id, credentialId)).limit(1);
+    if (!entry) return NextResponse.json({ ok: false, error: "Credential not found" }, { status: 404 });
+
+    const { hasAccess } = await checkAdminAccess(user.id, entry.orgId);
+    if (!hasAccess) return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+
+    // Delete entry (custom values are cascade deleted via FK)
+    await db.delete(credentialEntries).where(eq(credentialEntries.id, credentialId));
+
+    return NextResponse.json({ ok: true, message: "Credential deleted successfully" });
+  } catch (error) {
+    console.error("Error deleting credential:", error);
+    return NextResponse.json({ ok: false, error: "Failed to delete credential" }, { status: 500 });
+  }
+}
+
