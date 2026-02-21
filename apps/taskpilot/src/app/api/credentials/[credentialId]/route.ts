@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { credentialEntries, credentialCustomValues, memberships } from "@/db/schema";
-import { eq, and, sql } from "drizzle-orm";
+import { credentialEntries, credentialCustomValues, credentialCustomColumns, credentialTypeValues, credentialTypeColumns, memberships } from "@/db/schema";
+import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import { encryptPassword, decryptPassword } from "@/lib/credential-crypto";
 import { z } from "zod";
 
 type RouteContext = { params: Promise<{ credentialId: string }> };
-
-const ENCRYPTION_KEY = process.env.CREDENTIAL_ENCRYPTION_KEY || "taskpilot-credential-key-2024";
 
 // Phone number validation regex - allows digits, spaces, hyphens, parentheses, and optional leading +
 const phoneNumberRegex = /^[+]?[\d\s\-()]+$/;
@@ -61,18 +60,17 @@ export async function GET(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
     }
 
-    // Get custom values
+    // Get custom values (legacy + type-specific)
     const customVals = await db.select().from(credentialCustomValues).where(eq(credentialCustomValues.entryId, credentialId));
+    const typeVals = await db.select().from(credentialTypeValues).where(eq(credentialTypeValues.entryId, credentialId));
     const customValuesMap: Record<string, string | null> = {};
-    customVals.forEach(v => { customValuesMap[v.columnId] = v.value; });
+    customVals.forEach((v) => { customValuesMap[v.columnId] = v.value; });
+    typeVals.forEach((v) => { customValuesMap[v.columnId] = v.value; });
 
     // Decrypt password if requested
     let decryptedPassword: string | null = null;
     if (revealPassword && entry.passwordEncrypted) {
-      const result = await db.execute<{ decrypted: string }>(
-        sql`SELECT decrypt_credential_password(${entry.passwordEncrypted}, ${ENCRYPTION_KEY}) as decrypted`
-      );
-      decryptedPassword = result[0]?.decrypted ?? null;
+      decryptedPassword = decryptPassword(entry.passwordEncrypted);
     }
 
     return NextResponse.json({
@@ -129,10 +127,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     // Handle password update
     if (validated.password !== undefined) {
       if (validated.password) {
-        const encryptResult = await db.execute<{ encrypted: string }>(
-          sql`SELECT encrypt_credential_password(${validated.password}, ${ENCRYPTION_KEY}) as encrypted`
-        );
-        updateData.passwordEncrypted = encryptResult[0]?.encrypted ?? null;
+        updateData.passwordEncrypted = encryptPassword(validated.password);
       } else {
         updateData.passwordEncrypted = null;
       }
@@ -140,17 +135,35 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     const [updated] = await db.update(credentialEntries).set(updateData).where(eq(credentialEntries.id, credentialId)).returning();
 
-    // Handle custom values
+    // Handle custom values (legacy + type-specific)
     if (validated.customValues) {
+      const typeColumnIds = entry.credentialTypeId
+        ? new Set(
+            (await db.select({ id: credentialTypeColumns.id }).from(credentialTypeColumns).where(eq(credentialTypeColumns.typeId, entry.credentialTypeId!))).map((c) => c.id)
+          )
+        : new Set<string>();
+      const legacyColumnIds = new Set(
+        (await db.select({ id: credentialCustomColumns.id }).from(credentialCustomColumns).where(eq(credentialCustomColumns.orgId, entry.orgId))).map((c) => c.id)
+      );
+
       for (const [columnId, value] of Object.entries(validated.customValues)) {
-        const [existing] = await db.select().from(credentialCustomValues)
+        const [legacyExisting] = await db.select().from(credentialCustomValues)
           .where(and(eq(credentialCustomValues.entryId, credentialId), eq(credentialCustomValues.columnId, columnId))).limit(1);
-        
-        if (existing) {
-          await db.update(credentialCustomValues).set({ value, updatedAt: new Date() })
-            .where(eq(credentialCustomValues.id, existing.id));
+        const [typeExisting] = await db.select().from(credentialTypeValues)
+          .where(and(eq(credentialTypeValues.entryId, credentialId), eq(credentialTypeValues.columnId, columnId))).limit(1);
+
+        if (legacyExisting) {
+          await db.update(credentialCustomValues).set({ value, updatedAt: new Date() }).where(eq(credentialCustomValues.id, legacyExisting.id));
+        } else if (typeExisting) {
+          await db.update(credentialTypeValues).set({ value, updatedAt: new Date() }).where(eq(credentialTypeValues.id, typeExisting.id));
         } else if (value !== null) {
-          await db.insert(credentialCustomValues).values({ entryId: credentialId, columnId, value });
+          if (typeColumnIds.has(columnId)) {
+            await db.insert(credentialTypeValues).values({ entryId: credentialId, columnId, value });
+          } else if (legacyColumnIds.has(columnId)) {
+            await db.insert(credentialCustomValues).values({ entryId: credentialId, columnId, value });
+          } else {
+            console.warn(`[PATCH credential] Ignoring unknown columnId ${columnId} for entry ${credentialId}`);
+          }
         }
       }
     }

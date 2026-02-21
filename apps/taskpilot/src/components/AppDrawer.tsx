@@ -8,12 +8,9 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Star } from "lucide-react";
 import { getEnabledApps, type AppDrawerItem } from "@/config/app-drawer-config";
+import { useUserPreferences, useUpdateUserPreferences } from "@/lib/hooks/useUserPreferences";
 import { cn } from "@/lib/utils";
 
 /**
@@ -44,21 +41,52 @@ function AppsGridIcon({ className }: { className?: string }) {
   );
 }
 
+interface AppTileProps {
+  app: AppDrawerItem;
+  onClick?: () => void;
+  isShortcut: boolean;
+  onToggleShortcut: (appId: string) => void;
+}
+
 /**
  * Individual app tile component for the app drawer
  */
-function AppTile({ app, onClick }: { app: AppDrawerItem; onClick?: () => void }) {
+function AppTile({ app, onClick, isShortcut, onToggleShortcut }: AppTileProps) {
   const Icon = app.icon;
+
+  const handleShortcutClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onToggleShortcut(app.id);
+  };
 
   const content = (
     <div
       className={cn(
-        "group flex flex-col items-center justify-center gap-2 rounded-lg p-3",
+        "group relative flex flex-col items-center justify-center gap-2 rounded-lg p-3",
         "transition-all duration-200 ease-in-out",
         "hover:bg-accent hover:scale-105",
         "cursor-pointer select-none"
       )}
     >
+      {/* Shortcut toggle - top right (always visible when pinned, else on hover) */}
+      <button
+        type="button"
+        onClick={handleShortcutClick}
+        className={cn(
+          "absolute top-1.5 right-1.5 p-1 rounded-md transition-opacity",
+          isShortcut ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+          "hover:bg-background/80",
+          "outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+        )}
+        aria-label={isShortcut ? `Remove ${app.name} from shortcuts` : `Add ${app.name} to shortcuts`}
+      >
+        <Star
+          className={cn("h-3.5 w-3.5", isShortcut ? "fill-amber-400 text-amber-500" : "text-muted-foreground")}
+          aria-hidden="true"
+        />
+      </button>
+
       {/* Icon Container */}
       <div
         className={cn(
@@ -76,55 +104,17 @@ function AppTile({ app, onClick }: { app: AppDrawerItem; onClick?: () => void })
     </div>
   );
 
-  // Wrap with tooltip if description exists
-  if (app.description) {
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          {app.external ? (
-            <a
-              href={app.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={onClick}
-              className="outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
-            >
-              {content}
-            </a>
-          ) : (
-            <Link
-              href={app.href}
-              onClick={onClick}
-              className="outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
-            >
-              {content}
-            </Link>
-          )}
-        </TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-[200px]">
-          <p>{app.description}</p>
-        </TooltipContent>
-      </Tooltip>
-    );
-  }
+  const linkProps = {
+    onClick,
+    className: "outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg",
+  };
 
-  // Without tooltip
   return app.external ? (
-    <a
-      href={app.href}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={onClick}
-      className="outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
-    >
+    <a href={app.href} target="_blank" rel="noopener noreferrer" {...linkProps}>
       {content}
     </a>
   ) : (
-    <Link
-      href={app.href}
-      onClick={onClick}
-      className="outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
-    >
+    <Link href={app.href} {...linkProps}>
       {content}
     </Link>
   );
@@ -135,13 +125,29 @@ function AppTile({ app, onClick }: { app: AppDrawerItem; onClick?: () => void })
  *
  * Displays a grid of application tiles in a popover, triggered by a 3x3 grid icon.
  * Similar to Google's app drawer found in the header of Google services.
+ * Users can star apps to add them as shortcuts in the navbar.
  */
 export default function AppDrawer() {
   const [open, setOpen] = useState(false);
   const apps = getEnabledApps();
+  const { data: preferences } = useUserPreferences();
+  const updatePreferences = useUpdateUserPreferences();
+
+  const shortcutIds = preferences?.app_shortcuts ?? [];
 
   const handleAppClick = () => {
     setOpen(false);
+  };
+
+  const handleToggleShortcut = (appId: string) => {
+    const isCurrentlyShortcut = shortcutIds.includes(appId);
+    const nextShortcuts = isCurrentlyShortcut
+      ? shortcutIds.filter((id) => id !== appId)
+      : [...shortcutIds, appId];
+
+    updatePreferences.mutate(
+      { patch: { app_shortcuts: nextShortcuts }, silent: true }
+    );
   };
 
   return (
@@ -174,12 +180,21 @@ export default function AppDrawer() {
         {/* Header */}
         <div className="mb-3 pb-2 border-b">
           <h3 className="text-sm font-semibold text-foreground">Apps</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Star apps to add them to the navbar
+          </p>
         </div>
 
         {/* App Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-1">
           {apps.map((app) => (
-            <AppTile key={app.id} app={app} onClick={handleAppClick} />
+            <AppTile
+              key={app.id}
+              app={app}
+              onClick={handleAppClick}
+              isShortcut={shortcutIds.includes(app.id)}
+              onToggleShortcut={handleToggleShortcut}
+            />
           ))}
         </div>
 

@@ -10,9 +10,28 @@ import { toast } from "sonner";
 // Types
 // ============================================================================
 
+export interface CredentialTypeColumn {
+  id: string;
+  typeId: string;
+  columnName: string;
+  columnKey: string;
+  columnType: string;
+  position: number;
+  isPasswordColumn: boolean;
+}
+
+export interface CredentialType {
+  id: string;
+  name: string;
+  slug: string;
+  position: number;
+  columns: CredentialTypeColumn[];
+}
+
 export interface CredentialEntry {
   id: string;
   orgId: string;
+  credentialTypeId?: string | null;
   serialNumber: number;
   companyName: string;
   userIdValue: string | null;
@@ -41,6 +60,7 @@ export interface CustomColumn {
 
 export interface CreateCredentialInput {
   orgId: string;
+  credentialTypeId?: string | null;
   companyName: string;
   userIdValue?: string | null;
   password?: string | null;
@@ -78,6 +98,18 @@ export interface UpdateColumnInput {
   position?: number;
 }
 
+export interface CreateCredentialTypeInput {
+  name: string;
+  slug?: string;
+  columns: Array<{
+    columnName: string;
+    columnKey: "companyName" | "userIdValue" | "password" | "applicationRefNo" | "fssLicenseNo" | "phoneNumber" | "mailId" | "notes" | "custom";
+    columnType?: "text" | "number" | "date" | "email" | "url" | "password";
+    position?: number;
+    isPasswordColumn?: boolean;
+  }>;
+}
+
 // ============================================================================
 // Query Keys
 // ============================================================================
@@ -85,7 +117,8 @@ export interface UpdateColumnInput {
 export const credentialKeys = {
   all: ["credentials"] as const,
   lists: () => [...credentialKeys.all, "list"] as const,
-  list: (orgId: string) => [...credentialKeys.lists(), orgId] as const,
+  list: (orgId: string, typeId?: string | null) => [...credentialKeys.lists(), orgId, typeId ?? "all"] as const,
+  types: () => [...credentialKeys.all, "types"] as const,
   details: () => [...credentialKeys.all, "detail"] as const,
   detail: (credentialId: string) => [...credentialKeys.details(), credentialId] as const,
   columns: () => [...credentialKeys.all, "columns"] as const,
@@ -97,14 +130,61 @@ export const credentialKeys = {
 // ============================================================================
 
 /**
- * Fetch all credentials for an organization
+ * Create a new credential type with columns
  */
-export function useCredentials(orgId: string | null) {
+export function useCreateCredentialType() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: CreateCredentialTypeInput) => {
+      const res = await fetch("/api/credentials/types", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to create credential type");
+      }
+      return (await res.json()).type as CredentialType;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: credentialKeys.types() });
+      toast.success("Credential type created successfully");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
+
+/**
+ * Fetch credential types with columns
+ */
+export function useCredentialTypes() {
   return useQuery({
-    queryKey: credentialKeys.list(orgId || ""),
+    queryKey: credentialKeys.types(),
+    queryFn: async () => {
+      const res = await fetch("/api/credentials/types");
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to fetch credential types");
+      }
+      const data = await res.json();
+      return data.types as CredentialType[];
+    },
+    staleTime: 1000 * 60 * 5,
+  });
+}
+
+/**
+ * Fetch credentials for an organization, optionally filtered by type
+ * @param typeId - specific type ID to filter, or undefined for all
+ */
+export function useCredentials(orgId: string | null, typeId?: string | null, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: credentialKeys.list(orgId || "", typeId),
     queryFn: async () => {
       if (!orgId) throw new Error("Organization ID is required");
-      const res = await fetch(`/api/credentials?orgId=${orgId}`);
+      const url = typeId && typeId !== "all" ? `/api/credentials?orgId=${orgId}&typeId=${typeId}` : `/api/credentials?orgId=${orgId}`;
+      const res = await fetch(url);
       if (!res.ok) {
         const error = await res.json();
         throw new Error(error.error || "Failed to fetch credentials");
@@ -115,7 +195,7 @@ export function useCredentials(orgId: string | null) {
         customColumns: data.customColumns as CustomColumn[],
       };
     },
-    enabled: !!orgId,
+    enabled: options?.enabled !== false && !!orgId,
     staleTime: 1000 * 60 * 2,
   });
 }
@@ -160,7 +240,7 @@ export function useCreateCredential() {
       return (await res.json()).credential as CredentialEntry;
     },
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: credentialKeys.list(variables.orgId) });
+      queryClient.invalidateQueries({ queryKey: credentialKeys.list(variables.orgId, variables.credentialTypeId) });
       toast.success("Credential created successfully");
     },
     onError: (error: Error) => toast.error(error.message),
@@ -186,7 +266,7 @@ export function useUpdateCredential(credentialId: string, orgId: string) {
       return (await res.json()).credential as CredentialEntry;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: credentialKeys.list(orgId) });
+      queryClient.invalidateQueries({ queryKey: credentialKeys.lists() });
       queryClient.invalidateQueries({ queryKey: credentialKeys.detail(credentialId) });
       toast.success("Credential updated successfully");
     },
@@ -209,7 +289,7 @@ export function useDeleteCredential(orgId: string) {
       return credentialId;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: credentialKeys.list(orgId) });
+      queryClient.invalidateQueries({ queryKey: credentialKeys.lists() });
       toast.success("Credential deleted successfully");
     },
     onError: (error: Error) => toast.error(error.message),

@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import AppDrawer from "@/components/AppDrawer";
+import NavbarShortcuts from "@/components/NavbarShortcuts";
 
 interface HeaderActionsProps {
   userName: string;
@@ -108,6 +109,9 @@ export default function HeaderActions({ userName, userEmail }: HeaderActionsProp
 
         {/* Separator - visible on larger screens */}
         <div className="hidden sm:block h-6 w-px bg-border" aria-hidden="true" />
+
+        {/* App shortcuts - pinned apps for quick access */}
+        <NavbarShortcuts />
 
         {/* App Drawer - Google-style apps grid */}
         <AppDrawer />

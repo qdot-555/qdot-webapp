@@ -1,8 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { credentialEntries, credentialCustomValues, credentialCustomColumns, memberships } from "@/db/schema";
-import { eq, and, desc, sql } from "drizzle-orm";
+import {
+  credentialEntries,
+  credentialCustomValues,
+  credentialCustomColumns,
+  credentialTypeValues,
+  credentialTypeColumns,
+  memberships,
+} from "@/db/schema";
+import { eq, and, desc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import { encryptPassword } from "@/lib/credential-crypto";
 import { z } from "zod";
 
 // Phone number validation regex - allows digits, spaces, hyphens, parentheses, and optional leading +
@@ -10,6 +18,7 @@ const phoneNumberRegex = /^[+]?[\d\s\-()]+$/;
 
 // Validation schema for creating/updating credentials
 const CredentialSchema = z.object({
+  credentialTypeId: z.string().uuid().optional().nullable(),
   companyName: z.string().min(1, "Company name is required").max(255),
   userIdValue: z.string().max(255).optional().nullable(),
   password: z.string().max(500).optional().nullable(),
@@ -47,8 +56,6 @@ async function checkAdminAccess(userId: string, orgId: string) {
   return { hasAccess, role };
 }
 
-// Encryption key - in production, use environment variable
-const ENCRYPTION_KEY = process.env.CREDENTIAL_ENCRYPTION_KEY || "taskpilot-credential-key-2024";
 
 /**
  * GET /api/credentials?orgId=xxx
@@ -74,52 +81,52 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  const typeId = req.nextUrl.searchParams.get("typeId");
+
   try {
-    // Get all credentials for the org
+    // Build where clause - filter by type when provided
+    const whereClause = typeId
+      ? and(eq(credentialEntries.orgId, orgId), eq(credentialEntries.credentialTypeId, typeId))
+      : eq(credentialEntries.orgId, orgId);
+
     const entries = await db
       .select()
       .from(credentialEntries)
-      .where(eq(credentialEntries.orgId, orgId))
+      .where(whereClause)
       .orderBy(desc(credentialEntries.serialNumber));
 
-    // Get custom columns for this org
+    const entryIds = entries.map((e) => e.id);
+    let customValuesMap: Record<string, Record<string, string | null>> = {};
+
+    if (entryIds.length > 0) {
+      // Legacy: credential_custom_values (org-level columns)
+      for (const entry of entries) {
+        const legacyVals = await db
+          .select({ columnId: credentialCustomValues.columnId, value: credentialCustomValues.value })
+          .from(credentialCustomValues)
+          .where(eq(credentialCustomValues.entryId, entry.id));
+        customValuesMap[entry.id] = {};
+        legacyVals.forEach((v) => { customValuesMap[entry.id][v.columnId] = v.value; });
+      }
+
+      // Type-specific: credential_type_values
+      for (const entry of entries) {
+        const vals = await db
+          .select({ columnId: credentialTypeValues.columnId, value: credentialTypeValues.value })
+          .from(credentialTypeValues)
+          .where(eq(credentialTypeValues.entryId, entry.id));
+        if (!customValuesMap[entry.id]) customValuesMap[entry.id] = {};
+        vals.forEach((v) => { customValuesMap[entry.id][v.columnId] = v.value; });
+      }
+    }
+
     const customCols = await db
       .select()
       .from(credentialCustomColumns)
       .where(eq(credentialCustomColumns.orgId, orgId))
       .orderBy(credentialCustomColumns.position);
 
-    // Get custom values for all entries
-    const entryIds = entries.map(e => e.id);
-    let customValuesMap: Record<string, Record<string, string | null>> = {};
-    
-    if (entryIds.length > 0) {
-      const allCustomValues = await db
-        .select()
-        .from(credentialCustomValues)
-        .where(
-          eq(credentialCustomValues.entryId, entryIds[0]) // Will need to handle multiple
-        );
-      
-      // For each entry, get its custom values
-      for (const entry of entries) {
-        const values = await db
-          .select({
-            columnId: credentialCustomValues.columnId,
-            value: credentialCustomValues.value,
-          })
-          .from(credentialCustomValues)
-          .where(eq(credentialCustomValues.entryId, entry.id));
-        
-        customValuesMap[entry.id] = {};
-        for (const v of values) {
-          customValuesMap[entry.id][v.columnId] = v.value;
-        }
-      }
-    }
-
-    // Format response - passwords are returned as masked
-    const formattedEntries = entries.map(entry => ({
+    const formattedEntries = entries.map((entry) => ({
       ...entry,
       password: entry.passwordEncrypted ? "••••••••" : null,
       hasPassword: !!entry.passwordEncrypted,
@@ -180,13 +187,10 @@ export async function POST(req: NextRequest) {
   const validated = parse.data;
 
   try {
-    // Encrypt password if provided using the database function
+    // Encrypt password if provided
     let encryptedPassword: string | null = null;
     if (validated.password) {
-      const encryptResult = await db.execute<{ encrypted: string }>(
-        sql`SELECT encrypt_credential_password(${validated.password}, ${ENCRYPTION_KEY}) as encrypted`
-      );
-      encryptedPassword = encryptResult[0]?.encrypted ?? null;
+      encryptedPassword = encryptPassword(validated.password);
     }
 
     // Insert credential entry (serial_number is auto-generated by trigger)
@@ -194,7 +198,8 @@ export async function POST(req: NextRequest) {
       .insert(credentialEntries)
       .values({
         orgId,
-        serialNumber: 0, // Will be auto-generated by trigger
+        credentialTypeId: validated.credentialTypeId || null,
+        serialNumber: 0,
         companyName: validated.companyName,
         userIdValue: validated.userIdValue || null,
         passwordEncrypted: encryptedPassword,
@@ -207,18 +212,29 @@ export async function POST(req: NextRequest) {
       })
       .returning();
 
-    // Insert custom values if provided
+    // Insert custom values - credential_type_columns (type-specific) or credential_custom_columns (legacy)
     if (validated.customValues && Object.keys(validated.customValues).length > 0) {
-      const customValueInserts = Object.entries(validated.customValues)
-        .filter(([_, value]) => value !== null && value !== undefined)
-        .map(([columnId, value]) => ({
-          entryId: newEntry.id,
-          columnId,
-          value: value as string,
-        }));
+      const typeValueInserts: { entryId: string; columnId: string; value: string }[] = [];
+      const legacyInserts: { entryId: string; columnId: string; value: string }[] = [];
 
-      if (customValueInserts.length > 0) {
-        await db.insert(credentialCustomValues).values(customValueInserts);
+      const typeColumnIds = validated.credentialTypeId
+        ? (await db.select({ id: credentialTypeColumns.id }).from(credentialTypeColumns).where(eq(credentialTypeColumns.typeId, validated.credentialTypeId))).map((c) => c.id)
+        : [];
+      const typeColumnIdSet = new Set(typeColumnIds);
+
+      for (const [columnId, value] of Object.entries(validated.customValues)) {
+        if (value === null || value === undefined) continue;
+        if (typeColumnIdSet.has(columnId)) {
+          typeValueInserts.push({ entryId: newEntry.id, columnId, value });
+        } else {
+          legacyInserts.push({ entryId: newEntry.id, columnId, value });
+        }
+      }
+      if (typeValueInserts.length > 0) {
+        await db.insert(credentialTypeValues).values(typeValueInserts);
+      }
+      if (legacyInserts.length > 0) {
+        await db.insert(credentialCustomValues).values(legacyInserts);
       }
     }
 
