@@ -1,21 +1,29 @@
 import { redirect } from "next/navigation";
-import { getServerUser } from "@/lib/auth";
+import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, columns, tasks } from "@/db/schema";
-import { eq, asc } from "drizzle-orm";
+import { eq, asc, and } from "drizzle-orm";
 import BoardClient from "./BoardClient";
 
 export default async function BoardPage(context: { readonly params: Promise<{ readonly boardId: string }> }) {
-  const user = await getServerUser();
-  if (!user) redirect("/login");
+  const ctx = await getUserContext();
+  if (!ctx) redirect("/login");
+
+  if (!ctx.activeWorkspace) {
+    redirect("/dashboard");
+  }
 
   const { boardId } = await context.params;
 
   const boardRow = (await db
-    .select({ id: boards.id, name: boards.name, orgId: boards.orgId })
+    .select({ id: boards.id, name: boards.name, orgId: boards.orgId, workspaceId: boards.workspaceId })
     .from(boards)
-    .where(eq(boards.id, boardId))
+    .where(and(eq(boards.id, boardId), eq(boards.workspaceId, ctx.activeWorkspace.id)))
     .limit(1))[0];
+
+  if (!boardRow) {
+    redirect("/board");
+  }
 
   const cols = await db
     .select({ id: columns.id, name: columns.name, position: columns.position })
@@ -31,12 +39,12 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
 
   return (
     <BoardClient
-      boardName={boardRow?.name ?? "Board"}
+      boardName={boardRow.name}
       boardId={boardId}
-      boardOrgId={boardRow?.orgId ?? ""}
+      boardOrgId={boardRow.orgId ?? ""}
+      boardWorkspaceId={ctx.activeWorkspace.id}
       columns={cols}
       tasks={taskRows}
     />
   );
 }
-

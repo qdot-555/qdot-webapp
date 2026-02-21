@@ -26,11 +26,13 @@ import { useRouter } from "next/navigation";
 import {
   DndContext,
   DragEndEvent,
+  DragOverEvent,
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
   TouchSensor,
-  closestCenter,
+  closestCorners,
+  useDroppable,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
@@ -65,7 +67,7 @@ function TaskCard({ id, title, onClick }: { readonly id: string; readonly title:
       role="button"
       tabIndex={0}
       className={`
-        group relative rounded-lg border p-3 text-sm
+        group relative rounded-lg border p-3 mb-2.5 text-sm
         bg-white dark:bg-slate-800
         shadow-sm hover:shadow-md
         transition-all duration-200 ease-out
@@ -90,7 +92,19 @@ function TaskCard({ id, title, onClick }: { readonly id: string; readonly title:
   );
 }
 
-export default function BoardClient({ boardName, columns, tasks, boardId, boardOrgId }: { readonly boardName: string; readonly columns: ColumnDTO[]; readonly tasks: TaskDTO[]; readonly boardId: string; readonly boardOrgId: string }) {
+function DroppableColumn({ id, children }: { readonly id: string; readonly children: React.ReactNode }) {
+  const { setNodeRef, isOver } = useDroppable({ id });
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex-1 overflow-y-auto px-3 py-2 transition-colors duration-150 rounded-b-lg ${isOver ? "bg-primary/5 ring-1 ring-inset ring-primary/20" : ""}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+export default function BoardClient({ boardName, columns, tasks, boardId, boardOrgId, boardWorkspaceId }: { readonly boardName: string; readonly columns: ColumnDTO[]; readonly tasks: TaskDTO[]; readonly boardId: string; readonly boardOrgId: string; readonly boardWorkspaceId: string }) {
   const [cols] = useState(columns);
   const [items, setItems] = useState(tasks);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -159,23 +173,43 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   }
 
   function findContainerId(id: string): string | null {
-    // id might be a task id or a column id
-    if (grouped[id]) return id; // column id
+    if (cols.some((c) => c.id === id)) return id;
     const task = items.find((t) => t.id === id);
     return task ? task.columnId : null;
+  }
+
+  function onDragOver(event: DragOverEvent) {
+    const { active, over } = event;
+    if (!over) return;
+
+    const activeContainer = findContainerId(String(active.id));
+    const overContainer = findContainerId(String(over.id));
+    if (!activeContainer || !overContainer || activeContainer === overContainer) return;
+
+    setItems((prev) => {
+      const activeItems = prev.filter((t) => t.columnId === activeContainer);
+      const overItems = prev.filter((t) => t.columnId === overContainer);
+      const activeIndex = activeItems.findIndex((t) => t.id === active.id);
+      const overIndex = overItems.findIndex((t) => t.id === over.id);
+      const insertIndex = overIndex >= 0 ? overIndex : overItems.length;
+
+      return prev.map((t) => {
+        if (t.id !== active.id) return t;
+        return { ...t, columnId: overContainer, position: insertIndex };
+      });
+    });
   }
 
   function onDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     setActiveId(null);
-    if (!over) return; // cancelled
+    if (!over) return;
 
     const fromColumnId = findContainerId(String(active.id));
-    const toColumnId = findContainerId(String(over.id)) ?? String(over.id);
+    const toColumnId = findContainerId(String(over.id));
     if (!fromColumnId || !toColumnId) return;
 
     if (fromColumnId === toColumnId) {
-      // reorder within same column
       const list = grouped[fromColumnId] ?? [];
       const oldIndex = list.findIndex((t) => t.id === active.id);
       const overIndex = list.findIndex((t) => t.id === over.id);
@@ -183,7 +217,6 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
 
       const newOrder = arrayMove(list, oldIndex, overIndex);
       const newItems = items.map((t) => (t.columnId === fromColumnId ? newOrder.find((x) => x.id === t.id) ?? t : t));
-      // reindex positions
       newOrder.forEach((t, i) => {
         const idx = newItems.findIndex((z) => z.id === t.id);
         if (idx >= 0) newItems[idx] = { ...newItems[idx], position: i };
@@ -191,17 +224,14 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
       setItems(newItems);
       persistMove(String(active.id), toColumnId, overIndex);
     } else {
-      // move across columns; insert at end by default if dropping on a column
       const targetList = grouped[toColumnId] ?? [];
       const overIndex = targetList.findIndex((t) => t.id === over.id);
       const insertIndex = overIndex >= 0 ? overIndex : targetList.length;
 
       const newItems = items.map((t) => (t.id === active.id ? { ...t, columnId: toColumnId } : t));
-      // reindex target column
       const after = (grouped[toColumnId] ?? []).slice();
       const moved = items.find((t) => t.id === active.id);
       if (!moved) return;
-      // emulate splice
       after.splice(insertIndex, 0, { ...moved, columnId: toColumnId });
       after.forEach((t, i) => {
         const idx = newItems.findIndex((z) => z.id === t.id);
@@ -249,8 +279,9 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
       {/* Columns */}
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCenter}
+        collisionDetection={closestCorners}
         onDragStart={(e) => setActiveId(String(e.active.id))}
+        onDragOver={onDragOver}
         onDragEnd={onDragEnd}
         onDragCancel={() => setActiveId(null)}
       >
@@ -291,7 +322,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                 </div>
 
                 {/* Tasks Container */}
-                <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-2">
+                <DroppableColumn id={c.id}>
                   <SortableContext items={list.map((t) => t.id)}>
                     {list.length === 0 ? (
                       <div className="rounded-lg border-2 border-dashed border-muted-foreground/20 p-4 text-center">
@@ -304,20 +335,25 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                       ))
                     )}
                   </SortableContext>
-                </div>
+                </DroppableColumn>
               </div>
             );
           })}
         </div>
 
-        <DragOverlay>
+        <DragOverlay dropAnimation={null}>
           {activeId ? (
             <div
-              className="rounded-lg border-2 border-primary/30 bg-card p-3 text-sm shadow-2xl ring-2 ring-primary/10 rotate-2"
-              style={{ width: 280 }}
+              className="
+                relative rounded-lg border-2 border-primary/40 p-4 text-sm
+                bg-white dark:bg-slate-800
+                shadow-2xl ring-2 ring-primary/15
+                rotate-[2deg] scale-105
+              "
+              style={{ minWidth: 220, maxWidth: 340 }}
             >
-              <div className="flex items-center gap-2">
-                <svg className="h-4 w-4 text-muted-foreground/60" viewBox="0 0 24 24" fill="currentColor">
+              <div className="absolute left-1.5 top-1/2 -translate-y-1/2 opacity-50">
+                <svg className="h-4 w-4 text-muted-foreground" viewBox="0 0 24 24" fill="currentColor">
                   <circle cx="9" cy="6" r="1.5" />
                   <circle cx="15" cy="6" r="1.5" />
                   <circle cx="9" cy="12" r="1.5" />
@@ -325,8 +361,8 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                   <circle cx="9" cy="18" r="1.5" />
                   <circle cx="15" cy="18" r="1.5" />
                 </svg>
-                <span>{items.find((t) => t.id === activeId)?.title}</span>
               </div>
+              <span className="block pl-5 font-medium">{items.find((t) => t.id === activeId)?.title}</span>
             </div>
           ) : null}
         </DragOverlay>
@@ -348,6 +384,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                   body: JSON.stringify({
                     boardId,
                     orgId: boardOrgId,
+                    workspaceId: boardWorkspaceId,
                     columnId: values.columnId,
                     title: values.title,
                     description: values.description || null,

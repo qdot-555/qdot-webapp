@@ -1,11 +1,10 @@
 import dotenv from "dotenv";
 import { randomUUID } from "node:crypto";
 import { db } from "@/data/store";
-import { boards, columns, organizations, tasks } from "@/db/schema";
+import { boards, columns, organizations, tasks, workspaces } from "@/db/schema";
 
 dotenv.config({ path: ".env.local" });
 
-// Generate a short unique identifier for org deep links
 function generateOrgIdentifier(): string {
   const chars = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let result = "";
@@ -23,8 +22,10 @@ async function main() {
 
   console.log("Seeding demo data...");
 
-  // Create org
   const orgId = randomUUID();
+  const workspaceId = randomUUID();
+
+  // Create org
   await db.insert(organizations).values({
     id: orgId,
     name: "Demo Org",
@@ -32,9 +33,17 @@ async function main() {
     orgIdentifier: generateOrgIdentifier(),
   });
 
-  // Create board
+  // Create workspace for the org
+  await db.insert(workspaces).values({
+    id: workspaceId,
+    type: "organization",
+    orgId,
+    name: "Demo Org",
+  });
+
+  // Create board scoped to workspace
   const boardId = randomUUID();
-  await db.insert(boards).values({ id: boardId, orgId, name: "Demo Board" });
+  await db.insert(boards).values({ id: boardId, orgId, workspaceId, name: "Demo Board" });
 
   // Create columns
   const colIds = {
@@ -48,16 +57,17 @@ async function main() {
     { id: colIds.done, boardId, name: "Done", position: 2 },
   ]);
 
-  // Create tasks
+  // Create tasks scoped to workspace
   await db.insert(tasks).values([
-    { orgId, boardId, columnId: colIds.todo, title: "Design wireframes", position: 0 },
-    { orgId, boardId, columnId: colIds.todo, title: "Draft PRD", position: 1 },
-    { orgId, boardId, columnId: colIds.inprogress, title: "Build auth flow", position: 0 },
-    { orgId, boardId, columnId: colIds.done, title: "Set up repo", position: 0 },
+    { orgId, workspaceId, boardId, columnId: colIds.todo, title: "Design wireframes", position: 0 },
+    { orgId, workspaceId, boardId, columnId: colIds.todo, title: "Draft PRD", position: 1 },
+    { orgId, workspaceId, boardId, columnId: colIds.inprogress, title: "Build auth flow", position: 0 },
+    { orgId, workspaceId, boardId, columnId: colIds.done, title: "Set up repo", position: 0 },
   ]);
 
   console.log("Seed complete.");
   console.log(`Org ID: ${orgId}`);
+  console.log(`Workspace ID: ${workspaceId}`);
   console.log(`Board ID: ${boardId}`);
 }
 
@@ -65,4 +75,3 @@ main().catch((err) => {
   console.error(err);
   process.exit(1);
 });
-

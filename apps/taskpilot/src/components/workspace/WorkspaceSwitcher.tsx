@@ -42,6 +42,7 @@ import {
 } from "@/lib/animations";
 import { useWorkspaces, useSwitchWorkspace, type Workspace } from "@/lib/hooks/useWorkspaces";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import CreateOrganizationDialog from "./CreateOrganizationDialog";
 import { toast } from "sonner";
 
@@ -297,6 +298,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const router = useRouter();
   const { data, isLoading, error } = useWorkspaces();
   const switchWorkspace = useSwitchWorkspace();
 
@@ -328,6 +330,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
     try {
       await switchWorkspace.mutateAsync(workspace.id);
       setOpen(false);
+      router.refresh();
     } finally {
       setSwitchingId(null);
     }

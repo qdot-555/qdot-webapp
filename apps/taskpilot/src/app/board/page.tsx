@@ -1,21 +1,26 @@
 import { redirect } from "next/navigation";
-import { getServerUser } from "@/lib/auth";
+import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards } from "@/db/schema";
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
+import BoardEmptyState from "./BoardEmptyState";
 
 /**
- * Board index page - redirects to the first available board
- * If no boards exist, redirects to dashboard
+ * Board index page - redirects to the first available board in the workspace.
+ * Shows a "Create Board" empty state when no boards exist.
  */
 export default async function BoardIndexPage() {
-  const user = await getServerUser();
-  if (!user) redirect("/login");
+  const ctx = await getUserContext();
+  if (!ctx) redirect("/login");
 
-  // Get the first board ordered by creation date
+  if (!ctx.activeWorkspace) {
+    redirect("/dashboard");
+  }
+
   const firstBoard = await db
     .select({ id: boards.id })
     .from(boards)
+    .where(eq(boards.workspaceId, ctx.activeWorkspace.id))
     .orderBy(asc(boards.createdAt))
     .limit(1)
     .then((rows) => rows[0]);
@@ -24,7 +29,5 @@ export default async function BoardIndexPage() {
     redirect(`/board/${firstBoard.id}`);
   }
 
-  // No boards exist, redirect to dashboard
-  redirect("/dashboard");
+  return <BoardEmptyState />;
 }
-

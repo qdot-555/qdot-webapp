@@ -6,7 +6,8 @@ import { and, asc, count, eq } from "drizzle-orm";
 
 const CreateBody = z.object({
   boardId: z.string().uuid(),
-  orgId: z.string().uuid(),
+  orgId: z.string().uuid().optional(),
+  workspaceId: z.string().uuid().optional(),
   columnId: z.string().uuid(),
   title: z.string().min(1).max(200),
   description: z.string().max(4000).optional().nullable(),
@@ -15,7 +16,7 @@ const CreateBody = z.object({
 export async function POST(req: NextRequest) {
   try {
     const json = await req.json();
-    const { boardId, orgId, columnId, title, description } = CreateBody.parse(json);
+    const { boardId, orgId, workspaceId, columnId, title, description } = CreateBody.parse(json);
 
     // position = end of the column
     const [{ c }] = await db
@@ -25,7 +26,15 @@ export async function POST(req: NextRequest) {
 
     const inserted = await db
       .insert(tasks)
-      .values({ boardId, orgId, columnId, title, description: description ?? null, position: Number(c) })
+      .values({
+        boardId,
+        orgId: orgId ?? null,
+        workspaceId: workspaceId ?? null,
+        columnId,
+        title,
+        description: description ?? null,
+        position: Number(c),
+      })
       .returning({ id: tasks.id, title: tasks.title, description: tasks.description, columnId: tasks.columnId, position: tasks.position });
 
     return NextResponse.json({ ok: true, task: inserted[0] });
