@@ -52,6 +52,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Search, MoreHorizontal, Pencil, Trash2, Plus } from "lucide-react";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 
 export type ColumnDTO = { id: string; name: string; position?: number };
 export type TaskDTO = {
@@ -194,8 +195,10 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   const [submitting, setSubmitting] = useState(false);
   const [openAddColumn, setOpenAddColumn] = useState(false);
   const [addColumnName, setAddColumnName] = useState("");
+  const [isAddingColumn, setIsAddingColumn] = useState(false);
   const [renamingColumnId, setRenamingColumnId] = useState<string | null>(null);
   const [renameColumnName, setRenameColumnName] = useState("");
+  const [deletingColumnId, setDeletingColumnId] = useState<string | null>(null);
 
   useEffect(() => {
     async function fetchMembers() {
@@ -321,6 +324,52 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
     } catch (e) {
       // ignore in dev; optimistic UI remains
       console.warn("persistMove failed", e);
+    }
+  }
+
+  async function handleAddColumn() {
+    const name = addColumnName.trim();
+    if (!name || isAddingColumn) return;
+    setIsAddingColumn(true);
+    try {
+      const res = await fetch(`/api/boards/${boardId}/columns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to add column");
+      setCols((prev) => [...prev, data.column].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)));
+      setOpenAddColumn(false);
+      setAddColumnName("");
+      toast.success("Column added");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to add column");
+    } finally {
+      setIsAddingColumn(false);
+    }
+  }
+
+  async function handleDeleteColumn(columnId: string, columnName: string) {
+    if (deletingColumnId) return;
+    if (!confirm(`Delete "${columnName}"? Tasks will be moved to another column.`)) return;
+    setDeletingColumnId(columnId);
+    try {
+      const res = await fetch(`/api/boards/${boardId}/columns/${columnId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delete");
+      const targetColId = cols.find((col) => col.id !== columnId)?.id;
+      if (targetColId) {
+        setItems((prev) => prev.map((t) => (t.columnId === columnId ? { ...t, columnId: targetColId } : t)));
+      }
+      setCols((prev) => prev.filter((col) => col.id !== columnId));
+      toast.success("Column deleted");
+      router.refresh();
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Failed to delete column");
+    } finally {
+      setDeletingColumnId(null);
     }
   }
 
@@ -498,15 +547,23 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
             ];
             const colorScheme = columnColors[index % columnColors.length];
 
+            const isDeleting = deletingColumnId === c.id;
+
             return (
               <div
                 key={c.id}
                 className={`
-                  min-w-72 flex flex-col h-full rounded-xl border-2
+                  relative min-w-72 flex flex-col h-full rounded-xl border-2
                   ${colorScheme.bg} ${colorScheme.border}
                   transition-colors duration-200
                 `}
               >
+                {isDeleting && (
+                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-xl bg-background/80 backdrop-blur-sm">
+                    <LoadingSpinner size="lg" />
+                    <span className="text-sm font-medium text-muted-foreground">Deleting column...</span>
+                  </div>
+                )}
                 {/* Column Header */}
                 <div className="p-3 pb-2 flex-shrink-0">
                   <div className="flex items-center justify-between gap-2">
@@ -523,7 +580,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                       </Badge>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-7 w-7">
+                          <Button variant="ghost" size="icon" className="h-7 w-7" disabled={isDeleting}>
                             <MoreHorizontal className="h-4 w-4" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -534,26 +591,20 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             variant="destructive"
-                            onClick={async () => {
-                              if (!confirm(`Delete "${c.name}"? Tasks will be moved to another column.`)) return;
-                              try {
-                                const res = await fetch(`/api/boards/${boardId}/columns/${c.id}`, { method: "DELETE" });
-                                const data = await res.json();
-                                if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delete");
-                                const targetColId = cols.find((col) => col.id !== c.id)?.id;
-                                if (targetColId) {
-                                  setItems((prev) => prev.map((t) => (t.columnId === c.id ? { ...t, columnId: targetColId } : t)));
-                                }
-                                setCols((prev) => prev.filter((col) => col.id !== c.id));
-                                toast.success("Column deleted");
-                                router.refresh();
-                              } catch (e: unknown) {
-                                toast.error(e instanceof Error ? e.message : "Failed to delete column");
-                              }
-                            }}
+                            disabled={deletingColumnId !== null}
+                            onClick={() => handleDeleteColumn(c.id, c.name)}
                           >
-                            <Trash2 className="h-4 w-4" />
-                            Delete
+                            {deletingColumnId === c.id ? (
+                              <>
+                                <LoadingSpinner size="sm" />
+                                Deleting...
+                              </>
+                            ) : (
+                              <>
+                                <Trash2 className="h-4 w-4" />
+                                Delete
+                              </>
+                            )}
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -901,53 +952,18 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    if (addColumnName.trim()) {
-                      (async () => {
-                        try {
-                          const res = await fetch(`/api/boards/${boardId}/columns`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ name: addColumnName.trim() }),
-                          });
-                          const data = await res.json();
-                          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to add column");
-                          setCols((prev) => [...prev, data.column].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)));
-                          setOpenAddColumn(false);
-                          setAddColumnName("");
-                          toast.success("Column added");
-                          router.refresh();
-                        } catch (err) {
-                          toast.error(err instanceof Error ? err.message : "Failed to add column");
-                        }
-                      })();
-                    }
+                    handleAddColumn();
                   }
                 }}
               />
             </div>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setOpenAddColumn(false)}>Cancel</Button>
+              <Button variant="outline" onClick={() => setOpenAddColumn(false)} disabled={isAddingColumn}>Cancel</Button>
               <Button
-                onClick={async () => {
-                  if (!addColumnName.trim()) return;
-                  try {
-                    const res = await fetch(`/api/boards/${boardId}/columns`, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ name: addColumnName.trim() }),
-                    });
-                    const data = await res.json();
-                    if (!res.ok || !data.ok) throw new Error(data.error || "Failed to add column");
-                    setCols((prev) => [...prev, data.column].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)));
-                    setOpenAddColumn(false);
-                    setAddColumnName("");
-                    toast.success("Column added");
-                    router.refresh();
-                  } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "Failed to add column");
-                  }
-                }}
-                disabled={!addColumnName.trim()}
+                onClick={handleAddColumn}
+                loading={isAddingColumn}
+                loadingText="Adding..."
+                disabled={!addColumnName.trim() || isAddingColumn}
               >
                 Add
               </Button>
