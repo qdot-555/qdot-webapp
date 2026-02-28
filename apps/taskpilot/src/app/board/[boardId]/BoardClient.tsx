@@ -43,19 +43,61 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import BoardSwitcher from "@/components/board/BoardSwitcher";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Search, MoreHorizontal, Pencil, Trash2, Plus } from "lucide-react";
 
 export type ColumnDTO = { id: string; name: string; position?: number };
-export type TaskDTO = { id: string; title: string; description?: string | null; columnId: string; position?: number };
+export type TaskDTO = {
+  id: string;
+  title: string;
+  description?: string | null;
+  columnId: string;
+  position?: number;
+  priority?: "low" | "medium" | "high" | "urgent";
+  assigneeUserId?: string | null;
+  dueDate?: string | null;
+  assigneeDisplayName?: string | null;
+  assigneeAvatarUrl?: string | null;
+};
 
-function TaskCard({ id, title, onClick }: { readonly id: string; readonly title: string; readonly onClick?: () => void }) {
+const PRIORITY_COLORS: Record<string, string> = {
+  low: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+  medium: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  high: "bg-orange-500/15 text-orange-700 dark:text-orange-400",
+  urgent: "bg-red-500/15 text-red-700 dark:text-red-400",
+};
+
+function formatDueDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  d.setHours(0, 0, 0, 0);
+  const isOverdue = d < today;
+  const formatted = d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: d.getFullYear() !== today.getFullYear() ? "numeric" : undefined });
+  return isOverdue ? `${formatted} (overdue)` : formatted;
+}
+
+function TaskCard({ task, onClick }: { readonly task: TaskDTO; readonly onClick?: () => void }) {
+  const { id, title, priority, assigneeDisplayName, assigneeAvatarUrl, dueDate } = task;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
     opacity: isDragging ? 0.5 : 1,
     scale: isDragging ? 1.02 : 1,
-    cursor: isDragging ? 'grabbing' : 'pointer',
+    cursor: isDragging ? "grabbing" : "pointer",
   };
+  const priorityClass = PRIORITY_COLORS[priority ?? "medium"] ?? PRIORITY_COLORS.medium;
+  const dueStr = formatDueDate(dueDate);
+  const isOverdue = dueStr?.includes("overdue");
   return (
     <div
       ref={setNodeRef}
@@ -63,7 +105,12 @@ function TaskCard({ id, title, onClick }: { readonly id: string; readonly title:
       {...attributes}
       {...listeners}
       onClick={onClick}
-      onKeyDown={(e) => { if (onClick && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onClick(); } }}
+      onKeyDown={(e) => {
+        if (onClick && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          onClick();
+        }
+      }}
       role="button"
       tabIndex={0}
       className={`
@@ -73,7 +120,7 @@ function TaskCard({ id, title, onClick }: { readonly id: string; readonly title:
         transition-all duration-200 ease-out
         hover:border-primary/30 hover:-translate-y-0.5
         focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring
-        ${isDragging ? 'shadow-lg ring-2 ring-primary/20' : ''}
+        ${isDragging ? "shadow-lg ring-2 ring-primary/20" : ""}
       `}
     >
       {/* Drag handle indicator */}
@@ -87,7 +134,34 @@ function TaskCard({ id, title, onClick }: { readonly id: string; readonly title:
           <circle cx="15" cy="18" r="1.5" />
         </svg>
       </div>
-      <span className="block pl-4">{title}</span>
+      <div className="pl-4 space-y-2">
+        <div className="flex items-start gap-2">
+          <span className="flex-1 min-w-0">{title}</span>
+          {priority && (
+            <span className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded ${priorityClass}`}>
+              {priority}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          {assigneeDisplayName && (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Avatar className="h-5 w-5">
+                <AvatarImage src={assigneeAvatarUrl ?? undefined} />
+                <AvatarFallback className="text-[10px]">
+                  {assigneeDisplayName.slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+              <span className="truncate">{assigneeDisplayName}</span>
+            </div>
+          )}
+          {dueStr && (
+            <span className={`shrink-0 ${isOverdue ? "text-red-600 dark:text-red-400 font-medium" : ""}`}>
+              {dueStr}
+            </span>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -104,29 +178,77 @@ function DroppableColumn({ id, children }: { readonly id: string; readonly child
   );
 }
 
+type Member = { userId: string; displayName: string; avatarUrl: string | null };
+
 export default function BoardClient({ boardName, columns, tasks, boardId, boardOrgId, boardWorkspaceId }: { readonly boardName: string; readonly columns: ColumnDTO[]; readonly tasks: TaskDTO[]; readonly boardId: string; readonly boardOrgId: string; readonly boardWorkspaceId: string }) {
-  const [cols] = useState(columns);
+  const [cols, setCols] = useState(columns);
   const [items, setItems] = useState(tasks);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterAssignee, setFilterAssignee] = useState<string | null>(null);
+  const [filterPriority, setFilterPriority] = useState<string | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
   const router = useRouter();
   const [openCreate, setOpenCreate] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [openAddColumn, setOpenAddColumn] = useState(false);
+  const [addColumnName, setAddColumnName] = useState("");
+  const [renamingColumnId, setRenamingColumnId] = useState<string | null>(null);
+  const [renameColumnName, setRenameColumnName] = useState("");
+
+  useEffect(() => {
+    async function fetchMembers() {
+      try {
+        const res = await fetch(`/api/workspaces/${boardWorkspaceId}/members`);
+        const data = await res.json();
+        if (res.ok && data.ok && Array.isArray(data.members)) {
+          setMembers(
+            data.members.map((m: { userId: string; displayName: string; avatarUrl?: string | null }) => ({
+              userId: m.userId,
+              displayName: m.displayName,
+              avatarUrl: m.avatarUrl ?? null,
+            }))
+          );
+        }
+      } catch {
+        setMembers([]);
+      }
+    }
+    fetchMembers();
+  }, [boardWorkspaceId]);
 
   const CreateSchema = z.object({
     title: z.string().min(1, "Title is required"),
     description: z.string().max(4000).optional().nullable(),
     columnId: z.string().uuid(),
+    priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+    assigneeUserId: z.string().uuid().optional().nullable(),
+    dueDate: z.string().optional().nullable(),
   });
   const createForm = useForm<z.infer<typeof CreateSchema>>({
     resolver: zodResolver(CreateSchema),
-    defaultValues: { title: "", description: "", columnId: cols[0]?.id ?? "" },
+    defaultValues: {
+      title: "",
+      description: "",
+      columnId: cols[0]?.id ?? "",
+      priority: "medium",
+      assigneeUserId: null,
+      dueDate: "",
+    },
   });
 
   const EditSchema = CreateSchema;
   const editForm = useForm<z.infer<typeof EditSchema>>({
     resolver: zodResolver(EditSchema),
-    defaultValues: { title: "", description: "", columnId: cols[0]?.id ?? "" },
+    defaultValues: {
+      title: "",
+      description: "",
+      columnId: cols[0]?.id ?? "",
+      priority: "medium",
+      assigneeUserId: null,
+      dueDate: "",
+    },
   });
 
   useEffect(() => {
@@ -135,14 +257,44 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
         title: editingTask.title,
         description: editingTask.description ?? "",
         columnId: editingTask.columnId,
+        priority: editingTask.priority ?? "medium",
+        assigneeUserId: editingTask.assigneeUserId ?? null,
+        dueDate: editingTask.dueDate ? editingTask.dueDate.slice(0, 10) : "",
       });
     }
   }, [editingTask, editForm]);
 
+  const filteredItems = useMemo(() => {
+    let result = items;
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      result = result.filter(
+        (t) =>
+          t.title.toLowerCase().includes(q) ||
+          (t.description?.toLowerCase().includes(q) ?? false)
+      );
+    }
+
+    if (filterAssignee) {
+      if (filterAssignee === "__unassigned__") {
+        result = result.filter((t) => !t.assigneeUserId);
+      } else {
+        result = result.filter((t) => t.assigneeUserId === filterAssignee);
+      }
+    }
+
+    if (filterPriority) {
+      result = result.filter((t) => (t.priority ?? "medium") === filterPriority);
+    }
+
+    return result;
+  }, [items, searchQuery, filterAssignee, filterPriority]);
+
   const grouped = useMemo(() => {
     const map: Record<string, TaskDTO[]> = {};
     for (const c of cols) map[c.id] = [];
-    for (const t of items) {
+    for (const t of filteredItems) {
       if (!map[t.columnId]) map[t.columnId] = [];
       map[t.columnId].push(t);
     }
@@ -151,7 +303,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
       map[key].sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.title.localeCompare(b.title));
     }
     return map;
-  }, [cols, items]);
+  }, [cols, filteredItems]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -245,35 +397,83 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   return (
     <div className="flex flex-col h-[calc(100vh-3.5rem)] bg-muted/30">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 sm:p-6 pb-2 bg-background border-b">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">{boardName}</h1>
-          <div className="mt-2 flex flex-wrap gap-3 text-xs">
-            {cols.map((c, index) => {
-              const accentColors = ['bg-slate-500', 'bg-blue-500', 'bg-emerald-500'];
-              return (
-                <span key={c.id} className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <span className={`w-2 h-2 rounded-full ${accentColors[index % accentColors.length]}`} />
-                  {c.name}
-                  <Badge variant="secondary" className="h-4 text-[10px] px-1.5">
-                    {grouped[c.id]?.length ?? 0}
-                  </Badge>
-                </span>
-              );
-            })}
+      <div className="flex flex-col gap-3 p-4 sm:p-6 pb-2 bg-background border-b">
+        <div className="flex items-center justify-between gap-4">
+          <BoardSwitcher
+            currentBoardId={boardId}
+            currentBoardName={boardName}
+            className="text-xl font-bold"
+          />
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Search tasks..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-9 w-40 sm:w-48 pl-8 text-sm"
+              />
+            </div>
+            <Select value={filterAssignee ?? "all"} onValueChange={(v) => setFilterAssignee(v === "all" ? null : v)}>
+              <SelectTrigger className="h-9 w-32 sm:w-36">
+                <SelectValue placeholder="Assignee" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All assignees</SelectItem>
+                <SelectItem value="__unassigned__">Unassigned</SelectItem>
+                {members.map((m) => (
+                  <SelectItem key={m.userId} value={m.userId}>{m.displayName}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={filterPriority ?? "all"} onValueChange={(v) => setFilterPriority(v === "all" ? null : v)}>
+              <SelectTrigger className="h-9 w-28 sm:w-32">
+                <SelectValue placeholder="Priority" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All priorities</SelectItem>
+                <SelectItem value="low">Low</SelectItem>
+                <SelectItem value="medium">Medium</SelectItem>
+                <SelectItem value="high">High</SelectItem>
+                <SelectItem value="urgent">Urgent</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button
+              variant="default"
+              size="sm"
+              onClick={() => setOpenCreate(true)}
+              className="shadow-sm hover:shadow-md transition-shadow shrink-0"
+            >
+              <svg className="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+              </svg>
+              Add Task
+            </Button>
           </div>
         </div>
-        <Button
-          variant="default"
-          size="sm"
-          onClick={() => setOpenCreate(true)}
-          className="shadow-sm hover:shadow-md transition-shadow"
-        >
-          <svg className="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          Add Task
-        </Button>
+        <div className="flex flex-wrap gap-3 text-xs items-center">
+          {cols.map((c, index) => {
+            const accentColors = ['bg-slate-500', 'bg-blue-500', 'bg-emerald-500'];
+            return (
+              <span key={c.id} className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <span className={`w-2 h-2 rounded-full ${accentColors[index % accentColors.length]}`} />
+                {c.name}
+                <Badge variant="secondary" className="h-4 text-[10px] px-1.5">
+                  {grouped[c.id]?.length ?? 0}
+                </Badge>
+              </span>
+            );
+          })}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => { setOpenAddColumn(true); setAddColumnName(""); }}
+          >
+            <Plus className="h-3.5 w-3.5 mr-1" />
+            Add column
+          </Button>
+        </div>
       </div>
 
       {/* Columns */}
@@ -285,14 +485,16 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
         onDragEnd={onDragEnd}
         onDragCancel={() => setActiveId(null)}
       >
-        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5 p-4 sm:p-6 pt-4 overflow-hidden">
+        <div className="flex-1 grid gap-4 lg:gap-5 p-4 sm:p-6 pt-4 overflow-auto" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
           {cols.map((c, index) => {
             const list = grouped[c.id] ?? [];
-            // Color coding based on column position (common kanban pattern)
             const columnColors = [
-              { bg: 'bg-slate-50 dark:bg-slate-900/50', border: 'border-slate-200 dark:border-slate-800', accent: 'bg-slate-500' },
-              { bg: 'bg-blue-50 dark:bg-blue-950/30', border: 'border-blue-200 dark:border-blue-900', accent: 'bg-blue-500' },
-              { bg: 'bg-emerald-50 dark:bg-emerald-950/30', border: 'border-emerald-200 dark:border-emerald-900', accent: 'bg-emerald-500' },
+              { bg: "bg-slate-50 dark:bg-slate-900/50", border: "border-slate-200 dark:border-slate-800", accent: "bg-slate-500" },
+              { bg: "bg-blue-50 dark:bg-blue-950/30", border: "border-blue-200 dark:border-blue-900", accent: "bg-blue-500" },
+              { bg: "bg-emerald-50 dark:bg-emerald-950/30", border: "border-emerald-200 dark:border-emerald-900", accent: "bg-emerald-500" },
+              { bg: "bg-amber-50 dark:bg-amber-950/30", border: "border-amber-200 dark:border-amber-900", accent: "bg-amber-500" },
+              { bg: "bg-violet-50 dark:bg-violet-950/30", border: "border-violet-200 dark:border-violet-900", accent: "bg-violet-500" },
+              { bg: "bg-rose-50 dark:bg-rose-950/30", border: "border-rose-200 dark:border-rose-900", accent: "bg-rose-500" },
             ];
             const colorScheme = columnColors[index % columnColors.length];
 
@@ -307,17 +509,55 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
               >
                 {/* Column Header */}
                 <div className="p-3 pb-2 flex-shrink-0">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-2 h-2 rounded-full ${colorScheme.accent}`} />
-                      <h3 className="font-semibold text-sm tracking-tight">{c.name}</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className={`w-2 h-2 rounded-full shrink-0 ${colorScheme.accent}`} />
+                      <h3 className="font-semibold text-sm tracking-tight truncate">{c.name}</h3>
                     </div>
-                    <Badge
-                      variant="secondary"
-                      className="h-5 min-w-[20px] justify-center text-xs font-medium"
-                    >
-                      {list.length}
-                    </Badge>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Badge
+                        variant="secondary"
+                        className="h-5 min-w-[20px] justify-center text-xs font-medium"
+                      >
+                        {list.length}
+                      </Badge>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" className="h-7 w-7">
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onClick={() => { setRenamingColumnId(c.id); setRenameColumnName(c.name); }}>
+                            <Pencil className="h-4 w-4" />
+                            Rename
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={async () => {
+                              if (!confirm(`Delete "${c.name}"? Tasks will be moved to another column.`)) return;
+                              try {
+                                const res = await fetch(`/api/boards/${boardId}/columns/${c.id}`, { method: "DELETE" });
+                                const data = await res.json();
+                                if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delete");
+                                const targetColId = cols.find((col) => col.id !== c.id)?.id;
+                                if (targetColId) {
+                                  setItems((prev) => prev.map((t) => (t.columnId === c.id ? { ...t, columnId: targetColId } : t)));
+                                }
+                                setCols((prev) => prev.filter((col) => col.id !== c.id));
+                                toast.success("Column deleted");
+                                router.refresh();
+                              } catch (e: unknown) {
+                                toast.error(e instanceof Error ? e.message : "Failed to delete column");
+                              }
+                            }}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            Delete
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
                   </div>
                 </div>
 
@@ -331,7 +571,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                       </div>
                     ) : (
                       list.map((t) => (
-                        <TaskCard key={t.id} id={t.id} title={t.title} onClick={() => setEditingTask(t)} />
+                        <TaskCard key={t.id} task={t} onClick={() => setEditingTask(t)} />
                       ))
                     )}
                   </SortableContext>
@@ -388,11 +628,21 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                     columnId: values.columnId,
                     title: values.title,
                     description: values.description || null,
+                    priority: values.priority ?? "medium",
+                    assigneeUserId: values.assigneeUserId || null,
+                    dueDate: values.dueDate || null,
                   }),
                 });
                 const data = await res.json();
                 if (!res.ok || !data.ok) throw new Error(data.error || "Failed to create task");
-                const task = data.task as TaskDTO;
+                const raw = data.task as { id: string; title: string; description?: string | null; columnId: string; position?: number; priority?: string; assigneeUserId?: string | null; dueDate?: string | null };
+                const assignee = raw.assigneeUserId ? members.find((m) => m.userId === raw.assigneeUserId) : null;
+                const task: TaskDTO = {
+                  ...raw,
+                  priority: (raw.priority as TaskDTO["priority"]) ?? "medium",
+                  assigneeDisplayName: assignee?.displayName ?? null,
+                  assigneeAvatarUrl: assignee?.avatarUrl ?? null,
+                };
                 setItems((prev) => [...prev, task]);
                 toast.success("Task created");
                 setOpenCreate(false);
@@ -432,6 +682,40 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                 <p className="text-xs text-red-500">{createForm.formState.errors.columnId.message}</p>
               )}
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <div className="text-sm">Priority</div>
+                <Select value={createForm.watch("priority") ?? "medium"} onValueChange={(v) => createForm.setValue("priority", v as "low" | "medium" | "high" | "urgent")}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="low">Low</SelectItem>
+                    <SelectItem value="medium">Medium</SelectItem>
+                    <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="urgent">Urgent</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <div className="text-sm">Due date</div>
+                <Input
+                  type="date"
+                  {...createForm.register("dueDate")}
+                  className="w-full"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm">Assignee</div>
+              <Select value={createForm.watch("assigneeUserId") ?? "none"} onValueChange={(v) => createForm.setValue("assigneeUserId", v === "none" ? null : v)}>
+                <SelectTrigger><SelectValue placeholder="Unassigned" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Unassigned</SelectItem>
+                  {members.map((m) => (
+                    <SelectItem key={m.userId} value={m.userId}>{m.displayName}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpenCreate(false)} disabled={submitting}>
                 Cancel
@@ -463,12 +747,32 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                     description: values.description || null,
                     columnId: values.columnId,
                     boardId,
+                    priority: values.priority ?? "medium",
+                    assigneeUserId: values.assigneeUserId ?? null,
+                    dueDate: values.dueDate || null,
                   }),
                 });
                 const data = await res.json();
                 if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update task");
 
-                setItems((prev) => prev.map((t) => (t.id === editingTask.id ? { ...t, title: values.title, description: values.description || null, columnId: values.columnId } : t)));
+                const assignee = values.assigneeUserId ? members.find((m) => m.userId === values.assigneeUserId) : null;
+                setItems((prev) =>
+                  prev.map((t) =>
+                    t.id === editingTask.id
+                      ? {
+                          ...t,
+                          title: values.title,
+                          description: values.description || null,
+                          columnId: values.columnId,
+                          priority: (values.priority ?? "medium") as TaskDTO["priority"],
+                          assigneeUserId: values.assigneeUserId ?? null,
+                          dueDate: values.dueDate || null,
+                          assigneeDisplayName: assignee?.displayName ?? null,
+                          assigneeAvatarUrl: assignee?.avatarUrl ?? null,
+                        }
+                      : t
+                  )
+                );
                 toast.success("Task updated");
                 setEditingTask(null);
                 router.refresh();
@@ -505,6 +809,40 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
               {editForm.formState.errors.columnId && (
                 <p className="text-xs text-red-500">{editForm.formState.errors.columnId.message}</p>
               )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <div className="text-sm">Priority</div>
+                <Select value={editForm.watch("priority") ?? "medium"} onValueChange={(v) => editForm.setValue("priority", v as "low" | "medium" | "high" | "urgent")}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="low">Low</SelectItem>
+                    <SelectItem value="medium">Medium</SelectItem>
+                    <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="urgent">Urgent</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <div className="text-sm">Due date</div>
+                <Input
+                  type="date"
+                  {...editForm.register("dueDate")}
+                  className="w-full"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm">Assignee</div>
+              <Select value={editForm.watch("assigneeUserId") ?? "none"} onValueChange={(v) => editForm.setValue("assigneeUserId", v === "none" ? null : v)}>
+                <SelectTrigger><SelectValue placeholder="Unassigned" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Unassigned</SelectItem>
+                  {members.map((m) => (
+                    <SelectItem key={m.userId} value={m.userId}>{m.displayName}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <DialogFooter className="justify-between">
               <Button
@@ -544,6 +882,146 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
               </div>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Column Dialog */}
+      <Dialog open={openAddColumn} onOpenChange={(v) => { setOpenAddColumn(v); if (!v) setAddColumnName(""); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add column</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Column name</label>
+              <Input
+                value={addColumnName}
+                onChange={(e) => setAddColumnName(e.target.value)}
+                placeholder="e.g. Review"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (addColumnName.trim()) {
+                      (async () => {
+                        try {
+                          const res = await fetch(`/api/boards/${boardId}/columns`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ name: addColumnName.trim() }),
+                          });
+                          const data = await res.json();
+                          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to add column");
+                          setCols((prev) => [...prev, data.column].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)));
+                          setOpenAddColumn(false);
+                          setAddColumnName("");
+                          toast.success("Column added");
+                          router.refresh();
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Failed to add column");
+                        }
+                      })();
+                    }
+                  }
+                }}
+              />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setOpenAddColumn(false)}>Cancel</Button>
+              <Button
+                onClick={async () => {
+                  if (!addColumnName.trim()) return;
+                  try {
+                    const res = await fetch(`/api/boards/${boardId}/columns`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ name: addColumnName.trim() }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data.ok) throw new Error(data.error || "Failed to add column");
+                    setCols((prev) => [...prev, data.column].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)));
+                    setOpenAddColumn(false);
+                    setAddColumnName("");
+                    toast.success("Column added");
+                    router.refresh();
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Failed to add column");
+                  }
+                }}
+                disabled={!addColumnName.trim()}
+              >
+                Add
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Column Dialog */}
+      <Dialog open={!!renamingColumnId} onOpenChange={(v) => { if (!v) setRenamingColumnId(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Rename column</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Column name</label>
+              <Input
+                value={renameColumnName}
+                onChange={(e) => setRenameColumnName(e.target.value)}
+                placeholder="Column name"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && renamingColumnId) {
+                    e.preventDefault();
+                    if (renameColumnName.trim()) {
+                      (async () => {
+                        try {
+                          const res = await fetch(`/api/boards/${boardId}/columns/${renamingColumnId}`, {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ name: renameColumnName.trim() }),
+                          });
+                          const data = await res.json();
+                          if (!res.ok || !data.ok) throw new Error(data.error || "Failed to rename");
+                          setCols((prev) => prev.map((col) => (col.id === renamingColumnId ? { ...col, name: data.column.name } : col)));
+                          setRenamingColumnId(null);
+                          toast.success("Column renamed");
+                          router.refresh();
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Failed to rename");
+                        }
+                      })();
+                    }
+                  }
+                }}
+              />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setRenamingColumnId(null)}>Cancel</Button>
+              <Button
+                onClick={async () => {
+                  if (!renamingColumnId || !renameColumnName.trim()) return;
+                  try {
+                    const res = await fetch(`/api/boards/${boardId}/columns/${renamingColumnId}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ name: renameColumnName.trim() }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data.ok) throw new Error(data.error || "Failed to rename");
+                    setCols((prev) => prev.map((col) => (col.id === renamingColumnId ? { ...col, name: data.column.name } : col)));
+                    setRenamingColumnId(null);
+                    toast.success("Column renamed");
+                    router.refresh();
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Failed to rename");
+                  }
+                }}
+                disabled={!renameColumnName.trim()}
+              >
+                Save
+              </Button>
+            </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

@@ -206,6 +206,47 @@ export const tasks = pgTable(
   ]
 );
 
+// ============================================================================
+// LABELS TABLE (NEW)
+// Board-scoped labels for task categorization (e.g. Bug, Feature, Urgent)
+// ============================================================================
+
+export const labels = pgTable(
+  "labels",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    boardId: uuid("board_id").notNull(),
+    name: text("name").notNull(),
+    color: text("color"), // Optional hex or tailwind color class
+    position: integer("position").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_labels_board").on(t.boardId),
+    index("idx_labels_board_position").on(t.boardId, t.position),
+  ]
+);
+
+// ============================================================================
+// TASK_LABELS TABLE (NEW)
+// Many-to-many: tasks can have multiple labels
+// ============================================================================
+
+export const taskLabels = pgTable(
+  "task_labels",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id").notNull(),
+    labelId: uuid("label_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_task_labels_task").on(t.taskId),
+    index("idx_task_labels_label").on(t.labelId),
+    uniqueIndex("idx_task_labels_unique").on(t.taskId, t.labelId),
+  ]
+);
+
 export const comments = pgTable(
   "comments",
   {

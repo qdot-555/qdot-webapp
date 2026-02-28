@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks } from "@/db/schema";
+import { boards, columns, tasks, profiles } from "@/db/schema";
 import { eq, asc, and } from "drizzle-orm";
 import BoardClient from "./BoardClient";
 
@@ -32,10 +32,35 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
     .orderBy(asc(columns.position));
 
   const taskRows = await db
-    .select({ id: tasks.id, title: tasks.title, description: tasks.description, columnId: tasks.columnId, position: tasks.position })
+    .select({
+      id: tasks.id,
+      title: tasks.title,
+      description: tasks.description,
+      columnId: tasks.columnId,
+      position: tasks.position,
+      priority: tasks.priority,
+      assigneeUserId: tasks.assigneeUserId,
+      dueDate: tasks.dueDate,
+      assigneeDisplayName: profiles.displayName,
+      assigneeAvatarUrl: profiles.avatarUrl,
+    })
     .from(tasks)
+    .leftJoin(profiles, eq(profiles.userId, tasks.assigneeUserId))
     .where(eq(tasks.boardId, boardId))
     .orderBy(asc(tasks.position));
+
+  const tasksWithAssignee = taskRows.map((t) => ({
+    id: t.id,
+    title: t.title,
+    description: t.description,
+    columnId: t.columnId,
+    position: t.position,
+    priority: t.priority,
+    assigneeUserId: t.assigneeUserId,
+    dueDate: t.dueDate?.toISOString() ?? null,
+    assigneeDisplayName: t.assigneeDisplayName ?? null,
+    assigneeAvatarUrl: t.assigneeAvatarUrl ?? null,
+  }));
 
   return (
     <BoardClient
@@ -44,7 +69,7 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
       boardOrgId={boardRow.orgId ?? ""}
       boardWorkspaceId={ctx.activeWorkspace.id}
       columns={cols}
-      tasks={taskRows}
+      tasks={tasksWithAssignee}
     />
   );
 }
