@@ -10,7 +10,6 @@ import {
   UserPlus,
   Copy,
   Check,
-  Loader2,
   Shield,
   User,
   Eye,
@@ -21,6 +20,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -501,8 +501,8 @@ export default function InviteMemberDialog({
                       {selectedBranches.length > 0 ? "Add more branches" : "Select at least one branch"}
                     </Label>
                     {branchesLoading ? (
-                      <div className="flex items-center justify-center py-4 rounded-md border">
-                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                      <div className="flex items-center justify-center gap-2 py-4 rounded-md border">
+                        <LoadingSpinner size="sm" className="text-muted-foreground" />
                         <span className="text-sm text-muted-foreground">Loading branches...</span>
                       </div>
                     ) : availableBranches.length === 0 ? (
@@ -569,11 +569,10 @@ export default function InviteMemberDialog({
                   </Button>
                   <Button
                     type="submit"
+                    loading={createInvitation.isPending}
+                    loadingText="Sending invitation..."
                     disabled={createInvitation.isPending || branchesLoading || availableBranches.length === 0}
                   >
-                    {createInvitation.isPending && (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    )}
                     Send invitation
                   </Button>
                 </div>

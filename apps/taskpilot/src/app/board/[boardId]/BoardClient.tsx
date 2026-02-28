@@ -433,8 +433,12 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
               )}
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setOpenCreate(false)} disabled={submitting}>Cancel</Button>
-              <Button type="submit" disabled={submitting}>{submitting ? "Creating..." : "Create"}</Button>
+              <Button type="button" variant="outline" onClick={() => setOpenCreate(false)} disabled={submitting}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={submitting} loadingText="Creating task...">
+                Create
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -503,7 +507,11 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
               )}
             </div>
             <DialogFooter className="justify-between">
-              <Button type="button" variant="destructive" disabled={submitting}
+              <Button
+                type="button"
+                variant="destructive"
+                loading={submitting}
+                loadingText="Deleting task..."
                 onClick={async () => {
                   if (!editingTask) return;
                   if (!confirm("Delete this task?")) return;
@@ -523,10 +531,16 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                     setSubmitting(false);
                   }
                 }}
-              >Delete</Button>
+              >
+                Delete
+              </Button>
               <div className="space-x-2">
-                <Button type="button" variant="outline" onClick={() => setEditingTask(null)} disabled={submitting}>Cancel</Button>
-                <Button type="submit" disabled={submitting}>{submitting ? "Saving..." : "Save"}</Button>
+                <Button type="button" variant="outline" onClick={() => setEditingTask(null)} disabled={submitting}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={submitting} loadingText="Saving changes...">
+                  Save
+                </Button>
               </div>
             </DialogFooter>
           </form>

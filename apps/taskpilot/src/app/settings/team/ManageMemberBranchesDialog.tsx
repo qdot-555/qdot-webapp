@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Building2,
-  Loader2,
   X,
   Star,
   Shield,
@@ -13,6 +12,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -245,9 +245,7 @@ export default function ManageMemberBranchesDialog({
         <FormError message={apiError} />
 
         {isLoading ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
+          <LoadingOverlay message="Loading branch assignments..." size="md" />
         ) : (
           <div className="space-y-4">
             {/* Current Assignments */}
@@ -376,12 +374,13 @@ export default function ManageMemberBranchesDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleSave} disabled={!hasChanges || updateBranches.isPending}>
-            {updateBranches.isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <Check className="mr-2 h-4 w-4" />
-            )}
+          <Button
+            onClick={handleSave}
+            loading={updateBranches.isPending}
+            loadingText="Saving changes..."
+            disabled={!hasChanges || updateBranches.isPending}
+          >
+            <Check className="mr-2 h-4 w-4" />
             Save Changes
           </Button>
         </DialogFooter>

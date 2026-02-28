@@ -5,8 +5,9 @@ import { motion } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Building2, Loader2, Save, AlertTriangle, Trash2, Copy, Check, Link2 } from "lucide-react";
+import { Building2, Save, AlertTriangle, Trash2, Copy, Check, Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -299,13 +300,11 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
               <div className="flex justify-end">
                 <Button
                   type="submit"
+                  loading={updateOrg.isPending}
+                  loadingText="Saving changes..."
                   disabled={!form.formState.isDirty || updateOrg.isPending}
                 >
-                  {updateOrg.isPending ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Save className="mr-2 h-4 w-4" />
-                  )}
+                  <Save className="mr-2 h-4 w-4" />
                   Save changes
                 </Button>
               </div>
@@ -537,14 +536,7 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
 
           {/* Step 3: Deleting */}
           {deleteStep === "deleting" && (
-            <div className="flex items-center justify-center py-8">
-              <div className="text-center space-y-2">
-                <Loader2 className="h-8 w-8 animate-spin text-primary mx-auto" />
-                <p className="text-sm text-muted-foreground">
-                  Deleting organization...
-                </p>
-              </div>
-            </div>
+            <LoadingOverlay message="Deleting organization..." size="lg" />
           )}
         </DialogContent>
       </Dialog>

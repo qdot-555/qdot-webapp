@@ -11,7 +11,6 @@ import {
   Search,
   Plus,
   Settings,
-  Loader2,
   Users,
   GitBranch,
   LayoutGrid,
@@ -20,6 +19,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   Popover,
   PopoverContent,
@@ -229,7 +229,7 @@ function WorkspaceItem({ workspace, isActive, onSelect, onCopyLink, isSwitching,
           {hasStats && <OrganizationStatsDisplay stats={workspace.stats} />}
         </div>
         {isSwitching && (
-          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          <LoadingSpinner size="sm" className="text-muted-foreground" />
         )}
       </motion.button>
 

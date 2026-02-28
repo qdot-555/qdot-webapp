@@ -10,7 +10,6 @@ import {
   MoreHorizontal,
   Pencil,
   Trash2,
-  Loader2,
   Mail,
   Phone,
   AlertCircle,
@@ -230,15 +229,8 @@ function DeleteConfirmDialog({ customer, open, onOpenChange, onConfirm, isDeleti
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isDeleting}>
             Cancel
           </Button>
-          <Button variant="destructive" onClick={onConfirm} disabled={isDeleting}>
-            {isDeleting ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Deleting...
-              </>
-            ) : (
-              "Delete"
-            )}
+          <Button variant="destructive" onClick={onConfirm} loading={isDeleting} loadingText="Deleting customer...">
+            Delete
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -3,8 +3,9 @@ import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { toast } from "sonner";
-import { CheckCircle2, ArrowRight, User, Building2, Rocket, Loader2 } from "lucide-react";
+import { CheckCircle2, ArrowRight, User, Building2, Rocket } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -214,8 +215,7 @@ export default function OnboardingPage() {
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 p-4">
         <Card className="w-full max-w-lg">
           <CardContent className="flex flex-col items-center justify-center py-12">
-            <Loader2 className="h-8 w-8 animate-spin text-primary mb-4" />
-            <p className="text-muted-foreground">Setting up your account...</p>
+            <LoadingOverlay message="Setting up your account..." size="lg" className="py-0" />
           </CardContent>
         </Card>
       </div>
@@ -317,18 +317,15 @@ export default function OnboardingPage() {
                       >
                         Skip for now
                       </Button>
-                      <Button type="submit" disabled={isLoading} className="flex-1">
-                        {isLoading ? (
-                          <span className="flex items-center gap-2">
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            Saving...
-                          </span>
-                        ) : (
-                          <>
-                            Complete Profile
-                            <ArrowRight className="ml-2 h-4 w-4" />
-                          </>
-                        )}
+                      <Button
+                        type="submit"
+                        loading={isLoading}
+                        loadingText="Saving..."
+                        disabled={isLoading}
+                        className="flex-1"
+                      >
+                        Complete Profile
+                        <ArrowRight className="ml-2 h-4 w-4" />
                       </Button>
                     </div>
                   }

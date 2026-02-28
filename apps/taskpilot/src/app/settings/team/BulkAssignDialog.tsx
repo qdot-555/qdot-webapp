@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Building2, Loader2, Users, ArrowRight } from "lucide-react";
+import { Building2, Users, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -239,9 +239,10 @@ export default function BulkAssignDialog({
           </Button>
           <Button
             onClick={handleSubmit}
+            loading={bulkOperation.isPending}
+            loadingText={`Applying to ${memberCount} member${memberCount !== 1 ? "s" : ""}...`}
             disabled={!isValid() || bulkOperation.isPending}
           >
-            {bulkOperation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Apply to {memberCount} member{memberCount !== 1 ? "s" : ""}
           </Button>
         </DialogFooter>

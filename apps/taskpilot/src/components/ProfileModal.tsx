@@ -13,11 +13,12 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
-import { Loader2, User } from "lucide-react";
+import { User } from "lucide-react";
 import {
   profileSchema,
   profileFormDefaults,
@@ -122,9 +123,7 @@ export default function ProfileModal({ open, onOpenChange }: ProfileModalProps) 
         </DialogHeader>
 
         {loading ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-          </div>
+          <LoadingOverlay message="Loading profile..." size="lg" />
         ) : (
           <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col flex-1 min-h-0">
             {/* Scrollable Form Content */}
@@ -250,15 +249,8 @@ export default function ProfileModal({ open, onOpenChange }: ProfileModalProps) 
               <Button type="button" variant="outline" onClick={handleCancel} disabled={isSubmitting}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Saving...
-                  </>
-                ) : (
-                  "Save Changes"
-                )}
+              <Button type="submit" loading={isSubmitting} loadingText="Saving changes..." disabled={isSubmitting}>
+                Save Changes
               </Button>
             </DialogFooter>
           </form>

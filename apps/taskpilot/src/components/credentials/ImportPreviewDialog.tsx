@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { AlertCircle, CheckCircle2, Loader2, AlertTriangle } from "lucide-react";
+import { AlertCircle, CheckCircle2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { credentialKeys, type CustomColumn, type CredentialTypeColumn } from "@/lib/hooks/useCredentials";
@@ -189,9 +189,15 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
             )}
 
             <DialogFooter>
-              <Button variant="outline" onClick={handleClose} disabled={isImporting}>Cancel</Button>
-              <Button onClick={handleImport} disabled={isImporting || validRows.length === 0}>
-                {isImporting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              <Button variant="outline" onClick={handleClose} disabled={isImporting}>
+                Cancel
+              </Button>
+              <Button
+                onClick={handleImport}
+                loading={isImporting}
+                loadingText={`Importing ${validRows.length} credential${validRows.length !== 1 ? "s" : ""}...`}
+                disabled={isImporting || validRows.length === 0}
+              >
                 Import {validRows.length} Credential{validRows.length !== 1 ? "s" : ""}
               </Button>
             </DialogFooter>

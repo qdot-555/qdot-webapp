@@ -11,11 +11,11 @@ import {
   ArrowRight,
   ArrowLeft,
   PartyPopper,
-  Loader2,
   AlertCircle,
   ExternalLink,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
@@ -361,9 +361,7 @@ function StructureStep({
         </CardHeader>
         <CardContent className="space-y-4">
           {branchesLoading ? (
-            <div className="flex items-center justify-center py-8">
-              <Loader2 className="h-8 w-8 animate-spin text-primary" />
-            </div>
+            <LoadingOverlay message="Loading branches..." size="lg" />
           ) : hasBranches ? (
             <Alert>
               <CheckCircle2 className="h-4 w-4 text-green-600" />
@@ -665,11 +663,7 @@ export default function OrganizationSetupWizard() {
   }, [isLoading, isOrgWorkspace, router]);
 
   if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
+    return <LoadingOverlay message="Loading setup..." size="lg" />;
   }
 
   if (!isOrgWorkspace || !orgId) {

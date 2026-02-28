@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Trash2, Loader2, GripVertical } from "lucide-react";
+import { Plus, Trash2, GripVertical } from "lucide-react";
 import { useCreateCredentialType } from "@/lib/hooks";
 
 const FIELD_TYPES = [
@@ -269,8 +269,7 @@ export function CredentialTypeFormDialog({ open, onOpenChange, onSuccess }: Cred
             <Button type="button" variant="outline" onClick={() => handleOpenChange(false)} disabled={isLoading}>
               Cancel
             </Button>
-            <Button type="submit" disabled={isLoading || !name.trim()}>
-              {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            <Button type="submit" loading={isLoading} loadingText="Creating type..." disabled={isLoading || !name.trim()}>
               Create Type
             </Button>
           </DialogFooter>
