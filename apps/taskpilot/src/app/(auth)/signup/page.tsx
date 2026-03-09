@@ -143,7 +143,7 @@ function SignupPageContent() {
   // Handle field blur for validation
   const handleFieldBlur = useCallback(
     (fieldName: keyof SignupFormData) => () => {
-      handleBlur(fieldName);
+      handleBlur(fieldName as any);
     },
     [handleBlur]
   );
