@@ -135,7 +135,7 @@ function SignupPageContent() {
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const { name, value } = e.target;
-      setValue(name as keyof SignupFormData, value);
+      setValue(name as any, value);
     },
     [setValue]
   );
