@@ -174,6 +174,204 @@ export async function sendInvitationEmail(data: InvitationEmailData): Promise<Em
   });
 }
 
+export interface TaskCreatedEmailData {
+  recipientEmail: string;
+  customerName: string;
+  taskTitle: string;
+  creatorName: string;
+  boardName?: string;
+}
+
+/**
+ * Send email to customer when a task is created for them.
+ * In development: Logs to console if SMTP not configured.
+ */
+export async function sendTaskCreatedEmail(data: TaskCreatedEmailData): Promise<EmailResult> {
+  const { recipientEmail, customerName, taskTitle, creatorName, boardName } = data;
+  const subject = `Task created: ${taskTitle}`;
+
+  if (process.env.NODE_ENV === "development" && !isSmtpConfigured()) {
+    console.log("\n" + "=".repeat(60));
+    console.log("📧 TASK CREATED EMAIL (Development Mode)");
+    console.log("=".repeat(60));
+    console.log(`To: ${recipientEmail}`);
+    console.log(`Subject: ${subject}`);
+    console.log("-".repeat(60));
+    console.log(`Hi ${customerName},`);
+    console.log();
+    console.log(`A new task has been created for you.`);
+    console.log(`Task: ${taskTitle}`);
+    console.log(`Created by: ${creatorName}`);
+    if (boardName) console.log(`Board: ${boardName}`);
+    console.log();
+    console.log(`You can view your tasks in the customer portal once you have access.`);
+    console.log("=".repeat(60) + "\n");
+    return { success: true, messageId: `dev-${Date.now()}` };
+  }
+
+  const portalUrl = process.env.NEXT_PUBLIC_APP_URL
+    ? `${process.env.NEXT_PUBLIC_APP_URL}/portal`
+    : "/portal";
+  return sendViaSMTP({
+    to: recipientEmail,
+    subject,
+    html: generateTaskCreatedEmailHtml(customerName, taskTitle, creatorName, boardName, portalUrl),
+    text: generateTaskCreatedEmailText(customerName, taskTitle, creatorName, boardName, portalUrl),
+  });
+}
+
+function generateTaskCreatedEmailText(
+  customerName: string,
+  taskTitle: string,
+  creatorName: string,
+  boardName: string | undefined,
+  portalUrl: string
+): string {
+  return `
+Hi ${customerName},
+
+A new task has been created for you on TaskPilot.
+
+Task: ${taskTitle}
+Created by: ${creatorName}
+${boardName ? `Board: ${boardName}` : ""}
+
+You can view your tasks in the customer portal once you have access:
+${portalUrl}
+
+---
+TaskPilot - Task Management Made Simple
+  `.trim();
+}
+
+export interface CustomerPortalInviteEmailData {
+  recipientEmail: string;
+  customerName: string;
+  inviteUrl: string;
+  expiresInDays: number;
+}
+
+/**
+ * Send email inviting customer to the portal.
+ */
+export async function sendCustomerPortalInviteEmail(
+  data: CustomerPortalInviteEmailData
+): Promise<EmailResult> {
+  const { recipientEmail, customerName, inviteUrl, expiresInDays } = data;
+  const subject = "You're invited to the TaskPilot Customer Portal";
+
+  if (process.env.NODE_ENV === "development" && !isSmtpConfigured()) {
+    console.log("\n" + "=".repeat(60));
+    console.log("📧 CUSTOMER PORTAL INVITE (Development Mode)");
+    console.log("=".repeat(60));
+    console.log(`To: ${recipientEmail}`);
+    console.log(`Subject: ${subject}`);
+    console.log("-".repeat(60));
+    console.log(`Hi ${customerName},`);
+    console.log(`You've been invited to access the TaskPilot Customer Portal.`);
+    console.log(`Click: ${inviteUrl}`);
+    console.log(`Expires in ${expiresInDays} day(s).`);
+    console.log("=".repeat(60) + "\n");
+    return { success: true, messageId: `dev-${Date.now()}` };
+  }
+
+  return sendViaSMTP({
+    to: recipientEmail,
+    subject,
+    html: generateCustomerPortalInviteHtml(customerName, inviteUrl, expiresInDays),
+    text: generateCustomerPortalInviteText(customerName, inviteUrl, expiresInDays),
+  });
+}
+
+function generateCustomerPortalInviteText(
+  customerName: string,
+  inviteUrl: string,
+  expiresInDays: number
+): string {
+  return `
+Hi ${customerName},
+
+You've been invited to access the TaskPilot Customer Portal. You can view tasks created for you and track their progress.
+
+Click the link below to get started (you'll need to sign in or create an account):
+${inviteUrl}
+
+This invitation expires in ${expiresInDays} day(s).
+
+---
+TaskPilot - Task Management Made Simple
+  `.trim();
+}
+
+function generateCustomerPortalInviteHtml(
+  customerName: string,
+  inviteUrl: string,
+  expiresInDays: number
+): string {
+  return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Customer Portal Invitation</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; border-radius: 10px 10px 0 0;">
+    <h1 style="color: white; margin: 0; font-size: 24px;">Portal Invitation</h1>
+  </div>
+  <div style="background: #f9fafb; padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 10px 10px;">
+    <p style="font-size: 16px; margin-top: 0;">Hi ${customerName},</p>
+    <p style="font-size: 16px;">You've been invited to access the TaskPilot Customer Portal. You can view tasks created for you and track their progress.</p>
+    <div style="text-align: center; margin: 25px 0;">
+      <a href="${inviteUrl}" style="display: inline-block; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 14px 30px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">Access Portal</a>
+    </div>
+    <p style="font-size: 14px; color: #6b7280;">This invitation expires in ${expiresInDays} day(s). You'll need to sign in or create an account.</p>
+    <p style="font-size: 12px; color: #9ca3af; margin-bottom: 0;">TaskPilot - Task Management Made Simple</p>
+  </div>
+</body>
+</html>
+  `.trim();
+}
+
+function generateTaskCreatedEmailHtml(
+  customerName: string,
+  taskTitle: string,
+  creatorName: string,
+  boardName: string | undefined,
+  portalUrl: string
+): string {
+  return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Task Created</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+  <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; border-radius: 10px 10px 0 0;">
+    <h1 style="color: white; margin: 0; font-size: 24px;">Task Created</h1>
+  </div>
+  <div style="background: #f9fafb; padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 10px 10px;">
+    <p style="font-size: 16px; margin-top: 0;">Hi ${customerName},</p>
+    <p style="font-size: 16px;">A new task has been created for you. Here are the details:</p>
+    <ul style="font-size: 16px;">
+      <li><strong>Task:</strong> ${taskTitle}</li>
+      <li><strong>Created by:</strong> ${creatorName}</li>
+      ${boardName ? `<li><strong>Board:</strong> ${boardName}</li>` : ""}
+    </ul>
+    <p style="font-size: 14px; color: #6b7280;">You can view your tasks in the customer portal once you have access. Ask your contact to invite you to the portal.</p>
+    <div style="text-align: center; margin: 20px 0;">
+      <a href="${portalUrl}" style="display: inline-block; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 14px 30px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">View Portal</a>
+    </div>
+    <p style="font-size: 12px; color: #9ca3af; margin-bottom: 0;">TaskPilot - Task Management Made Simple</p>
+  </div>
+</body>
+</html>
+  `.trim();
+}
+
 /**
  * Send email via SMTP using Nodemailer
  */

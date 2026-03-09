@@ -77,14 +77,18 @@ function SignupPageContent() {
   const searchParams = useSearchParams();
   const redirectUrl = searchParams.get("redirect");
   const invitationPending = searchParams.get("invitation") === "pending";
+  const emailFromUrl = searchParams.get("email") ?? "";
   const [isLoading, setIsLoading] = useState(false);
   const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [isAuthSuccess, setIsAuthSuccess] = useState(false);
   const [authLoadingStep, setAuthLoadingStep] = useState<AuthLoadingStep>("authenticating");
 
-  // Check if this is an invitation-related signup
-  const isInvitationSignup = invitationPending || (redirectUrl?.includes("/invite/") ?? false);
+  // Check if this is an invitation-related signup (org invite or customer portal invite)
+  const isInvitationSignup =
+    invitationPending ||
+    (redirectUrl?.includes("/invite/") ?? false) ||
+    (redirectUrl?.includes("/invite-customer-portal") ?? false);
 
   // Form validation hook
   const {
@@ -98,7 +102,7 @@ function SignupPageContent() {
     firstErrorField,
     setErrors,
   } = useFormValidation({
-    initialValues: initialFormData,
+    initialValues: { ...initialFormData, email: emailFromUrl },
     validators: formValidators,
   });
 

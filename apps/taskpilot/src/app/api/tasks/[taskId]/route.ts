@@ -14,6 +14,7 @@ const UpdateBody = z.object({
   boardId: z.string().uuid().optional(),
   priority: prioritySchema.optional(),
   assigneeUserId: z.string().uuid().nullable().optional(),
+  customerId: z.string().uuid().nullable().optional(),
   dueDate: z.string().nullable().optional(),
 });
 
@@ -28,6 +29,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       columnId,
       priority,
       assigneeUserId,
+      customerId,
       dueDate,
     } = parsed;
 
@@ -50,6 +52,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       description?: string | null;
       priority?: "low" | "medium" | "high" | "urgent";
       assigneeUserId?: string | null;
+      customerId?: string | null;
       dueDate?: Date | null;
     } = {
       columnId: toColumnId,
@@ -59,6 +62,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     if (description !== undefined) updateData.description = description ?? null;
     if (priority !== undefined) updateData.priority = priority;
     if (assigneeUserId !== undefined) updateData.assigneeUserId = assigneeUserId ?? null;
+    if (customerId !== undefined) updateData.customerId = customerId ?? null;
     if (dueDate !== undefined) updateData.dueDate = dueDate ? new Date(dueDate) : null;
 
     // Update basics

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import AppDrawer from "@/components/AppDrawer";
 import NavbarShortcuts from "@/components/NavbarShortcuts";
+import NotificationBell from "@/components/NotificationBell";
 
 interface HeaderActionsProps {
   userName: string;
@@ -106,6 +107,9 @@ export default function HeaderActions({ userName, userEmail }: HeaderActionsProp
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+
+        {/* Notifications */}
+        <NotificationBell />
 
         {/* Separator - visible on larger screens */}
         <div className="hidden sm:block h-6 w-px bg-border" aria-hidden="true" />

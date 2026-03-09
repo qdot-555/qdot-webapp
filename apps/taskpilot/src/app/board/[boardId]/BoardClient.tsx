@@ -22,6 +22,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   DndContext,
@@ -63,6 +64,7 @@ export type TaskDTO = {
   position?: number;
   priority?: "low" | "medium" | "high" | "urgent";
   assigneeUserId?: string | null;
+  customerId?: string | null;
   dueDate?: string | null;
   assigneeDisplayName?: string | null;
   assigneeAvatarUrl?: string | null;
@@ -86,9 +88,9 @@ function formatDueDate(iso: string | null | undefined): string | null {
   return isOverdue ? `${formatted} (overdue)` : formatted;
 }
 
-function TaskCard({ task, onClick }: { readonly task: TaskDTO; readonly onClick?: () => void }) {
+function TaskCard({ task, onClick, dragDisabled }: { readonly task: TaskDTO; readonly onClick?: () => void; readonly dragDisabled?: boolean }) {
   const { id, title, priority, assigneeDisplayName, assigneeAvatarUrl, dueDate } = task;
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled: dragDisabled });
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -103,8 +105,7 @@ function TaskCard({ task, onClick }: { readonly task: TaskDTO; readonly onClick?
     <div
       ref={setNodeRef}
       style={style}
-      {...attributes}
-      {...listeners}
+      {...(dragDisabled ? {} : { ...attributes, ...listeners })}
       onClick={onClick}
       onKeyDown={(e) => {
         if (onClick && (e.key === "Enter" || e.key === " ")) {
@@ -181,7 +182,7 @@ function DroppableColumn({ id, children }: { readonly id: string; readonly child
 
 type Member = { userId: string; displayName: string; avatarUrl: string | null };
 
-export default function BoardClient({ boardName, columns, tasks, boardId, boardOrgId, boardWorkspaceId }: { readonly boardName: string; readonly columns: ColumnDTO[]; readonly tasks: TaskDTO[]; readonly boardId: string; readonly boardOrgId: string; readonly boardWorkspaceId: string }) {
+export default function BoardClient({ boardName, columns, tasks, boardId, boardOrgId, boardWorkspaceId, readOnly = false }: { readonly boardName: string; readonly columns: ColumnDTO[]; readonly tasks: TaskDTO[]; readonly boardId: string; readonly boardOrgId: string; readonly boardWorkspaceId: string; readonly readOnly?: boolean }) {
   const [cols, setCols] = useState(columns);
   const [items, setItems] = useState(tasks);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -189,6 +190,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   const [filterAssignee, setFilterAssignee] = useState<string | null>(null);
   const [filterPriority, setFilterPriority] = useState<string | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
+  const [customerList, setCustomerList] = useState<{ id: string; customerName: string; email: string }[]>([]);
   const router = useRouter();
   const [openCreate, setOpenCreate] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
@@ -201,6 +203,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   const [deletingColumnId, setDeletingColumnId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (readOnly) return;
     async function fetchMembers() {
       try {
         const res = await fetch(`/api/workspaces/${boardWorkspaceId}/members`);
@@ -219,7 +222,31 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
       }
     }
     fetchMembers();
-  }, [boardWorkspaceId]);
+  }, [boardWorkspaceId, readOnly]);
+
+  useEffect(() => {
+    if (readOnly) return;
+    async function fetchCustomers() {
+      try {
+        const res = await fetch("/api/customers?isActive=true");
+        const data = await res.json();
+        if (res.ok && data.ok && Array.isArray(data.customers)) {
+          setCustomerList(
+            data.customers.map((c: { id: string; customerName: string; email: string }) => ({
+              id: c.id,
+              customerName: c.customerName,
+              email: c.email,
+            }))
+          );
+        } else {
+          setCustomerList([]);
+        }
+      } catch {
+        setCustomerList([]);
+      }
+    }
+    fetchCustomers();
+  }, [readOnly]);
 
   const CreateSchema = z.object({
     title: z.string().min(1, "Title is required"),
@@ -227,6 +254,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
     columnId: z.string().uuid(),
     priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
     assigneeUserId: z.string().uuid().optional().nullable(),
+    customerId: z.string().uuid().optional().nullable(),
     dueDate: z.string().optional().nullable(),
   });
   const createForm = useForm<z.infer<typeof CreateSchema>>({
@@ -237,6 +265,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
       columnId: cols[0]?.id ?? "",
       priority: "medium",
       assigneeUserId: null,
+      customerId: null,
       dueDate: "",
     },
   });
@@ -250,6 +279,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
       columnId: cols[0]?.id ?? "",
       priority: "medium",
       assigneeUserId: null,
+      customerId: null,
       dueDate: "",
     },
   });
@@ -262,6 +292,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
         columnId: editingTask.columnId,
         priority: editingTask.priority ?? "medium",
         assigneeUserId: editingTask.assigneeUserId ?? null,
+        customerId: editingTask.customerId ?? null,
         dueDate: editingTask.dueDate ? editingTask.dueDate.slice(0, 10) : "",
       });
     }
@@ -309,7 +340,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   }, [cols, filteredItems]);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(PointerSensor, { activationConstraint: { distance: readOnly ? 999999 : 5 } }),
     useSensor(TouchSensor),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
@@ -448,11 +479,18 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
       {/* Header */}
       <div className="flex flex-col gap-3 p-4 sm:p-6 pb-2 bg-background border-b">
         <div className="flex items-center justify-between gap-4">
-          <BoardSwitcher
-            currentBoardId={boardId}
-            currentBoardName={boardName}
-            className="text-xl font-bold"
-          />
+          {readOnly ? (
+            <Link href="/portal" className="text-xl font-bold hover:underline flex items-center gap-2">
+              <span className="text-muted-foreground">←</span>
+              {boardName}
+            </Link>
+          ) : (
+            <BoardSwitcher
+              currentBoardId={boardId}
+              currentBoardName={boardName}
+              className="text-xl font-bold"
+            />
+          )}
           <div className="flex items-center gap-2">
             <div className="relative">
               <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -487,17 +525,19 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                 <SelectItem value="urgent">Urgent</SelectItem>
               </SelectContent>
             </Select>
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => setOpenCreate(true)}
-              className="shadow-sm hover:shadow-md transition-shadow shrink-0"
-            >
-              <svg className="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-              </svg>
-              Add Task
-            </Button>
+            {!readOnly && (
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => setOpenCreate(true)}
+                className="shadow-sm hover:shadow-md transition-shadow shrink-0"
+              >
+                <svg className="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+                Add Task
+              </Button>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap gap-3 text-xs items-center">
@@ -513,15 +553,17 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
               </span>
             );
           })}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 text-xs text-muted-foreground hover:text-foreground"
-            onClick={() => { setOpenAddColumn(true); setAddColumnName(""); }}
-          >
-            <Plus className="h-3.5 w-3.5 mr-1" />
-            Add column
-          </Button>
+          {!readOnly && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => { setOpenAddColumn(true); setAddColumnName(""); }}
+            >
+              <Plus className="h-3.5 w-3.5 mr-1" />
+              Add column
+            </Button>
+          )}
         </div>
       </div>
 
@@ -578,36 +620,38 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                       >
                         {list.length}
                       </Badge>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-7 w-7" disabled={isDeleting}>
-                            <MoreHorizontal className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onClick={() => { setRenamingColumnId(c.id); setRenameColumnName(c.name); }}>
-                            <Pencil className="h-4 w-4" />
-                            Rename
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            variant="destructive"
-                            disabled={deletingColumnId !== null}
-                            onClick={() => handleDeleteColumn(c.id, c.name)}
-                          >
-                            {deletingColumnId === c.id ? (
-                              <>
-                                <LoadingSpinner size="sm" />
-                                Deleting...
-                              </>
-                            ) : (
-                              <>
-                                <Trash2 className="h-4 w-4" />
-                                Delete
-                              </>
-                            )}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      {!readOnly && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon" className="h-7 w-7" disabled={isDeleting}>
+                              <MoreHorizontal className="h-4 w-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onClick={() => { setRenamingColumnId(c.id); setRenameColumnName(c.name); }}>
+                              <Pencil className="h-4 w-4" />
+                              Rename
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              variant="destructive"
+                              disabled={deletingColumnId !== null}
+                              onClick={() => handleDeleteColumn(c.id, c.name)}
+                            >
+                              {deletingColumnId === c.id ? (
+                                <>
+                                  <LoadingSpinner size="sm" />
+                                  Deleting...
+                                </>
+                              ) : (
+                                <>
+                                  <Trash2 className="h-4 w-4" />
+                                  Delete
+                                </>
+                              )}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -622,7 +666,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                       </div>
                     ) : (
                       list.map((t) => (
-                        <TaskCard key={t.id} task={t} onClick={() => setEditingTask(t)} />
+                        <TaskCard key={t.id} task={t} onClick={() => setEditingTask(t)} dragDisabled={readOnly} />
                       ))
                     )}
                   </SortableContext>
@@ -681,16 +725,18 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                     description: values.description || null,
                     priority: values.priority ?? "medium",
                     assigneeUserId: values.assigneeUserId || null,
+                    customerId: values.customerId || null,
                     dueDate: values.dueDate || null,
                   }),
                 });
                 const data = await res.json();
                 if (!res.ok || !data.ok) throw new Error(data.error || "Failed to create task");
-                const raw = data.task as { id: string; title: string; description?: string | null; columnId: string; position?: number; priority?: string; assigneeUserId?: string | null; dueDate?: string | null };
+                const raw = data.task as { id: string; title: string; description?: string | null; columnId: string; position?: number; priority?: string; assigneeUserId?: string | null; customerId?: string | null; dueDate?: string | null };
                 const assignee = raw.assigneeUserId ? members.find((m) => m.userId === raw.assigneeUserId) : null;
                 const task: TaskDTO = {
                   ...raw,
                   priority: (raw.priority as TaskDTO["priority"]) ?? "medium",
+                  customerId: raw.customerId ?? null,
                   assigneeDisplayName: assignee?.displayName ?? null,
                   assigneeAvatarUrl: assignee?.avatarUrl ?? null,
                 };
@@ -731,6 +777,21 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
               </Select>
               {createForm.formState.errors.columnId && (
                 <p className="text-xs text-red-500">{createForm.formState.errors.columnId.message}</p>
+              )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm">Customer</div>
+              <Select value={createForm.watch("customerId") ?? "none"} onValueChange={(v) => createForm.setValue("customerId", v === "none" ? null : v)}>
+                <SelectTrigger><SelectValue placeholder="No customer" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No customer</SelectItem>
+                  {customerList.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>{c.customerName}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {customerList.length === 0 && (
+                <p className="text-xs text-muted-foreground">No customers yet. <Link href="/settings/customers" className="underline">Add in Settings</Link></p>
               )}
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -783,8 +844,45 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
       <Dialog open={!!editingTask} onOpenChange={(v) => { if (!v) setEditingTask(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Edit Task</DialogTitle>
+            <DialogTitle>{readOnly ? "Task Details" : "Edit Task"}</DialogTitle>
           </DialogHeader>
+          {readOnly && editingTask ? (
+            <div className="space-y-3">
+              <div>
+                <div className="text-sm text-muted-foreground">Title</div>
+                <p className="font-medium">{editingTask.title}</p>
+              </div>
+              {editingTask.description && (
+                <div>
+                  <div className="text-sm text-muted-foreground">Description</div>
+                  <p className="text-sm whitespace-pre-wrap">{editingTask.description}</p>
+                </div>
+              )}
+              <div>
+                <div className="text-sm text-muted-foreground">Column</div>
+                <p className="text-sm">{cols.find((c) => c.id === editingTask.columnId)?.name ?? editingTask.columnId}</p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <div className="text-sm text-muted-foreground">Priority</div>
+                  <p className="text-sm capitalize">{editingTask.priority ?? "medium"}</p>
+                </div>
+                <div>
+                  <div className="text-sm text-muted-foreground">Due date</div>
+                  <p className="text-sm">{editingTask.dueDate ? new Date(editingTask.dueDate).toLocaleDateString() : "-"}</p>
+                </div>
+              </div>
+              <div>
+                <div className="text-sm text-muted-foreground">Assignee</div>
+                <p className="text-sm">{editingTask.assigneeDisplayName ?? "Unassigned"}</p>
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setEditingTask(null)}>
+                  Close
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
           <form
             onSubmit={editForm.handleSubmit(async (values) => {
               if (!editingTask) return;
@@ -800,6 +898,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                     boardId,
                     priority: values.priority ?? "medium",
                     assigneeUserId: values.assigneeUserId ?? null,
+                    customerId: values.customerId ?? null,
                     dueDate: values.dueDate || null,
                   }),
                 });
@@ -817,6 +916,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
                           columnId: values.columnId,
                           priority: (values.priority ?? "medium") as TaskDTO["priority"],
                           assigneeUserId: values.assigneeUserId ?? null,
+                          customerId: values.customerId ?? null,
                           dueDate: values.dueDate || null,
                           assigneeDisplayName: assignee?.displayName ?? null,
                           assigneeAvatarUrl: assignee?.avatarUrl ?? null,
@@ -860,6 +960,18 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
               {editForm.formState.errors.columnId && (
                 <p className="text-xs text-red-500">{editForm.formState.errors.columnId.message}</p>
               )}
+            </div>
+            <div className="space-y-1">
+              <div className="text-sm">Customer</div>
+              <Select value={editForm.watch("customerId") ?? "none"} onValueChange={(v) => editForm.setValue("customerId", v === "none" ? null : v)}>
+                <SelectTrigger><SelectValue placeholder="No customer" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No customer</SelectItem>
+                  {customerList.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>{c.customerName}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
@@ -933,6 +1045,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
               </div>
             </DialogFooter>
           </form>
+          )}
         </DialogContent>
       </Dialog>
 

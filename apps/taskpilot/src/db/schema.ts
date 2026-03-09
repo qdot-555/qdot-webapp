@@ -192,6 +192,7 @@ export const tasks = pgTable(
     description: text("description"),
     priority: priorityEnum("priority").notNull().default("medium"),
     assigneeUserId: uuid("assignee_user_id"), // Supabase auth.users(id)
+    customerId: uuid("customer_id"), // Optional link to customers table for portal/notifications
     dueDate: timestamp("due_date", { withTimezone: true }),
     position: integer("position").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -202,6 +203,7 @@ export const tasks = pgTable(
     index("idx_tasks_workspace").on(t.workspaceId),
     index("tasks_board_col_pos_idx").on(t.boardId, t.columnId, t.position),
     index("tasks_assignee_idx").on(t.assigneeUserId),
+    index("idx_tasks_customer").on(t.customerId),
     index("tasks_due_idx").on(t.dueDate),
   ]
 );
@@ -257,6 +259,31 @@ export const comments = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("comments_task_idx").on(t.taskId)]
+);
+
+// ============================================================================
+// NOTIFICATIONS TABLE
+// In-app notifications for assignees, customers, etc.
+// ============================================================================
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    recipientUserId: uuid("recipient_user_id").notNull(), // auth user who sees this
+    type: text("type").notNull(), // e.g. "task_created"
+    title: text("title").notNull(),
+    body: text("body"),
+    meta: jsonb("meta"), // optional entity_type, entity_id, etc.
+    entityType: text("entity_type"),
+    entityId: uuid("entity_id"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_notifications_recipient").on(t.recipientUserId),
+    index("idx_notifications_recipient_read").on(t.recipientUserId, t.readAt),
+  ]
 );
 
 // ============================================================================
@@ -483,6 +510,7 @@ export const customers = pgTable(
 
     // Metadata
     isActive: boolean("is_active").notNull().default(true),
+    userId: uuid("user_id"),  // Linked auth user for portal login and in-app notifications
     createdByUserId: uuid("created_by_user_id").notNull(),  // User who created this customer
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -495,6 +523,29 @@ export const customers = pgTable(
     index("idx_customers_company").on(t.companyName),
     index("idx_customers_gstin").on(t.gstin),
     index("idx_customers_active").on(t.orgId, t.isActive),
+    index("idx_customers_user").on(t.userId),
+  ]
+);
+
+// ============================================================================
+// CUSTOMER PORTAL INVITES TABLE
+// Token-based invites for customers to access the portal
+// ============================================================================
+
+export const customerPortalInvites = pgTable(
+  "customer_portal_invites",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    customerId: uuid("customer_id").notNull(),
+    token: text("token").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_customer_portal_invites_customer").on(t.customerId),
+    uniqueIndex("idx_customer_portal_invites_token").on(t.token),
+    index("idx_customer_portal_invites_expires").on(t.expiresAt),
   ]
 );
 
