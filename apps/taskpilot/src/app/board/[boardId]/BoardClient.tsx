@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -201,6 +201,7 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   const [renamingColumnId, setRenamingColumnId] = useState<string | null>(null);
   const [renameColumnName, setRenameColumnName] = useState("");
   const [deletingColumnId, setDeletingColumnId] = useState<string | null>(null);
+  const sourceColumnIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (readOnly) return;
@@ -435,26 +436,34 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
   function onDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     setActiveId(null);
+    const sourceColumnId = sourceColumnIdRef.current;
+    sourceColumnIdRef.current = null;
     if (!over) return;
 
-    const fromColumnId = findContainerId(String(active.id));
+    let fromColumnId = findContainerId(String(active.id));
     const toColumnId = findContainerId(String(over.id));
+    // onDragOver mutates state before onDragEnd, so findContainerId(active.id) returns the NEW column.
+    // Use source column from drag start to detect cross-column moves.
+    if (sourceColumnId && sourceColumnId !== toColumnId) {
+      fromColumnId = sourceColumnId;
+    }
     if (!fromColumnId || !toColumnId) return;
 
     if (fromColumnId === toColumnId) {
       const list = grouped[fromColumnId] ?? [];
       const oldIndex = list.findIndex((t) => t.id === active.id);
       const overIndex = list.findIndex((t) => t.id === over.id);
-      if (oldIndex < 0 || overIndex < 0 || oldIndex === overIndex) return;
+      const insertIndex = overIndex >= 0 ? overIndex : list.length;
+      if (oldIndex < 0 || oldIndex === insertIndex) return;
 
-      const newOrder = arrayMove(list, oldIndex, overIndex);
+      const newOrder = arrayMove(list, oldIndex, insertIndex);
       const newItems = items.map((t) => (t.columnId === fromColumnId ? newOrder.find((x) => x.id === t.id) ?? t : t));
       newOrder.forEach((t, i) => {
         const idx = newItems.findIndex((z) => z.id === t.id);
         if (idx >= 0) newItems[idx] = { ...newItems[idx], position: i };
       });
       setItems(newItems);
-      persistMove(String(active.id), toColumnId, overIndex);
+      persistMove(String(active.id), toColumnId, insertIndex);
     } else {
       const targetList = grouped[toColumnId] ?? [];
       const overIndex = targetList.findIndex((t) => t.id === over.id);
@@ -571,10 +580,16 @@ export default function BoardClient({ boardName, columns, tasks, boardId, boardO
       <DndContext
         sensors={sensors}
         collisionDetection={closestCorners}
-        onDragStart={(e) => setActiveId(String(e.active.id))}
+        onDragStart={(e) => {
+          setActiveId(String(e.active.id));
+          sourceColumnIdRef.current = findContainerId(String(e.active.id));
+        }}
         onDragOver={onDragOver}
         onDragEnd={onDragEnd}
-        onDragCancel={() => setActiveId(null)}
+        onDragCancel={() => {
+          setActiveId(null);
+          sourceColumnIdRef.current = null;
+        }}
       >
         <div className="flex-1 grid gap-4 lg:gap-5 p-4 sm:p-6 pt-4 overflow-auto" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
           {cols.map((c, index) => {
