@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { notifications } from "@/db/schema";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 
 const MarkReadBody = z.object({
@@ -12,7 +12,7 @@ const MarkReadBody = z.object({
 
 /**
  * POST /api/notifications/mark-read
- * Mark one or more notifications as read. If all: true, mark all as read.
+ * Mark one or more notifications as read. If all: true, mark all non-archived as read.
  */
 export async function POST(req: NextRequest) {
   const user = await getServerUser();
@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
       await db
         .update(notifications)
         .set({ readAt })
-        .where(eq(notifications.recipientUserId, user.id));
+        .where(and(eq(notifications.recipientUserId, user.id), isNull(notifications.archivedAt)));
     } else if (parsed.ids?.length) {
       await db
         .update(notifications)

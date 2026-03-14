@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { tasks } from "@/db/schema";
-import { and, asc, count, eq } from "drizzle-orm";
+import { asc, count, eq } from "drizzle-orm";
+import { isTransitionAllowed } from "@/lib/workflow";
+import { getServerUser } from "@/lib/auth";
+import { recordDelegation } from "@/lib/delegation";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 
@@ -33,16 +36,32 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       dueDate,
     } = parsed;
 
-    // Fetch current row for boardId/column logic
+    const user = await getServerUser();
+    if (!user) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    // Fetch current row for boardId/column logic and assignee tracking
     const current = await db
-      .select({ boardId: tasks.boardId, columnId: tasks.columnId })
+      .select({ boardId: tasks.boardId, columnId: tasks.columnId, assigneeUserId: tasks.assigneeUserId })
       .from(tasks)
       .where(eq(tasks.id, taskId))
       .limit(1);
     if (current.length === 0) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
 
+    const boardId = current[0].boardId as string;
     const fromColumnId = current[0].columnId as string;
     const toColumnId = columnId ?? fromColumnId;
+
+    if (toColumnId !== fromColumnId) {
+      const allowed = await isTransitionAllowed(boardId, fromColumnId, toColumnId);
+      if (!allowed) {
+        return NextResponse.json(
+          { ok: false, error: "Workflow does not allow moving tasks from this column to the target column" },
+          { status: 400 }
+        );
+      }
+    }
 
     // Build update object - only include changed fields
     const updateData: {
@@ -67,6 +86,17 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
 
     // Update basics
     await db.update(tasks).set(updateData).where(eq(tasks.id, taskId));
+
+    // Record delegation history if assignee changed
+    if (assigneeUserId !== undefined) {
+      const oldAssignee = (current[0].assigneeUserId as string | null) ?? null;
+      const newAssignee = assigneeUserId ?? null;
+      if (oldAssignee !== newAssignee) {
+        recordDelegation(taskId, oldAssignee, newAssignee, user.id).catch((err) =>
+          console.error("[Tasks] Failed to record delegation history:", err)
+        );
+      }
+    }
 
     // If moved, place at end of dest column
     if (toColumnId !== fromColumnId) {

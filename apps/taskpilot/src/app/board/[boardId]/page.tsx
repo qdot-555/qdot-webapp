@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { getUserContext } from "@/lib/auth";
+import { getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, columns, tasks, profiles } from "@/db/schema";
 import { eq, asc, and } from "drizzle-orm";
@@ -42,6 +42,9 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
       assigneeUserId: tasks.assigneeUserId,
       customerId: tasks.customerId,
       dueDate: tasks.dueDate,
+      recurrenceType: tasks.recurrenceType,
+      recurrenceConfig: tasks.recurrenceConfig,
+      recurrenceTemplateId: tasks.recurrenceTemplateId,
       assigneeDisplayName: profiles.displayName,
       assigneeAvatarUrl: profiles.avatarUrl,
     })
@@ -62,6 +65,9 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
     dueDate: t.dueDate?.toISOString() ?? null,
     assigneeDisplayName: t.assigneeDisplayName ?? null,
     assigneeAvatarUrl: t.assigneeAvatarUrl ?? null,
+    recurrenceType: t.recurrenceType ?? null,
+    recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
+    recurrenceTemplateId: t.recurrenceTemplateId ?? null,
   }));
 
   return (
@@ -72,6 +78,7 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
       boardWorkspaceId={ctx.activeWorkspace.id}
       columns={cols}
       tasks={tasksWithAssignee}
+      canManageWorkflow={canManageWorkspace(ctx.activeWorkspace.role)}
     />
   );
 }

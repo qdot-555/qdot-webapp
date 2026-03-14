@@ -9,7 +9,7 @@ const IdParams = z.object({ id: z.string().uuid() });
 
 /**
  * PATCH /api/notifications/[id]
- * Mark a notification as read (or unread)
+ * Mark a notification as read/unread and/or archive/unarchive
  */
 export async function PATCH(
   req: NextRequest,
@@ -23,11 +23,23 @@ export async function PATCH(
   try {
     const { id } = IdParams.parse(await context.params);
     const json = await req.json().catch(() => ({}));
-    const readAt = json.readAt === null || json.readAt === false ? null : new Date();
+
+    const updates: Partial<{ readAt: Date | null; archivedAt: Date | null }> = {};
+
+    if (json.readAt !== undefined) {
+      updates.readAt = json.readAt === null || json.readAt === false ? null : new Date();
+    }
+    if (json.archivedAt !== undefined) {
+      updates.archivedAt = json.archivedAt === true ? new Date() : null;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return NextResponse.json({ ok: false, error: "No updates provided" }, { status: 400 });
+    }
 
     const [updated] = await db
       .update(notifications)
-      .set({ readAt })
+      .set(updates)
       .where(and(eq(notifications.id, id), eq(notifications.recipientUserId, user.id)))
       .returning({ id: notifications.id });
 

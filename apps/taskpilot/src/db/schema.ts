@@ -176,6 +176,27 @@ export const columns = pgTable(
 );
 
 // ============================================================================
+// COLUMN_TRANSITIONS TABLE
+// Board workflow: defines allowed task moves (from_column -> to_column)
+// Empty = no workflow = all moves allowed
+// ============================================================================
+
+export const columnTransitions = pgTable(
+  "column_transitions",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    boardId: uuid("board_id").notNull(),
+    fromColumnId: uuid("from_column_id").notNull(),
+    toColumnId: uuid("to_column_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_column_transitions_board").on(t.boardId),
+    uniqueIndex("idx_column_transitions_unique").on(t.boardId, t.fromColumnId, t.toColumnId),
+  ]
+);
+
+// ============================================================================
 // TASKS TABLE (MODIFIED)
 // Added: workspaceId for multi-tenant isolation
 // ============================================================================
@@ -197,6 +218,11 @@ export const tasks = pgTable(
     position: integer("position").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    // Recurrence: template tasks have recurrenceType set, recurrenceTemplateId null
+    recurrenceType: text("recurrence_type"), // "none" | "daily" | "weekly" | "monthly" | "custom"
+    recurrenceConfig: jsonb("recurrence_config"), // { interval?, daysOfWeek?, dayOfMonth?, endDate?, customCron? }
+    recurrenceTemplateId: uuid("recurrence_template_id"), // null for templates; set for instances
+    recurrenceLastGeneratedAt: timestamp("recurrence_last_generated_at", { withTimezone: true }),
   },
   (t) => [
     index("tasks_org_idx").on(t.orgId),
@@ -205,6 +231,8 @@ export const tasks = pgTable(
     index("tasks_assignee_idx").on(t.assigneeUserId),
     index("idx_tasks_customer").on(t.customerId),
     index("tasks_due_idx").on(t.dueDate),
+    index("idx_tasks_recurrence_template").on(t.recurrenceTemplateId),
+    index("idx_tasks_recurrence_type").on(t.recurrenceType),
   ]
 );
 
@@ -278,11 +306,13 @@ export const notifications = pgTable(
     entityType: text("entity_type"),
     entityId: uuid("entity_id"),
     readAt: timestamp("read_at", { withTimezone: true }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("idx_notifications_recipient").on(t.recipientUserId),
     index("idx_notifications_recipient_read").on(t.recipientUserId, t.readAt),
+    index("idx_notifications_recipient_archived").on(t.recipientUserId, t.archivedAt),
   ]
 );
 
@@ -682,6 +712,27 @@ export const credentialCustomValues = pgTable(
   (t) => [
     index("idx_credential_custom_values_entry").on(t.entryId),
     index("idx_credential_custom_values_column").on(t.columnId),
+  ]
+);
+
+// ============================================================================
+// TASK DELEGATION HISTORY
+// Tracks who assigned/reassigned/unassigned tasks and when
+// ============================================================================
+
+export const taskDelegationHistory = pgTable(
+  "task_delegation_history",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id").notNull(),
+    fromAssigneeUserId: uuid("from_assignee_user_id"),
+    toAssigneeUserId: uuid("to_assignee_user_id"),
+    delegatedByUserId: uuid("delegated_by_user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_task_delegation_history_task").on(t.taskId),
+    index("idx_task_delegation_history_task_created").on(t.taskId, t.createdAt),
   ]
 );
 

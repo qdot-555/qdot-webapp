@@ -5,8 +5,20 @@ import { tasks, boards, customers, profiles, notifications } from "@/db/schema";
 import { and, asc, count, eq } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { sendTaskCreatedEmail } from "@/lib/email";
+import { recordDelegation } from "@/lib/delegation";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
+
+const recurrenceConfigSchema = z
+  .object({
+    interval: z.number().min(1).optional(),
+    daysOfWeek: z.array(z.number().min(0).max(6)).optional(),
+    dayOfMonth: z.union([z.number().min(1).max(31), z.literal("last")]).optional(),
+    endDate: z.string().optional(),
+    customCron: z.string().optional(),
+  })
+  .optional()
+  .nullable();
 
 const CreateBody = z.object({
   boardId: z.string().uuid(),
@@ -19,6 +31,8 @@ const CreateBody = z.object({
   assigneeUserId: z.string().uuid().optional().nullable(),
   customerId: z.string().uuid().optional().nullable(),
   dueDate: z.string().optional().nullable(),
+  recurrenceType: z.enum(["none", "daily", "weekly", "monthly", "custom", "minute"]).optional(),
+  recurrenceConfig: recurrenceConfigSchema,
 });
 
 export async function POST(req: NextRequest) {
@@ -41,6 +55,8 @@ export async function POST(req: NextRequest) {
       assigneeUserId,
       customerId,
       dueDate,
+      recurrenceType,
+      recurrenceConfig,
     } = parsed;
 
     // Validate board exists and get workspaceId for customer validation
@@ -74,6 +90,11 @@ export async function POST(req: NextRequest) {
       .from(tasks)
       .where(and(eq(tasks.boardId, boardId), eq(tasks.columnId, columnId)));
 
+    const hasRecurrence =
+      recurrenceType && recurrenceType !== "none";
+    const now = new Date();
+    const initialLastGenerated =
+      hasRecurrence && dueDate ? new Date(dueDate) : hasRecurrence ? now : null;
     const inserted = await db
       .insert(tasks)
       .values({
@@ -88,6 +109,10 @@ export async function POST(req: NextRequest) {
         customerId: customerId ?? null,
         dueDate: dueDate ? new Date(dueDate) : null,
         position: Number(c),
+        recurrenceType: hasRecurrence ? recurrenceType : null,
+        recurrenceConfig: hasRecurrence ? (recurrenceConfig ?? {}) : null,
+        recurrenceTemplateId: null,
+        recurrenceLastGeneratedAt: initialLastGenerated,
       })
       .returning({
         id: tasks.id,
@@ -99,9 +124,49 @@ export async function POST(req: NextRequest) {
         assigneeUserId: tasks.assigneeUserId,
         customerId: tasks.customerId,
         dueDate: tasks.dueDate,
+        recurrenceType: tasks.recurrenceType,
+        recurrenceConfig: tasks.recurrenceConfig,
+        recurrenceTemplateId: tasks.recurrenceTemplateId,
       });
 
     const task = inserted[0];
+
+    // For "minute" recurrence (testing): create first instance immediately so user sees 2 tasks
+    if (hasRecurrence && recurrenceType === "minute" && task) {
+      const [{ c: colCount }] = await db
+        .select({ c: count() })
+        .from(tasks)
+        .where(and(eq(tasks.boardId, boardId), eq(tasks.columnId, columnId)));
+      const firstInstanceDue = new Date(now.getTime() + 60000); // 1 minute from now
+      await db.insert(tasks).values({
+        boardId,
+        orgId: orgId ?? null,
+        workspaceId: workspaceId ?? null,
+        columnId,
+        title,
+        description: description ?? null,
+        priority: priority ?? "medium",
+        assigneeUserId: assigneeUserId ?? null,
+        customerId: customerId ?? null,
+        dueDate: firstInstanceDue,
+        position: Number(colCount),
+        recurrenceType: null,
+        recurrenceConfig: null,
+        recurrenceTemplateId: task.id,
+        recurrenceLastGeneratedAt: null,
+      });
+      await db
+        .update(tasks)
+        .set({ recurrenceLastGeneratedAt: firstInstanceDue })
+        .where(eq(tasks.id, task.id));
+    }
+
+    // Record delegation history if task was assigned on creation
+    if (assigneeUserId && task) {
+      recordDelegation(task.id, null, assigneeUserId, user.id).catch((err) =>
+        console.error("[Tasks] Failed to record delegation history:", err)
+      );
+    }
 
     // Send email to customer when task is created (fire-and-forget, do not block)
     if (customerId && task) {

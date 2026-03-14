@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/data/store";
 import { tasks } from "@/db/schema";
 import { asc, eq } from "drizzle-orm";
+import { isTransitionAllowed } from "@/lib/workflow";
 
 const Body = z.object({
   boardId: z.string().uuid(),
@@ -16,17 +17,25 @@ export async function POST(req: NextRequest) {
     const json = await req.json();
     const { boardId, taskId, toColumnId, newIndex } = Body.parse(json);
 
-    await db.transaction(async (tx) => {
-      // Determine fromColumnId
-      const current = await tx
-        .select({ columnId: tasks.columnId })
-        .from(tasks)
-        .where(eq(tasks.id, taskId))
-        .limit(1);
-      if (current.length === 0) return;
-      const fromColumnId = current[0].columnId as string;
+    const current = await db
+      .select({ columnId: tasks.columnId })
+      .from(tasks)
+      .where(eq(tasks.id, taskId))
+      .limit(1);
+    if (current.length === 0) {
+      return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
+    }
+    const fromColumnId = current[0].columnId as string;
 
-      // Move task to new column (position will be normalized below)
+    const allowed = await isTransitionAllowed(boardId, fromColumnId, toColumnId);
+    if (!allowed) {
+      return NextResponse.json(
+        { ok: false, error: "Workflow does not allow moving tasks from this column to the target column" },
+        { status: 400 }
+      );
+    }
+
+    await db.transaction(async (tx) => {
       await tx.update(tasks).set({ columnId: toColumnId }).where(eq(tasks.id, taskId));
 
       // Reindex source column (remove the moved task and compact positions)

@@ -1,16 +1,25 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useRouter, usePathname } from "next/navigation";
-import { ChevronDown, LayoutGrid, Check } from "lucide-react";
+import { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
+import { ChevronDown, LayoutGrid, Check, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "sonner";
 
 type Board = { id: string; name: string; createdAt: string };
 
@@ -28,25 +37,28 @@ export function BoardSwitcher({
   const [open, setOpen] = useState(false);
   const [boards, setBoards] = useState<Board[]>([]);
   const [loading, setLoading] = useState(true);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createName, setCreateName] = useState("My Board");
+  const [creating, setCreating] = useState(false);
   const router = useRouter();
-  const pathname = usePathname();
+
+  const fetchBoards = useCallback(async () => {
+    try {
+      const res = await fetch("/api/boards");
+      const data = await res.json();
+      if (res.ok && data.ok && Array.isArray(data.boards)) {
+        setBoards(data.boards);
+      }
+    } catch {
+      setBoards([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    async function fetchBoards() {
-      try {
-        const res = await fetch("/api/boards");
-        const data = await res.json();
-        if (res.ok && data.ok && Array.isArray(data.boards)) {
-          setBoards(data.boards);
-        }
-      } catch {
-        setBoards([]);
-      } finally {
-        setLoading(false);
-      }
-    }
     fetchBoards();
-  }, []);
+  }, [fetchBoards]);
 
   const handleSelect = (board: Board) => {
     if (board.id === currentBoardId) {
@@ -57,75 +69,159 @@ export function BoardSwitcher({
     router.push(`/board/${board.id}`);
   };
 
+  async function handleCreate() {
+    if (!createName.trim()) return;
+    try {
+      setCreating(true);
+      const res = await fetch("/api/boards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: createName.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to create board");
+      toast.success("Board created");
+      setCreateOpen(false);
+      setCreateName("My Board");
+      setOpen(false);
+      router.push(`/board/${data.board.id}`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      toast.error(msg || "Error creating board");
+    } finally {
+      setCreating(false);
+    }
+  }
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          role="combobox"
-          aria-expanded={open}
-          aria-label="Switch board"
-          className={cn(
-            "h-9 justify-between gap-2 px-3 font-medium",
-            "hover:bg-accent/50 data-[state=open]:bg-accent",
-            className
-          )}
-        >
-          {loading ? (
-            <Skeleton className="h-4 w-32" />
-          ) : (
-            <>
-              <LayoutGrid className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="max-w-[160px] truncate">{currentBoardName}</span>
-              <ChevronDown
-                className={cn(
-                  "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200",
-                  open && "rotate-180"
-                )}
-              />
-            </>
-          )}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-64 p-0" align="start" sideOffset={8}>
-        <div className="p-2">
-          <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-            Boards
-          </div>
-          {loading ? (
-            <div className="space-y-2 p-2">
-              {[1, 2, 3].map((i) => (
-                <Skeleton key={i} className="h-9 w-full" />
-              ))}
-            </div>
-          ) : boards.length === 0 ? (
-            <div className="p-4 text-center text-sm text-muted-foreground">
-              No boards found
-            </div>
-          ) : (
-            <div className="max-h-[280px] overflow-y-auto">
-              {boards.map((board) => (
-                <button
-                  key={board.id}
-                  onClick={() => handleSelect(board)}
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="ghost"
+            role="combobox"
+            aria-expanded={open}
+            aria-label="Switch board"
+            className={cn(
+              "h-9 justify-between gap-2 px-3 font-medium",
+              "hover:bg-accent/50 data-[state=open]:bg-accent",
+              className
+            )}
+          >
+            {loading ? (
+              <Skeleton className="h-4 w-32" />
+            ) : (
+              <>
+                <LayoutGrid className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <span className="max-w-[160px] truncate">{currentBoardName}</span>
+                <ChevronDown
                   className={cn(
-                    "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm",
-                    "transition-colors hover:bg-accent focus:bg-accent focus:outline-none",
-                    board.id === currentBoardId && "bg-accent"
+                    "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200",
+                    open && "rotate-180"
                   )}
-                >
-                  <LayoutGrid className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  <span className="flex-1 truncate font-medium">{board.name}</span>
-                  {board.id === currentBoardId && (
-                    <Check className="h-4 w-4 shrink-0 text-primary" />
-                  )}
-                </button>
-              ))}
+                />
+              </>
+            )}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-64 p-0" align="start" sideOffset={8}>
+          <div className="p-2">
+            <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+              Boards
             </div>
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
+            {loading ? (
+              <div className="space-y-2 p-2">
+                {[1, 2, 3].map((i) => (
+                  <Skeleton key={i} className="h-9 w-full" />
+                ))}
+              </div>
+            ) : boards.length === 0 ? (
+              <div className="p-4 text-center">
+                <p className="text-sm text-muted-foreground mb-3">No boards yet</p>
+                <Button
+                  size="sm"
+                  className="w-full"
+                  onClick={() => {
+                    setOpen(false);
+                    setCreateOpen(true);
+                  }}
+                >
+                  <Plus className="h-4 w-4 mr-1.5" />
+                  Create your first board
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="max-h-[280px] overflow-y-auto">
+                  {boards.map((board) => (
+                    <button
+                      key={board.id}
+                      onClick={() => handleSelect(board)}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm",
+                        "transition-colors hover:bg-accent focus:bg-accent focus:outline-none",
+                        board.id === currentBoardId && "bg-accent"
+                      )}
+                    >
+                      <LayoutGrid className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="flex-1 truncate font-medium">{board.name}</span>
+                      {board.id === currentBoardId && (
+                        <Check className="h-4 w-4 shrink-0 text-primary" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 border-t pt-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="w-full justify-start text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      setOpen(false);
+                      setCreateOpen(true);
+                    }}
+                  >
+                    <Plus className="h-4 w-4 mr-2" />
+                    Create board
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create a new board</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2">
+            <label htmlFor="board-switcher-name" className="text-sm font-medium">
+              Board name
+            </label>
+            <Input
+              id="board-switcher-name"
+              value={createName}
+              onChange={(e) => setCreateName(e.target.value)}
+              placeholder="e.g. Sprint Board"
+              autoFocus
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !creating) handleCreate();
+              }}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCreateOpen(false)} disabled={creating}>
+              Cancel
+            </Button>
+            <Button onClick={handleCreate} disabled={creating || !createName.trim()}>
+              {creating ? "Creating..." : "Create"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
