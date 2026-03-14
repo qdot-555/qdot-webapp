@@ -6,6 +6,9 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { CustomerData, CreateCustomerInput, UpdateCustomerInput } from "@/lib/validations";
+import { apiClient } from "@/lib/api-client";
+import { API } from "@/lib/api-paths";
+import { API_ERRORS } from "@/lib/constants";
 
 // ============================================================================
 // Query Keys
@@ -34,15 +37,12 @@ export function useCustomers(options?: { search?: string; isActive?: boolean }) 
       const params = new URLSearchParams();
       if (options?.search) params.set("search", options.search);
       if (options?.isActive !== undefined) params.set("isActive", String(options.isActive));
-
-      const url = `/api/customers${params.toString() ? `?${params}` : ""}`;
-      const res = await fetch(url);
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to fetch customers");
-      }
-      const data = await res.json();
-      return data.customers as CustomerData[];
+      const qs = params.toString();
+      const data = await apiClient.get<{ customers: CustomerData[] }>(
+        `${API.CUSTOMERS}${qs ? `?${qs}` : ""}`,
+        API_ERRORS.CUSTOMERS_LOAD
+      );
+      return data.customers;
     },
     staleTime: 1000 * 60 * 2, // 2 minutes
   });
@@ -55,13 +55,11 @@ export function useCustomer(customerId: string) {
   return useQuery({
     queryKey: customerKeys.detail(customerId),
     queryFn: async () => {
-      const res = await fetch(`/api/customers/${customerId}`);
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to fetch customer");
-      }
-      const data = await res.json();
-      return data.customer as CustomerData;
+      const data = await apiClient.get<{ customer: CustomerData }>(
+        API.CUSTOMER(customerId),
+        API_ERRORS.CUSTOMERS_LOAD
+      );
+      return data.customer;
     },
     enabled: !!customerId,
   });
@@ -75,19 +73,12 @@ export function useCreateCustomer() {
 
   return useMutation({
     mutationFn: async (input: CreateCustomerInput) => {
-      const res = await fetch("/api/customers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to create customer");
-      }
-
-      const data = await res.json();
-      return data.customer as CustomerData;
+      const data = await apiClient.post<{ customer: CustomerData }>(
+        API.CUSTOMERS,
+        input,
+        API_ERRORS.CUSTOMER_CREATE
+      );
+      return data.customer;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: customerKeys.lists() });
@@ -107,19 +98,12 @@ export function useUpdateCustomer(customerId: string) {
 
   return useMutation({
     mutationFn: async (input: UpdateCustomerInput) => {
-      const res = await fetch(`/api/customers/${customerId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to update customer");
-      }
-
-      const data = await res.json();
-      return data.customer as CustomerData;
+      const data = await apiClient.patch<{ customer: CustomerData }>(
+        API.CUSTOMER(customerId),
+        input,
+        API_ERRORS.CUSTOMER_UPDATE
+      );
+      return data.customer;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: customerKeys.lists() });
@@ -139,17 +123,9 @@ export function useDeleteCustomer() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (customerId: string) => {
-      const res = await fetch(`/api/customers/${customerId}`, {
-        method: "DELETE",
-      });
-
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to delete customer");
-      }
-
-      return customerId;
+    mutationFn: async (id: string) => {
+      await apiClient.delete(API.CUSTOMER(id), API_ERRORS.CUSTOMER_DELETE);
+      return id;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: customerKeys.lists() });

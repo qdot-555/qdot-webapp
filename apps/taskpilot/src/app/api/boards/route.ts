@@ -4,6 +4,8 @@ import { getServerUser, getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, columns } from "@/db/schema";
 import { eq, asc } from "drizzle-orm";
+import { handleApiError } from "@/lib/api-error";
+import { API_ERRORS } from "@/lib/constants";
 
 const CreateBoardSchema = z.object({
   name: z.string().min(1, "Board name is required").max(100, "Board name too long"),
@@ -36,8 +38,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ ok: true, boards: result });
   } catch (e) {
-    console.error("Error fetching boards:", e);
-    return NextResponse.json({ ok: false, error: "Failed to fetch boards" }, { status: 500 });
+    return handleApiError(e, API_ERRORS.BOARDS_LOAD);
   }
 }
 
@@ -104,7 +105,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, board: result }, { status: 201 });
   } catch (e) {
-    console.error("Error creating board:", e);
-    return NextResponse.json({ ok: false, error: "Failed to create board" }, { status: 500 });
+    return handleApiError(e, API_ERRORS.BOARD_CREATE);
   }
 }

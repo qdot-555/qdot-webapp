@@ -23,20 +23,15 @@ export async function POST(
   context: RouteContext
 ) {
   const { token } = await context.params;
-  console.log(`[POST /api/invitations/${token}/accept] === ACCEPT REQUEST STARTED ===`);
 
   const user = await getServerUser();
   if (!user) {
-    console.log(`[POST /api/invitations/${token}/accept] Unauthorized - no user`);
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
-
-  console.log(`[POST /api/invitations/${token}/accept] User authenticated: ${user.id}`);
 
   // Validate token format
   const tokenValidation = validateTokenFormat(token);
   if (!tokenValidation.valid) {
-    console.log(`[POST /api/invitations/${token}/accept] Invalid token format`);
     return NextResponse.json(
       { ok: false, error: tokenValidation.message },
       { status: 400 }
@@ -52,7 +47,6 @@ export async function POST(
       .limit(1);
 
     if (!userProfile[0]) {
-      console.log(`[POST /api/invitations/${token}/accept] User profile not found`);
       return NextResponse.json(
         { ok: false, error: "User profile not found" },
         { status: 404 }
@@ -60,7 +54,6 @@ export async function POST(
     }
 
     const userEmail = userProfile[0].email.toLowerCase();
-    console.log(`[POST /api/invitations/${token}/accept] User email: ${userEmail}`);
 
     // Find invitation by token
     const invitation = await db
@@ -70,7 +63,6 @@ export async function POST(
       .limit(1);
 
     if (!invitation[0]) {
-      console.log(`[POST /api/invitations/${token}/accept] Invitation not found in DB`);
       return NextResponse.json(
         { ok: false, error: "Invitation not found" },
         { status: 404 }
@@ -79,19 +71,8 @@ export async function POST(
 
     const inv = invitation[0];
 
-    // Log invitation status for debugging
-    console.log(`[POST /api/invitations/${token}/accept] Invitation found:`, {
-      id: inv.id,
-      email: inv.email,
-      status: inv.status,
-      orgId: inv.orgId,
-      acceptedAt: inv.acceptedAt?.toISOString(),
-      acceptedByUserId: inv.acceptedByUserId,
-    });
-
     // Verify email matches
     if (inv.email.toLowerCase() !== userEmail) {
-      console.log(`[Accept Invitation] Email mismatch: invitation=${inv.email}, user=${userEmail}`);
       return NextResponse.json(
         { ok: false, error: "This invitation was sent to a different email address" },
         { status: 403 }
@@ -102,7 +83,6 @@ export async function POST(
     const expiresAt = inv.expiresAt ? new Date(inv.expiresAt) : new Date();
     if (!canAcceptInvitation(inv.status, expiresAt)) {
       const effectiveStatus = getEffectiveInvitationStatus(inv.status, expiresAt);
-      console.log(`[Accept Invitation] Cannot accept: status=${inv.status}, effectiveStatus=${effectiveStatus}`);
       return NextResponse.json(
         { ok: false, error: `Cannot accept invitation: ${effectiveStatus}` },
         { status: 410 }
@@ -124,12 +104,6 @@ export async function POST(
 
     if (existingMembership[0]) {
       // User is already a member - DON'T mark invitation as accepted
-      // They might want to use this invitation link again or share it
-      // The invitation should only be marked accepted when successfully processed
-      console.warn(
-        `User ${user.id} attempted to accept invitation ${inv.id} but is already a member of org ${inv.orgId}`
-      );
-
       return NextResponse.json(
         { ok: false, error: "You are already a member of this organization" },
         { status: 409 }
@@ -149,7 +123,6 @@ export async function POST(
       .limit(1);
 
     // Create membership (transaction would be ideal here)
-    console.log(`[POST /api/invitations/${token}/accept] Creating membership...`);
     const [newMembership] = await db
       .insert(memberships)
       .values({
@@ -162,7 +135,6 @@ export async function POST(
         invitationId: inv.id,
       })
       .returning();
-    console.log(`[POST /api/invitations/${token}/accept] Membership created: ${newMembership.id}`);
 
     // Get branch assignments from invitation and create branch memberships
     const invBranchAssignments = await db
@@ -179,8 +151,6 @@ export async function POST(
     let assignedBranches: Array<{ id: string; name: string; role: string; isPrimary: boolean }> = [];
 
     if (invBranchAssignments.length > 0) {
-      console.log(`[POST /api/invitations/${token}/accept] Creating ${invBranchAssignments.length} branch memberships...`);
-
       // Create branch memberships
       await db.insert(branchMemberships).values(
         invBranchAssignments.map((ba) => ({
@@ -198,12 +168,9 @@ export async function POST(
         role: ba.branchRole,
         isPrimary: ba.isPrimary,
       }));
-
-      console.log(`[POST /api/invitations/${token}/accept] Branch memberships created`);
     }
 
     // Mark invitation as accepted
-    console.log(`[POST /api/invitations/${token}/accept] Marking invitation as accepted...`);
     await db
       .update(invitations)
       .set({
@@ -212,7 +179,6 @@ export async function POST(
         acceptedAt: new Date(),
       })
       .where(eq(invitations.id, inv.id));
-    console.log(`[POST /api/invitations/${token}/accept] === ACCEPT COMPLETED SUCCESSFULLY ===`);
 
     // Get organization details for response
     const org = await db

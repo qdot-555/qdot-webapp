@@ -1,0 +1,164 @@
+import { pgTable, uuid, text, timestamp, integer, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { priorityEnum } from "./enums";
+
+export const boards = pgTable(
+  "boards",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id"),
+    workspaceId: uuid("workspace_id"),
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("boards_org_idx").on(t.orgId),
+    index("idx_boards_workspace").on(t.workspaceId),
+  ]
+);
+
+export const columns = pgTable(
+  "columns",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    boardId: uuid("board_id").notNull(),
+    name: text("name").notNull(),
+    position: integer("position").notNull().default(0),
+  },
+  (t) => [index("columns_board_pos_idx").on(t.boardId, t.position)]
+);
+
+export const columnTransitions = pgTable(
+  "column_transitions",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    boardId: uuid("board_id").notNull(),
+    fromColumnId: uuid("from_column_id").notNull(),
+    toColumnId: uuid("to_column_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_column_transitions_board").on(t.boardId),
+    uniqueIndex("idx_column_transitions_unique").on(t.boardId, t.fromColumnId, t.toColumnId),
+  ]
+);
+
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id"),
+    workspaceId: uuid("workspace_id"),
+    boardId: uuid("board_id").notNull(),
+    columnId: uuid("column_id").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    priority: priorityEnum("priority").notNull().default("medium"),
+    assigneeUserId: uuid("assignee_user_id"),
+    customerId: uuid("customer_id"),
+    dueDate: timestamp("due_date", { withTimezone: true }),
+    position: integer("position").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    recurrenceType: text("recurrence_type"),
+    recurrenceConfig: jsonb("recurrence_config"),
+    recurrenceTemplateId: uuid("recurrence_template_id"),
+    recurrenceLastGeneratedAt: timestamp("recurrence_last_generated_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("tasks_org_idx").on(t.orgId),
+    index("idx_tasks_workspace").on(t.workspaceId),
+    index("tasks_board_col_pos_idx").on(t.boardId, t.columnId, t.position),
+    index("tasks_assignee_idx").on(t.assigneeUserId),
+    index("idx_tasks_customer").on(t.customerId),
+    index("tasks_due_idx").on(t.dueDate),
+    index("idx_tasks_recurrence_template").on(t.recurrenceTemplateId),
+    index("idx_tasks_recurrence_type").on(t.recurrenceType),
+  ]
+);
+
+export const labels = pgTable(
+  "labels",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    boardId: uuid("board_id").notNull(),
+    name: text("name").notNull(),
+    color: text("color"),
+    position: integer("position").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_labels_board").on(t.boardId),
+    index("idx_labels_board_position").on(t.boardId, t.position),
+  ]
+);
+
+export const taskLabels = pgTable(
+  "task_labels",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id").notNull(),
+    labelId: uuid("label_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_task_labels_task").on(t.taskId),
+    index("idx_task_labels_label").on(t.labelId),
+    uniqueIndex("idx_task_labels_unique").on(t.taskId, t.labelId),
+  ]
+);
+
+export const comments = pgTable(
+  "comments",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id").notNull(),
+    authorUserId: uuid("author_user_id").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("comments_task_idx").on(t.taskId)]
+);
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    recipientUserId: uuid("recipient_user_id").notNull(),
+    type: text("type").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    meta: jsonb("meta"),
+    entityType: text("entity_type"),
+    entityId: uuid("entity_id"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_notifications_recipient").on(t.recipientUserId),
+    index("idx_notifications_recipient_read").on(t.recipientUserId, t.readAt),
+    index("idx_notifications_recipient_archived").on(t.recipientUserId, t.archivedAt),
+  ]
+);
+
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id"),
+    workspaceId: uuid("workspace_id"),
+    actorUserId: uuid("actor_user_id").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    action: text("action").notNull(),
+    meta: jsonb("meta"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("audit_org_idx").on(t.orgId),
+    index("idx_audit_workspace").on(t.workspaceId),
+    index("audit_entity_idx").on(t.entityType, t.entityId),
+  ]
+);

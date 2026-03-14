@@ -103,10 +103,8 @@ export function useInvitationDetails(token: string | undefined) {
     queryKey: invitationKeys.detail(token || ""),
     queryFn: async (): Promise<InvitationDetails> => {
       if (!token) throw new Error("No token provided");
-      console.log(`[useInvitationDetails] Fetching invitation details for token: ${token}`);
       const res = await fetch(`/api/invitations/${token}`);
       const data = await res.json();
-      console.log(`[useInvitationDetails] Response:`, { ok: res.ok, status: res.status, data });
       if (!res.ok) {
         throw new Error(data.error || "Invitation not found");
       }
@@ -176,24 +174,20 @@ export function useAcceptInvitation() {
 
   return useMutation({
     mutationFn: async (token: string) => {
-      console.log(`[useAcceptInvitation] Calling accept API for token: ${token}`);
       const res = await fetch(`/api/invitations/${token}/accept`, {
         method: "POST",
       });
       const data = await res.json();
-      console.log(`[useAcceptInvitation] Response:`, { ok: res.ok, status: res.status, data });
       if (!res.ok) {
         throw new Error(data.error || "Failed to accept invitation");
       }
       return data;
     },
     onSuccess: () => {
-      console.log(`[useAcceptInvitation] Success - invalidating queries`);
       queryClient.invalidateQueries({ queryKey: invitationKeys.all });
       queryClient.invalidateQueries({ queryKey: ["workspaces"] });
     },
     onError: (error: Error) => {
-      console.error(`[useAcceptInvitation] Error:`, error.message);
       toast.error(error.message);
     },
   });

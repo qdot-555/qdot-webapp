@@ -29,6 +29,9 @@ import {
   type ProfileFormValues,
   type ProfileData,
 } from "@/lib/validations";
+import { apiClient } from "@/lib/api-client";
+import { API } from "@/lib/api-paths";
+import { API_ERRORS } from "@/lib/constants";
 
 export default function ProfileForm() {
   const [email, setEmail] = useState<string>("");
@@ -67,11 +70,11 @@ export default function ProfileForm() {
     let mounted = true;
     (async () => {
       try {
-        const res = await fetch("/api/profile", { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok || !data.ok)
-          throw new Error(data.error || "Failed to load profile");
-        const profile: ProfileData = data.profile;
+        const data = await apiClient.get<{ ok: boolean; profile: ProfileData }>(
+          API.PROFILE,
+          API_ERRORS.PROFILE_LOAD
+        );
+        const profile = data.profile;
         if (mounted) {
           setEmail(profile.email);
           setAvatarPreview(profile.avatarUrl || "");
@@ -110,14 +113,7 @@ export default function ProfileForm() {
 
   const onSubmit = async (values: ProfileFormValues) => {
     try {
-      const res = await fetch("/api/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok)
-        throw new Error(data.error || "Failed to update profile");
+      await apiClient.patch(API.PROFILE, values, API_ERRORS.PROFILE_UPDATE);
       toast.success("Profile updated successfully");
     } catch (e) {
       toast.error(String(e));
@@ -129,11 +125,11 @@ export default function ProfileForm() {
     setLoading(true);
     (async () => {
       try {
-        const res = await fetch("/api/profile", { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok || !data.ok)
-          throw new Error(data.error || "Failed to load profile");
-        const profile: ProfileData = data.profile;
+        const data = await apiClient.get<{ ok: boolean; profile: ProfileData }>(
+          API.PROFILE,
+          API_ERRORS.PROFILE_LOAD
+        );
+        const profile = data.profile;
         setEmail(profile.email);
         setAvatarPreview(profile.avatarUrl || "");
         reset({

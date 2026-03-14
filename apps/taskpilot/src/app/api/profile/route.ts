@@ -4,6 +4,8 @@ import { getServerUser, AppUser } from "@/lib/auth";
 import { db } from "@/data/store";
 import { profiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { handleApiError } from "@/lib/api-error";
+import { API_ERRORS } from "@/lib/constants";
 
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
@@ -107,7 +109,7 @@ export async function GET() {
     };
     return NextResponse.json({ ok: true, profile });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, API_ERRORS.PROFILE_LOAD);
   }
 }
 
@@ -214,7 +216,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: true, profile: inserted[0] });
     }
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, API_ERRORS.PROFILE_UPDATE);
   }
 }
 

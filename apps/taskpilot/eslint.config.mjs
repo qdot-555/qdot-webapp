@@ -22,6 +22,13 @@ const eslintConfig = [
       "next-env.d.ts",
     ],
   },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    rules: {
+      "no-console": ["warn", { allow: ["warn", "error"] }],
+      "max-lines": ["warn", { max: 600, skipBlankLines: true, skipComments: true }],
+    },
+  },
 ];
 
 export default eslintConfig;

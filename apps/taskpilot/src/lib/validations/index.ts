@@ -8,10 +8,13 @@ export {
   validatePhone,
   validatePinCode,
   validatePassword,
+  validatePasswordLogin,
+  validateOtp,
   validateConfirmPassword,
   validateOptionalText,
   checkPasswordRequirements,
   getPasswordStrength,
+  VALIDATION,
   type ValidationResult,
   type PasswordRequirements,
 } from "./form-validation";

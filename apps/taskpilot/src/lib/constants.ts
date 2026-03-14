@@ -1,0 +1,88 @@
+/**
+ * Centralized constants for HTTP status codes and API error messages.
+ * Use these instead of magic numbers and repeated strings.
+ */
+
+export const HTTP_STATUS = {
+  OK: 200,
+  CREATED: 201,
+  BAD_REQUEST: 400,
+  UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  CONFLICT: 409,
+  GONE: 410,
+  UNPROCESSABLE_ENTITY: 422,
+  INTERNAL_SERVER_ERROR: 500,
+} as const;
+
+export const API_ERRORS = {
+  // Generic
+  UNAUTHORIZED: "Unauthorized",
+  NOT_FOUND: "Not found",
+  INVALID_JSON: "Invalid JSON",
+  FAILED_TO_FETCH: "Failed to fetch",
+  FAILED_TO_SAVE: "Failed to save",
+
+  // Profile
+  PROFILE_LOAD: "Failed to load profile",
+  PROFILE_UPDATE: "Failed to update profile",
+
+  // Company
+  COMPANY_PROFILE_LOAD: "Failed to load company profile",
+  COMPANY_PROFILE_UPDATE: "Failed to update company profile",
+
+  // Tasks
+  TASK_CREATE: "Failed to create task",
+  TASK_UPDATE: "Failed to update task",
+  TASK_DELETE: "Failed to delete task",
+  TASKS_LOAD: "Failed to load tasks",
+
+  // Boards & columns
+  BOARDS_LOAD: "Failed to load boards",
+  BOARD_LOAD: "Failed to load board",
+  BOARD_CREATE: "Failed to create board",
+  COLUMN_CREATE: "Failed to create column",
+  COLUMN_UPDATE: "Failed to update column",
+  COLUMN_DELETE: "Failed to delete column",
+
+  // Workspaces
+  WORKSPACES_LOAD: "Failed to load workspaces",
+  WORKSPACE_SWITCH: "Failed to switch workspace",
+
+  // Organizations
+  ORG_LOAD: "Failed to load organization",
+  ORG_UPDATE: "Failed to update organization",
+  MEMBERS_LOAD: "Failed to load members",
+  BRANCHES_LOAD: "Failed to load branches",
+  BRANCH_FETCH: "Failed to fetch branch",
+  BRANCH_CREATE: "Failed to create branch",
+  BRANCH_UPDATE: "Failed to update branch",
+  BRANCH_DELETE: "Failed to delete branch",
+  BRANCH_REORDER: "Failed to reorder branches",
+
+  // Credentials
+  CREDENTIALS_LOAD: "Failed to load credentials",
+  CREDENTIAL_CREATE: "Failed to create credential",
+  CREDENTIAL_UPDATE: "Failed to update credential",
+  CREDENTIAL_DELETE: "Failed to delete credential",
+
+  // Customers
+  CUSTOMERS_LOAD: "Failed to load customers",
+  CUSTOMER_CREATE: "Failed to create customer",
+  CUSTOMER_UPDATE: "Failed to update customer",
+  CUSTOMER_DELETE: "Failed to delete customer",
+
+  // Invitations
+  INVITATION_LOAD: "Failed to load invitation",
+  INVITATION_ACCEPT: "Failed to accept invitation",
+  INVITATION_DECLINE: "Failed to decline invitation",
+
+  // User preferences
+  PREFERENCES_LOAD: "Failed to load preferences",
+  PREFERENCES_UPDATE: "Failed to update preferences",
+
+  // Workflow
+  WORKFLOW_LOAD: "Failed to load workflow",
+  WORKFLOW_UPDATE: "Failed to update workflow",
+} as const;

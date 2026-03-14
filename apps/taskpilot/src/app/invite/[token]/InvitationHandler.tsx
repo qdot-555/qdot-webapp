@@ -295,7 +295,6 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
   const handleAccept = async () => {
     // Prevent double-clicks or processing if already accepting
     if (status === "accepting" || status === "success") {
-      console.log("[InvitationHandler] Accept blocked - already processing:", status);
       return;
     }
 
@@ -310,11 +309,9 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
       return;
     }
 
-    console.log("[InvitationHandler] Accepting invitation:", token);
     setStatus("accepting");
     try {
       await acceptInvitation.mutateAsync(token);
-      console.log("[InvitationHandler] Invitation accepted successfully");
       setStatus("success");
       // Clear any remaining context
       sessionStorage.removeItem(INVITATION_CONTEXT_KEY);

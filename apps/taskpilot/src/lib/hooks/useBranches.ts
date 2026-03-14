@@ -3,6 +3,9 @@
 import { useQuery, useMutation, useQueryClient, QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { organizationKeys } from "./useWorkspaces";
+import { apiClient } from "@/lib/api-client";
+import { API } from "@/lib/api-paths";
+import { API_ERRORS } from "@/lib/constants";
 
 // ============================================================================
 // Types
@@ -64,19 +67,12 @@ export function useBranches(orgId: string | undefined, options?: { includeInacti
     queryKey: [...branchKeys.forOrg(orgId || ""), options],
     queryFn: async (): Promise<{ ok: boolean; branches: Branch[] }> => {
       if (!orgId) return { ok: false, branches: [] };
-      
       const params = new URLSearchParams();
       if (options?.includeInactive) params.set("includeInactive", "true");
       if (options?.type) params.set("type", options.type);
-      
-      const url = `/api/organizations/${orgId}/branches${params.toString() ? `?${params}` : ""}`;
-      const res = await fetch(url);
-      const data = await res.json();
-      
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to fetch branches");
-      }
-      return data;
+      const qs = params.toString();
+      const url = `${API.ORG_BRANCHES(orgId)}${qs ? `?${qs}` : ""}`;
+      return apiClient.get(url, API_ERRORS.BRANCHES_LOAD);
     },
     enabled: !!orgId,
     staleTime: 1000 * 60 * 2, // 2 minutes
@@ -89,16 +85,9 @@ export function useBranches(orgId: string | undefined, options?: { includeInacti
 export function useBranchDetails(orgId: string | undefined, branchId: string | undefined) {
   return useQuery({
     queryKey: branchKeys.detail(orgId || "", branchId || ""),
-    queryFn: async (): Promise<{ ok: boolean; branch: Branch }> => {
+    queryFn: (): Promise<{ ok: boolean; branch: Branch }> => {
       if (!orgId || !branchId) throw new Error("Missing orgId or branchId");
-      
-      const res = await fetch(`/api/organizations/${orgId}/branches/${branchId}`);
-      const data = await res.json();
-      
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to fetch branch");
-      }
-      return data;
+      return apiClient.get(API.ORG_BRANCH(orgId, branchId), API_ERRORS.BRANCH_FETCH);
     },
     enabled: !!orgId && !!branchId,
   });
@@ -111,18 +100,8 @@ export function useCreateBranch(orgId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (input: CreateBranchInput) => {
-      const res = await fetch(`/api/organizations/${orgId}/branches`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to create branch");
-      }
-      return data;
-    },
+    mutationFn: (input: CreateBranchInput) =>
+      apiClient.post(API.ORG_BRANCHES(orgId), input, API_ERRORS.BRANCH_CREATE),
     onSuccess: async () => {
       // Use exact: false to invalidate all queries that start with this key prefix
       // This ensures queries with different options (e.g., { includeInactive: true }) are also invalidated
@@ -152,18 +131,8 @@ export function useUpdateBranch(orgId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ branchId, ...input }: UpdateBranchInput & { branchId: string }) => {
-      const res = await fetch(`/api/organizations/${orgId}/branches/${branchId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to update branch");
-      }
-      return data;
-    },
+    mutationFn: ({ branchId, ...input }: UpdateBranchInput & { branchId: string }) =>
+      apiClient.patch(API.ORG_BRANCH(orgId, branchId), input, API_ERRORS.BRANCH_UPDATE),
     onSuccess: async (_, variables) => {
       // Use exact: false to invalidate all queries that start with this key prefix
       // Use refetchType: 'all' to ensure all matching queries (active and inactive) are refetched immediately
@@ -192,16 +161,8 @@ export function useDeleteBranch(orgId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (branchId: string) => {
-      const res = await fetch(`/api/organizations/${orgId}/branches/${branchId}`, {
-        method: "DELETE",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to delete branch");
-      }
-      return data;
-    },
+    mutationFn: (branchId: string) =>
+      apiClient.delete(API.ORG_BRANCH(orgId, branchId), API_ERRORS.BRANCH_DELETE),
     onSuccess: async () => {
       // Use exact: false to invalidate all queries that start with this key prefix
       // Use refetchType: 'all' to ensure immediate UI update
@@ -225,18 +186,12 @@ export function useReorderBranches(orgId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (branchPositions: { branchId: string; position: number }[]) => {
-      const res = await fetch(`/api/organizations/${orgId}/branches/reorder`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ branches: branchPositions }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to reorder branches");
-      }
-      return data;
-    },
+    mutationFn: (branchPositions: { branchId: string; position: number }[]) =>
+      apiClient.patch(
+        API.ORG_BRANCHES_REORDER(orgId),
+        { branches: branchPositions },
+        API_ERRORS.BRANCH_REORDER
+      ),
     onSuccess: async () => {
       // Use exact: false to invalidate all queries that start with this key prefix
       // Use refetchType: 'all' to ensure immediate UI update
@@ -272,15 +227,11 @@ export async function prefetchBranches(
       const params = new URLSearchParams();
       if (options?.includeInactive) params.set("includeInactive", "true");
       if (options?.type) params.set("type", options.type);
-
-      const url = `/api/organizations/${orgId}/branches${params.toString() ? `?${params}` : ""}`;
-      const res = await fetch(url);
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to fetch branches");
-      }
-      return data;
+      const qs = params.toString();
+      return apiClient.get(
+        `${API.ORG_BRANCHES(orgId)}${qs ? `?${qs}` : ""}`,
+        API_ERRORS.BRANCHES_LOAD
+      );
     },
     staleTime: 1000 * 60 * 2, // 2 minutes
   });

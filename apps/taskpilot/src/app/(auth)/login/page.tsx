@@ -5,9 +5,8 @@ import Link from "next/link";
 import { useState, useCallback, useEffect, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { FcGoogle } from "react-icons/fc";
-import { BsMicrosoft } from "react-icons/bs";
 import { AlertCircle, ArrowRight, CheckCircle2, Loader2, Mail, Phone } from "lucide-react";
+import { AuthOAuthButtons } from "@/components/auth/AuthOAuthButtons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -15,7 +14,12 @@ import { FormField } from "@/components/ui/form-field";
 import { PasswordInput } from "@/components/ui/password-input";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
 import { useFormValidation, type FieldConfig } from "@/lib/hooks/useFormValidation";
-import type { ValidationResult } from "@/lib/validations/form-validation";
+import {
+  validateEmail,
+  validatePhone,
+  validatePasswordLogin,
+  validateOtp,
+} from "@/lib/validations/form-validation";
 import AuthLoadingOverlay, { type AuthLoadingStep } from "@/components/auth/AuthLoadingOverlay";
 
 type LoginTab = "email" | "mobile";
@@ -44,67 +48,22 @@ function normalizePhoneForE164(phone: string): string {
   return `+${digits}`;
 }
 
-/**
- * Validates email format
- */
-function validateEmail(input: string): ValidationResult {
-  const trimmed = input.trim();
-  if (!trimmed) return { valid: false, message: "Email address is required" };
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(trimmed)) {
-    return { valid: false, message: "Please enter a valid email address" };
-  }
-  return { valid: true };
-}
-
-/**
- * Validates phone number format
- */
-function validatePhone(input: string): ValidationResult {
-  const trimmed = input.trim();
-  if (!trimmed) return { valid: false, message: "Phone number is required" };
-  const digitsOnly = trimmed.replace(/[\s\-\(\)\+]/g, "");
-  if (digitsOnly.length < 7 || !/^\d+$/.test(digitsOnly)) {
-    return { valid: false, message: "Please enter a valid phone number (min. 7 digits)" };
-  }
-  return { valid: true };
-}
-
-/**
- * Validates that password is provided (login doesn't need strength check)
- */
-function validatePassword(input: string): ValidationResult {
-  const trimmed = input.trim();
-  if (!trimmed) return { valid: false, message: "Password is required" };
-  return { valid: true };
-}
-
 // Form validators configuration for email tab
 const emailValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
   email: { validator: (v) => validateEmail(v as string) },
-  password: { validator: (v) => validatePassword(v as string) },
+  password: { validator: (v) => validatePasswordLogin(v as string) },
 };
 
 // Form validators configuration for mobile tab (password mode)
 const mobilePasswordValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
   phone: { validator: (v) => validatePhone(v as string) },
-  password: { validator: (v) => validatePassword(v as string) },
+  password: { validator: (v) => validatePasswordLogin(v as string) },
 };
 
 // Form validators for mobile tab (OTP mode - phone only for step 1)
 const mobileOtpPhoneValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
   phone: { validator: (v) => validatePhone(v as string) },
 };
-
-// OTP format: 6 digits
-function validateOtp(input: string): ValidationResult {
-  const trimmed = input.trim();
-  if (!trimmed) return { valid: false, message: "Enter the 6-digit code" };
-  if (!/^\d{6}$/.test(trimmed)) {
-    return { valid: false, message: "Enter a valid 6-digit code" };
-  }
-  return { valid: true };
-}
 
 const mobileOtpCodeValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
   otp: { validator: (v) => validateOtp(v as string) },
@@ -596,41 +555,12 @@ function LoginPageContent() {
               </div>
             )}
 
-            {/* OAuth Buttons */}
-            <div className="mb-6 flex gap-3 justify-center">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={() => handleOAuthSignIn("google")}
-                disabled={isOAuthLoading !== null || isLoading}
-                aria-label="Sign in with Google"
-                title="Sign in with Google"
-                className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
-              >
-                {isOAuthLoading === "google" ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-                ) : (
-                  <FcGoogle className="h-5 w-5" />
-                )}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={() => handleOAuthSignIn("azure")}
-                disabled={isOAuthLoading !== null || isLoading}
-                aria-label="Sign in with Microsoft"
-                title="Sign in with Microsoft"
-                className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
-              >
-                {isOAuthLoading === "microsoft" ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-[#00A4EF]" />
-                ) : (
-                  <BsMicrosoft className="h-5 w-5 text-[#00A4EF]" />
-                )}
-              </Button>
-            </div>
+            <AuthOAuthButtons
+              onGoogleClick={() => handleOAuthSignIn("google")}
+              onMicrosoftClick={() => handleOAuthSignIn("azure")}
+              disabled={isLoading}
+              oauthLoading={isOAuthLoading}
+            />
 
             {/* Divider */}
             <div className="mb-6 flex items-center gap-3">

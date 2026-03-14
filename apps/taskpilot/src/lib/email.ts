@@ -403,7 +403,9 @@ async function sendViaSMTP(options: {
       html: options.html,
     });
 
-    console.log(`[Email] Sent successfully to ${options.to}, messageId: ${info.messageId}`);
+    if (process.env.NODE_ENV === "development") {
+      console.log(`[Email] Sent successfully to ${options.to}, messageId: ${info.messageId}`);
+    }
 
     return {
       success: true,
