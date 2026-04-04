@@ -14,3 +14,4 @@ export * from "./credentials";
 export * from "./delegation";
 export * from "./description";
 export * from "./user-preferences";
+export * from "./workload";

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { boards, tasks } from "@/db/schema";
+import { boards, columns, tasks } from "@/db/schema";
 import { asc, count, eq } from "drizzle-orm";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
@@ -95,6 +95,13 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     const fromColumnId = current[0].columnId as string;
     const toColumnId = columnId ?? fromColumnId;
 
+    const [fromColumn, toColumn] = await Promise.all([
+      db.select({ columnKind: columns.columnKind }).from(columns).where(eq(columns.id, fromColumnId)).limit(1),
+      db.select({ columnKind: columns.columnKind }).from(columns).where(eq(columns.id, toColumnId)).limit(1),
+    ]);
+    const fromColumnKind = fromColumn[0]?.columnKind ?? "active";
+    const toColumnKind = toColumn[0]?.columnKind ?? "active";
+
     if (toColumnId !== fromColumnId) {
       const allowed = await isTransitionAllowed(boardId, fromColumnId, toColumnId);
       if (!allowed) {
@@ -158,6 +165,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       assigneeUserId?: string | null;
       customerId?: string | null;
       dueDate?: Date | null;
+      completedAt?: Date | null;
     } = {
       columnId: toColumnId,
       updatedAt: new Date(),
@@ -168,6 +176,11 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     if (assigneeUserId !== undefined) updateData.assigneeUserId = assigneeUserId ?? null;
     if (customerId !== undefined) updateData.customerId = customerId ?? null;
     if (dueDate !== undefined) updateData.dueDate = dueDate ? new Date(dueDate) : null;
+    if (toColumnKind === "done" && fromColumnKind !== "done") {
+      updateData.completedAt = new Date();
+    } else if (toColumnKind !== "done" && fromColumnKind === "done") {
+      updateData.completedAt = null;
+    }
 
     let relatedChanges: Record<string, unknown> | null = null;
     if (assigneeChanged) {

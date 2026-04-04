@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { tasks, boards, customers, profiles, notifications } from "@/db/schema";
+import { tasks, boards, columns, customers, profiles, notifications } from "@/db/schema";
 import { and, asc, count, eq } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { sendTaskCreatedEmail } from "@/lib/email";
@@ -77,6 +77,15 @@ export async function POST(req: NextRequest) {
     }
     const boardWorkspaceId = boardRow.workspaceId;
 
+    const [columnRow] = await db
+      .select({ columnKind: columns.columnKind })
+      .from(columns)
+      .where(eq(columns.id, columnId))
+      .limit(1);
+    if (!columnRow) {
+      return NextResponse.json({ ok: false, error: "Column not found" }, { status: 404 });
+    }
+
     if (customerId) {
       const [cust] = await db
         .select({ id: customers.id, workspaceId: customers.workspaceId })
@@ -115,6 +124,7 @@ export async function POST(req: NextRequest) {
         assigneeUserId: assigneeUserId ?? null,
         customerId: customerId ?? null,
         dueDate: dueDate ? new Date(dueDate) : null,
+        completedAt: columnRow.columnKind === "done" ? now : null,
         position: Number(c),
         recurrenceType: hasRecurrence ? recurrenceType : null,
         recurrenceConfig: hasRecurrence ? (recurrenceConfig ?? {}) : null,
@@ -156,6 +166,7 @@ export async function POST(req: NextRequest) {
         assigneeUserId: assigneeUserId ?? null,
         customerId: customerId ?? null,
         dueDate: firstInstanceDue,
+        completedAt: null,
         position: Number(colCount),
         recurrenceType: null,
         recurrenceConfig: null,

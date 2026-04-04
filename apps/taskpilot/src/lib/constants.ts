@@ -85,4 +85,7 @@ export const API_ERRORS = {
   // Workflow
   WORKFLOW_LOAD: "Failed to load workflow",
   WORKFLOW_UPDATE: "Failed to update workflow",
+
+  // Workload
+  WORKLOAD_LOAD: "Failed to load workload",
 } as const;

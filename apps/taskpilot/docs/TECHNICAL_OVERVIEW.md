@@ -109,8 +109,6 @@ task-management/
 │       │   ├── client.ts       # Browser Supabase client
 │       │   └── server.ts       # Server Supabase client
 │       ├── auth.ts             # Authentication helpers
-│       ├── ratelimit.ts        # Rate limiting config
-│       ├── redis.ts            # Upstash Redis client
 │       ├── sentry.ts           # Sentry error monitoring
 │       └── utils.ts            # General utilities (cn, etc.)
 │
@@ -158,7 +156,6 @@ task-management/
 | **User Profiles** | Personal profile management | `src/app/settings/ProfileForm.tsx` |
 | **Company Profiles** | Organization profile management | `src/app/settings/CompanyProfileForm.tsx` |
 | **Dev Mode** | In-memory storage for local development | `src/data/devStore.ts` |
-| **Rate Limiting** | API rate limiting via Upstash Redis | `src/lib/ratelimit.ts` |
 | **Error Monitoring** | Sentry integration for error tracking | `src/lib/sentry.ts` |
 
 ### Database Schema
@@ -212,8 +209,6 @@ profiles (user profile data)
 |---------|---------|---------|------------|
 | **@supabase/supabase-js** | ^2.89.0 | Supabase client | Full-featured BaaS with built-in auth, real-time, and PostgreSQL |
 | **@supabase/ssr** | ^0.8.0 | Server-side Supabase | Proper server-side session handling in Next.js App Router |
-| **@upstash/ratelimit** | ^2.0.6 | Rate limiting | Serverless-friendly rate limiting with Redis backend |
-| **@upstash/redis** | ^1.35.4 | Redis client | Serverless Redis client, works with Upstash's edge-optimized infrastructure |
 
 ### UI Components & Styling
 

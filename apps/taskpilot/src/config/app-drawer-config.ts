@@ -15,6 +15,7 @@ import {
   FileText,
   type LucideIcon,
 } from "lucide-react";
+import { APP_ROUTES } from "@/lib/app-routes";
 
 // ============================================================================
 // Types
@@ -98,10 +99,10 @@ export const appDrawerItems: AppDrawerItem[] = [
   },
   {
     id: "reports",
-    name: "Reports",
-    description: "Analytics and team reports",
+    name: "Workload",
+    description: "Team workload for assigned tasks",
     icon: BarChart3,
-    href: "/settings/team-reports",
+    href: APP_ROUTES.WORKLOAD,
     color: appColors.purple,
     enabled: true,
   },

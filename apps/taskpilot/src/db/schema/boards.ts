@@ -1,4 +1,14 @@
-import { pgTable, uuid, text, timestamp, integer, boolean, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  uuid,
+  text,
+  timestamp,
+  integer,
+  boolean,
+  jsonb,
+  index,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { priorityEnum } from "./enums";
 
@@ -26,6 +36,8 @@ export const columns = pgTable(
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     boardId: uuid("board_id").notNull(),
     name: text("name").notNull(),
+    /** Semantic kind for reporting and workflow rules. */
+    columnKind: text("column_kind").notNull().default("active"),
     position: integer("position").notNull().default(0),
     /** When true, this column shows the board quick-add footer (respects board task_add_mode). */
     quickAddEnabled: boolean("quick_add_enabled").notNull().default(true),
@@ -62,6 +74,8 @@ export const tasks = pgTable(
     assigneeUserId: uuid("assignee_user_id"),
     customerId: uuid("customer_id"),
     dueDate: timestamp("due_date", { withTimezone: true }),
+    /** Set when a task enters a done column so analytics can exclude completed work explicitly. */
+    completedAt: timestamp("completed_at", { withTimezone: true }),
     position: integer("position").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -75,8 +89,10 @@ export const tasks = pgTable(
     index("idx_tasks_workspace").on(t.workspaceId),
     index("tasks_board_col_pos_idx").on(t.boardId, t.columnId, t.position),
     index("tasks_assignee_idx").on(t.assigneeUserId),
+    index("idx_tasks_workspace_assignee").on(t.workspaceId, t.assigneeUserId),
     index("idx_tasks_customer").on(t.customerId),
     index("tasks_due_idx").on(t.dueDate),
+    index("idx_tasks_completed_at").on(t.completedAt),
     index("idx_tasks_recurrence_template").on(t.recurrenceTemplateId),
     index("idx_tasks_recurrence_type").on(t.recurrenceType),
   ]

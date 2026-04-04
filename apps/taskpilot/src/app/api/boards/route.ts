@@ -43,9 +43,9 @@ export async function GET(req: NextRequest) {
 }
 
 const DEFAULT_COLUMNS = [
-  { name: "To Do", position: 0 },
-  { name: "In Progress", position: 1 },
-  { name: "Done", position: 2 },
+  { name: "To Do", position: 0, columnKind: "backlog" },
+  { name: "In Progress", position: 1, columnKind: "active" },
+  { name: "Done", position: 2, columnKind: "done" },
 ];
 
 /**
@@ -97,6 +97,7 @@ export async function POST(req: NextRequest) {
           boardId: board.id,
           name: col.name,
           position: col.position,
+          columnKind: col.columnKind,
         })),
       );
 

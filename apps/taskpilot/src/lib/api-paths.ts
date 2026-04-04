@@ -23,6 +23,8 @@ export const API = {
   WORKSPACES: "/api/workspaces",
   WORKSPACE_SWITCH: (workspaceId: string) => `/api/workspaces/${workspaceId}/switch`,
   WORKSPACE_MEMBERS: (workspaceId: string) => `/api/workspaces/${workspaceId}/members`,
+  WORKSPACE_WORKLOAD: (workspaceId: string) => `/api/workspaces/${workspaceId}/workload`,
+  WORKSPACE_WORKLOAD_DRILLDOWN: (workspaceId: string) => `/api/workspaces/${workspaceId}/workload/drilldown`,
   ORGANIZATIONS: "/api/organizations",
   ORGANIZATION: (orgId: string) => `/api/organizations/${orgId}`,
   ORG_BRANCHES: (orgId: string) => `/api/organizations/${orgId}/branches`,
