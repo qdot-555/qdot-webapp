@@ -12,4 +12,5 @@ export * from "./branches";
 export * from "./customers";
 export * from "./credentials";
 export * from "./delegation";
+export * from "./description";
 export * from "./user-preferences";

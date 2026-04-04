@@ -3,8 +3,8 @@ import { getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
-import WorkflowManagementClient from "./WorkflowManagementClient";
 
+/** Legacy URL: board settings now live in a sheet on the board. */
 export default async function WorkflowPage(context: {
   readonly params: Promise<{ readonly boardId: string }>;
 }) {
@@ -19,7 +19,7 @@ export default async function WorkflowPage(context: {
 
   const boardRow = (
     await db
-      .select({ id: boards.id, name: boards.name })
+      .select({ id: boards.id })
       .from(boards)
       .where(
         and(
@@ -38,10 +38,5 @@ export default async function WorkflowPage(context: {
     redirect(`/board/${boardId}`);
   }
 
-  return (
-    <WorkflowManagementClient
-      boardId={boardId}
-      boardName={boardRow.name}
-    />
-  );
+  redirect(`/board/${boardId}?settings=move-rules`);
 }

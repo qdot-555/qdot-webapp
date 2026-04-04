@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, LayoutGrid, Check, Plus } from "lucide-react";
+import { ChevronDown, LayoutGrid, Check, Plus, Copy } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,12 +26,15 @@ type Board = { id: string; name: string; createdAt: string };
 interface BoardSwitcherProps {
   currentBoardId: string;
   currentBoardName: string;
+  /** Opens the duplicate-board dialog (parent owns `DuplicateBoardDialog`). */
+  onDuplicateBoard?: () => void;
   className?: string;
 }
 
 export function BoardSwitcher({
   currentBoardId,
   currentBoardName,
+  onDuplicateBoard,
   className,
 }: BoardSwitcherProps) {
   const [open, setOpen] = useState(false);
@@ -171,7 +174,21 @@ export function BoardSwitcher({
                     </button>
                   ))}
                 </div>
-                <div className="mt-2 border-t pt-2">
+                <div className="mt-2 border-t pt-2 space-y-1">
+                  {onDuplicateBoard ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="w-full justify-start text-muted-foreground hover:text-foreground"
+                      onClick={() => {
+                        setOpen(false);
+                        onDuplicateBoard();
+                      }}
+                    >
+                      <Copy className="h-4 w-4 mr-2" />
+                      Duplicate board
+                    </Button>
+                  ) : null}
                   <Button
                     variant="ghost"
                     size="sm"

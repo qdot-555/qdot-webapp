@@ -1,15 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { tasks } from "@/db/schema";
+import { boards, tasks } from "@/db/schema";
 import { asc, count, eq } from "drizzle-orm";
 import { isTransitionAllowed } from "@/lib/workflow";
-import { getServerUser } from "@/lib/auth";
-import { recordDelegation } from "@/lib/delegation";
+import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+import { insertDelegationHistoryWithAttachments } from "@/lib/delegation";
+import { buildDelegationRelatedChanges, getTaskSnapshotForDelegation } from "@/lib/delegation-related-changes";
+import { insertDescriptionHistoryWithAttachments } from "@/lib/description-history";
+import { isValidDelegationStagingPath } from "@/lib/delegation-storage";
+import { isValidDescriptionStagingPath } from "@/lib/description-storage";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 
 const IdParams = z.object({ taskId: z.string().uuid() });
+
+const delegationAttachmentSchema = z.object({
+  storagePath: z.string().min(1).max(1024),
+  fileName: z.string().min(1).max(512),
+  sizeBytes: z.number().int().positive().max(10 * 1024 * 1024),
+  contentType: z.string().max(200).optional().nullable(),
+});
+
 const UpdateBody = z.object({
   title: z.string().min(1).max(200).optional(),
   description: z.string().max(4000).nullable().optional(),
@@ -19,6 +31,9 @@ const UpdateBody = z.object({
   assigneeUserId: z.string().uuid().nullable().optional(),
   customerId: z.string().uuid().nullable().optional(),
   dueDate: z.string().nullable().optional(),
+  delegationReason: z.string().max(2000).optional().nullable(),
+  delegationAttachments: z.array(delegationAttachmentSchema).max(10).optional(),
+  descriptionAttachments: z.array(delegationAttachmentSchema).max(10).optional(),
 });
 
 export async function PATCH(req: NextRequest, context: { params: Promise<{ taskId: string }> }) {
@@ -34,6 +49,9 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       assigneeUserId,
       customerId,
       dueDate,
+      delegationReason,
+      delegationAttachments,
+      descriptionAttachments = [],
     } = parsed;
 
     const user = await getServerUser();
@@ -41,15 +59,39 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    // Fetch current row for boardId/column logic and assignee tracking
     const current = await db
-      .select({ boardId: tasks.boardId, columnId: tasks.columnId, assigneeUserId: tasks.assigneeUserId })
+      .select({
+        boardId: tasks.boardId,
+        columnId: tasks.columnId,
+        assigneeUserId: tasks.assigneeUserId,
+        workspaceId: tasks.workspaceId,
+        description: tasks.description,
+      })
       .from(tasks)
       .where(eq(tasks.id, taskId))
       .limit(1);
     if (current.length === 0) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
 
     const boardId = current[0].boardId as string;
+    const taskWorkspaceId = current[0].workspaceId as string | null;
+
+    let effectiveWorkspaceId = taskWorkspaceId;
+    if (!effectiveWorkspaceId) {
+      const [b] = await db.select({ workspaceId: boards.workspaceId }).from(boards).where(eq(boards.id, boardId)).limit(1);
+      effectiveWorkspaceId = b?.workspaceId ?? null;
+    }
+    const workspaceSegment = effectiveWorkspaceId ?? "no-workspace";
+
+    if (effectiveWorkspaceId) {
+      const workspace = await validateWorkspaceAccess(user.id, effectiveWorkspaceId);
+      if (!workspace) {
+        return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+      }
+      if (!canWriteInWorkspace(workspace.role)) {
+        return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+      }
+    }
+
     const fromColumnId = current[0].columnId as string;
     const toColumnId = columnId ?? fromColumnId;
 
@@ -63,7 +105,50 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       }
     }
 
-    // Build update object - only include changed fields
+    const oldAssignee = (current[0].assigneeUserId as string | null) ?? null;
+    const assigneeChanged = assigneeUserId !== undefined && (assigneeUserId ?? null) !== oldAssignee;
+    const newAssignee = assigneeUserId !== undefined ? (assigneeUserId ?? null) : oldAssignee;
+
+    if (assigneeChanged) {
+      if (newAssignee !== null) {
+        const r = delegationReason != null ? String(delegationReason).trim() : "";
+        if (!r) {
+          return NextResponse.json(
+            { ok: false, error: "Delegation reason is required when assigning or reassigning to a user" },
+            { status: 400 }
+          );
+        }
+      }
+      const atts = delegationAttachments ?? [];
+      for (const att of atts) {
+        if (!isValidDelegationStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
+          return NextResponse.json({ ok: false, error: "Invalid delegation attachment path" }, { status: 400 });
+        }
+      }
+    }
+
+    function normalizeDescription(s: string | null | undefined): string {
+      return s ?? "";
+    }
+
+    const curDesc = normalizeDescription(current[0].description as string | null);
+    const nextDesc =
+      description !== undefined ? normalizeDescription(description) : curDesc;
+    const textChanged = description !== undefined && curDesc !== nextDesc;
+    const hasDescriptionAttachments = descriptionAttachments.length > 0;
+    const shouldRecordDescriptionHistory = textChanged || hasDescriptionAttachments;
+
+    if (shouldRecordDescriptionHistory) {
+      for (const att of descriptionAttachments) {
+        if (!isValidDescriptionStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
+          return NextResponse.json(
+            { ok: false, error: "Invalid description attachment path" },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
     const updateData: {
       columnId: string;
       updatedAt: Date;
@@ -84,21 +169,59 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     if (customerId !== undefined) updateData.customerId = customerId ?? null;
     if (dueDate !== undefined) updateData.dueDate = dueDate ? new Date(dueDate) : null;
 
-    // Update basics
-    await db.update(tasks).set(updateData).where(eq(tasks.id, taskId));
-
-    // Record delegation history if assignee changed
-    if (assigneeUserId !== undefined) {
-      const oldAssignee = (current[0].assigneeUserId as string | null) ?? null;
-      const newAssignee = assigneeUserId ?? null;
-      if (oldAssignee !== newAssignee) {
-        recordDelegation(taskId, oldAssignee, newAssignee, user.id).catch((err) =>
-          console.error("[Tasks] Failed to record delegation history:", err)
-        );
+    let relatedChanges: Record<string, unknown> | null = null;
+    if (assigneeChanged) {
+      const snapshot = await getTaskSnapshotForDelegation(taskId);
+      if (snapshot) {
+        relatedChanges = await buildDelegationRelatedChanges(snapshot, parsed);
       }
     }
 
-    // If moved, place at end of dest column
+    const trimmedDelegationReason =
+      delegationReason != null && String(delegationReason).trim().length > 0
+        ? String(delegationReason).trim()
+        : null;
+
+    const needsWriteTx = assigneeChanged || shouldRecordDescriptionHistory;
+
+    if (needsWriteTx) {
+      await db.transaction(async (tx) => {
+        await tx.update(tasks).set(updateData).where(eq(tasks.id, taskId));
+        if (assigneeChanged) {
+          await insertDelegationHistoryWithAttachments(tx, {
+            taskId,
+            fromAssigneeUserId: oldAssignee,
+            toAssigneeUserId: newAssignee,
+            delegatedByUserId: user.id,
+            reason: trimmedDelegationReason,
+            relatedChanges,
+            attachments: (delegationAttachments ?? []).map((a) => ({
+              storagePath: a.storagePath,
+              fileName: a.fileName,
+              contentType: a.contentType ?? null,
+              sizeBytes: a.sizeBytes,
+            })),
+          });
+        }
+        if (shouldRecordDescriptionHistory) {
+          await insertDescriptionHistoryWithAttachments(tx, {
+            taskId,
+            editedByUserId: user.id,
+            previousText: curDesc,
+            nextText: nextDesc,
+            attachments: descriptionAttachments.map((a) => ({
+              storagePath: a.storagePath,
+              fileName: a.fileName,
+              contentType: a.contentType ?? null,
+              sizeBytes: a.sizeBytes,
+            })),
+          });
+        }
+      });
+    } else {
+      await db.update(tasks).set(updateData).where(eq(tasks.id, taskId));
+    }
+
     if (toColumnId !== fromColumnId) {
       const [{ c }] = await db
         .select({ c: count() })
@@ -106,7 +229,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         .where(eq(tasks.columnId, toColumnId));
       await db.update(tasks).set({ position: Number(c) }).where(eq(tasks.id, taskId));
 
-      // Reindex from column to compact
       const src = await db
         .select({ id: tasks.id })
         .from(tasks)
@@ -127,7 +249,6 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ tas
   try {
     const { taskId } = IdParams.parse(await context.params);
 
-    // Get column for reindexing after delete
     const current = await db
       .select({ columnId: tasks.columnId })
       .from(tasks)
@@ -138,7 +259,6 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ tas
 
     await db.delete(tasks).where(eq(tasks.id, taskId));
 
-    // Reindex the column
     const rows = await db
       .select({ id: tasks.id })
       .from(tasks)
@@ -153,4 +273,3 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ tas
     return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
   }
 }
-

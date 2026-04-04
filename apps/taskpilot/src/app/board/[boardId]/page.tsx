@@ -1,11 +1,15 @@
 import { redirect } from "next/navigation";
 import { getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks, profiles } from "@/db/schema";
+import { boards, columns, tasks, profiles, customers } from "@/db/schema";
 import { eq, asc, and } from "drizzle-orm";
 import BoardClient from "./BoardClient";
+import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
 
-export default async function BoardPage(context: { readonly params: Promise<{ readonly boardId: string }> }) {
+export default async function BoardPage(context: {
+  readonly params: Promise<{ readonly boardId: string }>;
+  readonly searchParams: Promise<{ readonly settings?: string | string[] }>;
+}) {
   const ctx = await getUserContext();
   if (!ctx) redirect("/login");
 
@@ -14,9 +18,22 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
   }
 
   const { boardId } = await context.params;
+  const sp = await context.searchParams;
+  const settingsRaw = sp.settings;
+  const settingsParam = Array.isArray(settingsRaw) ? settingsRaw[0] : settingsRaw;
+  const autoOpenSettingsTab =
+    settingsParam === "move-rules" || settingsParam === "task-creation"
+      ? (settingsParam as "move-rules" | "task-creation")
+      : undefined;
 
   const boardRow = (await db
-    .select({ id: boards.id, name: boards.name, orgId: boards.orgId, workspaceId: boards.workspaceId })
+    .select({
+      id: boards.id,
+      name: boards.name,
+      orgId: boards.orgId,
+      workspaceId: boards.workspaceId,
+      taskAddMode: boards.taskAddMode,
+    })
     .from(boards)
     .where(and(eq(boards.id, boardId), eq(boards.workspaceId, ctx.activeWorkspace.id)))
     .limit(1))[0];
@@ -26,7 +43,12 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
   }
 
   const cols = await db
-    .select({ id: columns.id, name: columns.name, position: columns.position })
+    .select({
+      id: columns.id,
+      name: columns.name,
+      position: columns.position,
+      quickAddEnabled: columns.quickAddEnabled,
+    })
     .from(columns)
     .where(eq(columns.boardId, boardId))
     .orderBy(asc(columns.position));
@@ -42,14 +64,18 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
       assigneeUserId: tasks.assigneeUserId,
       customerId: tasks.customerId,
       dueDate: tasks.dueDate,
+      createdAt: tasks.createdAt,
+      updatedAt: tasks.updatedAt,
       recurrenceType: tasks.recurrenceType,
       recurrenceConfig: tasks.recurrenceConfig,
       recurrenceTemplateId: tasks.recurrenceTemplateId,
       assigneeDisplayName: profiles.displayName,
       assigneeAvatarUrl: profiles.avatarUrl,
+      customerName: customers.customerName,
     })
     .from(tasks)
     .leftJoin(profiles, eq(profiles.userId, tasks.assigneeUserId))
+    .leftJoin(customers, eq(tasks.customerId, customers.id))
     .where(eq(tasks.boardId, boardId))
     .orderBy(asc(tasks.position));
 
@@ -63,8 +89,11 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
     assigneeUserId: t.assigneeUserId,
     customerId: t.customerId ?? null,
     dueDate: t.dueDate?.toISOString() ?? null,
+    createdAt: t.createdAt?.toISOString() ?? null,
+    updatedAt: t.updatedAt?.toISOString() ?? null,
     assigneeDisplayName: t.assigneeDisplayName ?? null,
     assigneeAvatarUrl: t.assigneeAvatarUrl ?? null,
+    customerName: t.customerName ?? null,
     recurrenceType: t.recurrenceType ?? null,
     recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
     recurrenceTemplateId: t.recurrenceTemplateId ?? null,
@@ -79,6 +108,8 @@ export default async function BoardPage(context: { readonly params: Promise<{ re
       columns={cols}
       tasks={tasksWithAssignee}
       canManageWorkflow={canManageWorkspace(ctx.activeWorkspace.role)}
+      taskAddMode={normalizeTaskAddMode(boardRow.taskAddMode)}
+      autoOpenSettingsTab={autoOpenSettingsTab}
     />
   );
 }

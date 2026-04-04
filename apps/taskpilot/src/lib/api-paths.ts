@@ -7,10 +7,19 @@ export const API = {
   COMPANY_PROFILE: "/api/company-profile",
   BOARDS: "/api/boards",
   BOARD: (id: string) => `/api/boards/${id}`,
+  BOARD_CLONE: (boardId: string) => `/api/boards/${boardId}/clone`,
   BOARD_WORKFLOW: (boardId: string) => `/api/boards/${boardId}/workflow`,
   TASKS: (boardId: string) => `/api/boards/${boardId}/tasks`,
   TASK: (taskId: string) => `/api/tasks/${taskId}`,
+  TASK_CLONE: (taskId: string) => `/api/tasks/${taskId}/clone`,
   TASK_DELEGATION_HISTORY: (taskId: string) => `/api/tasks/${taskId}/delegation-history`,
+  TASK_DELEGATION_UPLOAD: (taskId: string) => `/api/tasks/${taskId}/delegation-upload`,
+  TASK_DELEGATION_ATTACHMENT: (taskId: string, attachmentId: string) =>
+    `/api/tasks/${taskId}/delegation-attachments/${attachmentId}`,
+  TASK_DESCRIPTION_HISTORY: (taskId: string) => `/api/tasks/${taskId}/description-history`,
+  TASK_DESCRIPTION_UPLOAD: (taskId: string) => `/api/tasks/${taskId}/description-upload`,
+  TASK_DESCRIPTION_ATTACHMENT: (taskId: string, attachmentId: string) =>
+    `/api/tasks/${taskId}/description-attachments/${attachmentId}`,
   WORKSPACES: "/api/workspaces",
   WORKSPACE_SWITCH: (workspaceId: string) => `/api/workspaces/${workspaceId}/switch`,
   WORKSPACE_MEMBERS: (workspaceId: string) => `/api/workspaces/${workspaceId}/members`,
@@ -37,6 +46,8 @@ export const API = {
   CREDENTIAL_COLUMN: (columnId: string) => `/api/credentials/columns/${columnId}`,
   COLUMNS: (boardId: string) => `/api/boards/${boardId}/columns`,
   COLUMN: (boardId: string, columnId: string) => `/api/boards/${boardId}/columns/${columnId}`,
+  COLUMN_CLONE: (boardId: string, columnId: string) =>
+    `/api/boards/${boardId}/columns/${columnId}/clone`,
   CUSTOMERS: "/api/customers",
   CUSTOMER: (customerId: string) => `/api/customers/${customerId}`,
   CHECK_EMAIL: "/api/auth/check-email",

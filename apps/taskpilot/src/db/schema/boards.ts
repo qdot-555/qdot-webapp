@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, integer, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, integer, boolean, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { priorityEnum } from "./enums";
 
@@ -9,6 +9,8 @@ export const boards = pgTable(
     orgId: uuid("org_id"),
     workspaceId: uuid("workspace_id"),
     name: text("name").notNull(),
+    /** How members may create tasks from the board UI: inline + dialog, dialog only, or disabled. */
+    taskAddMode: text("task_add_mode").notNull().default("inline_and_dialog"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -25,6 +27,8 @@ export const columns = pgTable(
     boardId: uuid("board_id").notNull(),
     name: text("name").notNull(),
     position: integer("position").notNull().default(0),
+    /** When true, this column shows the board quick-add footer (respects board task_add_mode). */
+    quickAddEnabled: boolean("quick_add_enabled").notNull().default(true),
   },
   (t) => [index("columns_board_pos_idx").on(t.boardId, t.position)]
 );

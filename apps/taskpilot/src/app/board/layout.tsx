@@ -29,8 +29,8 @@ export default async function BoardLayout({
       {/* Top Navigation Bar */}
       <DashboardHeader userName={displayName} userEmail={user.email} />
 
-      {/* Page Content */}
-      <div className="flex-1 overflow-hidden">{children}</div>
+      {/* Page Content — flex column + min-h-0 so nested routes (e.g. workflow) can scroll with flex-1 overflow-y-auto */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
     </div>
   );
 }

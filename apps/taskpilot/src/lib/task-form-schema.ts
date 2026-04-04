@@ -1,0 +1,26 @@
+import { z } from "zod";
+
+export const recurrenceConfigSchema = z
+  .object({
+    interval: z.number().min(1).optional(),
+    daysOfWeek: z.array(z.number().min(0).max(6)).optional(),
+    dayOfMonth: z.union([z.number().min(1).max(31), z.literal("last")]).optional(),
+    endDate: z.string().optional(),
+  })
+  .optional()
+  .nullable();
+
+export const TaskFormSchema = z.object({
+  title: z.string().min(1, "Title is required"),
+  description: z.string().max(4000).optional().nullable(),
+  columnId: z.string().uuid(),
+  priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+  assigneeUserId: z.string().uuid().optional().nullable(),
+  customerId: z.string().uuid().optional().nullable(),
+  dueDate: z.string().optional().nullable(),
+  repeatEnabled: z.boolean().optional(),
+  recurrenceType: z.enum(["daily", "weekly", "monthly", "custom", "minute"]).optional(),
+  recurrenceConfig: recurrenceConfigSchema,
+});
+
+export type TaskFormValues = z.infer<typeof TaskFormSchema>;

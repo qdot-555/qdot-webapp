@@ -6,6 +6,7 @@ import { and, asc, count, eq } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { sendTaskCreatedEmail } from "@/lib/email";
 import { recordDelegation } from "@/lib/delegation";
+import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 
@@ -61,12 +62,18 @@ export async function POST(req: NextRequest) {
 
     // Validate board exists and get workspaceId for customer validation
     const [boardRow] = await db
-      .select({ workspaceId: boards.workspaceId })
+      .select({ workspaceId: boards.workspaceId, taskAddMode: boards.taskAddMode })
       .from(boards)
       .where(eq(boards.id, boardId))
       .limit(1);
     if (!boardRow) {
       return NextResponse.json({ ok: false, error: "Board not found" }, { status: 404 });
+    }
+    if (normalizeTaskAddMode(boardRow.taskAddMode) === "none") {
+      return NextResponse.json(
+        { ok: false, error: "Task creation is disabled for this board" },
+        { status: 403 }
+      );
     }
     const boardWorkspaceId = boardRow.workspaceId;
 

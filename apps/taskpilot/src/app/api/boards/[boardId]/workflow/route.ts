@@ -56,7 +56,12 @@ export async function GET(_req: NextRequest, context: RouteContext) {
 
   try {
     const cols = await db
-      .select({ id: columns.id, name: columns.name, position: columns.position })
+      .select({
+        id: columns.id,
+        name: columns.name,
+        position: columns.position,
+        quickAddEnabled: columns.quickAddEnabled,
+      })
       .from(columns)
       .where(eq(columns.boardId, boardId))
       .orderBy(asc(columns.position));

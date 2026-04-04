@@ -1,13 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { taskDelegationHistory, tasks } from "@/db/schema";
-import { eq, desc, sql } from "drizzle-orm";
+import { taskDelegationAttachment, tasks } from "@/db/schema";
+import { eq, inArray, sql } from "drizzle-orm";
 import { getServerUser, validateWorkspaceAccess } from "@/lib/auth";
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
 type RouteContext = { params: Promise<{ taskId: string }> };
+
+function parseRelatedChanges(raw: unknown): Record<string, { from: string | null; to: string | null }> | null {
+  if (raw == null) return null;
+  if (typeof raw === "string") {
+    try {
+      return parseRelatedChanges(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const out: Record<string, { from: string | null; to: string | null }> = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) continue;
+    const pair = v as Record<string, unknown>;
+    const from = pair.from != null ? String(pair.from) : null;
+    const to = pair.to != null ? String(pair.to) : null;
+    out[k] = { from, to };
+  }
+  return Object.keys(out).length ? out : null;
+}
 
 export async function GET(_req: NextRequest, context: RouteContext) {
   try {
@@ -46,6 +68,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
         h.from_assignee_user_id,
         h.to_assignee_user_id,
         h.delegated_by_user_id,
+        h.reason,
+        h.related_changes,
         h.created_at,
         fp.display_name AS from_display_name,
         fp.avatar_url AS from_avatar_url,
@@ -61,22 +85,56 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       ORDER BY h.created_at DESC
     `);
 
+    const history = rows.map((r: Record<string, unknown>) => ({
+      id: r.id,
+      taskId: r.task_id,
+      fromAssigneeUserId: r.from_assignee_user_id ?? null,
+      toAssigneeUserId: r.to_assignee_user_id ?? null,
+      delegatedByUserId: r.delegated_by_user_id,
+      createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      fromDisplayName: r.from_display_name ?? null,
+      fromAvatarUrl: r.from_avatar_url ?? null,
+      toDisplayName: r.to_display_name ?? null,
+      toAvatarUrl: r.to_avatar_url ?? null,
+      byDisplayName: r.by_display_name ?? null,
+      byAvatarUrl: r.by_avatar_url ?? null,
+      reason: (r.reason != null ? String(r.reason) : null) as string | null,
+      relatedChanges: parseRelatedChanges(r.related_changes),
+      attachments: [] as { id: string; fileName: string; downloadUrl: string }[],
+    }));
+
+    const historyIds = history.map((h) => h.id as string).filter(Boolean);
+    if (historyIds.length > 0) {
+      const atts = await db
+        .select({
+          id: taskDelegationAttachment.id,
+          delegationHistoryId: taskDelegationAttachment.delegationHistoryId,
+          fileName: taskDelegationAttachment.fileName,
+        })
+        .from(taskDelegationAttachment)
+        .where(inArray(taskDelegationAttachment.delegationHistoryId, historyIds));
+
+      const byHistory = new Map<string, typeof atts>();
+      for (const a of atts) {
+        const hid = a.delegationHistoryId as string;
+        const list = byHistory.get(hid) ?? [];
+        list.push(a);
+        byHistory.set(hid, list);
+      }
+
+      for (const h of history) {
+        const list = byHistory.get(h.id as string) ?? [];
+        h.attachments = list.map((a) => ({
+          id: a.id as string,
+          fileName: a.fileName,
+          downloadUrl: `/api/tasks/${taskId}/delegation-attachments/${a.id}`,
+        }));
+      }
+    }
+
     return NextResponse.json({
       ok: true,
-      history: rows.map((r: Record<string, unknown>) => ({
-        id: r.id,
-        taskId: r.task_id,
-        fromAssigneeUserId: r.from_assignee_user_id ?? null,
-        toAssigneeUserId: r.to_assignee_user_id ?? null,
-        delegatedByUserId: r.delegated_by_user_id,
-        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
-        fromDisplayName: r.from_display_name ?? null,
-        fromAvatarUrl: r.from_avatar_url ?? null,
-        toDisplayName: r.to_display_name ?? null,
-        toAvatarUrl: r.to_avatar_url ?? null,
-        byDisplayName: r.by_display_name ?? null,
-        byAvatarUrl: r.by_avatar_url ?? null,
-      })),
+      history,
     });
   } catch (e) {
     console.error("[DelegationHistory] GET error:", e);

@@ -35,7 +35,12 @@ export default async function PortalBoardPage(context: PageContext) {
   }
 
   const cols = await db
-    .select({ id: columns.id, name: columns.name, position: columns.position })
+    .select({
+      id: columns.id,
+      name: columns.name,
+      position: columns.position,
+      quickAddEnabled: columns.quickAddEnabled,
+    })
     .from(columns)
     .where(eq(columns.boardId, boardId))
     .orderBy(asc(columns.position));
@@ -51,11 +56,15 @@ export default async function PortalBoardPage(context: PageContext) {
       assigneeUserId: tasks.assigneeUserId,
       customerId: tasks.customerId,
       dueDate: tasks.dueDate,
+      createdAt: tasks.createdAt,
+      updatedAt: tasks.updatedAt,
       assigneeDisplayName: profiles.displayName,
       assigneeAvatarUrl: profiles.avatarUrl,
+      customerName: customers.customerName,
     })
     .from(tasks)
     .leftJoin(profiles, eq(profiles.userId, tasks.assigneeUserId))
+    .leftJoin(customers, eq(tasks.customerId, customers.id))
     .where(
       and(
         eq(tasks.boardId, boardId),
@@ -74,8 +83,11 @@ export default async function PortalBoardPage(context: PageContext) {
     assigneeUserId: t.assigneeUserId,
     customerId: t.customerId ?? null,
     dueDate: t.dueDate?.toISOString() ?? null,
+    createdAt: t.createdAt?.toISOString() ?? null,
+    updatedAt: t.updatedAt?.toISOString() ?? null,
     assigneeDisplayName: t.assigneeDisplayName ?? null,
     assigneeAvatarUrl: t.assigneeAvatarUrl ?? null,
+    customerName: t.customerName ?? null,
   }));
 
   return (

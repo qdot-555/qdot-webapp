@@ -1,15 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getServerUser, getUserContext } from "@/lib/auth";
+import { getServerUser, getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, columns, tasks } from "@/db/schema";
 import { eq, and, asc } from "drizzle-orm";
 
 type RouteContext = { params: Promise<{ boardId: string; columnId: string }> };
 
-const UpdateColumnSchema = z.object({
-  name: z.string().min(1, "Column name is required").max(100),
-});
+const UpdateColumnSchema = z
+  .object({
+    name: z.string().min(1, "Column name is required").max(100).optional(),
+    quickAddEnabled: z.boolean().optional(),
+  })
+  .refine((d) => d.name !== undefined || d.quickAddEnabled !== undefined, {
+    message: "No updates provided",
+  });
 
 async function validateBoardAccess(boardId: string) {
   const user = await getServerUser();
@@ -54,6 +59,16 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     );
   }
 
+  if (parse.data.quickAddEnabled !== undefined) {
+    const role = result.ctx.activeWorkspace?.role;
+    if (!role || !canManageWorkspace(role)) {
+      return NextResponse.json(
+        { ok: false, error: "Only workspace admins and owners can change quick add settings" },
+        { status: 403 }
+      );
+    }
+  }
+
   try {
     const [existing] = await db
       .select()
@@ -65,11 +80,20 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Column not found" }, { status: 404 });
     }
 
+    const patch: { name?: string; quickAddEnabled?: boolean } = {};
+    if (parse.data.name !== undefined) patch.name = parse.data.name;
+    if (parse.data.quickAddEnabled !== undefined) patch.quickAddEnabled = parse.data.quickAddEnabled;
+
     const [updated] = await db
       .update(columns)
-      .set({ name: parse.data.name })
+      .set(patch)
       .where(eq(columns.id, columnId))
-      .returning({ id: columns.id, name: columns.name, position: columns.position });
+      .returning({
+        id: columns.id,
+        name: columns.name,
+        position: columns.position,
+        quickAddEnabled: columns.quickAddEnabled,
+      });
 
     return NextResponse.json({ ok: true, column: updated });
   } catch (e) {

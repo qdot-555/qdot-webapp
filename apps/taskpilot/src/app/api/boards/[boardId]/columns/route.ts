@@ -41,7 +41,12 @@ export async function GET(_req: NextRequest, context: RouteContext) {
 
   try {
     const cols = await db
-      .select({ id: columns.id, name: columns.name, position: columns.position })
+      .select({
+        id: columns.id,
+        name: columns.name,
+        position: columns.position,
+        quickAddEnabled: columns.quickAddEnabled,
+      })
       .from(columns)
       .where(eq(columns.boardId, boardId))
       .orderBy(asc(columns.position));
@@ -89,7 +94,12 @@ export async function POST(req: NextRequest, context: RouteContext) {
     const [inserted] = await db
       .insert(columns)
       .values({ boardId, name: parse.data.name, position: maxPos })
-      .returning({ id: columns.id, name: columns.name, position: columns.position });
+      .returning({
+        id: columns.id,
+        name: columns.name,
+        position: columns.position,
+        quickAddEnabled: columns.quickAddEnabled,
+      });
 
     return NextResponse.json({ ok: true, column: inserted }, { status: 201 });
   } catch (e) {
