@@ -103,6 +103,7 @@ export type CustomerData = {
   openingBalance: string | null;
   balanceType: BalanceType | null;
   isActive: boolean;
+  userId?: string | null;
   createdByUserId: string;
   createdAt: string;
   updatedAt: string;

@@ -5,6 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,7 +13,7 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { toast } from "sonner";
-import { Loader2, Building2, Plus, Trash2, Edit, MapPin, CheckCircle2, ArrowRight, ArrowLeft } from "lucide-react";
+import { Building2, Plus, Trash2, Edit, MapPin, CheckCircle2, ArrowRight, ArrowLeft } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   companyProfileSchema,
@@ -285,7 +286,7 @@ export default function CompanyProfileForm() {
   };
 
   if (loading) {
-    return <div className="flex items-center justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+    return <LoadingOverlay message="Loading company profile..." size="md" />;
   }
 
   return (
@@ -309,8 +310,8 @@ export default function CompanyProfileForm() {
                 </Button>
               }
               primaryAction={
-                <Button type="submit" disabled={isSubmitting}>
-                  {isSubmitting ? <><Loader2 className="h-4 w-4 animate-spin mr-2" /> Saving...</> : "Save Changes"}
+                <Button type="submit" loading={isSubmitting} loadingText="Saving changes..." disabled={isSubmitting}>
+                  Save Changes
                 </Button>
               }
             />
@@ -445,9 +446,7 @@ export default function CompanyProfileForm() {
         </div>
 
         {officesLoading ? (
-          <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
+          <LoadingOverlay message="Loading offices..." size="md" className="py-4" />
         ) : offices.length === 0 && !editingOffice && !officeFormData.name ? (
           <p className="text-sm text-muted-foreground py-4">No branch offices added yet.</p>
         ) : (
@@ -498,9 +497,10 @@ export default function CompanyProfileForm() {
                           type="button"
                           size="sm"
                           onClick={handleSaveOffice}
+                          loading={updateOffice.isPending}
+                          loadingText="Saving..."
                           disabled={updateOffice.isPending}
                         >
-                          {updateOffice.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                           Save Changes
                         </Button>
                       </div>
@@ -593,9 +593,10 @@ export default function CompanyProfileForm() {
                         type="button"
                         size="sm"
                         onClick={handleSaveOffice}
+                        loading={createOffice.isPending}
+                        loadingText="Adding..."
                         disabled={createOffice.isPending}
                       >
-                        {createOffice.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                         Add Office
                       </Button>
                     </div>

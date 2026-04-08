@@ -10,10 +10,10 @@ import {
   MoreHorizontal,
   Pencil,
   Trash2,
-  Loader2,
   Mail,
   Phone,
   AlertCircle,
+  ExternalLink,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -44,7 +44,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
-import { useCustomers, useDeleteCustomer } from "@/lib/hooks/useCustomers";
+import { useCustomers, useDeleteCustomer, customerKeys } from "@/lib/hooks/useCustomers";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { staggerContainer, staggerItem, fadeInUp } from "@/lib/animations";
 import type { CustomerData } from "@/lib/validations";
 import CustomerFormDialog from "./CustomerFormDialog";
@@ -120,9 +122,11 @@ interface CustomerRowProps {
   customer: CustomerData;
   onEdit: (customer: CustomerData) => void;
   onDelete: (customer: CustomerData) => void;
+  onInvitePortal: (customer: CustomerData) => void;
+  isInviting?: boolean;
 }
 
-function CustomerRow({ customer, onEdit, onDelete }: CustomerRowProps) {
+function CustomerRow({ customer, onEdit, onDelete, onInvitePortal, isInviting }: CustomerRowProps) {
   return (
     <TableRow>
       <TableCell>
@@ -188,6 +192,13 @@ function CustomerRow({ customer, onEdit, onDelete }: CustomerRowProps) {
               <Pencil className="mr-2 h-4 w-4" />
               Edit
             </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => onInvitePortal(customer)}
+              disabled={!!customer.userId || isInviting}
+            >
+              <ExternalLink className="mr-2 h-4 w-4" />
+              {customer.userId ? "Portal access granted" : "Invite to portal"}
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={() => onDelete(customer)}
@@ -230,15 +241,8 @@ function DeleteConfirmDialog({ customer, open, onOpenChange, onConfirm, isDeleti
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isDeleting}>
             Cancel
           </Button>
-          <Button variant="destructive" onClick={onConfirm} disabled={isDeleting}>
-            {isDeleting ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Deleting...
-              </>
-            ) : (
-              "Delete"
-            )}
+          <Button variant="destructive" onClick={onConfirm} loading={isDeleting} loadingText="Deleting customer...">
+            Delete
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -256,6 +260,9 @@ export default function CustomerManagement() {
   const [editingCustomer, setEditingCustomer] = useState<CustomerData | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [customerToDelete, setCustomerToDelete] = useState<CustomerData | null>(null);
+  const [invitingCustomerId, setInvitingCustomerId] = useState<string | null>(null);
+
+  const queryClient = useQueryClient();
 
   // Get workspace context (same pattern as TeamManagement)
   const { data, isLoading: workspacesLoading } = useWorkspaces();
@@ -306,6 +313,26 @@ export default function CustomerManagement() {
     await deleteCustomer.mutateAsync(customerToDelete.id);
     setDeleteDialogOpen(false);
     setCustomerToDelete(null);
+  };
+
+  const handleInvitePortal = async (customer: CustomerData) => {
+    if (customer.userId) return;
+    setInvitingCustomerId(customer.id);
+    try {
+      const res = await fetch(`/api/customers/${customer.id}/invite-portal`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "Failed to send invitation");
+      }
+      toast.success("Invitation sent to " + customer.email);
+      queryClient.invalidateQueries({ queryKey: customerKeys.lists() });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to send invitation");
+    } finally {
+      setInvitingCustomerId(null);
+    }
   };
 
   // Loading state
@@ -369,6 +396,8 @@ export default function CustomerManagement() {
                     customer={customer}
                     onEdit={handleEditCustomer}
                     onDelete={handleDeleteClick}
+                    onInvitePortal={handleInvitePortal}
+                    isInviting={invitingCustomerId === customer.id}
                   />
                 ))}
               </AnimatePresence>

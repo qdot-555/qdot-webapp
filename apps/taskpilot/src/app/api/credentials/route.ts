@@ -19,7 +19,7 @@ const phoneNumberRegex = /^[+]?[\d\s\-()]+$/;
 // Validation schema for creating/updating credentials
 const CredentialSchema = z.object({
   credentialTypeId: z.string().uuid().optional().nullable(),
-  companyName: z.string().min(1, "Company name is required").max(255),
+  companyName: z.string().max(255).default("-"),
   userIdValue: z.string().max(255).optional().nullable(),
   password: z.string().max(500).optional().nullable(),
   applicationRefNo: z.string().max(100).optional().nullable(),

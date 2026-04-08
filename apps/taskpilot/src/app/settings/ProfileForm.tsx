@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@/components/ui/button";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,7 +19,7 @@ import {
 } from "@/components/ui/select";
 import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
 import { toast } from "sonner";
-import { Loader2, User, Camera, Eye, EyeOff } from "lucide-react";
+import { User, Camera, Eye, EyeOff } from "lucide-react";
 import {
   profileSchema,
   profileFormDefaults,
@@ -28,6 +29,9 @@ import {
   type ProfileFormValues,
   type ProfileData,
 } from "@/lib/validations";
+import { apiClient } from "@/lib/api-client";
+import { API } from "@/lib/api-paths";
+import { API_ERRORS } from "@/lib/constants";
 
 export default function ProfileForm() {
   const [email, setEmail] = useState<string>("");
@@ -66,11 +70,11 @@ export default function ProfileForm() {
     let mounted = true;
     (async () => {
       try {
-        const res = await fetch("/api/profile", { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok || !data.ok)
-          throw new Error(data.error || "Failed to load profile");
-        const profile: ProfileData = data.profile;
+        const data = await apiClient.get<{ ok: boolean; profile: ProfileData }>(
+          API.PROFILE,
+          API_ERRORS.PROFILE_LOAD
+        );
+        const profile = data.profile;
         if (mounted) {
           setEmail(profile.email);
           setAvatarPreview(profile.avatarUrl || "");
@@ -109,14 +113,7 @@ export default function ProfileForm() {
 
   const onSubmit = async (values: ProfileFormValues) => {
     try {
-      const res = await fetch("/api/profile", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok)
-        throw new Error(data.error || "Failed to update profile");
+      await apiClient.patch(API.PROFILE, values, API_ERRORS.PROFILE_UPDATE);
       toast.success("Profile updated successfully");
     } catch (e) {
       toast.error(String(e));
@@ -128,11 +125,11 @@ export default function ProfileForm() {
     setLoading(true);
     (async () => {
       try {
-        const res = await fetch("/api/profile", { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok || !data.ok)
-          throw new Error(data.error || "Failed to load profile");
-        const profile: ProfileData = data.profile;
+        const data = await apiClient.get<{ ok: boolean; profile: ProfileData }>(
+          API.PROFILE,
+          API_ERRORS.PROFILE_LOAD
+        );
+        const profile = data.profile;
         setEmail(profile.email);
         setAvatarPreview(profile.avatarUrl || "");
         reset({
@@ -165,11 +162,7 @@ export default function ProfileForm() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center py-8">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
+    return <LoadingOverlay message="Loading profile..." size="md" />;
   }
 
   return (
@@ -189,30 +182,21 @@ export default function ProfileForm() {
               </Button>
             }
             primaryAction={
-              <Button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Saving...
-                  </>
-                ) : (
-                  <>
-                    <svg
-                      className="mr-2 h-4 w-4"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M5 13l4 4L19 7"
-                      />
-                    </svg>
-                    Save Changes
-                  </>
-                )}
+              <Button type="submit" loading={isSubmitting} loadingText="Saving changes..." disabled={isSubmitting}>
+                <svg
+                  className="mr-2 h-4 w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M5 13l4 4L19 7"
+                  />
+                </svg>
+                Save Changes
               </Button>
             }
           />

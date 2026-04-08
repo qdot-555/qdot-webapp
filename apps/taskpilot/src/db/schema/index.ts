@@ -1,0 +1,17 @@
+/**
+ * Schema barrel: re-exports all tables and enums from domain modules.
+ * Import from "@/db/schema" to keep existing imports working.
+ */
+
+export * from "./enums";
+export * from "./workspaces";
+export * from "./organizations";
+export * from "./boards";
+export * from "./profiles";
+export * from "./branches";
+export * from "./customers";
+export * from "./credentials";
+export * from "./delegation";
+export * from "./description";
+export * from "./user-preferences";
+export * from "./workload";

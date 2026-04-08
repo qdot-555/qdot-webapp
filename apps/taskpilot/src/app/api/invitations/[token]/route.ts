@@ -33,8 +33,6 @@ export async function GET(
   }
 
   try {
-    console.log(`[GET /api/invitations/${token}] Fetching invitation details`);
-
     // Find invitation by token
     const invitation = await db
       .select({
@@ -52,7 +50,6 @@ export async function GET(
       .limit(1);
 
     if (!invitation[0]) {
-      console.log(`[GET /api/invitations/${token}] Invitation not found`);
       return NextResponse.json(
         { ok: false, error: "Invitation not found" },
         { status: 404 }
@@ -63,17 +60,8 @@ export async function GET(
     const expiresAt = inv.expiresAt ? new Date(inv.expiresAt) : new Date();
     const effectiveStatus = getEffectiveInvitationStatus(inv.status, expiresAt);
 
-    console.log(`[GET /api/invitations/${token}] Found invitation:`, {
-      id: inv.id,
-      email: inv.email,
-      dbStatus: inv.status,
-      effectiveStatus,
-      expiresAt: inv.expiresAt?.toISOString(),
-    });
-
     // Check if invitation is still valid
     if (effectiveStatus !== "pending") {
-      console.log(`[GET /api/invitations/${token}] Invitation not pending - returning 410`);
       return NextResponse.json({
         ok: false,
         error: effectiveStatus === "expired"
@@ -131,8 +119,6 @@ export async function GET(
       .from(invitationBranches)
       .innerJoin(branches, eq(branches.id, invitationBranches.branchId))
       .where(eq(invitationBranches.invitationId, inv.id));
-
-    console.log(`[GET /api/invitations/${token}] Returning valid invitation for org: ${org[0].name} with ${branchAssignments.length} branches`);
 
     return NextResponse.json({
       ok: true,

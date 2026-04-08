@@ -8,7 +8,6 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PasswordInput } from "@/components/ui/password-input";
-import { Loader2 } from "lucide-react";
 import {
   useCreateCredential,
   useUpdateCredential,
@@ -116,9 +115,11 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cr
     }
 
     try {
+      const effectiveCompanyName = formData.companyName || "-";
+
       if (isEditing) {
         const updateData: UpdateCredentialInput = {
-          companyName: formData.companyName,
+          companyName: effectiveCompanyName,
           userIdValue: formData.userIdValue || null,
           applicationRefNo: formData.applicationRefNo || null,
           fssLicenseNo: formData.fssLicenseNo || null,
@@ -135,7 +136,7 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cr
         const createData: CreateCredentialInput = {
           orgId,
           credentialTypeId: credentialTypeId || null,
-          companyName: formData.companyName,
+          companyName: effectiveCompanyName,
           userIdValue: formData.userIdValue || null,
           password: formData.password || null,
           applicationRefNo: formData.applicationRefNo || null,
@@ -155,6 +156,7 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cr
 
   const isLoading = createCredential.isPending || updateCredential.isPending;
   const hasValidationErrors = !!errors.phoneNumber;
+  const hasCompanyNameColumn = typeColumns.length === 0 || typeColumns.some((col) => col.columnKey === "companyName");
 
   const updateField = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -388,8 +390,12 @@ export function CredentialFormDialog({ open, onOpenChange, orgId, credential, cr
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>
               Cancel
             </Button>
-            <Button type="submit" disabled={isLoading || !formData.companyName.trim() || hasValidationErrors}>
-              {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            <Button
+              type="submit"
+              loading={isLoading}
+              loadingText={isEditing ? "Saving credential..." : "Creating credential..."}
+              disabled={isLoading || (hasCompanyNameColumn && !formData.companyName.trim()) || hasValidationErrors}
+            >
               {isEditing ? "Save Changes" : "Create Credential"}
             </Button>
           </DialogFooter>

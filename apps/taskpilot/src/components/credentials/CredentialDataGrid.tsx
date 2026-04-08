@@ -20,7 +20,6 @@ import {
   Columns,
   ChevronUp,
   ChevronDown,
-  Loader2,
   Download,
   Upload,
   PanelLeft,
@@ -29,6 +28,7 @@ import {
   FolderPlus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -409,7 +409,13 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-sm">{revealed || "••••••••"}</span>
                   <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => handleRevealPassword(id)} disabled={isLoading}>
-                    {isLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    {isLoading ? (
+                      <LoadingSpinner size="sm" className="h-3.5 w-3.5" />
+                    ) : revealed ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
                   </Button>
                 </div>
               );
@@ -575,8 +581,15 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
             />
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={handleExportClick} disabled={isExporting || credentials.length === 0}>
-              {isExporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportClick}
+              loading={isExporting}
+              loadingText="Exporting..."
+              disabled={isExporting || credentials.length === 0}
+            >
+              <Download className="mr-2 h-4 w-4" />
               Export
             </Button>
             <Button variant="outline" size="sm" onClick={handleImportClick}>

@@ -2,6 +2,9 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api-client";
+import { API } from "@/lib/api-paths";
+import { API_ERRORS } from "@/lib/constants";
 
 // ============================================================================
 // Types
@@ -103,11 +106,8 @@ export const organizationKeys = {
 export function useWorkspaces() {
   return useQuery({
     queryKey: workspaceKeys.list(),
-    queryFn: async (): Promise<WorkspacesResponse> => {
-      const res = await fetch("/api/workspaces");
-      if (!res.ok) throw new Error("Failed to fetch workspaces");
-      return res.json();
-    },
+    queryFn: (): Promise<WorkspacesResponse> =>
+      apiClient.get(API.WORKSPACES, API_ERRORS.WORKSPACES_LOAD),
     staleTime: 1000 * 60 * 5, // 5 minutes
   });
 }
@@ -119,16 +119,8 @@ export function useSwitchWorkspace() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (workspaceId: string) => {
-      const res = await fetch(`/api/workspaces/${workspaceId}/switch`, {
-        method: "POST",
-      });
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to switch workspace");
-      }
-      return res.json();
-    },
+    mutationFn: (workspaceId: string) =>
+      apiClient.post(API.WORKSPACE_SWITCH(workspaceId), undefined, API_ERRORS.WORKSPACE_SWITCH),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: workspaceKeys.all });
       toast.success("Workspace switched");
@@ -145,12 +137,8 @@ export function useSwitchWorkspace() {
 export function useOrganization(orgId: string | undefined) {
   return useQuery({
     queryKey: organizationKeys.detail(orgId || ""),
-    queryFn: async () => {
-      if (!orgId) return null;
-      const res = await fetch(`/api/organizations/${orgId}`);
-      if (!res.ok) throw new Error("Failed to fetch organization");
-      return res.json();
-    },
+    queryFn: (): Promise<{ ok: boolean; organization: Organization } | null> =>
+      orgId ? apiClient.get(API.ORGANIZATION(orgId), API_ERRORS.ORG_LOAD) : Promise.resolve(null),
     enabled: !!orgId,
     staleTime: 1000 * 60 * 5,
   });
@@ -184,14 +172,17 @@ export function useOrganizationMembers(
 
   return useQuery({
     queryKey: [...organizationKeys.members(orgId || ""), { includeBranches }],
-    queryFn: async () => {
+    queryFn: async (): Promise<{
+      ok: boolean;
+      members: OrganizationMember[];
+      currentUserRole: "owner" | "admin" | "member" | "viewer";
+    }> => {
       if (!orgId) return { ok: false, members: [], currentUserRole: "member" };
-      const params = new URLSearchParams();
-      if (includeBranches) params.set("includeBranches", "true");
-      const url = `/api/organizations/${orgId}/members${params.toString() ? `?${params}` : ""}`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error("Failed to fetch members");
-      return res.json();
+      const params = includeBranches ? "?includeBranches=true" : "";
+      return apiClient.get(
+        `${API.ORG_MEMBERS(orgId)}${params}`,
+        API_ERRORS.MEMBERS_LOAD
+      );
     },
     enabled: !!orgId,
     staleTime: 1000 * 60 * 2,
@@ -205,18 +196,8 @@ export function useUpdateMemberRole(orgId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ memberId, role }: { memberId: string; role: string }) => {
-      const res = await fetch(`/api/organizations/${orgId}/members/${memberId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role }),
-      });
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to update role");
-      }
-      return res.json();
-    },
+    mutationFn: ({ memberId, role }: { memberId: string; role: string }) =>
+      apiClient.patch(API.ORG_MEMBER(orgId, memberId), { role }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: organizationKeys.members(orgId) });
       toast.success("Role updated");

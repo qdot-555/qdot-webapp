@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Loader2, Download, ShieldAlert } from "lucide-react";
+import { Download, ShieldAlert } from "lucide-react";
 
 const CONFIRM_TEXT = "CONFIRM";
 
@@ -196,9 +196,11 @@ export function ExportConfirmDialog({
           </Button>
           <Button
             onClick={handleExportWith}
+            loading={isExporting}
+            loadingText="Exporting..."
             disabled={!canExportWithPasswords || isExporting || !canExportMulti}
           >
-            {isExporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+            <Download className="mr-2 h-4 w-4" />
             Export with passwords
           </Button>
         </DialogFooter>

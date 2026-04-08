@@ -11,7 +11,6 @@ import {
   Search,
   Plus,
   Settings,
-  Loader2,
   Users,
   GitBranch,
   LayoutGrid,
@@ -20,6 +19,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   Popover,
   PopoverContent,
@@ -42,6 +42,7 @@ import {
 } from "@/lib/animations";
 import { useWorkspaces, useSwitchWorkspace, type Workspace } from "@/lib/hooks/useWorkspaces";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import CreateOrganizationDialog from "./CreateOrganizationDialog";
 import { toast } from "sonner";
 
@@ -228,7 +229,7 @@ function WorkspaceItem({ workspace, isActive, onSelect, onCopyLink, isSwitching,
           {hasStats && <OrganizationStatsDisplay stats={workspace.stats} />}
         </div>
         {isSwitching && (
-          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          <LoadingSpinner size="sm" className="text-muted-foreground" />
         )}
       </motion.button>
 
@@ -297,6 +298,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const router = useRouter();
   const { data, isLoading, error } = useWorkspaces();
   const switchWorkspace = useSwitchWorkspace();
 
@@ -328,6 +330,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
     try {
       await switchWorkspace.mutateAsync(workspace.id);
       setOpen(false);
+      router.refresh();
     } finally {
       setSwitchingId(null);
     }

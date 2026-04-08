@@ -8,7 +8,6 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Building2,
-  Loader2,
   PartyPopper,
   Check,
 } from "lucide-react";
@@ -298,10 +297,11 @@ export default function CreateOrganizationDialog({
                   <Button type="button" variant="outline" onClick={handleClose}>
                     Cancel
                   </Button>
-                  <Button type="submit" disabled={createOrg.isPending}>
-                    {createOrg.isPending && (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    )}
+                  <Button
+                    type="submit"
+                    loading={createOrg.isPending}
+                    loadingText="Creating organization..."
+                  >
                     Create Organization
                   </Button>
                 </div>

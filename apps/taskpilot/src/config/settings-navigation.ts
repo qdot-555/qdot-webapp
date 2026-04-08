@@ -21,6 +21,7 @@ import {
   UserPlus,
   type LucideIcon,
 } from "lucide-react";
+import { APP_ROUTES } from "@/lib/app-routes";
 
 // ============================================================================
 // Types
@@ -81,9 +82,9 @@ export const financeItems: NavItem[] = [
   { title: "Billing", href: "/settings/billing", icon: Receipt },
 ];
 
-/** Reports section items */
+/** Reports section items (operational views live under main app; link out from Settings) */
 export const reportsItems: NavItem[] = [
-  { title: "Team Reports", href: "/settings/team-reports", icon: BarChart3 },
+  { title: "Team workload", href: APP_ROUTES.WORKLOAD, icon: BarChart3 },
 ];
 
 /** User profiles section items */
@@ -151,6 +152,9 @@ export const defaultExpandedSections: Record<string, boolean> = settingsNavSecti
 export function isRouteActive(href: string, pathname: string): boolean {
   if (href === "/board") {
     return pathname.startsWith("/board");
+  }
+  if (href === "/dashboard") {
+    return pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   }
   return pathname === href;
 }

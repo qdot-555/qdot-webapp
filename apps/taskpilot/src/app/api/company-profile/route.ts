@@ -4,6 +4,8 @@ import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
 import { companyProfiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { handleApiError } from "@/lib/api-error";
+import { API_ERRORS } from "@/lib/constants";
 
 // Validation schema for subsidiary info
 const SubsidiaryInfoSchema = z.object({
@@ -93,7 +95,7 @@ export async function GET() {
     };
     return NextResponse.json({ ok: true, companyProfile });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, API_ERRORS.COMPANY_PROFILE_LOAD);
   }
 }
 
@@ -189,7 +191,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: true, companyProfile: inserted[0] });
     }
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, API_ERRORS.COMPANY_PROFILE_UPDATE);
   }
 }
 

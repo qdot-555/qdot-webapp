@@ -1,0 +1,107 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/data/store";
+import { taskDescriptionAttachment, tasks } from "@/db/schema";
+import { eq, inArray, sql } from "drizzle-orm";
+import { getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+
+const IdParams = z.object({ taskId: z.string().uuid() });
+
+type RouteContext = { params: Promise<{ taskId: string }> };
+
+export async function GET(_req: NextRequest, context: RouteContext) {
+  try {
+    const user = await getServerUser();
+    if (!user) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { taskId } = IdParams.parse(await context.params);
+
+    const [task] = await db
+      .select({
+        id: tasks.id,
+        workspaceId: tasks.workspaceId,
+        boardId: tasks.boardId,
+      })
+      .from(tasks)
+      .where(eq(tasks.id, taskId))
+      .limit(1);
+
+    if (!task) {
+      return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
+    }
+
+    if (task.workspaceId) {
+      const workspace = await validateWorkspaceAccess(user.id, task.workspaceId);
+      if (!workspace) {
+        return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+      }
+    }
+
+    const rows = await db.execute(sql`
+      SELECT
+        h.id,
+        h.task_id,
+        h.edited_by_user_id,
+        h.previous_text,
+        h.next_text,
+        h.created_at,
+        ep.display_name AS editor_display_name,
+        ep.avatar_url AS editor_avatar_url
+      FROM task_description_history h
+      LEFT JOIN profiles ep ON ep.user_id = h.edited_by_user_id
+      WHERE h.task_id = ${taskId}
+      ORDER BY h.created_at DESC
+    `);
+
+    const history = rows.map((r: Record<string, unknown>) => ({
+      id: r.id,
+      taskId: r.task_id,
+      editedByUserId: r.edited_by_user_id,
+      createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      editorDisplayName: r.editor_display_name ?? null,
+      editorAvatarUrl: r.editor_avatar_url ?? null,
+      previousText: r.previous_text != null ? String(r.previous_text) : null,
+      nextText: r.next_text != null ? String(r.next_text) : null,
+      attachments: [] as { id: string; fileName: string; downloadUrl: string }[],
+    }));
+
+    const historyIds = history.map((h) => h.id as string).filter(Boolean);
+    if (historyIds.length > 0) {
+      const atts = await db
+        .select({
+          id: taskDescriptionAttachment.id,
+          descriptionHistoryId: taskDescriptionAttachment.descriptionHistoryId,
+          fileName: taskDescriptionAttachment.fileName,
+        })
+        .from(taskDescriptionAttachment)
+        .where(inArray(taskDescriptionAttachment.descriptionHistoryId, historyIds));
+
+      const byHistory = new Map<string, typeof atts>();
+      for (const a of atts) {
+        const hid = a.descriptionHistoryId as string;
+        const list = byHistory.get(hid) ?? [];
+        list.push(a);
+        byHistory.set(hid, list);
+      }
+
+      for (const h of history) {
+        const list = byHistory.get(h.id as string) ?? [];
+        h.attachments = list.map((a) => ({
+          id: a.id as string,
+          fileName: a.fileName,
+          downloadUrl: `/api/tasks/${taskId}/description-attachments/${a.id}`,
+        }));
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      history,
+    });
+  } catch (e) {
+    console.error("[description-history] GET error:", e);
+    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+  }
+}

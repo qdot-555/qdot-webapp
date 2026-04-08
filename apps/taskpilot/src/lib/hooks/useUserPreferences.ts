@@ -5,6 +5,9 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api-client";
+import { API } from "@/lib/api-paths";
+import { API_ERRORS } from "@/lib/constants";
 
 // ============================================================================
 // Types
@@ -46,13 +49,11 @@ export function useUserPreferences() {
   return useQuery({
     queryKey: userPreferencesKeys.all,
     queryFn: async () => {
-      const res = await fetch("/api/preferences");
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to fetch preferences");
-      }
-      const data = await res.json();
-      return (data.preferences ?? {}) as UserPreferences;
+      const data = await apiClient.get<{ preferences?: UserPreferences }>(
+        API.PREFERENCES,
+        API_ERRORS.PREFERENCES_LOAD
+      );
+      return (data?.preferences ?? {}) as UserPreferences;
     },
     staleTime: 1000 * 60 * 5, // 5 minutes
   });
@@ -83,17 +84,12 @@ export function useUpdateUserPreferences() {
   return useMutation({
     mutationFn: async (arg: MutateArg) => {
       const { patch, silent } = normalizeMutateArg(arg);
-      const res = await fetch("/api/preferences", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to update preferences");
-      }
-      const data = await res.json();
-      return { preferences: data.preferences as UserPreferences, silent };
+      const data = await apiClient.patch<{ preferences: UserPreferences }>(
+        API.PREFERENCES,
+        patch,
+        API_ERRORS.PREFERENCES_UPDATE
+      );
+      return { preferences: data.preferences, silent };
     },
     onMutate: async (arg: MutateArg) => {
       const { patch } = normalizeMutateArg(arg);

@@ -5,9 +5,8 @@ import Link from "next/link";
 import { useState, useEffect, useCallback, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { FcGoogle } from "react-icons/fc";
-import { BsMicrosoft } from "react-icons/bs";
 import { Loader2, Mail } from "lucide-react";
+import { AuthOAuthButtons } from "@/components/auth/AuthOAuthButtons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -77,14 +76,18 @@ function SignupPageContent() {
   const searchParams = useSearchParams();
   const redirectUrl = searchParams.get("redirect");
   const invitationPending = searchParams.get("invitation") === "pending";
+  const emailFromUrl = searchParams.get("email") ?? "";
   const [isLoading, setIsLoading] = useState(false);
   const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [isAuthSuccess, setIsAuthSuccess] = useState(false);
   const [authLoadingStep, setAuthLoadingStep] = useState<AuthLoadingStep>("authenticating");
 
-  // Check if this is an invitation-related signup
-  const isInvitationSignup = invitationPending || (redirectUrl?.includes("/invite/") ?? false);
+  // Check if this is an invitation-related signup (org invite or customer portal invite)
+  const isInvitationSignup =
+    invitationPending ||
+    (redirectUrl?.includes("/invite/") ?? false) ||
+    (redirectUrl?.includes("/invite-customer-portal") ?? false);
 
   // Form validation hook
   const {
@@ -98,7 +101,7 @@ function SignupPageContent() {
     firstErrorField,
     setErrors,
   } = useFormValidation({
-    initialValues: initialFormData,
+    initialValues: { ...initialFormData, email: emailFromUrl },
     validators: formValidators,
   });
 
@@ -131,7 +134,7 @@ function SignupPageContent() {
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const { name, value } = e.target;
-      setValue(name as keyof SignupFormData, value);
+      setValue(name as any, value);
     },
     [setValue]
   );
@@ -139,7 +142,7 @@ function SignupPageContent() {
   // Handle field blur for validation
   const handleFieldBlur = useCallback(
     (fieldName: keyof SignupFormData) => () => {
-      handleBlur(fieldName);
+      handleBlur(fieldName as any);
     },
     [handleBlur]
   );
@@ -337,41 +340,12 @@ function SignupPageContent() {
               </div>
             )}
 
-            {/* OAuth Buttons */}
-            <div className="mb-6 flex gap-3 justify-center">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={() => handleOAuthSignUp("google")}
-                disabled={isOAuthLoading !== null || isLoading}
-                aria-label="Sign up with Google"
-                title="Sign up with Google"
-                className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
-              >
-                {isOAuthLoading === "google" ? (
-                  <span className="h-5 w-5 animate-spin rounded-full border-2 border-gray-300 border-t-blue-600" />
-                ) : (
-                  <FcGoogle className="h-5 w-5" />
-                )}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={() => handleOAuthSignUp("azure")}
-                disabled={isOAuthLoading !== null || isLoading}
-                aria-label="Sign up with Microsoft"
-                title="Sign up with Microsoft"
-                className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
-              >
-                {isOAuthLoading === "microsoft" ? (
-                  <span className="h-5 w-5 animate-spin rounded-full border-2 border-gray-300 border-t-blue-600" />
-                ) : (
-                  <BsMicrosoft className="h-5 w-5 text-[#00A4EF]" />
-                )}
-              </Button>
-            </div>
+            <AuthOAuthButtons
+              onGoogleClick={() => handleOAuthSignUp("google")}
+              onMicrosoftClick={() => handleOAuthSignUp("azure")}
+              disabled={isLoading}
+              oauthLoading={isOAuthLoading}
+            />
 
             {/* Divider */}
             <div className="mb-6 flex items-center gap-3">

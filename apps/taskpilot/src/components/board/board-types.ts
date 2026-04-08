@@ -1,0 +1,77 @@
+/**
+ * Shared types for board and task components.
+ */
+
+export type ColumnDTO = {
+  id: string;
+  name: string;
+  position?: number;
+  /** Show quick-add footer in this column when board allows task creation (default true). */
+  quickAddEnabled?: boolean;
+};
+
+export type TaskDTO = {
+  id: string;
+  title: string;
+  description?: string | null;
+  columnId: string;
+  position?: number;
+  priority?: "low" | "medium" | "high" | "urgent";
+  assigneeUserId?: string | null;
+  customerId?: string | null;
+  dueDate?: string | null;
+  assigneeDisplayName?: string | null;
+  assigneeAvatarUrl?: string | null;
+  recurrenceType?: string | null;
+  recurrenceConfig?: Record<string, unknown> | null;
+  recurrenceTemplateId?: string | null;
+  /** ISO timestamps for board sorting */
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  customerName?: string | null;
+};
+
+export type Member = { userId: string; displayName: string; avatarUrl: string | null };
+
+export type DelegationRelatedChangeValue = { from: string | null; to: string | null };
+
+export type DelegationAttachmentEntry = {
+  id: string;
+  fileName: string;
+  downloadUrl: string;
+};
+
+export type DelegationEntry = {
+  id: string;
+  fromAssigneeUserId: string | null;
+  toAssigneeUserId: string | null;
+  delegatedByUserId: string;
+  createdAt: string;
+  fromDisplayName: string | null;
+  fromAvatarUrl: string | null;
+  toDisplayName: string | null;
+  toAvatarUrl: string | null;
+  byDisplayName: string | null;
+  byAvatarUrl: string | null;
+  reason: string | null;
+  relatedChanges: Record<string, DelegationRelatedChangeValue> | null;
+  attachments: DelegationAttachmentEntry[];
+};
+
+export type DescriptionHistoryAttachmentEntry = {
+  id: string;
+  fileName: string;
+  downloadUrl: string;
+};
+
+export type DescriptionHistoryEntry = {
+  id: string;
+  taskId: string;
+  editedByUserId: string;
+  createdAt: string;
+  editorDisplayName: string | null;
+  editorAvatarUrl: string | null;
+  previousText: string | null;
+  nextText: string | null;
+  attachments: DescriptionHistoryAttachmentEntry[];
+};

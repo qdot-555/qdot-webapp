@@ -8,6 +8,13 @@ export interface ValidationResult {
   message?: string;
 }
 
+// Validation constants (single source of truth)
+export const VALIDATION = {
+  PHONE: { MIN_DIGITS: 10, MAX_DIGITS: 15 },
+  PIN_CODE: { MIN: 5, MAX: 6 },
+  OTP_LENGTH: 6,
+} as const;
+
 // Email validation
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -49,10 +56,10 @@ export function validatePhone(phone: string): ValidationResult {
     return { valid: false, message: "Phone number contains invalid characters" };
   }
   const digitsOnly = trimmed.replace(/[\s\-\(\)\+]/g, "");
-  if (digitsOnly.length < 10) {
-    return { valid: false, message: "Phone number must be at least 10 digits" };
+  if (digitsOnly.length < VALIDATION.PHONE.MIN_DIGITS) {
+    return { valid: false, message: `Phone number must be at least ${VALIDATION.PHONE.MIN_DIGITS} digits` };
   }
-  if (digitsOnly.length > 15) {
+  if (digitsOnly.length > VALIDATION.PHONE.MAX_DIGITS) {
     return { valid: false, message: "Phone number is too long" };
   }
   return { valid: true };
@@ -64,8 +71,9 @@ export function validatePinCode(pinCode: string): ValidationResult {
   if (!trimmed) {
     return { valid: false, message: "Pin code is required" };
   }
-  if (!/^\d{5,6}$/.test(trimmed)) {
-    return { valid: false, message: "Pin code must be 5-6 digits" };
+  const re = new RegExp(`^\\d{${VALIDATION.PIN_CODE.MIN},${VALIDATION.PIN_CODE.MAX}}$`);
+  if (!re.test(trimmed)) {
+    return { valid: false, message: `Pin code must be ${VALIDATION.PIN_CODE.MIN}-${VALIDATION.PIN_CODE.MAX} digits` };
   }
   return { valid: true };
 }
@@ -121,6 +129,28 @@ export function validatePassword(password: string): ValidationResult {
   
   if (additionalMet < 2) {
     return { valid: false, message: "Password is too weak. Add more variety." };
+  }
+  return { valid: true };
+}
+
+/** Login-only: password required (no strength check). */
+export function validatePasswordLogin(password: string): ValidationResult {
+  const trimmed = password.trim();
+  if (!trimmed) {
+    return { valid: false, message: "Password is required" };
+  }
+  return { valid: true };
+}
+
+/** OTP code validation (e.g. 6-digit). */
+export function validateOtp(otp: string, length = VALIDATION.OTP_LENGTH): ValidationResult {
+  const trimmed = otp.trim();
+  if (!trimmed) {
+    return { valid: false, message: "Enter the 6-digit code" };
+  }
+  const re = new RegExp(`^\\d{${length}}$`);
+  if (!re.test(trimmed)) {
+    return { valid: false, message: "Enter a valid 6-digit code" };
   }
   return { valid: true };
 }

@@ -5,9 +5,8 @@ import Link from "next/link";
 import { useState, useCallback, useEffect, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { FcGoogle } from "react-icons/fc";
-import { BsMicrosoft } from "react-icons/bs";
 import { AlertCircle, ArrowRight, CheckCircle2, Loader2, Mail, Phone } from "lucide-react";
+import { AuthOAuthButtons } from "@/components/auth/AuthOAuthButtons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
@@ -15,68 +14,59 @@ import { FormField } from "@/components/ui/form-field";
 import { PasswordInput } from "@/components/ui/password-input";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
 import { useFormValidation, type FieldConfig } from "@/lib/hooks/useFormValidation";
-import type { ValidationResult } from "@/lib/validations/form-validation";
+import {
+  validateEmail,
+  validatePhone,
+  validatePasswordLogin,
+  validateOtp,
+} from "@/lib/validations/form-validation";
 import AuthLoadingOverlay, { type AuthLoadingStep } from "@/components/auth/AuthLoadingOverlay";
 
 type LoginTab = "email" | "mobile";
+type MobileLoginMode = "password" | "otp";
 
 interface LoginFormData extends Record<string, unknown> {
   email: string;
   phone: string;
   password: string;
+  otp: string;
 }
 
 const initialFormData: LoginFormData = {
   email: "",
   phone: "",
   password: "",
+  otp: "",
 };
 
-/**
- * Validates email format
- */
-function validateEmail(input: string): ValidationResult {
-  const trimmed = input.trim();
-  if (!trimmed) return { valid: false, message: "Email address is required" };
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(trimmed)) {
-    return { valid: false, message: "Please enter a valid email address" };
-  }
-  return { valid: true };
-}
-
-/**
- * Validates phone number format
- */
-function validatePhone(input: string): ValidationResult {
-  const trimmed = input.trim();
-  if (!trimmed) return { valid: false, message: "Phone number is required" };
-  const digitsOnly = trimmed.replace(/[\s\-\(\)\+]/g, "");
-  if (digitsOnly.length < 7 || !/^\d+$/.test(digitsOnly)) {
-    return { valid: false, message: "Please enter a valid phone number (min. 7 digits)" };
-  }
-  return { valid: true };
-}
-
-/**
- * Validates that password is provided (login doesn't need strength check)
- */
-function validatePassword(input: string): ValidationResult {
-  const trimmed = input.trim();
-  if (!trimmed) return { valid: false, message: "Password is required" };
-  return { valid: true };
+/** Normalize phone to E.164 format for Supabase (e.g. +919876543210) */
+function normalizePhoneForE164(phone: string): string {
+  const digits = phone.replace(/\D/g, "");
+  if (digits.startsWith("91") && digits.length === 12) return `+${digits}`;
+  if (digits.length === 10) return `+91${digits}`;
+  if (!phone.startsWith("+")) return `+${digits}`;
+  return `+${digits}`;
 }
 
 // Form validators configuration for email tab
 const emailValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
   email: { validator: (v) => validateEmail(v as string) },
-  password: { validator: (v) => validatePassword(v as string) },
+  password: { validator: (v) => validatePasswordLogin(v as string) },
 };
 
-// Form validators configuration for mobile tab
-const mobileValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
+// Form validators configuration for mobile tab (password mode)
+const mobilePasswordValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
   phone: { validator: (v) => validatePhone(v as string) },
-  password: { validator: (v) => validatePassword(v as string) },
+  password: { validator: (v) => validatePasswordLogin(v as string) },
+};
+
+// Form validators for mobile tab (OTP mode - phone only for step 1)
+const mobileOtpPhoneValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
+  phone: { validator: (v) => validatePhone(v as string) },
+};
+
+const mobileOtpCodeValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
+  otp: { validator: (v) => validateOtp(v as string) },
 };
 
 // Error types for specific error handling
@@ -91,13 +81,15 @@ type AuthErrorType =
 interface AuthError {
   type: AuthErrorType;
   message: string;
-  field?: "email" | "phone" | "password"; // Which field the error relates to
+  field?: "email" | "phone" | "password" | "otp"; // Which field the error relates to
 }
 
 function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [tab, setTab] = useState<LoginTab>("email");
+  const [mobileLoginMode, setMobileLoginMode] = useState<MobileLoginMode>("otp");
+  const [otpStep, setOtpStep] = useState<"phone" | "otp">("phone");
   const [isLoading, setIsLoading] = useState(false);
   const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
   const [authError, setAuthError] = useState<AuthError | null>(null);
@@ -114,7 +106,13 @@ function LoginPageContent() {
   // Check if this is an invitation-related login
   const isInvitationLogin = invitationPending || (redirectUrl?.includes("/invite/") ?? false);
 
-  // Form validation hook - validators change based on active tab
+  // Form validation hook - validators change based on active tab and mode
+  const getMobileValidators = () => {
+    if (mobileLoginMode === "otp") {
+      return otpStep === "phone" ? mobileOtpPhoneValidators : mobileOtpCodeValidators;
+    }
+    return mobilePasswordValidators;
+  };
   const {
     values: formData,
     errors,
@@ -127,16 +125,24 @@ function LoginPageContent() {
     setErrors,
   } = useFormValidation<LoginFormData>({
     initialValues: initialFormData,
-    validators: tab === "email" ? emailValidators : mobileValidators,
+    validators: tab === "email" ? emailValidators : getMobileValidators(),
     validateOnChange: true,
     validateOnBlur: true,
   });
 
-  // Clear errors when switching tabs
+  // Clear errors when switching tabs or mobile mode
   useEffect(() => {
     setErrors({});
     setAuthError(null);
   }, [tab, setErrors]);
+
+  // Reset OTP step when switching to password mode or changing tab
+  useEffect(() => {
+    if (tab !== "mobile" || mobileLoginMode === "password") {
+      setOtpStep("phone");
+      setValue("otp", "");
+    }
+  }, [tab, mobileLoginMode, setValue]);
 
   // Clear auth error when user starts typing
   const handleChange = useCallback(
@@ -238,8 +244,107 @@ function LoginPageContent() {
     }
   }
 
+  /** Send OTP to phone (step 1 of OTP flow) */
+  async function handleSendOtp(e?: React.FormEvent | React.MouseEvent) {
+    e?.preventDefault();
+    setAuthError(null);
+    const isValid = validateAll();
+    if (!isValid) {
+      focusFirstError();
+      toast.error("Please enter a valid phone number");
+      return;
+    }
+    const phone = normalizePhoneForE164(formData.phone as string);
+    setIsLoading(true);
+    try {
+      const supabase = createSupabaseBrowser();
+      const { error } = await supabase.auth.signInWithOtp({ phone });
+      if (error) {
+        setAuthError({
+          type: "generic_error",
+          message: error.message || "Failed to send OTP. Please try again.",
+          field: "phone",
+        });
+        setIsLoading(false);
+        return;
+      }
+      toast.success("OTP sent! Check your phone.");
+      setOtpStep("otp");
+      setValue("otp", "");
+    } catch {
+      setAuthError({
+        type: "network_error",
+        message: "Failed to send OTP. Please check your connection.",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  /** Verify OTP and sign in (step 2 of OTP flow) */
+  async function handleVerifyOtp(e: FormEvent) {
+    e.preventDefault();
+    setAuthError(null);
+    const isValid = validateAll();
+    if (!isValid) {
+      focusFirstError();
+      toast.error("Please enter the 6-digit code");
+      return;
+    }
+    const phone = normalizePhoneForE164(formData.phone as string);
+    const token = (formData.otp as string).trim();
+    setIsLoading(true);
+    try {
+      const supabase = createSupabaseBrowser();
+      const { data, error } = await supabase.auth.verifyOtp({
+        phone,
+        token,
+        type: "sms",
+      });
+      if (error) {
+        setAuthError({
+          type: "generic_error",
+          message: error.message || "Invalid or expired code. Please try again.",
+          field: "otp",
+        });
+        setIsLoading(false);
+        return;
+      }
+      if (data?.user) {
+        setIsAuthSuccess(true);
+        setAuthLoadingStep("loading-profile");
+        toast.success("Signed in successfully!");
+        setTimeout(() => {
+          setAuthLoadingStep("loading-workspace");
+          setTimeout(() => {
+            setAuthLoadingStep("redirecting");
+            router.push(redirectUrl || "/dashboard");
+          }, 400);
+        }, 400);
+      }
+    } catch {
+      setAuthError({
+        type: "network_error",
+        message: "An unexpected error occurred. Please try again.",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+
+    // OTP flow uses separate handlers
+    if (tab === "mobile" && mobileLoginMode === "otp") {
+      if (otpStep === "otp") {
+        handleVerifyOtp(e);
+      } else {
+        // Step "phone": Enter triggers Send OTP
+        handleSendOtp(e);
+      }
+      return;
+    }
 
     // Clear any previous auth errors
     setAuthError(null);
@@ -450,41 +555,12 @@ function LoginPageContent() {
               </div>
             )}
 
-            {/* OAuth Buttons */}
-            <div className="mb-6 flex gap-3 justify-center">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={() => handleOAuthSignIn("google")}
-                disabled={isOAuthLoading !== null || isLoading}
-                aria-label="Sign in with Google"
-                title="Sign in with Google"
-                className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
-              >
-                {isOAuthLoading === "google" ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
-                ) : (
-                  <FcGoogle className="h-5 w-5" />
-                )}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={() => handleOAuthSignIn("azure")}
-                disabled={isOAuthLoading !== null || isLoading}
-                aria-label="Sign in with Microsoft"
-                title="Sign in with Microsoft"
-                className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
-              >
-                {isOAuthLoading === "microsoft" ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-[#00A4EF]" />
-                ) : (
-                  <BsMicrosoft className="h-5 w-5 text-[#00A4EF]" />
-                )}
-              </Button>
-            </div>
+            <AuthOAuthButtons
+              onGoogleClick={() => handleOAuthSignIn("google")}
+              onMicrosoftClick={() => handleOAuthSignIn("azure")}
+              disabled={isLoading}
+              oauthLoading={isOAuthLoading}
+            />
 
             {/* Divider */}
             <div className="mb-6 flex items-center gap-3">
@@ -634,6 +710,7 @@ function LoginPageContent() {
                   role="tabpanel"
                   id="tabpanel-mobile"
                   aria-labelledby="tab-mobile"
+                  className="space-y-4"
                 >
                   <FormField
                     id="phone"
@@ -642,8 +719,12 @@ function LoginPageContent() {
                     error={errors.phone}
                     touched={touched.phone}
                     showSuccess
-                    disabled={isLoading}
-                    hint="Enter your registered phone number with country code"
+                    disabled={isLoading || (mobileLoginMode === "otp" && otpStep === "otp")}
+                    hint={
+                      mobileLoginMode === "otp" && otpStep === "otp"
+                        ? `Code sent to ${formData.phone}`
+                        : "Enter your phone number with country code"
+                    }
                   >
                     <Input
                       name="phone"
@@ -654,10 +735,51 @@ function LoginPageContent() {
                       onChange={handleChange}
                       onBlur={handleFieldBlur("phone")}
                       autoComplete="tel"
-                      autoFocus={tab === "mobile"}
-                      disabled={isLoading}
+                      autoFocus={tab === "mobile" && otpStep === "phone"}
+                      disabled={isLoading || (mobileLoginMode === "otp" && otpStep === "otp")}
                     />
                   </FormField>
+
+                  {/* OTP input - shown when OTP mode and step 2 */}
+                  {mobileLoginMode === "otp" && otpStep === "otp" && (
+                    <>
+                      <FormField
+                        id="otp"
+                        label="Verification Code"
+                        required
+                        error={errors.otp}
+                        touched={touched.otp}
+                        disabled={isLoading}
+                        hint="Enter the 6-digit code sent to your phone"
+                      >
+                        <Input
+                          name="otp"
+                          type="text"
+                          inputMode="numeric"
+                          pattern="\d{6}"
+                          maxLength={6}
+                          placeholder="123456"
+                          value={formData.otp}
+                          onChange={handleChange}
+                          onBlur={handleFieldBlur("otp")}
+                          autoComplete="one-time-code"
+                          autoFocus
+                          disabled={isLoading}
+                          className="text-center text-lg tracking-[0.5em] font-mono"
+                        />
+                      </FormField>
+                      <div className="text-right -mt-1">
+                        <button
+                          type="button"
+                          onClick={handleSendOtp}
+                          disabled={isLoading}
+                          className="text-xs text-primary hover:underline font-medium"
+                        >
+                          Resend OTP
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : (
                 <div
@@ -690,53 +812,135 @@ function LoginPageContent() {
                 </div>
               )}
 
-              {/* Password Input */}
-              <div className="space-y-2">
-                <FormField
-                  id="password"
-                  label="Password"
-                  required
-                  error={errors.password}
-                  touched={touched.password}
-                  disabled={isLoading}
-                >
-                  <PasswordInput
-                    name="password"
-                    placeholder="Enter your password"
-                    value={formData.password}
-                    onChange={handleChange}
-                    onBlur={handleFieldBlur("password")}
-                    autoComplete="current-password"
+              {/* Password Input - hidden when mobile OTP mode */}
+              {!(tab === "mobile" && mobileLoginMode === "otp") && (
+                <div className="space-y-2">
+                  <FormField
+                    id="password"
+                    label="Password"
+                    required={tab === "email" || mobileLoginMode === "password"}
+                    error={errors.password}
+                    touched={touched.password}
                     disabled={isLoading}
-                  />
-                </FormField>
-
-                {/* Forgot Password Link */}
-                <div className="text-right">
-                  <Link
-                    href="/forgot-password"
-                    className="text-xs text-primary hover:underline font-medium"
                   >
-                    Forgot password?
-                  </Link>
-                </div>
-              </div>
+                    <PasswordInput
+                      name="password"
+                      placeholder="Enter your password"
+                      value={formData.password}
+                      onChange={handleChange}
+                      onBlur={handleFieldBlur("password")}
+                      autoComplete="current-password"
+                      disabled={isLoading}
+                    />
+                  </FormField>
 
-              {/* Submit Button */}
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={isLoading || isOAuthLoading !== null}
-              >
-                {isLoading ? (
-                  <span className="flex items-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Signing in...
-                  </span>
-                ) : (
-                  "Sign In"
-                )}
-              </Button>
+                  {/* Forgot Password Link */}
+                  <div className="flex items-center justify-between">
+                    {tab === "mobile" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileLoginMode(mobileLoginMode === "password" ? "otp" : "password");
+                          setOtpStep("phone");
+                          setAuthError(null);
+                        }}
+                        className="text-xs text-primary hover:underline font-medium"
+                      >
+                        {mobileLoginMode === "password" ? "Login with OTP" : "Login with password"}
+                      </button>
+                    )}
+                    <Link
+                      href="/forgot-password"
+                      className="text-xs text-primary hover:underline font-medium ml-auto"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              {/* Mobile OTP: Send OTP button (step 1) */}
+              {tab === "mobile" && mobileLoginMode === "otp" && otpStep === "phone" && (
+                <div className="space-y-2">
+                  <Button
+                    type="button"
+                    className="w-full"
+                    disabled={isLoading || isOAuthLoading !== null}
+                    onClick={handleSendOtp}
+                  >
+                    {isLoading ? (
+                      <span className="flex items-center gap-2">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Sending OTP...
+                      </span>
+                    ) : (
+                      "Send OTP"
+                    )}
+                  </Button>
+                  <div className="text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileLoginMode("password");
+                        setOtpStep("phone");
+                        setAuthError(null);
+                      }}
+                      className="text-xs text-primary hover:underline font-medium"
+                    >
+                      Login with password
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Mobile OTP step 2: Back to phone / Login with password */}
+              {tab === "mobile" && mobileLoginMode === "otp" && otpStep === "otp" && (
+                <div className="flex items-center justify-between text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOtpStep("phone");
+                      setValue("otp", "");
+                      setAuthError(null);
+                    }}
+                    className="text-primary hover:underline font-medium"
+                  >
+                    Change number
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileLoginMode("password");
+                      setOtpStep("phone");
+                      setValue("otp", "");
+                      setAuthError(null);
+                    }}
+                    className="text-primary hover:underline font-medium"
+                  >
+                    Login with password
+                  </button>
+                </div>
+              )}
+
+              {/* Submit Button - Sign In or Verify OTP */}
+              {!(tab === "mobile" && mobileLoginMode === "otp" && otpStep === "phone") && (
+                <Button
+                  type="submit"
+                  className="w-full"
+                  disabled={isLoading || isOAuthLoading !== null}
+                >
+                  {isLoading ? (
+                    <span className="flex items-center gap-2">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      {tab === "mobile" && mobileLoginMode === "otp" ? "Verifying..." : "Signing in..."}
+                    </span>
+                  ) : tab === "mobile" && mobileLoginMode === "otp" && otpStep === "otp" ? (
+                    "Verify & Sign In"
+                  ) : (
+                    "Sign In"
+                  )}
+                </Button>
+              )}
             </form>
 
             {/* Link to signup */}

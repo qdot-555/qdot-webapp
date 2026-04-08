@@ -17,7 +17,6 @@ import {
   Layers,
   GripVertical,
   AlertTriangle,
-  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -348,10 +347,11 @@ function DeleteConfirmDialog({
           <Button
             variant="destructive"
             onClick={onConfirm}
+            loading={isPending}
+            loadingText="Deleting branch..."
             disabled={isPending || hasChildren}
             title={hasChildren ? "Cannot delete branch with sub-branches" : undefined}
           >
-            {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Delete Branch
           </Button>
         </DialogFooter>

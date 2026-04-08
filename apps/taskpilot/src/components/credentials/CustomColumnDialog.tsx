@@ -3,11 +3,12 @@
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Trash2, Plus, Loader2, GripVertical } from "lucide-react";
+import { Trash2, Plus, GripVertical } from "lucide-react";
 import { useCreateColumn, useDeleteColumn, type CustomColumn } from "@/lib/hooks/useCredentials";
 
 interface CustomColumnDialogProps {
@@ -102,7 +103,7 @@ export function CustomColumnDialog({ open, onOpenChange, orgId, columns }: Custo
                       disabled={deletingId === col.id}
                     >
                       {deletingId === col.id ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <LoadingSpinner size="sm" className="h-4 w-4" />
                       ) : (
                         <Trash2 className="h-4 w-4" />
                       )}
@@ -154,13 +155,11 @@ export function CustomColumnDialog({ open, onOpenChange, orgId, columns }: Custo
               <Button
                 size="sm"
                 onClick={handleAddColumn}
+                loading={createColumn.isPending}
+                loadingText="Adding..."
                 disabled={!newColumnName.trim() || createColumn.isPending}
               >
-                {createColumn.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <Plus className="mr-2 h-4 w-4" />
-                )}
+                <Plus className="mr-2 h-4 w-4" />
                 Add Column
               </Button>
             </div>

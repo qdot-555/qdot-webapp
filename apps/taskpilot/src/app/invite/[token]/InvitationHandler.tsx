@@ -13,7 +13,6 @@ import {
   AlertCircle,
   CheckCircle2,
   XCircle,
-  Loader2,
   PartyPopper,
   ArrowRight,
   LogIn,
@@ -21,6 +20,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -295,7 +295,6 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
   const handleAccept = async () => {
     // Prevent double-clicks or processing if already accepting
     if (status === "accepting" || status === "success") {
-      console.log("[InvitationHandler] Accept blocked - already processing:", status);
       return;
     }
 
@@ -310,11 +309,9 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
       return;
     }
 
-    console.log("[InvitationHandler] Accepting invitation:", token);
     setStatus("accepting");
     try {
       await acceptInvitation.mutateAsync(token);
-      console.log("[InvitationHandler] Invitation accepted successfully");
       setStatus("success");
       // Clear any remaining context
       sessionStorage.removeItem(INVITATION_CONTEXT_KEY);
@@ -483,7 +480,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
                 // Still checking auth status
                 <motion.div variants={staggerItem}>
                   <Button size="lg" className="w-full" disabled>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <LoadingSpinner size="sm" className="mr-2" />
                     Checking...
                   </Button>
                 </motion.div>
@@ -501,7 +498,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
                       disabled={status === "accepting" || status === "declining"}
                     >
                       {status === "accepting" ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <LoadingSpinner size="sm" className="mr-2" />
                       ) : (
                         <CheckCircle2 className="mr-2 h-4 w-4" />
                       )}
@@ -516,7 +513,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
                       onClick={handleDecline}
                       disabled={status === "accepting" || status === "declining"}
                     >
-                      {status === "declining" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      {status === "declining" && <LoadingSpinner size="sm" className="mr-2" />}
                       Decline
                     </Button>
                   </motion.div>

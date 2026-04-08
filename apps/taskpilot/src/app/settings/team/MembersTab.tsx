@@ -10,7 +10,6 @@ import {
   MoreHorizontal,
   UserMinus,
   ChevronDown,
-  Loader2,
   Search,
   Building2,
   Star,
@@ -604,9 +603,9 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
             <Button
               variant="destructive"
               onClick={handleRemove}
-              disabled={removeMember.isPending}
+              loading={removeMember.isPending}
+              loadingText="Removing member..."
             >
-              {removeMember.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Remove
             </Button>
           </DialogFooter>

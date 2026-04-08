@@ -1,7 +1,8 @@
 "use client";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { Loader2, LayoutGrid } from "lucide-react";
+import { LayoutGrid } from "lucide-react";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 
 // ============================================================================
 // Types
@@ -94,7 +95,7 @@ export default function AuthLoadingOverlay({
                 }}
               />
               <div className="absolute inset-0 flex items-center justify-center">
-                <Loader2 className="h-6 w-6 text-primary animate-pulse" />
+                <LoadingSpinner size="md" className="text-primary" />
               </div>
             </div>
 

@@ -10,7 +10,6 @@ import {
   Plus,
   Copy,
   Check,
-  Loader2,
   MoreHorizontal,
   RefreshCw,
   Link2,
@@ -320,9 +319,9 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
             <Button
               variant="destructive"
               onClick={handleCancel}
-              disabled={cancelInvitation.isPending}
+              loading={cancelInvitation.isPending}
+              loadingText="Revoking invitation..."
             >
-              {cancelInvitation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Revoke
             </Button>
           </DialogFooter>
