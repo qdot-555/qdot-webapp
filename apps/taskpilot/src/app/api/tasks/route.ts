@@ -9,6 +9,7 @@ import { recordDelegation } from "@/lib/delegation";
 import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
+const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
 
 const recurrenceConfigSchema = z
   .object({
@@ -32,6 +33,8 @@ const CreateBody = z.object({
   assigneeUserId: z.string().uuid().optional().nullable(),
   customerId: z.string().uuid().optional().nullable(),
   dueDate: z.string().optional().nullable(),
+  originalEstimateMinutes: estimateMinutesSchema.optional().nullable(),
+  remainingEstimateMinutes: estimateMinutesSchema.optional().nullable(),
   recurrenceType: z.enum(["none", "daily", "weekly", "monthly", "custom", "minute"]).optional(),
   recurrenceConfig: recurrenceConfigSchema,
 });
@@ -56,6 +59,8 @@ export async function POST(req: NextRequest) {
       assigneeUserId,
       customerId,
       dueDate,
+      originalEstimateMinutes,
+      remainingEstimateMinutes,
       recurrenceType,
       recurrenceConfig,
     } = parsed;
@@ -108,6 +113,9 @@ export async function POST(req: NextRequest) {
 
     const hasRecurrence =
       recurrenceType && recurrenceType !== "none";
+    const normalizedOriginalEstimateMinutes = originalEstimateMinutes ?? null;
+    const normalizedRemainingEstimateMinutes =
+      remainingEstimateMinutes ?? normalizedOriginalEstimateMinutes;
     const now = new Date();
     const initialLastGenerated =
       hasRecurrence && dueDate ? new Date(dueDate) : hasRecurrence ? now : null;
@@ -124,6 +132,8 @@ export async function POST(req: NextRequest) {
         assigneeUserId: assigneeUserId ?? null,
         customerId: customerId ?? null,
         dueDate: dueDate ? new Date(dueDate) : null,
+        originalEstimateMinutes: normalizedOriginalEstimateMinutes,
+        remainingEstimateMinutes: normalizedRemainingEstimateMinutes,
         completedAt: columnRow.columnKind === "done" ? now : null,
         position: Number(c),
         recurrenceType: hasRecurrence ? recurrenceType : null,
@@ -141,6 +151,8 @@ export async function POST(req: NextRequest) {
         assigneeUserId: tasks.assigneeUserId,
         customerId: tasks.customerId,
         dueDate: tasks.dueDate,
+        originalEstimateMinutes: tasks.originalEstimateMinutes,
+        remainingEstimateMinutes: tasks.remainingEstimateMinutes,
         recurrenceType: tasks.recurrenceType,
         recurrenceConfig: tasks.recurrenceConfig,
         recurrenceTemplateId: tasks.recurrenceTemplateId,
@@ -166,6 +178,8 @@ export async function POST(req: NextRequest) {
         assigneeUserId: assigneeUserId ?? null,
         customerId: customerId ?? null,
         dueDate: firstInstanceDue,
+        originalEstimateMinutes: normalizedOriginalEstimateMinutes,
+        remainingEstimateMinutes: normalizedRemainingEstimateMinutes,
         completedAt: null,
         position: Number(colCount),
         recurrenceType: null,

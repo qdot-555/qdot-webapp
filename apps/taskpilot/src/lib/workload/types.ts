@@ -126,6 +126,44 @@ export type WorkloadTrendPoint = {
   createdTasks: number;
 };
 
+export type WorkloadTimeSummary = {
+  totalLoggedMinutes: number;
+  worklogCount: number;
+  taskCountWithLoggedTime: number;
+  averageMinutesPerEntry: number;
+};
+
+export type WorkloadTimeAssigneeRow = {
+  userId: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  loggedMinutes: number;
+  worklogCount: number;
+};
+
+export type WorkloadTimeTrendPoint = {
+  bucketStart: string;
+  bucketLabel: string;
+  loggedMinutes: number;
+};
+
+export type WorkloadTimeTaskRow = {
+  taskId: string;
+  taskTitle: string;
+  boardId: string;
+  boardName: string;
+  loggedMinutes: number;
+  worklogCount: number;
+  lastLoggedAt: string | null;
+};
+
+export type WorkloadTimeReport = {
+  summary: WorkloadTimeSummary;
+  assignees: WorkloadTimeAssigneeRow[];
+  trendSeries: WorkloadTimeTrendPoint[];
+  topTasks: WorkloadTimeTaskRow[];
+};
+
 export type WorkloadCapacityRow = {
   userId: string;
   displayName: string | null;
@@ -186,6 +224,7 @@ export type WorkloadSuccessResponse = {
     members: WorkloadCapacityRow[];
   };
   drilldownPreview: WorkloadDrilldownPreview[];
+  time: WorkloadTimeReport;
 };
 
 export type WorkloadErrorResponse = {

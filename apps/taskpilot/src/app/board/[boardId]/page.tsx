@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
 import { getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks, profiles, customers } from "@/db/schema";
-import { eq, asc, and } from "drizzle-orm";
+import { boards, columns, tasks, profiles, customers, taskWorklogs } from "@/db/schema";
+import { eq, asc, and, sql } from "drizzle-orm";
 import BoardClient from "./BoardClient";
 import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
 
@@ -53,6 +53,16 @@ export default async function BoardPage(context: {
     .where(eq(columns.boardId, boardId))
     .orderBy(asc(columns.position));
 
+  const taskWorklogSummary = db
+    .select({
+      taskId: taskWorklogs.taskId,
+      loggedMinutes: sql<number>`coalesce(sum(${taskWorklogs.minutesSpent}), 0)`.as("logged_minutes"),
+      worklogCount: sql<number>`count(${taskWorklogs.id})::int`.as("worklog_count"),
+    })
+    .from(taskWorklogs)
+    .groupBy(taskWorklogs.taskId)
+    .as("task_worklog_summary");
+
   const taskRows = await db
     .select({
       id: tasks.id,
@@ -64,6 +74,8 @@ export default async function BoardPage(context: {
       assigneeUserId: tasks.assigneeUserId,
       customerId: tasks.customerId,
       dueDate: tasks.dueDate,
+      originalEstimateMinutes: tasks.originalEstimateMinutes,
+      remainingEstimateMinutes: tasks.remainingEstimateMinutes,
       createdAt: tasks.createdAt,
       updatedAt: tasks.updatedAt,
       recurrenceType: tasks.recurrenceType,
@@ -72,10 +84,13 @@ export default async function BoardPage(context: {
       assigneeDisplayName: profiles.displayName,
       assigneeAvatarUrl: profiles.avatarUrl,
       customerName: customers.customerName,
+      loggedMinutes: taskWorklogSummary.loggedMinutes,
+      worklogCount: taskWorklogSummary.worklogCount,
     })
     .from(tasks)
     .leftJoin(profiles, eq(profiles.userId, tasks.assigneeUserId))
     .leftJoin(customers, eq(tasks.customerId, customers.id))
+    .leftJoin(taskWorklogSummary, eq(taskWorklogSummary.taskId, tasks.id))
     .where(eq(tasks.boardId, boardId))
     .orderBy(asc(tasks.position));
 
@@ -89,6 +104,10 @@ export default async function BoardPage(context: {
     assigneeUserId: t.assigneeUserId,
     customerId: t.customerId ?? null,
     dueDate: t.dueDate?.toISOString() ?? null,
+    originalEstimateMinutes: t.originalEstimateMinutes ?? null,
+    remainingEstimateMinutes: t.remainingEstimateMinutes ?? null,
+    loggedMinutes: Number(t.loggedMinutes ?? 0),
+    worklogCount: Number(t.worklogCount ?? 0),
     createdAt: t.createdAt?.toISOString() ?? null,
     updatedAt: t.updatedAt?.toISOString() ?? null,
     assigneeDisplayName: t.assigneeDisplayName ?? null,

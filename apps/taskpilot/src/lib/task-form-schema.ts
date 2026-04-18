@@ -18,6 +18,8 @@ export const TaskFormSchema = z.object({
   assigneeUserId: z.string().uuid().optional().nullable(),
   customerId: z.string().uuid().optional().nullable(),
   dueDate: z.string().optional().nullable(),
+  originalEstimate: z.string().optional(),
+  remainingEstimate: z.string().optional(),
   repeatEnabled: z.boolean().optional(),
   recurrenceType: z.enum(["daily", "weekly", "monthly", "custom", "minute"]).optional(),
   recurrenceConfig: recurrenceConfigSchema,

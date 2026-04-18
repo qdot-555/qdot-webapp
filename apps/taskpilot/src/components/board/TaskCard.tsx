@@ -6,6 +6,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { AlignLeft, GripVertical, Repeat } from "lucide-react";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { formatDueDateOnCard } from "@/lib/due-date-display";
+import { formatDurationShort } from "@/lib/worklog/utils";
 import type { TaskDTO } from "./board-types";
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -21,6 +22,84 @@ const PRIORITY_LABELS: Record<string, string> = {
   high: "High",
   urgent: "Urgent",
 };
+
+function TimeTrackingStrip({
+  loggedMinutes,
+  originalEstimateMinutes,
+  worklogCount,
+}: {
+  readonly loggedMinutes: number;
+  readonly originalEstimateMinutes: number | null;
+  readonly worklogCount: number;
+}) {
+  const hasEstimate = originalEstimateMinutes != null && originalEstimateMinutes > 0;
+  const ratio = hasEstimate ? loggedMinutes / (originalEstimateMinutes as number) : 0;
+  const over = hasEstimate && loggedMinutes > (originalEstimateMinutes as number);
+  const near = hasEstimate && !over && ratio >= 0.9;
+  const fillPercent = hasEstimate
+    ? Math.min(ratio, 1) * 100
+    : loggedMinutes > 0
+      ? 100
+      : 0;
+  const overByMinutes = over
+    ? loggedMinutes - (originalEstimateMinutes as number)
+    : 0;
+
+  const barColor = over
+    ? "bg-red-500"
+    : near
+      ? "bg-amber-500"
+      : hasEstimate
+        ? "bg-emerald-500"
+        : "bg-muted-foreground/40";
+
+  const summaryText = hasEstimate
+    ? `${formatDurationShort(loggedMinutes)} / ${formatDurationShort(originalEstimateMinutes)}`
+    : `${formatDurationShort(loggedMinutes)} logged`;
+
+  const logsText =
+    worklogCount > 0
+      ? `${worklogCount} ${worklogCount === 1 ? "log" : "logs"}`
+      : null;
+
+  return (
+    <div className="space-y-1">
+      <div
+        className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        role="progressbar"
+        aria-valuenow={hasEstimate ? Math.round(ratio * 100) : 0}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label="Time logged versus estimate"
+      >
+        <div
+          className={`h-full ${barColor} transition-[width] duration-300`}
+          style={{ width: `${fillPercent}%` }}
+        />
+      </div>
+      <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground tabular-nums">
+        <span
+          className={
+            over ? "font-medium text-red-700 dark:text-red-400" : undefined
+          }
+        >
+          {summaryText}
+        </span>
+        {over ? (
+          <span className="font-medium text-red-700 dark:text-red-400">
+            · {formatDurationShort(overByMinutes)} over
+          </span>
+        ) : null}
+        {logsText ? (
+          <>
+            <span aria-hidden>·</span>
+            <span>{logsText}</span>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export function TaskCard({
   task,
@@ -45,7 +124,15 @@ export function TaskCard({
     recurrenceTemplateId,
     customerName,
     description,
+    originalEstimateMinutes,
+    loggedMinutes,
+    worklogCount,
   } = task;
+  const loggedMinutesValue = loggedMinutes ?? 0;
+  const worklogCountValue = worklogCount ?? 0;
+  const showTimeStrip =
+    loggedMinutesValue > 0 ||
+    (originalEstimateMinutes != null && originalEstimateMinutes > 0);
   const isRecurringTemplate = Boolean(recurrenceType && !recurrenceTemplateId);
   const hasDescription = Boolean(description?.trim());
   const {
@@ -164,6 +251,13 @@ export function TaskCard({
             ) : null}
           </div>
         )}
+        {showTimeStrip ? (
+          <TimeTrackingStrip
+            loggedMinutes={loggedMinutesValue}
+            originalEstimateMinutes={originalEstimateMinutes ?? null}
+            worklogCount={worklogCountValue}
+          />
+        ) : null}
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             {assigneeDisplayName ? (

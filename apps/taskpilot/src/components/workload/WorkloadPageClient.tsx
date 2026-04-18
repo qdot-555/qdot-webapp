@@ -16,6 +16,7 @@ import { WorkloadDrilldownSheet, type DrilldownState } from "@/components/worklo
 import { WorkloadFilters } from "@/components/workload/WorkloadFilters";
 import { WorkloadHeader } from "@/components/workload/WorkloadHeader";
 import { WorkloadKpiCards } from "@/components/workload/WorkloadKpiCards";
+import { WorklogInsights } from "@/components/workload/WorklogInsights";
 import {
   isWorkloadFiltersEqual,
   parseWorkloadFilters,
@@ -197,6 +198,8 @@ export default function WorkloadPageClient() {
               })
             }
           />
+
+          <WorklogInsights data={data} />
 
           <WorkloadAssigneeTable
             rows={filteredAssignees}

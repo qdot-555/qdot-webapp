@@ -12,6 +12,7 @@ import { isValidDelegationStagingPath } from "@/lib/delegation-storage";
 import { isValidDescriptionStagingPath } from "@/lib/description-storage";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
+const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -31,6 +32,8 @@ const UpdateBody = z.object({
   assigneeUserId: z.string().uuid().nullable().optional(),
   customerId: z.string().uuid().nullable().optional(),
   dueDate: z.string().nullable().optional(),
+  originalEstimateMinutes: estimateMinutesSchema.nullable().optional(),
+  remainingEstimateMinutes: estimateMinutesSchema.nullable().optional(),
   delegationReason: z.string().max(2000).optional().nullable(),
   delegationAttachments: z.array(delegationAttachmentSchema).max(10).optional(),
   descriptionAttachments: z.array(delegationAttachmentSchema).max(10).optional(),
@@ -49,6 +52,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       assigneeUserId,
       customerId,
       dueDate,
+      originalEstimateMinutes,
+      remainingEstimateMinutes,
       delegationReason,
       delegationAttachments,
       descriptionAttachments = [],
@@ -165,6 +170,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       assigneeUserId?: string | null;
       customerId?: string | null;
       dueDate?: Date | null;
+      originalEstimateMinutes?: number | null;
+      remainingEstimateMinutes?: number | null;
       completedAt?: Date | null;
     } = {
       columnId: toColumnId,
@@ -176,6 +183,12 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     if (assigneeUserId !== undefined) updateData.assigneeUserId = assigneeUserId ?? null;
     if (customerId !== undefined) updateData.customerId = customerId ?? null;
     if (dueDate !== undefined) updateData.dueDate = dueDate ? new Date(dueDate) : null;
+    if (originalEstimateMinutes !== undefined) {
+      updateData.originalEstimateMinutes = originalEstimateMinutes ?? null;
+    }
+    if (remainingEstimateMinutes !== undefined) {
+      updateData.remainingEstimateMinutes = remainingEstimateMinutes ?? null;
+    }
     if (toColumnKind === "done" && fromColumnKind !== "done") {
       updateData.completedAt = new Date();
     } else if (toColumnKind !== "done" && fromColumnKind === "done") {

@@ -78,7 +78,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
   }
 
   try {
-    const { assignees, summary, urgencyBreakdown, priorityBreakdown, trendSeries, capacity, drilldownPreview, meta } =
+    const { assignees, summary, urgencyBreakdown, priorityBreakdown, trendSeries, capacity, drilldownPreview, time, meta } =
       await fetchWorkloadForWorkspace({
       workspace,
       filters: {
@@ -131,6 +131,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       trendSeries,
       capacity,
       drilldownPreview,
+      time,
     };
 
     return NextResponse.json(payload);

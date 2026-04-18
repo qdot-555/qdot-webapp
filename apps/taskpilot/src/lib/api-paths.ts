@@ -4,7 +4,10 @@
 
 export const API = {
   PROFILE: "/api/profile",
+  PROFILE_IDENTITY_VERIFICATION_START: "/api/profile/identity-verification/start",
   COMPANY_PROFILE: "/api/company-profile",
+  COMPANY_PROFILE_IDENTITY_VERIFICATION_START:
+    "/api/company-profile/identity-verification/start",
   BOARDS: "/api/boards",
   BOARD: (id: string) => `/api/boards/${id}`,
   BOARD_CLONE: (boardId: string) => `/api/boards/${boardId}/clone`,
@@ -20,6 +23,8 @@ export const API = {
   TASK_DESCRIPTION_UPLOAD: (taskId: string) => `/api/tasks/${taskId}/description-upload`,
   TASK_DESCRIPTION_ATTACHMENT: (taskId: string, attachmentId: string) =>
     `/api/tasks/${taskId}/description-attachments/${attachmentId}`,
+  TASK_WORKLOGS: (taskId: string) => `/api/tasks/${taskId}/worklogs`,
+  TASK_WORKLOG: (taskId: string, worklogId: string) => `/api/tasks/${taskId}/worklogs/${worklogId}`,
   WORKSPACES: "/api/workspaces",
   WORKSPACE_SWITCH: (workspaceId: string) => `/api/workspaces/${workspaceId}/switch`,
   WORKSPACE_MEMBERS: (workspaceId: string) => `/api/workspaces/${workspaceId}/members`,

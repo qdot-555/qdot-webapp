@@ -46,7 +46,7 @@ import { TaskCard } from "@/components/board/TaskCard";
 import { DroppableColumn } from "@/components/board/DroppableColumn";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
-import type { ColumnDTO, TaskDTO, Member } from "@/components/board/board-types";
+import type { ColumnDTO, TaskDTO, Member, TaskTimeSummary } from "@/components/board/board-types";
 import {
   BOARD_SORT_DEFAULT,
   BOARD_SORT_KINDS,
@@ -56,6 +56,7 @@ import {
   writeStoredColumnSorts,
   type BoardSortKind,
 } from "@/lib/board-task-sort";
+import { parseDurationInputToMinutes } from "@/lib/worklog/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -322,6 +323,13 @@ export default function BoardClient({
       delegation?: { reason: string; attachments: DelegationUploadedFile[] },
       descriptionAttachments?: DelegationUploadedFile[]
     ) => {
+      const originalEstimateMinutes = values.originalEstimate?.trim()
+        ? parseDurationInputToMinutes(values.originalEstimate)
+        : null;
+      const remainingEstimateMinutes = values.remainingEstimate?.trim()
+        ? parseDurationInputToMinutes(values.remainingEstimate)
+        : null;
+
       const body: Record<string, unknown> = {
         title: values.title,
         description: values.description || null,
@@ -331,6 +339,8 @@ export default function BoardClient({
         assigneeUserId: values.assigneeUserId ?? null,
         customerId: values.customerId ?? null,
         dueDate: values.dueDate || null,
+        originalEstimateMinutes,
+        remainingEstimateMinutes,
       };
       if (delegation) {
         body.delegationReason = delegation.reason;
@@ -360,6 +370,8 @@ export default function BoardClient({
                 assigneeUserId: values.assigneeUserId ?? null,
                 customerId: values.customerId ?? null,
                 dueDate: values.dueDate || null,
+                originalEstimateMinutes,
+                remainingEstimateMinutes,
                 assigneeDisplayName: assignee?.displayName ?? null,
                 assigneeAvatarUrl: assignee?.avatarUrl ?? null,
               }
@@ -404,6 +416,33 @@ export default function BoardClient({
     [boardId]
   );
 
+  const handleTaskTimeSummaryChange = useCallback((taskId: string, summary: TaskTimeSummary) => {
+    setItems((prev) =>
+      prev.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              originalEstimateMinutes: summary.originalEstimateMinutes,
+              remainingEstimateMinutes: summary.remainingEstimateMinutes,
+              loggedMinutes: summary.loggedMinutes,
+              worklogCount: summary.worklogCount,
+            }
+          : task
+      )
+    );
+    setEditingTask((current) =>
+      current?.id === taskId
+        ? {
+            ...current,
+            originalEstimateMinutes: summary.originalEstimateMinutes,
+            remainingEstimateMinutes: summary.remainingEstimateMinutes,
+            loggedMinutes: summary.loggedMinutes,
+            worklogCount: summary.worklogCount,
+          }
+        : current
+    );
+  }, []);
+
   const submitQuickAdd = useCallback(
     async (columnId: string, titleRaw: string) => {
       const title = titleRaw.trim();
@@ -441,6 +480,8 @@ export default function BoardClient({
           recurrenceType?: string | null;
           recurrenceConfig?: Record<string, unknown> | null;
           recurrenceTemplateId?: string | null;
+          originalEstimateMinutes?: number | null;
+          remainingEstimateMinutes?: number | null;
         };
         const assignee = raw.assigneeUserId ? members.find((m) => m.userId === raw.assigneeUserId) : null;
         const task: TaskDTO = {
@@ -449,6 +490,10 @@ export default function BoardClient({
           customerId: raw.customerId ?? null,
           assigneeDisplayName: assignee?.displayName ?? null,
           assigneeAvatarUrl: assignee?.avatarUrl ?? null,
+          originalEstimateMinutes: raw.originalEstimateMinutes ?? null,
+          remainingEstimateMinutes: raw.remainingEstimateMinutes ?? null,
+          loggedMinutes: 0,
+          worklogCount: 0,
           recurrenceType: raw.recurrenceType ?? null,
           recurrenceConfig: raw.recurrenceConfig ?? null,
           recurrenceTemplateId: raw.recurrenceTemplateId ?? null,
@@ -1261,6 +1306,7 @@ export default function BoardClient({
           onTaskDeleted={(id) => setItems((prev) => prev.filter((t) => t.id !== id))}
           onAfterMutate={() => router.refresh()}
           onTaskCloned={(newTaskId) => setPendingScrollTaskId(newTaskId)}
+          onTaskTimeSummaryChange={handleTaskTimeSummaryChange}
         />
       )}
 

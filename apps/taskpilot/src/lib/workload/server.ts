@@ -14,6 +14,9 @@ import type {
   WorkloadPriorityKey,
   WorkloadRangePreset,
   WorkloadTaskPreview,
+  WorkloadTimeAssigneeRow,
+  WorkloadTimeTaskRow,
+  WorkloadTimeTrendPoint,
   WorkloadTrendGranularity,
   WorkloadTrendPoint,
 } from "@/lib/workload/types";
@@ -55,6 +58,35 @@ type SqlTrendRow = {
   overdue_tasks: number;
   completed_tasks: number;
   created_tasks: number;
+};
+
+type SqlTimeSummaryRow = {
+  total_logged_minutes: number;
+  worklog_count: number;
+  task_count_with_logged_time: number;
+};
+
+type SqlTimeAssigneeAggRow = {
+  user_id: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  logged_minutes: number;
+  worklog_count: number;
+};
+
+type SqlTimeTrendRow = {
+  bucket_start: string;
+  logged_minutes: number;
+};
+
+type SqlTimeTaskRow = {
+  task_id: string;
+  task_title: string;
+  board_id: string;
+  board_name: string;
+  logged_minutes: number;
+  worklog_count: number;
+  last_logged_at: string | null;
 };
 
 type SqlDrilldownRow = {
@@ -280,6 +312,17 @@ export async function fetchWorkloadForWorkspace(params: {
     defaultWeeklyTaskCapacity: number;
     members: WorkloadCapacityRow[];
   };
+  time: {
+    summary: {
+      totalLoggedMinutes: number;
+      worklogCount: number;
+      taskCountWithLoggedTime: number;
+      averageMinutesPerEntry: number;
+    };
+    assignees: WorkloadTimeAssigneeRow[];
+    trendSeries: WorkloadTimeTrendPoint[];
+    topTasks: WorkloadTimeTaskRow[];
+  };
   meta: {
     asOf: string;
     startOfTodayUtc: string;
@@ -295,6 +338,7 @@ export async function fetchWorkloadForWorkspace(params: {
   const rangeStart = getRangeStart(now, rangePreset);
   const rangeStartIso = rangeStart.toISOString();
   const trendEndIso = startOfTodayUtc.toISOString();
+  const timeTrendEndIso = now.toISOString();
   const intervalSql = granularity === "week" ? sql.raw("'7 days'") : sql.raw("'1 day'");
 
   const boardFilter = boardId ? sql`AND b.id = ${boardId}::uuid` : sql``;
@@ -583,6 +627,121 @@ export async function fetchWorkloadForWorkspace(params: {
     createdTasks: Number(row.created_tasks),
   }));
 
+  const timeSummaryResult = await db.execute<SqlTimeSummaryRow>(sql`
+    SELECT
+      COALESCE(SUM(w.minutes_spent), 0)::int AS total_logged_minutes,
+      COUNT(w.id)::int AS worklog_count,
+      COUNT(DISTINCT w.task_id)::int AS task_count_with_logged_time
+    FROM task_worklogs w
+    INNER JOIN tasks t ON t.id = w.task_id
+    INNER JOIN boards b ON b.id = t.board_id
+    WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+      ${boardFilter}
+      ${assigneeFilter}
+      ${priorityFilter}
+      AND w.started_at >= ${rangeStartIso}::timestamptz
+      AND w.started_at <= ${timeTrendEndIso}::timestamptz
+  `);
+  const timeSummaryRow = (Array.from(timeSummaryResult)[0] as SqlTimeSummaryRow | undefined) ?? {
+    total_logged_minutes: 0,
+    worklog_count: 0,
+    task_count_with_logged_time: 0,
+  };
+
+  const timeAssigneeResult = await db.execute<SqlTimeAssigneeAggRow>(sql`
+    SELECT
+      w.author_user_id::text AS user_id,
+      p.display_name AS display_name,
+      p.avatar_url AS avatar_url,
+      COALESCE(SUM(w.minutes_spent), 0)::int AS logged_minutes,
+      COUNT(w.id)::int AS worklog_count
+    FROM task_worklogs w
+    INNER JOIN tasks t ON t.id = w.task_id
+    INNER JOIN boards b ON b.id = t.board_id
+    LEFT JOIN profiles p ON p.user_id = w.author_user_id
+    WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+      ${boardFilter}
+      ${assigneeFilter}
+      ${priorityFilter}
+      AND w.started_at >= ${rangeStartIso}::timestamptz
+      AND w.started_at <= ${timeTrendEndIso}::timestamptz
+    GROUP BY w.author_user_id, p.display_name, p.avatar_url
+    ORDER BY logged_minutes DESC, worklog_count DESC, p.display_name ASC
+  `);
+  const timeAssignees: WorkloadTimeAssigneeRow[] = (
+    Array.from(timeAssigneeResult) as unknown as SqlTimeAssigneeAggRow[]
+  ).map((row) => ({
+    userId: row.user_id,
+    displayName: row.display_name ?? null,
+    avatarUrl: row.avatar_url ?? null,
+    loggedMinutes: Number(row.logged_minutes ?? 0),
+    worklogCount: Number(row.worklog_count ?? 0),
+  }));
+
+  const timeTrendResult = await db.execute<SqlTimeTrendRow>(sql`
+    SELECT
+      gs.bucket_start::text AS bucket_start,
+      (
+        SELECT COALESCE(SUM(w.minutes_spent), 0)::int
+        FROM task_worklogs w
+        INNER JOIN tasks t ON t.id = w.task_id
+        INNER JOIN boards b ON b.id = t.board_id
+        WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+          ${boardFilter}
+          ${assigneeFilter}
+          ${priorityFilter}
+          AND w.started_at >= gs.bucket_start
+          AND w.started_at < gs.bucket_start + ${intervalSql}::interval
+      ) AS logged_minutes
+    FROM generate_series(
+      ${rangeStartIso}::timestamptz,
+      ${timeTrendEndIso}::timestamptz,
+      ${intervalSql}::interval
+    ) AS gs(bucket_start)
+    ORDER BY gs.bucket_start ASC
+  `);
+  const timeTrendSeries: WorkloadTimeTrendPoint[] = (
+    Array.from(timeTrendResult) as unknown as SqlTimeTrendRow[]
+  ).map((row) => ({
+    bucketStart: row.bucket_start,
+    bucketLabel: formatBucketLabel(row.bucket_start, granularity),
+    loggedMinutes: Number(row.logged_minutes ?? 0),
+  }));
+
+  const timeTopTasksResult = await db.execute<SqlTimeTaskRow>(sql`
+    SELECT
+      t.id::text AS task_id,
+      t.title AS task_title,
+      b.id::text AS board_id,
+      b.name AS board_name,
+      COALESCE(SUM(w.minutes_spent), 0)::int AS logged_minutes,
+      COUNT(w.id)::int AS worklog_count,
+      MAX(w.started_at)::text AS last_logged_at
+    FROM task_worklogs w
+    INNER JOIN tasks t ON t.id = w.task_id
+    INNER JOIN boards b ON b.id = t.board_id
+    WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+      ${boardFilter}
+      ${assigneeFilter}
+      ${priorityFilter}
+      AND w.started_at >= ${rangeStartIso}::timestamptz
+      AND w.started_at <= ${timeTrendEndIso}::timestamptz
+    GROUP BY t.id, t.title, b.id, b.name
+    ORDER BY logged_minutes DESC, worklog_count DESC, MAX(w.started_at) DESC
+    LIMIT 8
+  `);
+  const timeTopTasks: WorkloadTimeTaskRow[] = (
+    Array.from(timeTopTasksResult) as unknown as SqlTimeTaskRow[]
+  ).map((row) => ({
+    taskId: row.task_id,
+    taskTitle: row.task_title,
+    boardId: row.board_id,
+    boardName: row.board_name,
+    loggedMinutes: Number(row.logged_minutes ?? 0),
+    worklogCount: Number(row.worklog_count ?? 0),
+    lastLoggedAt: row.last_logged_at,
+  }));
+
   const totalAssignedOpen = assignees.reduce((sum, row) => sum + row.total, 0);
   const totalAssignedInScope = assignees.reduce(
     (sum, row) => sum + row.total + (includeCompleted ? row.completed : 0),
@@ -687,6 +846,23 @@ export async function fetchWorkloadForWorkspace(params: {
       unit: "tasks",
       defaultWeeklyTaskCapacity: DEFAULT_WEEKLY_TASK_CAPACITY,
       members: capacityMembers,
+    },
+    time: {
+      summary: {
+        totalLoggedMinutes: Number(timeSummaryRow.total_logged_minutes ?? 0),
+        worklogCount: Number(timeSummaryRow.worklog_count ?? 0),
+        taskCountWithLoggedTime: Number(timeSummaryRow.task_count_with_logged_time ?? 0),
+        averageMinutesPerEntry:
+          Number(timeSummaryRow.worklog_count ?? 0) > 0
+            ? Math.round(
+                Number(timeSummaryRow.total_logged_minutes ?? 0) /
+                  Number(timeSummaryRow.worklog_count ?? 0)
+              )
+            : 0,
+      },
+      assignees: timeAssignees,
+      trendSeries: timeTrendSeries,
+      topTasks: timeTopTasks,
     },
     meta: {
       asOf: now.toISOString(),

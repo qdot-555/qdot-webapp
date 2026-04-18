@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import { ChevronDown, Copy, Paperclip, Repeat, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Collapsible,
@@ -51,13 +52,36 @@ import { DelegateTaskConfirmDialog } from "@/components/board/DelegateTaskConfir
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { DescriptionAttachmentsCumulative } from "@/components/board/DescriptionAttachmentsCumulative";
 import { TaskActivityTimeline } from "@/components/board/TaskActivityTimeline";
-import type { Member, TaskDTO } from "@/components/board/board-types";
+import { TaskWorklogPanel } from "@/components/board/TaskWorklogPanel";
+import type { Member, TaskDTO, TaskTimeSummary } from "@/components/board/board-types";
 import { TaskFormSchema, type TaskFormValues } from "@/lib/task-form-schema";
 import { cn } from "@/lib/utils";
+import {
+  formatDurationShort,
+  minutesToDurationInput,
+  parseDurationInputToMinutes,
+} from "@/lib/worklog/utils";
 
 type ColumnLite = { id: string; name: string };
 
 type CustomerLite = { id: string; customerName: string; email: string };
+
+function MetaSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-lg border bg-muted/10 p-4">
+      <div className="mb-4">
+        <h3 className="text-sm font-semibold">{title}</h3>
+      </div>
+      <div className="space-y-4">{children}</div>
+    </section>
+  );
+}
 
 function emptyCreateValues(columnId: string): TaskFormValues {
   return {
@@ -68,6 +92,8 @@ function emptyCreateValues(columnId: string): TaskFormValues {
     assigneeUserId: null,
     customerId: null,
     dueDate: "",
+    originalEstimate: "",
+    remainingEstimate: "",
     repeatEnabled: false,
     recurrenceType: "daily",
     recurrenceConfig: { interval: 1 },
@@ -339,6 +365,7 @@ export type TaskFormSheetProps =
       /** Called after a successful duplicate (new task id). */
       onTaskCloned?: (newTaskId: string) => void;
       onAfterMutate?: () => void;
+      onTaskTimeSummaryChange?: (taskId: string, summary: TaskTimeSummary) => void;
     };
 
 export function TaskFormSheet(props: TaskFormSheetProps) {
@@ -354,6 +381,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const dueId = useId();
   const customerFieldId = useId();
   const assigneeId = useId();
+  const originalEstimateId = useId();
+  const remainingEstimateId = useId();
   const repeatCheckboxId = useId();
 
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -395,6 +424,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       assigneeUserId: editTask.assigneeUserId ?? null,
       customerId: editTask.customerId ?? null,
       dueDate: editTask.dueDate ? editTask.dueDate.slice(0, 10) : "",
+      originalEstimate: minutesToDurationInput(editTask.originalEstimateMinutes),
+      remainingEstimate: minutesToDurationInput(editTask.remainingEstimateMinutes),
       repeatEnabled: false,
       recurrenceType: "daily",
       recurrenceConfig: { interval: 1 },
@@ -462,13 +493,60 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const { ref: titleRef, ...titleField } = form.register("title");
 
-  const sharedFields = (
-    <>
-      <div className="space-y-6">
-        <div className="space-y-1.5">
-          <Label htmlFor={titleId}>Title</Label>
+  const parseEstimatePayload = () => {
+    form.clearErrors(["originalEstimate", "remainingEstimate"]);
+
+    const originalEstimateRaw = form.getValues("originalEstimate") ?? "";
+    const remainingEstimateRaw = form.getValues("remainingEstimate") ?? "";
+
+    const originalEstimateMinutes = originalEstimateRaw.trim()
+      ? parseDurationInputToMinutes(originalEstimateRaw)
+      : null;
+    if (originalEstimateRaw.trim() && originalEstimateMinutes == null) {
+      form.setError("originalEstimate", {
+        type: "manual",
+        message: "Use a duration like 4h or 2h 30m.",
+      });
+      return null;
+    }
+
+    const remainingEstimateMinutes = remainingEstimateRaw.trim()
+      ? parseDurationInputToMinutes(remainingEstimateRaw)
+      : null;
+    if (remainingEstimateRaw.trim() && remainingEstimateMinutes == null) {
+      form.setError("remainingEstimate", {
+        type: "manual",
+        message: "Use a duration like 4h or 2h 30m.",
+      });
+      return null;
+    }
+
+    return {
+      originalEstimateMinutes,
+      remainingEstimateMinutes,
+    };
+  };
+
+  const currentColumnName =
+    props.columns.find((c) => c.id === (isEdit ? editTask?.columnId : form.watch("columnId")))?.name ?? "Task";
+  const currentPriority = form.watch("priority") ?? editTask?.priority ?? "medium";
+
+  const issueOverview = (
+    <section className="rounded-lg border bg-background p-5">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="font-medium uppercase tracking-[0.18em]">
+            {isEdit && editTask ? `Task ${editTask.id.slice(0, 8).toUpperCase()}` : "New issue"}
+          </span>
+          <Badge variant="outline">{currentColumnName}</Badge>
+          <Badge variant="secondary" className="capitalize">
+            {currentPriority}
+          </Badge>
+        </div>
+
+        <div className="space-y-2">
           {readOnly ? (
-            <p className="font-medium">{editTask?.title}</p>
+            <h2 className="text-2xl font-semibold tracking-tight">{editTask?.title}</h2>
           ) : (
             <Input
               id={titleId}
@@ -478,195 +556,171 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 titleRef(el);
               }}
               placeholder="Task title"
+              className="h-auto border-0 px-0 text-2xl font-semibold shadow-none focus-visible:ring-0"
             />
           )}
           {!readOnly && form.formState.errors.title && (
             <p className="text-xs text-red-500">{form.formState.errors.title.message}</p>
           )}
+          <p className="text-sm text-muted-foreground">
+            Keep the task summary on the left and issue metadata on the right, similar to classic Jira.
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+
+  const descriptionSection = (
+    <section className="rounded-lg border bg-background p-5">
+      <div className="space-y-3">
+        <div>
+          <h3 className="text-sm font-semibold">Description</h3>
+        </div>
+        {readOnly ? (
+          <>
+            <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+              {(editTask?.description ?? "").trim() || "Add a description for this issue."}
+            </p>
+            {editTask ? <DescriptionAttachmentsCumulative taskId={editTask.id} /> : null}
+          </>
+        ) : (
+          <>
+            <AutoDescriptionField form={form} id={descId} />
+            <div className="mt-2 space-y-2">
+              <input
+                ref={descriptionFileInputRef}
+                type="file"
+                className="sr-only"
+                multiple
+                onChange={(e) => {
+                  const list = e.target.files;
+                  if (!list?.length) return;
+                  setDescriptionDraftFiles((prev) => [...prev, ...Array.from(list)]);
+                  e.target.value = "";
+                }}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5"
+                  onClick={() => descriptionFileInputRef.current?.click()}
+                >
+                  <Paperclip className="h-3.5 w-3.5" />
+                  Attach files
+                </Button>
+                {descriptionDraftFiles.length > 0 ? (
+                  <span className="text-xs text-muted-foreground">
+                    {descriptionDraftFiles.length} file(s) — uploaded when you save
+                  </span>
+                ) : null}
+              </div>
+              {descriptionDraftFiles.length > 0 ? (
+                <ul className="flex flex-col gap-1.5">
+                  {descriptionDraftFiles.map((f, i) => (
+                    <li
+                      key={`${f.name}-${i}-${f.size}`}
+                      className="flex max-w-full items-center justify-between gap-2 rounded-md border bg-muted/30 px-2 py-1.5 text-xs"
+                    >
+                      <span className="min-w-0 truncate">{f.name}</span>
+                      <button
+                        type="button"
+                        className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        onClick={() =>
+                          setDescriptionDraftFiles((prev) => prev.filter((_, j) => j !== i))
+                        }
+                        aria-label={`Remove ${f.name}`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
+
+  const detailsRail = (
+    <div className="space-y-4">
+      <MetaSection title="Details">
+        <div className="space-y-1.5">
+          <Label htmlFor={columnFieldId}>Status</Label>
+          {readOnly ? (
+            <p className="text-sm">{currentColumnName}</p>
+          ) : (
+            <Select value={form.watch("columnId")} onValueChange={(v) => form.setValue("columnId", v)}>
+              <SelectTrigger id={columnFieldId}>
+                <SelectValue placeholder="Select column" />
+              </SelectTrigger>
+              <SelectContent>
+                {props.columns.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {!readOnly && form.formState.errors.columnId && (
+            <p className="text-xs text-red-500">{form.formState.errors.columnId.message}</p>
+          )}
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor={descId}>Description</Label>
+          <Label htmlFor={priorityId}>Priority</Label>
           {readOnly ? (
-            <>
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {(editTask?.description ?? "").trim() || "—"}
-              </p>
-              {editTask ? <DescriptionAttachmentsCumulative taskId={editTask.id} /> : null}
-            </>
+            <p className="text-sm capitalize">{editTask?.priority ?? "medium"}</p>
           ) : (
-            <>
-              <AutoDescriptionField form={form} id={descId} />
-              <div className="mt-2 space-y-2">
-                <input
-                  ref={descriptionFileInputRef}
-                  type="file"
-                  className="sr-only"
-                  multiple
-                  onChange={(e) => {
-                    const list = e.target.files;
-                    if (!list?.length) return;
-                    setDescriptionDraftFiles((prev) => [...prev, ...Array.from(list)]);
-                    e.target.value = "";
-                  }}
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-1.5"
-                    onClick={() => descriptionFileInputRef.current?.click()}
-                  >
-                    <Paperclip className="h-3.5 w-3.5" />
-                    Attach files
-                  </Button>
-                  {descriptionDraftFiles.length > 0 ? (
-                    <span className="text-xs text-muted-foreground">
-                      {descriptionDraftFiles.length} file(s) — uploaded when you save
-                    </span>
-                  ) : null}
-                </div>
-                {descriptionDraftFiles.length > 0 ? (
-                  <ul className="flex flex-col gap-1.5">
-                    {descriptionDraftFiles.map((f, i) => (
-                      <li
-                        key={`${f.name}-${i}-${f.size}`}
-                        className="flex max-w-full items-center justify-between gap-2 rounded-md border bg-muted/30 px-2 py-1.5 text-xs"
-                      >
-                        <span className="min-w-0 truncate">{f.name}</span>
-                        <button
-                          type="button"
-                          className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                          onClick={() =>
-                            setDescriptionDraftFiles((prev) => prev.filter((_, j) => j !== i))
-                          }
-                          aria-label={`Remove ${f.name}`}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
-            </>
+            <Select
+              value={form.watch("priority") ?? "medium"}
+              onValueChange={(v) => form.setValue("priority", v as TaskFormValues["priority"])}
+            >
+              <SelectTrigger id={priorityId}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="low">Low</SelectItem>
+                <SelectItem value="medium">Medium</SelectItem>
+                <SelectItem value="high">High</SelectItem>
+                <SelectItem value="urgent">Urgent</SelectItem>
+              </SelectContent>
+            </Select>
           )}
         </div>
-      </div>
 
-      <Separator />
-
-      <div className="space-y-4">
-        <h3 className="text-sm font-semibold text-foreground">Details</h3>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor={columnFieldId}>Column</Label>
-            {readOnly ? (
-              <p className="text-sm">
-                {props.columns.find((c) => c.id === editTask?.columnId)?.name ?? editTask?.columnId}
-              </p>
-            ) : (
-              <Select value={form.watch("columnId")} onValueChange={(v) => form.setValue("columnId", v)}>
-                <SelectTrigger id={columnFieldId}>
-                  <SelectValue placeholder="Select column" />
-                </SelectTrigger>
-                <SelectContent>
-                  {props.columns.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            {!readOnly && form.formState.errors.columnId && (
-              <p className="text-xs text-red-500">{form.formState.errors.columnId.message}</p>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={priorityId}>Priority</Label>
-            {readOnly ? (
-              <p className="text-sm capitalize">{editTask?.priority ?? "medium"}</p>
-            ) : (
-              <Select
-                value={form.watch("priority") ?? "medium"}
-                onValueChange={(v) => form.setValue("priority", v as TaskFormValues["priority"])}
-              >
-                <SelectTrigger id={priorityId}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="low">Low</SelectItem>
-                  <SelectItem value="medium">Medium</SelectItem>
-                  <SelectItem value="high">High</SelectItem>
-                  <SelectItem value="urgent">Urgent</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor={dueId}>Due date</Label>
-            {readOnly ? (
-              <p className="text-sm">
-                {editTask?.dueDate ? new Date(editTask.dueDate).toLocaleDateString() : "—"}
-              </p>
-            ) : (
-              <Input id={dueId} type="date" {...form.register("dueDate")} className="w-full" />
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={customerFieldId}>Customer</Label>
-            {readOnly ? (
-              <p className="text-sm">
-                {props.customerList.find((c) => c.id === editTask?.customerId)?.customerName ?? "—"}
-              </p>
-            ) : (
-              <Select
-                value={form.watch("customerId") ?? "none"}
-                onValueChange={(v) => form.setValue("customerId", v === "none" ? null : v)}
-              >
-                <SelectTrigger id={customerFieldId}>
-                  <SelectValue placeholder="No customer" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">No customer</SelectItem>
-                  {props.customerList.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.customerName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            {!readOnly && props.customerList.length === 0 && (
+        <div className="space-y-1.5">
+          <Label htmlFor={assigneeId}>Assignee</Label>
+          {readOnly ? (
+            <p className="text-sm">{editTask?.assigneeDisplayName ?? "Unassigned"}</p>
+          ) : isEdit ? (
+            <>
               <p className="text-xs text-muted-foreground">
-                No customers yet.{" "}
-                <Link href="/settings/customers" className="underline">
-                  Add in Settings
-                </Link>
+                Reassigning opens delegation. Unassigning saves immediately.
               </p>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <Separator />
-
-      <div className="space-y-1.5">
-        <Label htmlFor={assigneeId}>Assignee</Label>
-        {readOnly ? (
-          <p className="text-sm">{editTask?.assigneeDisplayName ?? "Unassigned"}</p>
-        ) : isEdit ? (
-          <>
-            <p className="text-xs text-muted-foreground">
-              Choosing someone new opens delegation (reason and optional files). Unassign saves
-              immediately.
-            </p>
-            <Select value={form.watch("assigneeUserId") ?? "none"} onValueChange={handleEditAssigneeChange}>
+              <Select value={form.watch("assigneeUserId") ?? "none"} onValueChange={handleEditAssigneeChange}>
+                <SelectTrigger id={assigneeId}>
+                  <SelectValue placeholder="Unassigned" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Unassigned</SelectItem>
+                  {props.members.map((m) => (
+                    <SelectItem key={m.userId} value={m.userId}>
+                      {m.displayName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
+          ) : (
+            <Select
+              value={form.watch("assigneeUserId") ?? "none"}
+              onValueChange={(v) => form.setValue("assigneeUserId", v === "none" ? null : v)}
+            >
               <SelectTrigger id={assigneeId}>
                 <SelectValue placeholder="Unassigned" />
               </SelectTrigger>
@@ -679,27 +733,110 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 ))}
               </SelectContent>
             </Select>
-          </>
-        ) : (
-          <Select
-            value={form.watch("assigneeUserId") ?? "none"}
-            onValueChange={(v) => form.setValue("assigneeUserId", v === "none" ? null : v)}
-          >
-            <SelectTrigger id={assigneeId}>
-              <SelectValue placeholder="Unassigned" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Unassigned</SelectItem>
-              {props.members.map((m) => (
-                <SelectItem key={m.userId} value={m.userId}>
-                  {m.displayName}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </div>
-    </>
+          )}
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor={dueId}>Due date</Label>
+          {readOnly ? (
+            <p className="text-sm">
+              {editTask?.dueDate ? new Date(editTask.dueDate).toLocaleDateString() : "—"}
+            </p>
+          ) : (
+            <Input id={dueId} type="date" {...form.register("dueDate")} className="w-full" />
+          )}
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor={customerFieldId}>Customer</Label>
+          {readOnly ? (
+            <p className="text-sm">
+              {props.customerList.find((c) => c.id === editTask?.customerId)?.customerName ?? "—"}
+            </p>
+          ) : (
+            <Select
+              value={form.watch("customerId") ?? "none"}
+              onValueChange={(v) => form.setValue("customerId", v === "none" ? null : v)}
+            >
+              <SelectTrigger id={customerFieldId}>
+                <SelectValue placeholder="No customer" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">No customer</SelectItem>
+                {props.customerList.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.customerName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {!readOnly && props.customerList.length === 0 && (
+            <p className="text-xs text-muted-foreground">
+              No customers yet.{" "}
+              <Link href="/settings/customers" className="underline">
+                Add in Settings
+              </Link>
+            </p>
+          )}
+        </div>
+      </MetaSection>
+
+      <MetaSection title="Estimates">
+        <div className="space-y-1.5">
+          <Label htmlFor={originalEstimateId}>Original estimate</Label>
+          {readOnly ? (
+            <p className="text-sm">
+              {editTask?.originalEstimateMinutes
+                ? formatDurationShort(editTask.originalEstimateMinutes)
+                : "—"}
+            </p>
+          ) : (
+            <>
+              <Input
+                id={originalEstimateId}
+                placeholder="e.g. 8h"
+                {...form.register("originalEstimate")}
+              />
+              <p className="text-xs text-muted-foreground">Examples: 2h, 45m, 1h 30m</p>
+            </>
+          )}
+          {!readOnly && form.formState.errors.originalEstimate && (
+            <p className="text-xs text-red-500">{form.formState.errors.originalEstimate.message}</p>
+          )}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={remainingEstimateId}>Remaining estimate</Label>
+          {readOnly ? (
+            <p className="text-sm">
+              {editTask?.remainingEstimateMinutes
+                ? formatDurationShort(editTask.remainingEstimateMinutes)
+                : "—"}
+            </p>
+          ) : (
+            <>
+              <Input
+                id={remainingEstimateId}
+                placeholder="e.g. 4h"
+                {...form.register("remainingEstimate")}
+              />
+              <p className="text-xs text-muted-foreground">Leave blank to keep it unset.</p>
+            </>
+          )}
+          {!readOnly && form.formState.errors.remainingEstimate && (
+            <p className="text-xs text-red-500">{form.formState.errors.remainingEstimate.message}</p>
+          )}
+        </div>
+      </MetaSection>
+
+      {isEdit && editTask ? (
+        <TaskWorklogPanel
+          task={editTask}
+          readOnly={readOnly}
+          onSummaryChange={(summary) => props.onTaskTimeSummaryChange?.(editTask.id, summary)}
+        />
+      ) : null}
+    </div>
   );
 
   const recurrenceCreateBlock =
@@ -765,8 +902,21 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       </div>
     ) : null;
 
-  const sheetTitle =
-    isCreate ? "New Task" : readOnly ? "Task details" : `Edit: ${editTask?.title ?? "Task"}`;
+  const detailsLayout = (
+    <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
+      <div className="space-y-4 px-4 py-4 lg:flex-1 lg:min-w-0 lg:overflow-y-auto">
+        {issueOverview}
+        {descriptionSection}
+        {recurrenceCreateBlock}
+        {editRecurrenceNotice}
+      </div>
+      <aside className="space-y-4 border-t px-4 py-4 lg:w-[320px] lg:shrink-0 lg:border-l lg:border-t-0 lg:overflow-y-auto">
+        {detailsRail}
+      </aside>
+    </div>
+  );
+
+  const sheetTitle = isCreate ? "Create task" : "Task details";
 
   return (
     <>
@@ -774,12 +924,15 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         <SheetContent
           side="right"
           className={cn(
-            "flex h-full w-full flex-col gap-0 border-l p-0 sm:max-w-xl",
+            "flex h-full w-full flex-col gap-0 border-l p-0 lg:max-w-6xl",
             "[&>button]:top-3.5"
           )}
         >
           <SheetHeader className="shrink-0 space-y-1 border-b px-4 py-4 text-left">
             <SheetTitle className="pr-8">{sheetTitle}</SheetTitle>
+            <p className="pr-8 text-sm text-muted-foreground">
+              Open the issue, keep metadata visible, and log time without leaving the task view.
+            </p>
           </SheetHeader>
 
           {readOnly && editTask ? (
@@ -793,12 +946,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 </div>
                 <TabsContent
                   value="details"
-                  className="min-h-0 flex-1 overflow-y-auto px-4 py-4 data-[state=inactive]:hidden"
+                  className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden lg:flex lg:flex-col lg:overflow-hidden"
                 >
-                  <div className="space-y-6">
-                    {sharedFields}
-                    {editRecurrenceNotice}
-                  </div>
+                  {detailsLayout}
                 </TabsContent>
                 <TabsContent
                   value="activity"
@@ -817,6 +967,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             <form
               className="flex min-h-0 flex-1 flex-col"
               onSubmit={form.handleSubmit(async (values) => {
+                const estimatePayload = parseEstimatePayload();
+                if (!estimatePayload) return;
+
                 if (isCreate) {
                   try {
                     props.setSubmitting(true);
@@ -846,6 +999,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         assigneeUserId: values.assigneeUserId || null,
                         customerId: values.customerId || null,
                         dueDate: values.dueDate || null,
+                        originalEstimateMinutes: estimatePayload.originalEstimateMinutes,
+                        remainingEstimateMinutes: estimatePayload.remainingEstimateMinutes,
                         ...recurrencePayload,
                       }),
                     });
@@ -861,6 +1016,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       assigneeUserId?: string | null;
                       customerId?: string | null;
                       dueDate?: string | null;
+                      originalEstimateMinutes?: number | null;
+                      remainingEstimateMinutes?: number | null;
                       recurrenceType?: string | null;
                       recurrenceConfig?: Record<string, unknown> | null;
                       recurrenceTemplateId?: string | null;
@@ -874,6 +1031,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       customerId: raw.customerId ?? null,
                       assigneeDisplayName: assignee?.displayName ?? null,
                       assigneeAvatarUrl: assignee?.avatarUrl ?? null,
+                      originalEstimateMinutes: raw.originalEstimateMinutes ?? null,
+                      remainingEstimateMinutes: raw.remainingEstimateMinutes ?? null,
+                      loggedMinutes: 0,
+                      worklogCount: 0,
                       recurrenceType: raw.recurrenceType ?? null,
                       recurrenceConfig: raw.recurrenceConfig ?? null,
                       recurrenceTemplateId: raw.recurrenceTemplateId ?? null,
@@ -913,7 +1074,16 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   if (descriptionDraftFiles.length > 0) {
                     descUploads = await uploadDescriptionFiles(editTask.id, descriptionDraftFiles);
                   }
-                  await props.executeEditTaskPatch(editTask, values, undefined, descUploads);
+                  await props.executeEditTaskPatch(
+                    editTask,
+                    {
+                      ...values,
+                      originalEstimate: values.originalEstimate ?? "",
+                      remainingEstimate: values.remainingEstimate ?? "",
+                    },
+                    undefined,
+                    descUploads
+                  );
                   setDescriptionDraftFiles([]);
                   toast.success("Task updated");
                   props.onOpenChange(false);
@@ -935,11 +1105,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   </div>
                   <TabsContent
                     value="details"
-                    className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4 data-[state=inactive]:hidden"
+                    className="min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden lg:flex lg:flex-col lg:overflow-hidden"
                   >
-                    {sharedFields}
-                    {recurrenceCreateBlock}
-                    {editRecurrenceNotice}
+                    {detailsLayout}
                   </TabsContent>
                   <TabsContent
                     value="activity"
@@ -949,10 +1117,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   </TabsContent>
                 </Tabs>
               ) : (
-                <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
-                  {sharedFields}
-                  {recurrenceCreateBlock}
-                  {editRecurrenceNotice}
+                <div className="min-h-0 flex-1 overflow-y-auto lg:flex lg:flex-col lg:overflow-hidden">
+                  {detailsLayout}
                 </div>
               )}
               <SheetFooter className="mt-0 shrink-0 flex-col gap-3 border-t sm:flex-row sm:items-center sm:justify-between">

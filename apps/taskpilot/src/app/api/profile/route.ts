@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getServerUser, AppUser } from "@/lib/auth";
+import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
 import { profiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
+import {
+  IdentityVerificationDetails,
+  IdentityVerificationSummary,
+} from "@/lib/identity/types";
 
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 const PatchSchema = z.object({
-  displayName: z.string().min(1, "Name is required").max(100),
+  displayName: z.string().max(100).optional().nullable(),
   jobTitle: z.string().max(100).optional().nullable(),
   department: z.string().max(100).optional().nullable(),
   phoneNumber: z.string().max(20).optional().nullable(),
@@ -44,69 +48,148 @@ const PatchSchema = z.object({
   accountHolderType: z.enum(["primary", "joint"]).optional().nullable(),
 });
 
+const profileSelectFields = {
+  email: profiles.email,
+  displayName: profiles.displayName,
+  jobTitle: profiles.jobTitle,
+  department: profiles.department,
+  phoneNumber: profiles.phoneNumber,
+  address: profiles.address,
+  city: profiles.city,
+  state: profiles.state,
+  country: profiles.country,
+  pinCode: profiles.pinCode,
+  pan: profiles.pan,
+  consentGiven: profiles.consentGiven,
+  bio: profiles.bio,
+  avatarUrl: profiles.avatarUrl,
+  bankAccountNumber: profiles.bankAccountNumber,
+  ifscCode: profiles.ifscCode,
+  accountType: profiles.accountType,
+  accountHolderType: profiles.accountHolderType,
+  identityVerificationStatus: profiles.identityVerificationStatus,
+  identityVerificationProvider: profiles.identityVerificationProvider,
+  identityVerificationReference: profiles.identityVerificationReference,
+  identityVerifiedAt: profiles.identityVerifiedAt,
+  identityVerifiedName: profiles.identityVerifiedName,
+  identityVerifiedDob: profiles.identityVerifiedDob,
+  identityVerifiedGender: profiles.identityVerifiedGender,
+  identityVerifiedAddress: profiles.identityVerifiedAddress,
+  identityVerifiedDocumentType: profiles.identityVerifiedDocumentType,
+  identityVerifiedMetadata: profiles.identityVerifiedMetadata,
+  createdAt: profiles.createdAt,
+  updatedAt: profiles.updatedAt,
+};
+
+function buildIdentityVerificationSummary(
+  row?: Record<string, unknown> | null
+): IdentityVerificationSummary {
+  return {
+    status:
+      (row?.identityVerificationStatus as IdentityVerificationSummary["status"]) ??
+      "unverified",
+    provider:
+      (row?.identityVerificationProvider as IdentityVerificationSummary["provider"]) ??
+      null,
+    reference:
+      (row?.identityVerificationReference as string | null | undefined) ?? null,
+    verifiedAt:
+      row?.identityVerifiedAt instanceof Date
+        ? row.identityVerifiedAt.toISOString()
+        : null,
+    verifiedName: (row?.identityVerifiedName as string | null | undefined) ?? null,
+    verifiedDob: (row?.identityVerifiedDob as string | null | undefined) ?? null,
+    verifiedGender:
+      (row?.identityVerifiedGender as string | null | undefined) ?? null,
+    verifiedAddress:
+      (row?.identityVerifiedAddress as string | null | undefined) ?? null,
+    verifiedDocumentType:
+      (row?.identityVerifiedDocumentType as string | null | undefined) ?? null,
+  };
+}
+
+function readMetadataString(
+  metadata: Record<string, unknown> | null,
+  key: string
+): string | null {
+  if (!metadata) return null;
+  const value = metadata[key];
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+function buildIdentityVerificationDetails(
+  row?: Record<string, unknown> | null
+): IdentityVerificationDetails {
+  const rawMetadata = row?.identityVerifiedMetadata;
+  const metadata =
+    rawMetadata && typeof rawMetadata === "object"
+      ? (rawMetadata as Record<string, unknown>)
+      : null;
+
+  return {
+    firstName: readMetadataString(metadata, "firstName"),
+    middleName: readMetadataString(metadata, "middleName"),
+    lastName: readMetadataString(metadata, "lastName"),
+    category: readMetadataString(metadata, "category"),
+    aadhaarSeedingStatus: readMetadataString(metadata, "aadhaarSeedingStatus"),
+  };
+}
+
+function buildProfileResponse(
+  row: Record<string, unknown> | undefined,
+  userEmail: string
+) {
+  return {
+    email: (row?.email as string | undefined) ?? userEmail,
+    displayName: (row?.displayName as string | null | undefined) ?? "",
+    jobTitle: (row?.jobTitle as string | null | undefined) ?? "",
+    department: (row?.department as string | null | undefined) ?? "",
+    phoneNumber: (row?.phoneNumber as string | null | undefined) ?? "",
+    address: (row?.address as string | null | undefined) ?? "",
+    city: (row?.city as string | null | undefined) ?? "",
+    state: (row?.state as string | null | undefined) ?? "",
+    country: (row?.country as string | null | undefined) ?? "",
+    pinCode: (row?.pinCode as string | null | undefined) ?? "",
+    pan: (row?.pan as string | null | undefined) ?? "",
+    consentGiven:
+      (row?.consentGiven as string | null | undefined) ?? "false",
+    bio: (row?.bio as string | null | undefined) ?? "",
+    avatarUrl: (row?.avatarUrl as string | null | undefined) ?? "",
+    bankAccountNumber:
+      (row?.bankAccountNumber as string | null | undefined) ?? "",
+    ifscCode: (row?.ifscCode as string | null | undefined) ?? "",
+    accountType:
+      (row?.accountType as "savings" | "current" | "salary" | null | undefined) ??
+      null,
+    accountHolderType:
+      (row?.accountHolderType as "primary" | "joint" | null | undefined) ?? null,
+    identityVerification: buildIdentityVerificationSummary(row),
+    identityVerificationDetails: buildIdentityVerificationDetails(row),
+    createdAt:
+      row?.createdAt instanceof Date ? row.createdAt.toISOString() : new Date().toISOString(),
+    updatedAt:
+      row?.updatedAt instanceof Date ? row.updatedAt.toISOString() : new Date().toISOString(),
+  };
+}
+
 export async function GET() {
   const user = await getServerUser();
   if (!user?.email) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  // Normalize email for consistent lookups
   const normalizedEmail = user.email.toLowerCase().trim();
 
   try {
     const row = (
       await db
-        .select({
-          email: profiles.email,
-          displayName: profiles.displayName,
-          jobTitle: profiles.jobTitle,
-          department: profiles.department,
-          phoneNumber: profiles.phoneNumber,
-          address: profiles.address,
-          city: profiles.city,
-          state: profiles.state,
-          country: profiles.country,
-          pinCode: profiles.pinCode,
-          pan: profiles.pan,
-          consentGiven: profiles.consentGiven,
-          bio: profiles.bio,
-          avatarUrl: profiles.avatarUrl,
-          // Bank Details
-          bankAccountNumber: profiles.bankAccountNumber,
-          ifscCode: profiles.ifscCode,
-          accountType: profiles.accountType,
-          accountHolderType: profiles.accountHolderType,
-          createdAt: profiles.createdAt,
-          updatedAt: profiles.updatedAt,
-        })
+        .select(profileSelectFields)
         .from(profiles)
         .where(eq(profiles.email, normalizedEmail))
         .limit(1)
     )[0];
 
-    const profile = row ?? {
-      email: user.email,
-      displayName: "",
-      jobTitle: "",
-      department: "",
-      phoneNumber: "",
-      address: "",
-      city: "",
-      state: "",
-      country: "",
-      pinCode: "",
-      pan: "",
-      consentGiven: "false",
-      bio: "",
-      avatarUrl: "",
-      // Bank Details
-      bankAccountNumber: "",
-      ifscCode: "",
-      accountType: null,
-      accountHolderType: null,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
+    const profile = buildProfileResponse(row, user.email);
     return NextResponse.json({ ok: true, profile });
   } catch (e) {
     return handleApiError(e, API_ERRORS.PROFILE_LOAD);
@@ -119,7 +202,6 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  // Normalize email for consistent lookups
   const normalizedEmail = user.email.toLowerCase().trim();
 
   let json: unknown;
@@ -142,15 +224,30 @@ export async function PATCH(req: NextRequest) {
   try {
     const existing = (
       await db
-        .select({ email: profiles.email })
+        .select({
+          email: profiles.email,
+          displayName: profiles.displayName,
+        })
         .from(profiles)
         .where(eq(profiles.email, normalizedEmail))
         .limit(1)
     )[0];
 
     const now = new Date();
+
+    // Display Name is derived from PAN verification and never sent from the
+    // client. Preserve the existing verified value; fall back to the first
+    // part of the email for brand-new profiles so the NOT NULL constraint is
+    // satisfied without forcing the user to enter anything manually.
+    const nextDisplayName =
+      (displayName && displayName.trim().length > 0
+        ? displayName.trim()
+        : null) ??
+      (existing?.displayName as string | null | undefined) ??
+      normalizedEmail.split("@")[0];
+
     const updateData = {
-      displayName,
+      displayName: nextDisplayName,
       jobTitle: jobTitle ?? null,
       department: department ?? null,
       phoneNumber: phoneNumber ?? null,
@@ -163,7 +260,6 @@ export async function PATCH(req: NextRequest) {
       consentGiven: consentGiven ?? "false",
       bio: bio ?? null,
       avatarUrl: avatarUrl ?? null,
-      // Bank Details
       bankAccountNumber: bankAccountNumber ?? null,
       ifscCode: ifscCode ? ifscCode.toUpperCase() : null,
       accountType: accountType ?? null,
@@ -171,52 +267,32 @@ export async function PATCH(req: NextRequest) {
       updatedAt: now,
     };
 
-    const returnFields = {
-      email: profiles.email,
-      displayName: profiles.displayName,
-      jobTitle: profiles.jobTitle,
-      department: profiles.department,
-      phoneNumber: profiles.phoneNumber,
-      address: profiles.address,
-      city: profiles.city,
-      state: profiles.state,
-      country: profiles.country,
-      pinCode: profiles.pinCode,
-      pan: profiles.pan,
-      consentGiven: profiles.consentGiven,
-      bio: profiles.bio,
-      avatarUrl: profiles.avatarUrl,
-      // Bank Details
-      bankAccountNumber: profiles.bankAccountNumber,
-      ifscCode: profiles.ifscCode,
-      accountType: profiles.accountType,
-      accountHolderType: profiles.accountHolderType,
-      createdAt: profiles.createdAt,
-      updatedAt: profiles.updatedAt,
-    };
-
     if (existing) {
       const updated = await db
         .update(profiles)
         .set(updateData)
         .where(eq(profiles.email, normalizedEmail))
-        .returning(returnFields);
-      return NextResponse.json({ ok: true, profile: updated[0] });
+        .returning(profileSelectFields);
+      return NextResponse.json({
+        ok: true,
+        profile: buildProfileResponse(updated[0], user.email),
+      });
     } else {
-      // New profile requires userId - get it from authenticated user
       const inserted = await db
         .insert(profiles)
         .values({
           userId: user.id,
           email: normalizedEmail,
           ...updateData,
-          createdAt: now
+          createdAt: now,
         })
-        .returning(returnFields);
-      return NextResponse.json({ ok: true, profile: inserted[0] });
+        .returning(profileSelectFields);
+      return NextResponse.json({
+        ok: true,
+        profile: buildProfileResponse(inserted[0], user.email),
+      });
     }
   } catch (e) {
     return handleApiError(e, API_ERRORS.PROFILE_UPDATE);
   }
 }
-

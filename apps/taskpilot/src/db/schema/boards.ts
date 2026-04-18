@@ -74,6 +74,8 @@ export const tasks = pgTable(
     assigneeUserId: uuid("assignee_user_id"),
     customerId: uuid("customer_id"),
     dueDate: timestamp("due_date", { withTimezone: true }),
+    originalEstimateMinutes: integer("original_estimate_minutes"),
+    remainingEstimateMinutes: integer("remaining_estimate_minutes"),
     /** Set when a task enters a done column so analytics can exclude completed work explicitly. */
     completedAt: timestamp("completed_at", { withTimezone: true }),
     position: integer("position").notNull().default(0),
@@ -95,6 +97,28 @@ export const tasks = pgTable(
     index("idx_tasks_completed_at").on(t.completedAt),
     index("idx_tasks_recurrence_template").on(t.recurrenceTemplateId),
     index("idx_tasks_recurrence_type").on(t.recurrenceType),
+  ]
+);
+
+export const taskWorklogs = pgTable(
+  "task_worklogs",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id").notNull(),
+    orgId: uuid("org_id"),
+    workspaceId: uuid("workspace_id"),
+    authorUserId: uuid("author_user_id").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    minutesSpent: integer("minutes_spent").notNull(),
+    description: text("description"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_task_worklogs_task").on(t.taskId),
+    index("idx_task_worklogs_workspace").on(t.workspaceId),
+    index("idx_task_worklogs_author").on(t.authorUserId),
+    index("idx_task_worklogs_started_at").on(t.startedAt),
   ]
 );
 

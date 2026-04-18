@@ -29,6 +29,10 @@ export type TaskDTO = {
   createdAt?: string | null;
   updatedAt?: string | null;
   customerName?: string | null;
+  originalEstimateMinutes?: number | null;
+  remainingEstimateMinutes?: number | null;
+  loggedMinutes?: number;
+  worklogCount?: number;
 };
 
 export type Member = { userId: string; displayName: string; avatarUrl: string | null };
@@ -74,4 +78,24 @@ export type DescriptionHistoryEntry = {
   previousText: string | null;
   nextText: string | null;
   attachments: DescriptionHistoryAttachmentEntry[];
+};
+
+export type TaskTimeSummary = {
+  originalEstimateMinutes: number | null;
+  remainingEstimateMinutes: number | null;
+  loggedMinutes: number;
+  worklogCount: number;
+};
+
+export type TaskWorklogEntry = {
+  id: string;
+  taskId: string;
+  authorUserId: string;
+  authorDisplayName: string | null;
+  authorAvatarUrl: string | null;
+  startedAt: string;
+  minutesSpent: number;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
 };

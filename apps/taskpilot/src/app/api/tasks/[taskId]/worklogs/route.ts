@@ -1,0 +1,80 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { db } from "@/data/store";
+import { taskWorklogs } from "@/db/schema";
+import { getServerUser } from "@/lib/auth";
+import {
+  assertCanWrite,
+  getTaskAccessContext,
+  getTaskTimeSummary,
+  listTaskWorklogs,
+  syncTaskRemainingEstimateFromWorklogs,
+} from "@/lib/worklog/server";
+
+const ParamsSchema = z.object({
+  taskId: z.string().uuid(),
+});
+
+const WorklogBody = z
+  .object({
+    startedAt: z.string().refine((value) => !Number.isNaN(new Date(value).getTime()), "Invalid start time"),
+    minutesSpent: z.number().int().min(1).max(60 * 24 * 31),
+    description: z.string().max(4000).optional().nullable(),
+  })
+  .strict();
+
+type RouteContext = { params: Promise<{ taskId: string }> };
+
+export async function GET(_req: NextRequest, context: RouteContext) {
+  try {
+    const user = await getServerUser();
+    if (!user) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { taskId } = ParamsSchema.parse(await context.params);
+    const access = await getTaskAccessContext(taskId, user.id);
+    if (!access) {
+      return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
+    }
+
+    const [summary, worklogs] = await Promise.all([getTaskTimeSummary(taskId), listTaskWorklogs(taskId)]);
+    return NextResponse.json({ ok: true, summary, worklogs });
+  } catch (error) {
+    return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
+  }
+}
+
+export async function POST(req: NextRequest, context: RouteContext) {
+  try {
+    const user = await getServerUser();
+    if (!user) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { taskId } = ParamsSchema.parse(await context.params);
+    const parsed = WorklogBody.parse(await req.json());
+    const access = await getTaskAccessContext(taskId, user.id);
+    if (!access) {
+      return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
+    }
+    if (!assertCanWrite(access.workspace)) {
+      return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
+
+    await db.insert(taskWorklogs).values({
+      taskId,
+      orgId: access.task.orgId ?? null,
+      workspaceId: access.task.workspaceId ?? null,
+      authorUserId: user.id,
+      startedAt: new Date(parsed.startedAt),
+      minutesSpent: parsed.minutesSpent,
+      description: parsed.description?.trim() ? parsed.description.trim() : null,
+    });
+
+    const summary = (await syncTaskRemainingEstimateFromWorklogs(taskId)) ?? (await getTaskTimeSummary(taskId));
+    return NextResponse.json({ ok: true, summary });
+  } catch (error) {
+    return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
+  }
+}
