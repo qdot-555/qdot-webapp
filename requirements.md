@@ -38,7 +38,7 @@ chatbot feature, send message to internal employees of org and also send message
 
 
 Reports
-employee, team, organization, daywise, monthwise, yearwise
+employee, team, organization, daywise, monthwise, yearwise -- next week
 
 delegate in a one single step
 
@@ -46,7 +46,7 @@ worklog(
     -- hours spent
     -- days spent
     -- months spent
-) -- next week
+) -- done
 
 open the task from the dashboard - (for unassigned and all other tasks show in the ribbon) -- we need to check
 
@@ -57,10 +57,14 @@ fetch person data from PAN
   - Successful responses update `identity_verification_status = verified` and persist full/first/middle/last name, category, Aadhaar seeding status, Setu verification id and traceId in `identity_verified_metadata`.
 fetch business data from GSTIN
 
-login with OTP
+login with OTP -- next week
 
-check auth with digilock to prove identity (to show identity) -- replaced with Setu PAN verification in Profile settings
+check auth with digilock to prove identity (to show identity) -- done
 
 nationality flag (software generated flag)
 
 due date for (gstfiling, incometax, MCA, TDS, ESI, PF, Professional Tax), to be fetched from server
+
+fetch password based on action type (open app and paste the details to clipboard) --next week
+
+cross organization creation

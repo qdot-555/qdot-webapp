@@ -9,6 +9,7 @@ export const credentialTypes = pgTable(
     name: text("name").notNull(),
     slug: text("slug").notNull().unique(),
     position: integer("position").notNull().default(0),
+    siteUrl: text("site_url"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

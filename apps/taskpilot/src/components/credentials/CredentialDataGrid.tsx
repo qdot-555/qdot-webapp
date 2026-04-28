@@ -26,6 +26,12 @@ import {
   LayoutList,
   ChevronsUpDown,
   FolderPlus,
+  MoreHorizontal,
+  ExternalLink,
+  Copy,
+  KeyRound,
+  ClipboardCopy,
+  Globe,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -47,6 +53,13 @@ import {
   CommandItem,
 } from "@/components/ui/command";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   useCredentials,
   useCredentialTypes,
   useDeleteCredential,
@@ -64,6 +77,13 @@ import { CustomColumnDialog } from "./CustomColumnDialog";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
 import { ExportConfirmDialog } from "./ExportConfirmDialog";
 import { ImportPreviewDialog, type ImportRow } from "./ImportPreviewDialog";
+import { ConfigureUrlDialog } from "./ConfigureUrlDialog";
+import {
+  copyToClipboard,
+  formatLoginPack,
+  openUrlInNewTab,
+  resolveLaunchUrl,
+} from "./credentialRowActions";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
@@ -134,6 +154,7 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
   const [importRows, setImportRows] = useState<ImportRow[]>([]);
   const [isExporting, setIsExporting] = useState(false);
   const [typeDropdownOpen, setTypeDropdownOpen] = useState(false);
+  const [showConfigureUrl, setShowConfigureUrl] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const credentials = data?.credentials || [];
@@ -164,6 +185,96 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
     } finally {
       setLoadingPasswords((prev) => ({ ...prev, [credentialId]: false }));
     }
+  };
+
+  const [launchAfterSave, setLaunchAfterSave] = useState(false);
+
+  const handleOpenSite = () => {
+    if (!selectedType) {
+      toast.error("Select a credential type first");
+      return;
+    }
+    const url = resolveLaunchUrl(selectedType);
+    if (url) {
+      if (!openUrlInNewTab(url)) {
+        toast.error("Couldn't open the site. Check your popup blocker.");
+      }
+      return;
+    }
+    setLaunchAfterSave(true);
+    setShowConfigureUrl(true);
+  };
+
+  const handleEditSiteUrl = () => {
+    if (!selectedType) {
+      toast.error("Select a credential type first");
+      return;
+    }
+    setLaunchAfterSave(false);
+    setShowConfigureUrl(true);
+  };
+
+  const handleUrlSaved = (savedUrl: string) => {
+    if (!launchAfterSave) {
+      toast.success("Site URL updated");
+      return;
+    }
+    if (!openUrlInNewTab(savedUrl)) {
+      toast.error("URL saved, but the site couldn't open. Check your popup blocker.");
+      return;
+    }
+    toast.success("URL saved and site launched");
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
+    const ok = await copyToClipboard(text);
+    if (ok) toast.success(`${label} copied to clipboard`);
+    else toast.error(`Failed to copy ${label.toLowerCase()}`);
+  };
+
+  /**
+   * Returns the password for a credential, fetching it via the reveal flow if
+   * not already cached locally. Does not mutate persistent unmask state.
+   */
+  const ensurePassword = async (entry: CredentialEntry): Promise<string | null> => {
+    if (!entry.hasPassword) return null;
+    if (revealedPasswords[entry.id]) return revealedPasswords[entry.id];
+    try {
+      return await revealPassword.mutateAsync(entry.id);
+    } catch {
+      return null;
+    }
+  };
+
+  const handleCopyUsername = async (entry: CredentialEntry) => {
+    if (!entry.userIdValue) {
+      toast.error("No username on this credential");
+      return;
+    }
+    await handleCopyText(entry.userIdValue, "Username");
+  };
+
+  const handleCopyPassword = async (entry: CredentialEntry) => {
+    if (!entry.hasPassword) {
+      toast.error("No password on this credential");
+      return;
+    }
+    const pwd = await ensurePassword(entry);
+    if (!pwd) {
+      toast.error("Failed to retrieve password");
+      return;
+    }
+    await handleCopyText(pwd, "Password");
+  };
+
+  const handleCopyLoginPack = async (entry: CredentialEntry) => {
+    const pwd = entry.hasPassword ? await ensurePassword(entry) : null;
+    const text = formatLoginPack(entry.userIdValue, pwd);
+    if (!text) {
+      toast.error("No username or password to copy");
+      return;
+    }
+    await handleCopyText(text, "Login details");
   };
 
   const toggleLayout = () => {
@@ -382,6 +493,8 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
     e.target.value = "";
   };
 
+  const typeSiteUrl = resolveLaunchUrl(selectedType);
+
   const columns = useMemo<ColumnDef<CredentialEntry>[]>(() => {
     if (typeColumns.length === 0) {
       return [
@@ -391,9 +504,11 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
       ];
     }
 
+    const visibleTypeColumns = typeColumns.filter((col) => col.columnType !== "url");
+
     const dataCols: ColumnDef<CredentialEntry>[] = [
       { accessorKey: "serialNumber", header: "Sl.No", size: 70, enableSorting: true },
-      ...typeColumns.map((col): ColumnDef<CredentialEntry> => {
+      ...visibleTypeColumns.map((col): ColumnDef<CredentialEntry> => {
         if (col.columnKey === "password") {
           return {
             id: `col_${col.id}`,
@@ -437,21 +552,79 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
     const actionsColumn: ColumnDef<CredentialEntry> = {
       id: "actions",
       header: "",
-      size: 80,
-      cell: ({ row }) => (
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => { setEditingCredential(row.original); setShowFormDialog(true); }}>
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive" onClick={() => setDeletingCredential(row.original)}>
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      ),
+      size: 60,
+      cell: ({ row }) => {
+        const entry = row.original;
+        const hasUsername = !!entry.userIdValue;
+        const hasLoginInfo = hasUsername || entry.hasPassword;
+        const openSiteLabel = typeSiteUrl ? "Open site" : "Configure & open site";
+        return (
+          <div className="flex items-center justify-end">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Row actions">
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem onClick={handleOpenSite}>
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  {openSiteLabel}
+                </DropdownMenuItem>
+                {typeSiteUrl ? (
+                  <DropdownMenuItem onClick={handleEditSiteUrl}>
+                    <Globe className="mr-2 h-4 w-4" />
+                    Edit site URL
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem
+                  onClick={() => handleCopyUsername(entry)}
+                  disabled={!hasUsername}
+                >
+                  <Copy className="mr-2 h-4 w-4" />
+                  Copy username
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => handleCopyPassword(entry)}
+                  disabled={!entry.hasPassword}
+                >
+                  <KeyRound className="mr-2 h-4 w-4" />
+                  Copy password
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => handleCopyLoginPack(entry)}
+                  disabled={!hasLoginInfo}
+                >
+                  <ClipboardCopy className="mr-2 h-4 w-4" />
+                  Copy login pack
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => {
+                    setEditingCredential(entry);
+                    setShowFormDialog(true);
+                  }}
+                >
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => setDeletingCredential(entry)}
+                  className="text-destructive focus:text-destructive"
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        );
+      },
     };
 
     return [...dataCols, actionsColumn];
-  }, [typeColumns, revealedPasswords, loadingPasswords]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typeColumns, revealedPasswords, loadingPasswords, typeSiteUrl]);
 
   const table = useReactTable({
     data: credentials,
@@ -698,6 +871,12 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
         rows={importRows}
         typeColumns={typeColumns}
         customColumns={customColumns}
+      />
+      <ConfigureUrlDialog
+        open={showConfigureUrl}
+        onOpenChange={setShowConfigureUrl}
+        type={selectedType ?? null}
+        onSaved={handleUrlSaved}
       />
       <ExportConfirmDialog
         open={showExportDialog}

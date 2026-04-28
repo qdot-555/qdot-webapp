@@ -11,6 +11,7 @@ export {
   useCredentials,
   useCredentialTypes,
   useCreateCredentialType,
+  useUpdateCredentialType,
   useCredential,
   useCreateCredential,
   useUpdateCredential,
