@@ -187,8 +187,6 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
     }
   };
 
-  const [launchAfterSave, setLaunchAfterSave] = useState(false);
-
   const handleOpenSite = () => {
     if (!selectedType) {
       toast.error("Select a credential type first");
@@ -201,7 +199,6 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
       }
       return;
     }
-    setLaunchAfterSave(true);
     setShowConfigureUrl(true);
   };
 
@@ -210,12 +207,11 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
       toast.error("Select a credential type first");
       return;
     }
-    setLaunchAfterSave(false);
     setShowConfigureUrl(true);
   };
 
-  const handleUrlSaved = (savedUrl: string) => {
-    if (!launchAfterSave) {
+  const handleUrlSaved = (savedUrl: string, options: { launch: boolean }) => {
+    if (!options.launch) {
       toast.success("Site URL updated");
       return;
     }

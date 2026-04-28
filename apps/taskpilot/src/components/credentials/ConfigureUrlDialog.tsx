@@ -20,7 +20,7 @@ interface ConfigureUrlDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   type: CredentialType | null;
-  onSaved: (normalizedUrl: string) => void;
+  onSaved: (normalizedUrl: string, options: { launch: boolean }) => void;
 }
 
 export function ConfigureUrlDialog({
@@ -31,30 +31,38 @@ export function ConfigureUrlDialog({
 }: ConfigureUrlDialogProps) {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [submittingMode, setSubmittingMode] = useState<"save" | "save-launch" | null>(null);
   const updateType = useUpdateCredentialType();
 
   useEffect(() => {
     if (open) {
       setValue(type?.siteUrl ?? "");
       setError(null);
+      setSubmittingMode(null);
     }
   }, [open, type]);
 
-  const handleSave = async () => {
+  const submit = async (mode: "save" | "save-launch") => {
     if (!type) return;
     const normalized = normalizeUrl(value);
     if (!normalized) {
       setError("Enter a valid URL (e.g. https://example.com)");
       return;
     }
+    setSubmittingMode(mode);
     try {
       await updateType.mutateAsync({ typeId: type.id, siteUrl: normalized });
       onOpenChange(false);
-      onSaved(normalized);
+      onSaved(normalized, { launch: mode === "save-launch" });
     } catch {
       setError("Failed to save URL. Please try again.");
+    } finally {
+      setSubmittingMode(null);
     }
   };
+
+  const isPending = updateType.isPending;
+  const trimmed = value.trim();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -92,11 +100,11 @@ export function ConfigureUrlDialog({
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                handleSave();
+                submit("save-launch");
               }
             }}
             autoFocus
-            disabled={updateType.isPending}
+            disabled={isPending}
           />
           {error ? (
             <p className="text-sm text-destructive">{error}</p>
@@ -107,21 +115,30 @@ export function ConfigureUrlDialog({
           )}
         </div>
 
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter className="gap-2 sm:gap-2">
           <Button
             variant="outline"
             onClick={() => onOpenChange(false)}
-            disabled={updateType.isPending}
+            disabled={isPending}
           >
             Cancel
           </Button>
           <Button
-            onClick={handleSave}
-            loading={updateType.isPending}
+            variant="secondary"
+            onClick={() => submit("save")}
+            loading={submittingMode === "save"}
             loadingText="Saving..."
-            disabled={!value.trim()}
+            disabled={!trimmed || isPending}
           >
-            Save & launch
+            Save
+          </Button>
+          <Button
+            onClick={() => submit("save-launch")}
+            loading={submittingMode === "save-launch"}
+            loadingText="Saving..."
+            disabled={!trimmed || isPending}
+          >
+            Save &amp; launch
           </Button>
         </DialogFooter>
       </DialogContent>
