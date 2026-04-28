@@ -43,6 +43,12 @@ export const API = {
   ORG_INVITATIONS: (orgId: string) => `/api/organizations/${orgId}/invitations`,
   ORG_INVITATION: (orgId: string, invitationId: string) =>
     `/api/organizations/${orgId}/invitations/${invitationId}`,
+  ORG_REPORT_TASKS: (orgId: string) => `/api/org/${orgId}/reports/tasks`,
+  ORG_REPORT_WORKLOG: (orgId: string) => `/api/org/${orgId}/reports/worklog`,
+  ORG_REPORT_PRODUCTIVITY: (orgId: string) => `/api/org/${orgId}/reports/productivity`,
+  ORG_REPORT_AUDIT: (orgId: string) => `/api/org/${orgId}/reports/audit`,
+  ORG_REPORT_CUSTOMERS: (orgId: string) => `/api/org/${orgId}/reports/customers`,
+  ORG_REPORT_MEMBERS: (orgId: string) => `/api/org/${orgId}/reports/members`,
   INVITATIONS: "/api/invitations",
   INVITATION: (token: string) => `/api/invitations/${token}`,
   INVITATION_ACCEPT: (token: string) => `/api/invitations/${token}/accept`,

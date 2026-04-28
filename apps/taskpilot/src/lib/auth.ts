@@ -1,7 +1,7 @@
 import { createSupabaseServer } from "./supabase/server";
 import { db } from "@/data/store";
 import { profiles, workspaces, memberships, organizations } from "@/db/schema";
-import { eq, and, or } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 
 /**
  * Basic user info from Supabase auth
@@ -44,6 +44,72 @@ export type WorkspaceContext = {
   role: "owner" | "admin" | "member" | "viewer";
   orgId: string | null;
 };
+
+/** Organization membership role from `memberships` (same enum as workspace org role). */
+export type OrgMembershipRole = "owner" | "admin" | "member" | "viewer";
+
+/**
+ * Resolved organization context for org-scoped features (e.g. Reports).
+ */
+export type OrgContext = {
+  readonly orgId: string;
+  readonly organizationName: string;
+  readonly role: OrgMembershipRole;
+};
+
+/**
+ * Returns the user's active membership in the given organization, if any.
+ */
+export async function getOrgMembership(userId: string, orgId: string): Promise<OrgContext | null> {
+  const rows = await db
+    .select({
+      orgId: memberships.orgId,
+      role: memberships.role,
+      organizationName: organizations.name,
+    })
+    .from(memberships)
+    .innerJoin(organizations, eq(organizations.id, memberships.orgId))
+    .where(
+      and(eq(memberships.userId, userId), eq(memberships.orgId, orgId), eq(memberships.status, "active"))
+    )
+    .limit(1);
+
+  const row = rows[0];
+  if (!row) return null;
+
+  return {
+    orgId: row.orgId,
+    organizationName: row.organizationName,
+    role: row.role as OrgMembershipRole,
+  };
+}
+
+/**
+ * True if the role may access org-wide Reports (read-only aggregates).
+ */
+export function canAccessOrgReports(role: OrgMembershipRole): boolean {
+  return role === "owner" || role === "admin";
+}
+
+/**
+ * Validates that the user is an active org member with owner or admin role.
+ * Use for `/reports` and `/api/org/[orgId]/reports/*`.
+ */
+export async function validateOrgAdminAccess(userId: string, orgId: string): Promise<OrgContext | null> {
+  const ctx = await getOrgMembership(userId, orgId);
+  if (!ctx || !canAccessOrgReports(ctx.role)) return null;
+  return ctx;
+}
+
+/**
+ * Org context for the user's active organization workspace (any membership role).
+ * Use with `canAccessOrgReports` for Reports UI gating.
+ */
+export async function getOrgContext(): Promise<OrgContext | null> {
+  const full = await getUserContext();
+  if (!full?.activeWorkspace?.orgId) return null;
+  return getOrgMembership(full.id, full.activeWorkspace.orgId);
+}
 
 /**
  * Returns the current authenticated user from Supabase session.

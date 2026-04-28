@@ -13,6 +13,7 @@ import {
   Users,
   Building2,
   FileText,
+  FileBarChart,
   type LucideIcon,
 } from "lucide-react";
 import { APP_ROUTES } from "@/lib/app-routes";
@@ -98,12 +99,21 @@ export const appDrawerItems: AppDrawerItem[] = [
     enabled: true,
   },
   {
-    id: "reports",
+    id: "workload",
     name: "Workload",
     description: "Team workload for assigned tasks",
     icon: BarChart3,
     href: APP_ROUTES.WORKLOAD,
     color: appColors.purple,
+    enabled: true,
+  },
+  {
+    id: "reports",
+    name: "Reports",
+    description: "Organization-wide reporting module",
+    icon: FileBarChart,
+    href: APP_ROUTES.REPORTS,
+    color: appColors.red,
     enabled: true,
   },
   {

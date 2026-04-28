@@ -92,4 +92,7 @@ export const API_ERRORS = {
 
   // Workload
   WORKLOAD_LOAD: "Failed to load workload",
+
+  // Reports
+  REPORTS_LOAD: "Failed to load report",
 } as const;

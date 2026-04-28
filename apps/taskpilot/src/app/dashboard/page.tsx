@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BarChart3 } from "lucide-react";
+import { BarChart3, FileBarChart } from "lucide-react";
 import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards } from "@/db/schema";
@@ -41,6 +41,21 @@ export default async function DashboardPage() {
           </span>
           <span className="text-sm font-medium text-primary">Open workload →</span>
         </Link>
+        {ctx?.activeWorkspace?.orgId && ["owner", "admin"].includes(ctx.activeWorkspace.role) && (
+          <Link
+            href={APP_ROUTES.REPORTS}
+            className="flex flex-1 min-w-[240px] max-w-md flex-col gap-2 rounded-lg border bg-card p-4 shadow-sm transition-colors hover:bg-muted/50"
+          >
+            <span className="flex items-center gap-2 font-medium">
+              <FileBarChart className="h-5 w-5 text-primary" aria-hidden />
+              Reports
+            </span>
+            <span className="text-sm text-muted-foreground">
+              Generate organization-wide reports across tasks, worklogs, productivity, audit, customers, and members.
+            </span>
+            <span className="text-sm font-medium text-primary">Open reports →</span>
+          </Link>
+        )}
       </div>
 
       <div>
