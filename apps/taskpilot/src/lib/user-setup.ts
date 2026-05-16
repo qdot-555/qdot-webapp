@@ -1,6 +1,7 @@
 import { db } from "@/data/store";
 import { profiles, workspaces } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
+import { toCanonicalPhoneOrNull } from "@/lib/auth/profile-lookup";
 
 /**
  * User profile data for creation/update
@@ -69,7 +70,7 @@ export async function setupUserProfile(data: ProfileData): Promise<SetupResult> 
     // Only update fields that are provided
     if (data.displayName) updateData.displayName = data.displayName;
     if (data.avatarUrl !== undefined) updateData.avatarUrl = data.avatarUrl;
-    if (data.phoneNumber !== undefined) updateData.phoneNumber = data.phoneNumber;
+    if (data.phoneNumber !== undefined) updateData.phoneNumber = toCanonicalPhoneOrNull(data.phoneNumber);
     if (data.pinCode !== undefined) updateData.pinCode = data.pinCode;
     if (data.city !== undefined) updateData.city = data.city;
     if (data.state !== undefined) updateData.state = data.state;
@@ -102,7 +103,7 @@ export async function setupUserProfile(data: ProfileData): Promise<SetupResult> 
         email: normalizedEmail,
         displayName: data.displayName,
         avatarUrl: data.avatarUrl ?? null,
-        phoneNumber: data.phoneNumber ?? null,
+        phoneNumber: toCanonicalPhoneOrNull(data.phoneNumber),
         pinCode: data.pinCode ?? null,
         city: data.city ?? null,
         state: data.state ?? null,

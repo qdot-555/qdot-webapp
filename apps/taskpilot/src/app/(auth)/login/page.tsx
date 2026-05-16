@@ -21,6 +21,14 @@ import {
   validateOtp,
 } from "@/lib/validations/form-validation";
 import AuthLoadingOverlay, { type AuthLoadingStep } from "@/components/auth/AuthLoadingOverlay";
+import { isMsg91AuthEnabledClient } from "@/lib/auth/feature-flags";
+import {
+  msg91SendOtp,
+  msg91VerifyOtp,
+  msg91RetryOtp,
+  msg91PrewarmWidget,
+  MSG91_CAPTCHA_ELEMENT_ID,
+} from "@/lib/auth/msg91-widget";
 
 type LoginTab = "email" | "mobile";
 type MobileLoginMode = "password" | "otp";
@@ -95,6 +103,7 @@ function LoginPageContent() {
   const [authError, setAuthError] = useState<AuthError | null>(null);
   const [isAuthSuccess, setIsAuthSuccess] = useState(false);
   const [authLoadingStep, setAuthLoadingStep] = useState<AuthLoadingStep>("authenticating");
+  const useMsg91Auth = isMsg91AuthEnabledClient();
 
   // Check for special messages from signup flow
   const message = searchParams.get("message");
@@ -143,6 +152,30 @@ function LoginPageContent() {
       setValue("otp", "");
     }
   }, [tab, mobileLoginMode, setValue]);
+
+  // Pre-load the MSG91 widget the moment the OTP form is shown so that the
+  // captcha (when enabled in the dashboard) renders into the captcha
+  // container *before* the user clicks "Send OTP". Otherwise the captcha
+  // would only inject itself mid-request, which is confusing UX.
+  useEffect(() => {
+    if (
+      !useMsg91Auth ||
+      tab !== "mobile" ||
+      mobileLoginMode !== "otp" ||
+      otpStep !== "phone"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void msg91PrewarmWidget().then((result) => {
+      if (!cancelled && !result.ok) {
+        console.error("[login] failed to pre-warm MSG91 widget", result.error);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [useMsg91Auth, tab, mobileLoginMode, otpStep]);
 
   // Clear auth error when user starts typing
   const handleChange = useCallback(
@@ -244,6 +277,25 @@ function LoginPageContent() {
     }
   }
 
+  /** Drives the post-success loading overlay transitions, then redirects. */
+  const finishAuthSuccess = useCallback(() => {
+    setIsAuthSuccess(true);
+    setAuthLoadingStep("loading-profile");
+    toast.success("Signed in successfully!");
+    setTimeout(() => {
+      setAuthLoadingStep("loading-workspace");
+      setTimeout(() => {
+        setAuthLoadingStep("redirecting");
+        router.push(redirectUrl || "/dashboard");
+      }, 400);
+    }, 400);
+  }, [redirectUrl, router]);
+
+  /** MSG91 identifier convention: digits-only string with country code (no leading "+"). */
+  function toMsg91Identifier(e164Phone: string): string {
+    return e164Phone.replace(/^\+/, "");
+  }
+
   /** Send OTP to phone (step 1 of OTP flow) */
   async function handleSendOtp(e?: React.FormEvent | React.MouseEvent) {
     e?.preventDefault();
@@ -257,6 +309,25 @@ function LoginPageContent() {
     const phone = normalizePhoneForE164(formData.phone as string);
     setIsLoading(true);
     try {
+      if (useMsg91Auth) {
+        const isResend = otpStep === "otp";
+        const result = isResend
+          ? await msg91RetryOtp()
+          : await msg91SendOtp(toMsg91Identifier(phone));
+        if (!result.ok) {
+          setAuthError({
+            type: "generic_error",
+            message: result.error || "Failed to send OTP. Please try again.",
+            field: "phone",
+          });
+          return;
+        }
+        toast.success(isResend ? "OTP resent!" : "OTP sent! Check your phone.");
+        setOtpStep("otp");
+        setValue("otp", "");
+        return;
+      }
+
       const supabase = createSupabaseBrowser();
       const { error } = await supabase.auth.signInWithOtp({ phone });
       if (error) {
@@ -265,7 +336,6 @@ function LoginPageContent() {
           message: error.message || "Failed to send OTP. Please try again.",
           field: "phone",
         });
-        setIsLoading(false);
         return;
       }
       toast.success("OTP sent! Check your phone.");
@@ -292,13 +362,56 @@ function LoginPageContent() {
       return;
     }
     const phone = normalizePhoneForE164(formData.phone as string);
-    const token = (formData.otp as string).trim();
+    const otpToken = (formData.otp as string).trim();
     setIsLoading(true);
     try {
+      if (useMsg91Auth) {
+        const verify = await msg91VerifyOtp(otpToken);
+        if (verify.error || !verify.accessToken) {
+          setAuthError({
+            type: "generic_error",
+            message:
+              verify.error || "Invalid or expired code. Please try again.",
+            field: "otp",
+          });
+          return;
+        }
+
+        const sessionRes = await fetch("/api/auth/msg91/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            accessToken: verify.accessToken,
+            identifier: phone,
+          }),
+        });
+        const sessionData = await sessionRes.json().catch(() => ({}));
+        if (!sessionRes.ok || !sessionData?.ok) {
+          if (sessionData?.code === "not_registered") {
+            setAuthError({
+              type: "not_registered",
+              message:
+                sessionData.error || "This phone number is not registered.",
+              field: "phone",
+            });
+            return;
+          }
+          setAuthError({
+            type: "generic_error",
+            message:
+              sessionData?.error ||
+              "Failed to complete sign in. Please try again.",
+          });
+          return;
+        }
+        finishAuthSuccess();
+        return;
+      }
+
       const supabase = createSupabaseBrowser();
       const { data, error } = await supabase.auth.verifyOtp({
         phone,
-        token,
+        token: otpToken,
         type: "sms",
       });
       if (error) {
@@ -307,20 +420,10 @@ function LoginPageContent() {
           message: error.message || "Invalid or expired code. Please try again.",
           field: "otp",
         });
-        setIsLoading(false);
         return;
       }
       if (data?.user) {
-        setIsAuthSuccess(true);
-        setAuthLoadingStep("loading-profile");
-        toast.success("Signed in successfully!");
-        setTimeout(() => {
-          setAuthLoadingStep("loading-workspace");
-          setTimeout(() => {
-            setAuthLoadingStep("redirecting");
-            router.push(redirectUrl || "/dashboard");
-          }, 400);
-        }, 400);
+        finishAuthSuccess();
       }
     } catch {
       setAuthError({
@@ -633,6 +736,20 @@ function LoginPageContent() {
                 {Object.values(errors).filter(Boolean).length > 0 &&
                   `Form has ${Object.values(errors).filter(Boolean).length} errors`}
               </div>
+
+              {/*
+                MSG91 widget renders Google reCAPTCHA inside this element
+                when captcha is enabled for the widget in the MSG91 dashboard.
+                Required whenever the widget is initialised with
+                `exposeMethods: true`. The container must be visible and
+                large enough to host the reCAPTCHA iframe (≥304×78).
+              */}
+              {useMsg91Auth && tab === "mobile" && mobileLoginMode === "otp" && otpStep === "phone" && (
+                <div
+                  id={MSG91_CAPTCHA_ELEMENT_ID}
+                  className="flex min-h-[78px] w-full justify-center"
+                />
+              )}
 
               {/* Auth Error Display - Shows specific error with actionable CTAs */}
               {authError && (

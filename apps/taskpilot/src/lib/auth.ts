@@ -2,6 +2,33 @@ import { createSupabaseServer } from "./supabase/server";
 import { db } from "@/data/store";
 import { profiles, workspaces, memberships, organizations } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
+import { readAuthSessionCookie } from "./auth/cookies";
+import { verifySession } from "./auth/session";
+
+// #region agent log
+function _authDbgLog(message: string, data: Record<string, unknown>) {
+  fetch("http://127.0.0.1:7745/ingest/0ae8bd37-a3f7-4d97-9023-aef965791971", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Debug-Session-Id": "37c31d",
+    },
+    body: JSON.stringify({
+      sessionId: "37c31d",
+      runId: "otp-login-debug",
+      location: "lib/auth.ts:getServerUser",
+      message,
+      data,
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+}
+function _emailDomain(s: string | undefined | null): string {
+  if (!s) return "";
+  const at = s.lastIndexOf("@");
+  return at >= 0 ? `***@${s.slice(at + 1)}` : "***";
+}
+// #endregion
 
 /**
  * Basic user info from Supabase auth
@@ -112,12 +139,18 @@ export async function getOrgContext(): Promise<OrgContext | null> {
 }
 
 /**
- * Returns the current authenticated user from Supabase session.
+ * Returns the current authenticated user.
  *
- * This function should be called at the start of EVERY API route to verify authentication.
- * It extracts the user from the Supabase JWT token stored in cookies.
+ * Resolution order:
+ *   1. First-party MSG91/custom session cookie (signed token).
+ *   2. Supabase session cookie (legacy email-password / OAuth flows).
  *
- * @returns User object with id and email, or null if not authenticated
+ * Checking the custom session first lets the MSG91 flow fully bypass Supabase
+ * while keeping all existing OAuth/password guards working unchanged. This
+ * function should be called at the start of EVERY API route to verify
+ * authentication.
+ *
+ * @returns User object with id and email, or null if not authenticated.
  *
  * @example
  * ```typescript
@@ -133,10 +166,43 @@ export async function getOrgContext(): Promise<OrgContext | null> {
  * @see getUserContext for getting full user context with workspace info
  */
 export async function getServerUser(): Promise<AppUser | null> {
+  // 1. Prefer first-party signed session (issued after MSG91 OTP verify).
+  const sessionToken = await readAuthSessionCookie();
+  // #region agent log
+  _authDbgLog("getServerUser: msg91 cookie check", {
+    hypothesisId: "H1",
+    hasMsg91Cookie: Boolean(sessionToken),
+    cookiePrefix: sessionToken ? sessionToken.slice(0, 12) : "",
+  });
+  // #endregion
+  if (sessionToken) {
+    const payload = await verifySession(sessionToken);
+    // #region agent log
+    _authDbgLog("getServerUser: msg91 verify result", {
+      hypothesisId: "H1,H5",
+      verifyOk: Boolean(payload),
+      resolvedUserId: payload?.userId ?? null,
+      resolvedEmailDomain: _emailDomain(payload?.email ?? null),
+    });
+    // #endregion
+    if (payload) {
+      return { id: payload.userId, email: payload.email };
+    }
+  }
+
+  // 2. Fall back to Supabase session for legacy OAuth / password flows.
   const supabase = await createSupabaseServer();
   const {
     data: { user },
   } = await supabase.auth.getUser();
+
+  // #region agent log
+  _authDbgLog("getServerUser: supabase fallback", {
+    hypothesisId: "H1",
+    supabaseUserId: user?.id ?? null,
+    supabaseEmailDomain: _emailDomain(user?.email ?? null),
+  });
+  // #endregion
 
   if (user?.email && user?.id) {
     return { id: user.id, email: user.email };

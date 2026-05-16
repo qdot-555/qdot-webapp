@@ -10,6 +10,7 @@ import {
   IdentityVerificationDetails,
   IdentityVerificationSummary,
 } from "@/lib/identity/types";
+import { toCanonicalPhoneOrNull } from "@/lib/auth/profile-lookup";
 
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
@@ -250,7 +251,7 @@ export async function PATCH(req: NextRequest) {
       displayName: nextDisplayName,
       jobTitle: jobTitle ?? null,
       department: department ?? null,
-      phoneNumber: phoneNumber ?? null,
+      phoneNumber: toCanonicalPhoneOrNull(phoneNumber),
       address: address ?? null,
       city: city ?? null,
       state: state ?? null,
