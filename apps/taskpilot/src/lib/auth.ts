@@ -4,6 +4,10 @@ import { profiles, workspaces, memberships, organizations } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { readAuthSessionCookie } from "./auth/cookies";
 import { verifySession } from "./auth/session";
+import { canAccessOrgReports, type OrgMembershipRole } from "./auth/roles";
+
+export { canAccessOrgReports };
+export type { OrgMembershipRole };
 
 /**
  * Basic user info from Supabase auth
@@ -47,9 +51,6 @@ export type WorkspaceContext = {
   orgId: string | null;
 };
 
-/** Organization membership role from `memberships` (same enum as workspace org role). */
-export type OrgMembershipRole = "owner" | "admin" | "member" | "viewer";
-
 /**
  * Resolved organization context for org-scoped features (e.g. Reports).
  */
@@ -84,13 +85,6 @@ export async function getOrgMembership(userId: string, orgId: string): Promise<O
     organizationName: row.organizationName,
     role: row.role as OrgMembershipRole,
   };
-}
-
-/**
- * True if the role may access org-wide Reports (read-only aggregates).
- */
-export function canAccessOrgReports(role: OrgMembershipRole): boolean {
-  return role === "owner" || role === "admin";
 }
 
 /**

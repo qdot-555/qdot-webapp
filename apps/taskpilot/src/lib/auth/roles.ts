@@ -1,0 +1,18 @@
+/**
+ * Role types and pure permission helpers.
+ *
+ * This module is intentionally free of database, network, and Node-only
+ * imports so it can be safely consumed from client components (the rest of
+ * `@/lib/auth` transitively pulls in the `postgres` driver, which is not
+ * bundleable for the browser).
+ */
+
+/** Organization membership role from `memberships` (same enum as workspace org role). */
+export type OrgMembershipRole = "owner" | "admin" | "member" | "viewer";
+
+/**
+ * True if the role may access org-wide Reports (read-only aggregates).
+ */
+export function canAccessOrgReports(role: OrgMembershipRole): boolean {
+  return role === "owner" || role === "admin";
+}

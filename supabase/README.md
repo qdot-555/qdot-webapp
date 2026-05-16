@@ -29,7 +29,16 @@ The `sms-hook` Edge Function sends OTP SMS via MSG91 when users sign in with pho
 
 ### Deploy
 
-The `sms-hook` function is deployed. Set secrets in Supabase Dashboard or via CLI:
+The `sms-hook` function is deployed. Set secrets in Supabase Dashboard, via CLI, or from the repo root:
+
+```bash
+# After: npx supabase login
+yarn env:sync
+```
+
+(Uses `supabase/.env` for Edge Function secrets; see `scripts/sync-deployment-env.mjs`.)
+
+Manual CLI:
 
 ```bash
 # Set secrets (replace with your values from supabase/.env)
@@ -49,6 +58,7 @@ If `/auth/v1/otp` returns `unexpected_failure` / "Unexpected status code returne
    - `MSG91_AUTH_KEY` – valid API key from msg91.com (Settings > API Keys)
    - `MSG91_SENDER` – DLT-approved 6-character sender ID (India)
 3. **Common MSG91 errors:** 207 = invalid auth key, 203 = invalid sender (DLT), 301 = insufficient balance, 306 = route unavailable.
+4. **OTP widget `IPBlocked` (code 408):** MSG91 API Security rejected the request IP. Whitelist your machine's public IP in MSG91 → Settings → API Security, or disable IP restriction for dev. The browser widget cannot work for all users if only server IPs are whitelisted—use domain security for production widgets.
 4. **Secrets:** Ensure all three secrets are set in Supabase (Dashboard → Project Settings → Edge Functions → Secrets).
 
 ### API success but SMS not received (India DLT)

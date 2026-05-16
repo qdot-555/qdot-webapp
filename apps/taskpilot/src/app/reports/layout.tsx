@@ -2,7 +2,8 @@ import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/data/store";
 import { profiles } from "@/db/schema";
-import { getOrgContext, getServerUser } from "@/lib/auth";
+import { getServerUser } from "@/lib/auth";
+import { getReportsHubContext } from "@/lib/reports/hub-context";
 import DashboardHeader from "@/app/dashboard/DashboardHeader";
 import ReportsHeader from "@/components/reports/ReportsHeader";
 import ReportsSidebar from "@/components/reports/ReportsSidebar";
@@ -20,16 +21,17 @@ export default async function ReportsLayout({ children }: { children: React.Reac
     .then((rows) => rows[0]);
 
   const displayName = profileRow?.displayName || user.email;
-  const org = await getOrgContext();
+  const hub = await getReportsHubContext();
 
   return (
     <div className="flex min-h-screen flex-col">
       <DashboardHeader userName={displayName} userEmail={user.email} />
-      <ReportsHeader orgName={org?.organizationName ?? null} />
+      <ReportsHeader orgName={hub.orgName} />
       <div className="flex flex-1 flex-col md:flex-row">
-        <ReportsSidebar role={org?.role ?? null} />
+        <ReportsSidebar role={hub.role} />
         <main className="flex-1">{children}</main>
       </div>
     </div>
   );
 }
+

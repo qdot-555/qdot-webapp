@@ -10,7 +10,7 @@ export default function ReportsHeader({ orgName }: { orgName: string | null }) {
       <p className="mt-1 text-sm text-muted-foreground">
         {orgName
           ? `Organization-wide analytics for ${orgName}.`
-          : "Analytics for your workspace."}
+          : "Team workload and analytics for your active workspace."}
       </p>
     </div>
   );

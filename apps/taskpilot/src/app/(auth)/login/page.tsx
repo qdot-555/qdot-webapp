@@ -1,15 +1,18 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useState, useCallback, useEffect, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { AlertCircle, ArrowRight, CheckCircle2, Loader2, Mail, Phone } from "lucide-react";
 import { AuthOAuthButtons } from "@/components/auth/AuthOAuthButtons";
+import { AuthLayout, AuthLayoutFallback } from "@/components/auth/AuthLayout";
+import { PhoneInput } from "@/components/auth/PhoneInput";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Separator } from "@/components/ui/separator";
 import { FormField } from "@/components/ui/form-field";
 import { PasswordInput } from "@/components/ui/password-input";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
@@ -95,7 +98,7 @@ interface AuthError {
 function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [tab, setTab] = useState<LoginTab>("email");
+  const [tab, setTab] = useState<LoginTab>("mobile");
   const [mobileLoginMode, setMobileLoginMode] = useState<MobileLoginMode>("otp");
   const [otpStep, setOtpStep] = useState<"phone" | "otp">("phone");
   const [isLoading, setIsLoading] = useState(false);
@@ -135,7 +138,7 @@ function LoginPageContent() {
   } = useFormValidation<LoginFormData>({
     initialValues: initialFormData,
     validators: tab === "email" ? emailValidators : getMobileValidators(),
-    validateOnChange: true,
+    validateOnChange: false,
     validateOnBlur: true,
   });
 
@@ -583,30 +586,13 @@ function LoginPageContent() {
       {/* Auth Loading Overlay - shown after successful authentication */}
       <AuthLoadingOverlay isVisible={isAuthSuccess} step={authLoadingStep} />
 
-      <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
-      {/* Branding Area */}
-      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 p-8 text-white">
-        <div className="max-w-md space-y-4">
-          <div className="flex items-center gap-3">
-            <Image src="/globe.svg" alt="Company logo" width={32} height={32} className="invert" />
-            <span className="text-2xl font-semibold">{process.env.APP_NAME || "TaskPilot"}</span>
-          </div>
-          <p className="text-white/90">
-            TaskPilot helps teams manage work efficiently with a modern, JIRA-like Kanban experience.
-            Organize tasks, collaborate in real time, and ship with confidence.
-          </p>
-          <p className="text-white/80">
-            This is a development build showcasing the new login experience with company branding.
-          </p>
-        </div>
-      </div>
-
-      {/* Login Form Area */}
-      <div className="flex items-center justify-center p-6">
-        <Card className="w-full max-w-md">
-          <CardHeader>
-            <CardTitle>Sign in</CardTitle>
-            <CardDescription>Welcome back to {process.env.APP_NAME || "TaskPilot"}</CardDescription>
+      <AuthLayout>
+        <Card className="w-full border-white/50 bg-card/95 shadow-xl backdrop-blur-md md:border-border/60 md:bg-card">
+          <CardHeader className="space-y-1 pb-2">
+            <CardTitle className="text-2xl font-semibold tracking-tight">Sign in</CardTitle>
+            <CardDescription>
+              Welcome back to {process.env.APP_NAME || "TaskPilot"}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             {/* Check Email Message - shown after successful signup */}
@@ -665,64 +651,28 @@ function LoginPageContent() {
               oauthLoading={isOAuthLoading}
             />
 
-            {/* Divider */}
-            <div className="mb-6 flex items-center gap-3">
-              <div className="flex-1 border-t border-gray-200" />
-              <span className="text-xs text-muted-foreground font-medium">or continue with</span>
-              <div className="flex-1 border-t border-gray-200" />
+            <div className="relative mb-6">
+              <Separator />
+              <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-card px-2 text-xs font-medium text-muted-foreground">
+                or continue with
+              </span>
             </div>
 
-            {/* Authentication Method Tabs */}
-            <div
-              role="tablist"
-              aria-label="Authentication method"
-              className="mb-4 grid grid-cols-2 gap-2 rounded-md bg-muted p-1"
+            <Tabs
+              value={tab}
+              onValueChange={(value) => handleTabChange(value as LoginTab)}
+              className="mb-4 gap-4"
             >
-              <button
-                role="tab"
-                id="tab-mobile"
-                aria-selected={tab === "mobile"}
-                aria-controls="tabpanel-mobile"
-                tabIndex={tab === "mobile" ? 0 : -1}
-                className={`flex items-center justify-center gap-2 text-sm rounded-md px-3 py-2 font-medium transition-all ${
-                  tab === "mobile"
-                    ? "bg-background shadow text-foreground"
-                    : "text-muted-foreground hover:text-foreground hover:bg-background/50"
-                }`}
-                onClick={() => handleTabChange("mobile")}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowRight") handleTabChange("email");
-                  if (e.key === "ArrowLeft") handleTabChange("mobile");
-                }}
-                type="button"
-                disabled={isLoading}
-              >
-                <Phone className="h-4 w-4" />
-                Mobile
-              </button>
-              <button
-                role="tab"
-                id="tab-email"
-                aria-selected={tab === "email"}
-                aria-controls="tabpanel-email"
-                tabIndex={tab === "email" ? 0 : -1}
-                className={`flex items-center justify-center gap-2 text-sm rounded-md px-3 py-2 font-medium transition-all ${
-                  tab === "email"
-                    ? "bg-background shadow text-foreground"
-                    : "text-muted-foreground hover:text-foreground hover:bg-background/50"
-                }`}
-                onClick={() => handleTabChange("email")}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowRight") handleTabChange("email");
-                  if (e.key === "ArrowLeft") handleTabChange("mobile");
-                }}
-                type="button"
-                disabled={isLoading}
-              >
-                <Mail className="h-4 w-4" />
-                Email
-              </button>
-            </div>
+              <TabsList className="grid h-10 w-full grid-cols-2">
+                <TabsTrigger value="mobile" disabled={isLoading} className="gap-2">
+                  <Phone className="h-4 w-4" />
+                  Mobile number
+                </TabsTrigger>
+                <TabsTrigger value="email" disabled={isLoading} className="gap-2">
+                  <Mail className="h-4 w-4" />
+                  Email
+                </TabsTrigger>
+              </TabsList>
 
             <form
               onSubmit={onSubmit}
@@ -840,18 +790,13 @@ function LoginPageContent() {
                     hint={
                       mobileLoginMode === "otp" && otpStep === "otp"
                         ? `Code sent to ${formData.phone}`
-                        : "Enter your phone number with country code"
+                        : "Enter your 10-digit mobile number"
                     }
                   >
-                    <Input
-                      name="phone"
-                      type="tel"
-                      inputMode="tel"
-                      placeholder="+91 98765 43210"
-                      value={formData.phone}
+                    <PhoneInput
+                      value={formData.phone as string}
                       onChange={handleChange}
                       onBlur={handleFieldBlur("phone")}
-                      autoComplete="tel"
                       autoFocus={tab === "mobile" && otpStep === "phone"}
                       disabled={isLoading || (mobileLoginMode === "otp" && otpStep === "otp")}
                     />
@@ -882,19 +827,10 @@ function LoginPageContent() {
                           autoComplete="one-time-code"
                           autoFocus
                           disabled={isLoading}
+                          aria-label="Verification code"
                           className="text-center text-lg tracking-[0.5em] font-mono"
                         />
                       </FormField>
-                      <div className="text-right -mt-1">
-                        <button
-                          type="button"
-                          onClick={handleSendOtp}
-                          disabled={isLoading}
-                          className="text-xs text-primary hover:underline font-medium"
-                        >
-                          Resend OTP
-                        </button>
-                      </div>
                     </>
                   )}
                 </div>
@@ -978,7 +914,7 @@ function LoginPageContent() {
 
               {/* Mobile OTP: Send OTP button (step 1) */}
               {tab === "mobile" && mobileLoginMode === "otp" && otpStep === "phone" && (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <Button
                     type="button"
                     className="w-full"
@@ -988,13 +924,13 @@ function LoginPageContent() {
                     {isLoading ? (
                       <span className="flex items-center gap-2">
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Sending OTP...
+                        Sending code...
                       </span>
                     ) : (
-                      "Send OTP"
+                      "Send verification code"
                     )}
                   </Button>
-                  <div className="text-center">
+                  <p className="text-center text-xs text-muted-foreground">
                     <button
                       type="button"
                       onClick={() => {
@@ -1002,17 +938,17 @@ function LoginPageContent() {
                         setOtpStep("phone");
                         setAuthError(null);
                       }}
-                      className="text-xs text-primary hover:underline font-medium"
+                      className="font-medium text-foreground/80 hover:text-foreground hover:underline"
                     >
-                      Login with password
+                      Use password instead
                     </button>
-                  </div>
+                  </p>
                 </div>
               )}
 
-              {/* Mobile OTP step 2: Back to phone / Login with password */}
+              {/* Mobile OTP step 2: secondary actions */}
               {tab === "mobile" && mobileLoginMode === "otp" && otpStep === "otp" && (
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                   <button
                     type="button"
                     onClick={() => {
@@ -1020,10 +956,24 @@ function LoginPageContent() {
                       setValue("otp", "");
                       setAuthError(null);
                     }}
-                    className="text-primary hover:underline font-medium"
+                    className="font-medium hover:text-foreground hover:underline"
                   >
                     Change number
                   </button>
+                  <span aria-hidden className="text-border">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSendOtp}
+                    disabled={isLoading}
+                    className="font-medium hover:text-foreground hover:underline disabled:opacity-50"
+                  >
+                    Resend code
+                  </button>
+                  <span aria-hidden className="text-border">
+                    ·
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -1032,9 +982,9 @@ function LoginPageContent() {
                       setValue("otp", "");
                       setAuthError(null);
                     }}
-                    className="text-primary hover:underline font-medium"
+                    className="font-medium hover:text-foreground hover:underline"
                   >
-                    Login with password
+                    Use password instead
                   </button>
                 </div>
               )}
@@ -1059,6 +1009,7 @@ function LoginPageContent() {
                 </Button>
               )}
             </form>
+            </Tabs>
 
             {/* Link to signup */}
             <p className="mt-6 text-center text-sm text-muted-foreground">
@@ -1069,38 +1020,13 @@ function LoginPageContent() {
             </p>
           </CardContent>
         </Card>
-      </div>
-      </div>
+      </AuthLayout>
     </>
   );
 }
 
 function LoginPageFallback() {
-  return (
-    <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
-      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 p-8 text-white">
-        <div className="max-w-md space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="h-8 w-8 rounded bg-white/20 animate-pulse" />
-            <div className="h-6 w-32 rounded bg-white/20 animate-pulse" />
-          </div>
-          <div className="h-4 w-full rounded bg-white/20 animate-pulse" />
-          <div className="h-4 w-3/4 rounded bg-white/20 animate-pulse" />
-        </div>
-      </div>
-      <div className="flex items-center justify-center p-6">
-        <div className="w-full max-w-md space-y-4">
-          <div className="h-8 w-24 rounded bg-muted animate-pulse" />
-          <div className="h-4 w-48 rounded bg-muted animate-pulse" />
-          <div className="space-y-3 mt-6">
-            <div className="h-10 w-full rounded bg-muted animate-pulse" />
-            <div className="h-10 w-full rounded bg-muted animate-pulse" />
-            <div className="h-10 w-full rounded bg-muted animate-pulse" />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  return <AuthLayoutFallback />;
 }
 
 export default function LoginPage() {

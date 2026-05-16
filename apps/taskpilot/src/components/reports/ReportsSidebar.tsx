@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LayoutGrid } from "lucide-react";
 import { APP_ROUTES } from "@/lib/app-routes";
-import type { OrgMembershipRole } from "@/lib/auth";
+import type { OrgMembershipRole } from "@/lib/auth/roles";
 import { getReportsForRole } from "@/lib/reports/catalog";
 import { cn } from "@/lib/utils";
 

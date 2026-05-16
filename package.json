@@ -16,7 +16,9 @@
     "docs:dev": "yarn workspace docs dev",
     "docs:build": "yarn workspace docs build",
     "docs:preview": "yarn workspace docs preview",
-    "prepare": "husky install"
+    "prepare": "husky install",
+    "env:sync": "node scripts/sync-deployment-env.mjs",
+    "env:sync:dry-run": "node scripts/sync-deployment-env.mjs --dry-run"
   },
   "devDependencies": {
     "husky": "^9.1.7",

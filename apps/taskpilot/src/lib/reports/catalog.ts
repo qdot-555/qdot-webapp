@@ -16,7 +16,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { canAccessOrgReports, type OrgMembershipRole } from "@/lib/auth";
+import { canAccessOrgReports, type OrgMembershipRole } from "@/lib/auth/roles";
 
 /**
  * Access level for a report.

@@ -1,11 +1,14 @@
-import { getOrgContext } from "@/lib/auth";
 import ReportsCatalogGrid from "@/components/reports/ReportsCatalogGrid";
+import ReportsHubNotice from "@/components/reports/ReportsHubNotice";
+import { getReportsHubContext } from "@/lib/reports/hub-context";
 
 export default async function ReportsPage() {
-  const org = await getOrgContext();
+  const hub = await getReportsHubContext();
+
   return (
-    <div className="p-6">
-      <ReportsCatalogGrid role={org?.role ?? null} />
+    <div className="space-y-4 p-6">
+      {hub.hint ? <ReportsHubNotice message={hub.hint} /> : null}
+      <ReportsCatalogGrid role={hub.role} />
     </div>
   );
 }

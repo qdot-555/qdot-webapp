@@ -1,5 +1,7 @@
 "use client";
 
+import { formatMsg91UserError } from "@/lib/auth/msg91-errors";
+
 /**
  * Browser-side wrapper for MSG91's web OTP widget.
  *
@@ -266,15 +268,7 @@ function pickAccessToken(data: unknown): string | undefined {
 }
 
 function pickErrorMessage(error: unknown, fallback: string): string {
-  if (typeof error === "string" && error.length > 0) return error;
-  if (error && typeof error === "object") {
-    const obj = error as Record<string, unknown>;
-    const candidates = [obj.message, obj.error, obj.reason];
-    for (const candidate of candidates) {
-      if (typeof candidate === "string" && candidate.length > 0) return candidate;
-    }
-  }
-  return fallback;
+  return formatMsg91UserError(error, fallback, "widget");
 }
 
 /**
