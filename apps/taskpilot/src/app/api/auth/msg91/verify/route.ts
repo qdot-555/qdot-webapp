@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { verifyMsg91AccessToken } from "@/lib/auth/msg91";
 import {
+  authIdentifiersAgree,
   findProfileByEmail,
   findProfileByPhone,
 } from "@/lib/auth/profile-lookup";
@@ -9,48 +10,6 @@ import { signSession } from "@/lib/auth/session";
 import { setAuthSessionCookie } from "@/lib/auth/cookies";
 import { setWorkspaceCookie } from "@/lib/workspace-middleware";
 import { isMsg91AuthEnabled } from "@/lib/auth/feature-flags";
-
-// #region agent log
-function dbgLog(message: string, data: Record<string, unknown>) {
-  fetch("http://127.0.0.1:7745/ingest/0ae8bd37-a3f7-4d97-9023-aef965791971", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Debug-Session-Id": "37c31d",
-    },
-    body: JSON.stringify({
-      sessionId: "37c31d",
-      runId: "otp-login-debug",
-      location: "api/auth/msg91/verify/route.ts",
-      message,
-      data,
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-}
-function _idTail(s: string | undefined | null): string {
-  if (!s) return "";
-  const digits = s.replace(/\D/g, "");
-  return digits.length > 4 ? `***${digits.slice(-4)}` : `***${digits}`;
-}
-function _emailDomain(s: string | undefined | null): string {
-  if (!s) return "";
-  const at = s.lastIndexOf("@");
-  return at >= 0 ? `***@${s.slice(at + 1)}` : "***";
-}
-function _decodeUserIdFromSession(token: string): string {
-  try {
-    const part = token.split(".")[0];
-    const padded = part.replace(/-/g, "+").replace(/_/g, "/");
-    const padLen = (4 - (padded.length % 4)) % 4;
-    const json = atob(padded + "=".repeat(padLen));
-    const obj = JSON.parse(json) as { userId?: string };
-    return obj.userId ?? "";
-  } catch {
-    return "<decode-failed>";
-  }
-}
-// #endregion
 
 /**
  * POST /api/auth/msg91/verify
@@ -70,8 +29,13 @@ function _decodeUserIdFromSession(token: string): string {
  *
  * Responses:
  *   - 200 { ok: true,  user, activeWorkspaceId }      - session established
- *   - 400 { ok: false, error }                        - bad request body
+ *   - 400 { ok: false, error }                        - bad body, or client
+ *                                                       identifier does not
+ *                                                       match MSG91's verified
+ *                                                       identifier
  *   - 401 { ok: false, error }                        - MSG91 rejected token
+ *                                                       or returned no
+ *                                                       identifier
  *   - 404 { ok: false, error, code: "not_registered" } - no profile found
  *   - 503 { ok: false, error }                        - feature flag off
  */
@@ -112,16 +76,6 @@ export async function POST(req: NextRequest) {
 
   const { accessToken, identifier } = parsed.data;
 
-  // #region agent log
-  dbgLog("verify-entry: received body", {
-    hypothesisId: "H3,H4",
-    identifierTail: _idTail(identifier),
-    identifierLen: identifier?.length ?? 0,
-    accessTokenPrefix: accessToken ? accessToken.slice(0, 12) : "",
-    accessTokenLen: accessToken?.length ?? 0,
-  });
-  // #endregion
-
   const verification = await verifyMsg91AccessToken(accessToken);
   if (!verification.ok) {
     console.warn(
@@ -137,33 +91,37 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const trimmedIdentifier = identifier.trim();
-  const isEmail = trimmedIdentifier.includes("@");
+  // Security-critical: the identifier we resolve a profile by MUST come from
+  // MSG91's verified response, never from the client request body. Trusting
+  // the client `identifier` here would let an attacker holding a valid
+  // access token for their own number sign in as another user by simply
+  // sending the victim's email/phone.
+  const verifiedIdentifier = verification.identifier?.trim() ?? "";
+  if (!verifiedIdentifier) {
+    console.warn(
+      "[api/auth/msg91/verify] MSG91 verification succeeded but returned no identifier"
+    );
+    return NextResponse.json(
+      { ok: false, error: "OTP verification did not return an identifier" },
+      { status: 401 }
+    );
+  }
 
-  // #region agent log
-  dbgLog("verify-after-msg91: MSG91 verification result", {
-    hypothesisId: "H3",
-    msg91ReturnedIdentifierTail: _idTail(verification.identifier),
-    clientIdentifierTail: _idTail(trimmedIdentifier),
-    isEmail,
-  });
-  // #endregion
+  if (!authIdentifiersAgree(identifier, verifiedIdentifier)) {
+    console.warn(
+      "[api/auth/msg91/verify] client identifier does not match verified token"
+    );
+    return NextResponse.json(
+      { ok: false, error: "Identifier does not match verified token" },
+      { status: 400 }
+    );
+  }
+
+  const isEmail = verifiedIdentifier.includes("@");
 
   const profile = isEmail
-    ? await findProfileByEmail(trimmedIdentifier)
-    : await findProfileByPhone(trimmedIdentifier);
-
-  // #region agent log
-  dbgLog("verify-after-lookup: profile resolved", {
-    hypothesisId: "H2,H5",
-    lookupIdentifierTail: _idTail(trimmedIdentifier),
-    profileFound: Boolean(profile),
-    profileUserId: profile?.userId ?? null,
-    profileEmailDomain: _emailDomain(profile?.email ?? null),
-    profilePhoneTail: _idTail(profile?.phoneNumber ?? null),
-    profileActiveWorkspaceId: profile?.activeWorkspaceId ?? null,
-  });
-  // #endregion
+    ? await findProfileByEmail(verifiedIdentifier)
+    : await findProfileByPhone(verifiedIdentifier);
 
   if (!profile || !profile.userId) {
     return NextResponse.json(
@@ -193,28 +151,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // #region agent log
-  dbgLog("verify-after-sign: session signed", {
-    hypothesisId: "H5",
-    signedUserId: _decodeUserIdFromSession(token),
-    expectedUserId: profile.userId,
-    matches: _decodeUserIdFromSession(token) === profile.userId,
-    tokenPrefix: token.slice(0, 12),
-  });
-  // #endregion
-
   try {
     await setAuthSessionCookie(token);
     if (profile.activeWorkspaceId) {
       await setWorkspaceCookie(profile.activeWorkspaceId);
     }
-    // #region agent log
-    dbgLog("verify-after-cookie: cookie set", {
-      hypothesisId: "H1",
-      signedUserId: _decodeUserIdFromSession(token),
-      workspaceId: profile.activeWorkspaceId ?? null,
-    });
-    // #endregion
   } catch (err) {
     console.error("[api/auth/msg91/verify] failed to set cookies", err);
     return NextResponse.json(

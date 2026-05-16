@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Users, Mail, Settings, Building2, AlertCircle, CheckCircle2, ArrowRight, ArrowLeft } from "lucide-react";
@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import Link from "next/link";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import MembersTab from "./MembersTab";
 import InvitationsTab from "./InvitationsTab";
 import OrgSettingsTab from "./OrgSettingsTab";
@@ -179,37 +179,48 @@ function WizardReturnBanner({
 // Main Component
 // ============================================================================
 
+const TEAM_TABS = ["members", "invitations", "settings"] as const;
+
 export default function TeamManagement() {
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState("members");
+  const router = useRouter();
+  const pathname = usePathname();
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
-  const [showWizardBanner, setShowWizardBanner] = useState(false);
-  const [initialBranchFilter, setInitialBranchFilter] = useState<{ branchId: string; branchName: string } | null>(null);
   const { data, isLoading } = useWorkspaces();
 
-  // Read URL parameters for branch filtering and wizard return
-  useEffect(() => {
-    const tab = searchParams.get("tab");
+  const tabParam = searchParams.get("tab");
+  const activeTab =
+    tabParam && TEAM_TABS.includes(tabParam as (typeof TEAM_TABS)[number])
+      ? tabParam
+      : "members";
+
+  const initialBranchFilter = useMemo(() => {
     const branchId = searchParams.get("branchId");
     const branchName = searchParams.get("branchName");
-    const fromWizard = searchParams.get("from") === "wizard";
-
-    if (tab) {
-      setActiveTab(tab);
-    }
-
     if (branchId && branchName) {
-      setInitialBranchFilter({ branchId, branchName });
-    } else {
-      // Clear the filter if URL params are removed
-      setInitialBranchFilter(null);
+      return { branchId, branchName };
     }
-
-    // Show wizard banner if coming from wizard
-    if (fromWizard) {
-      setShowWizardBanner(true);
-    }
+    return null;
   }, [searchParams]);
+
+  const showWizardBanner = searchParams.get("from") === "wizard";
+
+  const dismissWizardBanner = useCallback(() => {
+    const p = new URLSearchParams(searchParams.toString());
+    p.delete("from");
+    const qs = p.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [pathname, router, searchParams]);
+
+  const setActiveTab = useCallback(
+    (tab: string) => {
+      const p = new URLSearchParams(searchParams.toString());
+      p.set("tab", tab);
+      const qs = p.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams]
+  );
 
   // Find workspaces
   const workspaces = data?.workspaces || [];
@@ -264,7 +275,7 @@ export default function TeamManagement() {
       {showWizardBanner && (
         <WizardReturnBanner
           orgId={orgId}
-          onDismiss={() => setShowWizardBanner(false)}
+          onDismiss={dismissWizardBanner}
         />
       )}
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Building2,
@@ -62,6 +62,16 @@ interface LocalBranchAssignment {
   isPrimary: boolean;
 }
 
+function mapToLocalRows(rows: MemberBranchAssignment[]): LocalBranchAssignment[] {
+  return rows.map((b) => ({
+    branchId: b.branchId,
+    branchName: b.branchName,
+    branchType: b.branchType,
+    role: b.role,
+    isPrimary: b.isPrimary,
+  }));
+}
+
 interface ManageMemberBranchesDialogProps {
   orgId: string;
   member: Member | null;
@@ -90,58 +100,69 @@ export default function ManageMemberBranchesDialog({
   open,
   onOpenChange,
 }: ManageMemberBranchesDialogProps) {
-  const [localAssignments, setLocalAssignments] = useState<LocalBranchAssignment[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<LocalBranchAssignment[]>([]);
   const [hasChanges, setHasChanges] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
 
-  // Fetch data
+  // Fetch data (only while dialog is open — avoids stale sync effects)
   const { data: branchesData, isLoading: branchesLoading } = useBranches(orgId);
   const { data: memberBranchesData, isLoading: memberBranchesLoading } = useMemberBranches(
     orgId,
-    member?.id
+    member?.id,
+    { enabled: open }
   );
   const updateBranches = useUpdateMemberBranches(orgId, member?.id || "");
 
   const availableBranches = branchesData?.branches || [];
-  const currentAssignments = memberBranchesData?.branches || [];
 
-  // Initialize local state when data loads
-  useEffect(() => {
-    if (memberBranchesData?.branches) {
-      setLocalAssignments(
-        memberBranchesData.branches.map((b: MemberBranchAssignment) => ({
-          branchId: b.branchId,
-          branchName: b.branchName,
-          branchType: b.branchType,
-          role: b.role,
-          isPrimary: b.isPrimary,
-        }))
-      );
-      setHasChanges(false);
-    }
-  }, [memberBranchesData]);
+  const serverList = useMemo(
+    () => mapToLocalRows(memberBranchesData?.branches ?? []),
+    [memberBranchesData]
+  );
 
-  // Reset when dialog closes
-  useEffect(() => {
-    if (!open) {
-      setHasChanges(false);
-      setApiError(null);
-    }
-  }, [open]);
+  const localAssignments = dirty ? draft : serverList;
+
+  const handleDialogOpenChange = useCallback(
+    (next: boolean) => {
+      if (!next) {
+        setHasChanges(false);
+        setApiError(null);
+        setDirty(false);
+        setDraft([]);
+      } else {
+        setHasChanges(false);
+        setApiError(null);
+        setDirty(false);
+        setDraft([]);
+      }
+      onOpenChange(next);
+    },
+    [onOpenChange]
+  );
+
+  const patchAssignments = useCallback(
+    (updater: (prev: LocalBranchAssignment[]) => LocalBranchAssignment[]) => {
+      setDirty(true);
+      setDraft((prev) => {
+        const base = prev.length > 0 ? prev : serverList;
+        return updater(base);
+      });
+      setHasChanges(true);
+    },
+    [serverList]
+  );
 
   const handleBranchToggle = (branch: Branch) => {
-    setLocalAssignments((prev) => {
+    patchAssignments((prev) => {
       const existing = prev.find((a) => a.branchId === branch.id);
       if (existing) {
-        // Remove assignment
         const filtered = prev.filter((a) => a.branchId !== branch.id);
-        // If we removed primary, set new primary
         if (existing.isPrimary && filtered.length > 0) {
           filtered[0].isPrimary = true;
         }
         return filtered;
       }
-      // Add assignment
       return [
         ...prev,
         {
@@ -149,38 +170,31 @@ export default function ManageMemberBranchesDialog({
           branchName: branch.name,
           branchType: branch.type,
           role: "branch_member" as const,
-          isPrimary: prev.length === 0, // First one is primary
+          isPrimary: prev.length === 0,
         },
       ];
     });
-    setHasChanges(true);
   };
 
   const handleRoleChange = (branchId: string, role: "branch_admin" | "branch_member") => {
-    setLocalAssignments((prev) =>
-      prev.map((a) => (a.branchId === branchId ? { ...a, role } : a))
-    );
-    setHasChanges(true);
+    patchAssignments((prev) => prev.map((a) => (a.branchId === branchId ? { ...a, role } : a)));
   };
 
   const handlePrimaryChange = (branchId: string) => {
-    setLocalAssignments((prev) =>
+    patchAssignments((prev) =>
       prev.map((a) => ({ ...a, isPrimary: a.branchId === branchId }))
     );
-    setHasChanges(true);
   };
 
   const handleRemove = (branchId: string) => {
-    setLocalAssignments((prev) => {
+    patchAssignments((prev) => {
       const assignment = prev.find((a) => a.branchId === branchId);
       const filtered = prev.filter((a) => a.branchId !== branchId);
-      // If we removed primary, set new primary
       if (assignment?.isPrimary && filtered.length > 0) {
         filtered[0].isPrimary = true;
       }
       return filtered;
     });
-    setHasChanges(true);
   };
 
   const handleSave = async () => {
@@ -196,7 +210,7 @@ export default function ManageMemberBranchesDialog({
           isPrimary: a.isPrimary,
         }))
       );
-      onOpenChange(false);
+      handleDialogOpenChange(false);
     } catch (err) {
       // Show error inline in the dialog
       const errorMessage = err instanceof Error ? err.message : "Failed to update branch assignments";
@@ -211,7 +225,7 @@ export default function ManageMemberBranchesDialog({
   if (!member) return null;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -371,7 +385,7 @@ export default function ManageMemberBranchesDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => handleDialogOpenChange(false)}>
             Cancel
           </Button>
           <Button

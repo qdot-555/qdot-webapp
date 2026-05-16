@@ -131,3 +131,53 @@ export async function findProfileByEmail(
     .limit(1);
   return rows[0] ?? null;
 }
+
+/** Identifier shapes the auth flow knows how to canonicalize. */
+export type AuthIdentifierKind = "email" | "phone";
+
+export interface CanonicalAuthIdentifier {
+  readonly kind: AuthIdentifierKind;
+  readonly value: string;
+}
+
+/**
+ * Reduce a free-form auth identifier (email or phone) to a canonical shape
+ * suitable for equality comparison across the client/server boundary.
+ *
+ * - Emails are lower-cased and trimmed.
+ * - Phones are reduced to the last 10 digits, matching the format-agnostic
+ *   storage rule used by `findProfileByPhone`.
+ *
+ * Returns `null` when the input is empty or, for phones, contains fewer than
+ * 10 digits (i.e. not enough to compare meaningfully).
+ */
+export function canonicalizeAuthIdentifier(
+  raw: string | null | undefined
+): CanonicalAuthIdentifier | null {
+  if (raw == null) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("@")) {
+    return { kind: "email", value: trimmed.toLowerCase() };
+  }
+  const last10 = phoneDigits(trimmed).slice(-LOCAL_SUBSCRIBER_LENGTH);
+  if (last10.length < LOCAL_SUBSCRIBER_LENGTH) return null;
+  return { kind: "phone", value: last10 };
+}
+
+/**
+ * True when two auth identifiers refer to the same email or phone after
+ * canonicalisation. When either side cannot be canonicalised (empty input,
+ * partial phone, etc.) the function returns `true` so the caller does not
+ * false-reject on missing data; the security-critical lookup must still be
+ * driven by a trusted identifier.
+ */
+export function authIdentifiersAgree(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  const ca = canonicalizeAuthIdentifier(a);
+  const cb = canonicalizeAuthIdentifier(b);
+  if (!ca || !cb) return true;
+  return ca.kind === cb.kind && ca.value === cb.value;
+}

@@ -22,6 +22,9 @@
     "husky": "^9.1.7",
     "lint-staged": "^16.2.1"
   },
+  "resolutions": {
+    "es-abstract": "1.24.2"
+  },
   "lint-staged": {
     "apps/taskpilot/**/*.{ts,tsx,js,jsx}": [
       "yarn workspace taskpilot lint"

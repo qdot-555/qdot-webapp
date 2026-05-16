@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  authIdentifiersAgree,
+  canonicalizeAuthIdentifier,
   normalizePhoneInput,
   phoneDigits,
   toCanonicalPhone,
@@ -82,6 +84,67 @@ describe("auth/profile-lookup", () => {
       );
       expect(canonicalSet.size).toBe(1);
       expect(canonicalSet.has("919876543210")).toBe(true);
+    });
+  });
+
+  describe("canonicalizeAuthIdentifier", () => {
+    it("lower-cases and trims emails", () => {
+      expect(canonicalizeAuthIdentifier("  Alice@Example.COM ")).toEqual({
+        kind: "email",
+        value: "alice@example.com",
+      });
+    });
+
+    it("reduces phones to the last 10 digits regardless of formatting", () => {
+      expect(canonicalizeAuthIdentifier("+91 98765 43210")).toEqual({
+        kind: "phone",
+        value: "9876543210",
+      });
+      expect(canonicalizeAuthIdentifier("919876543210")).toEqual({
+        kind: "phone",
+        value: "9876543210",
+      });
+    });
+
+    it("returns null for empty or insufficient input", () => {
+      expect(canonicalizeAuthIdentifier("")).toBeNull();
+      expect(canonicalizeAuthIdentifier("   ")).toBeNull();
+      expect(canonicalizeAuthIdentifier(null)).toBeNull();
+      expect(canonicalizeAuthIdentifier(undefined)).toBeNull();
+      expect(canonicalizeAuthIdentifier("12345")).toBeNull();
+    });
+  });
+
+  describe("authIdentifiersAgree", () => {
+    it("treats matching emails as equal (case- and whitespace-insensitive)", () => {
+      expect(
+        authIdentifiersAgree("Alice@Example.com", "alice@example.com  ")
+      ).toBe(true);
+    });
+
+    it("treats phones in different formats as equal when last 10 digits match", () => {
+      expect(authIdentifiersAgree("+919876543210", "919876543210")).toBe(true);
+      expect(authIdentifiersAgree("9876543210", "+91 98765 43210")).toBe(true);
+    });
+
+    it("returns false when emails differ", () => {
+      expect(authIdentifiersAgree("a@example.com", "b@example.com")).toBe(false);
+    });
+
+    it("returns false when phones clearly differ", () => {
+      expect(authIdentifiersAgree("+919876543210", "+919999999999")).toBe(false);
+    });
+
+    it("returns false when one side is an email and the other a phone", () => {
+      expect(authIdentifiersAgree("alice@example.com", "+919876543210")).toBe(
+        false
+      );
+    });
+
+    it("returns true when either side cannot be canonicalised (avoids false-reject)", () => {
+      expect(authIdentifiersAgree("", "+919876543210")).toBe(true);
+      expect(authIdentifiersAgree("+919876543210", "")).toBe(true);
+      expect(authIdentifiersAgree(null, "alice@example.com")).toBe(true);
     });
   });
 });

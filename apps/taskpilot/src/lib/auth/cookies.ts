@@ -10,6 +10,9 @@ import { getSessionTtlSeconds } from "./session";
 
 export const AUTH_SESSION_COOKIE_NAME = "taskpilot_auth";
 
+/** The cookie path used for both setting and clearing the auth cookie. */
+const AUTH_SESSION_COOKIE_PATH = "/";
+
 export interface AuthCookieOptions {
   readonly httpOnly: boolean;
   readonly secure: boolean;
@@ -31,7 +34,7 @@ export function getAuthCookieOptions(): AuthCookieOptions {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
-    path: "/",
+    path: AUTH_SESSION_COOKIE_PATH,
     maxAge: getSessionTtlSeconds(),
   };
 }
@@ -45,7 +48,28 @@ export async function setAuthSessionCookie(token: string): Promise<void> {
 /** Remove the auth session cookie (e.g. on logout). */
 export async function clearAuthSessionCookie(): Promise<void> {
   const cookieStore = await cookies();
-  cookieStore.delete(AUTH_SESSION_COOKIE_NAME);
+  cookieStore.delete({
+    name: AUTH_SESSION_COOKIE_NAME,
+    path: AUTH_SESSION_COOKIE_PATH,
+  });
+}
+
+/**
+ * Delete the auth session cookie on an outgoing NextResponse.
+ *
+ * Use this from middleware or anywhere else that owns the response object
+ * directly. Passing `path` is required for browsers to actually drop a cookie
+ * that was originally set with a non-default path.
+ */
+export function deleteAuthSessionCookieOnResponse(response: {
+  readonly cookies: {
+    delete(options: { name: string; path?: string }): unknown;
+  };
+}): void {
+  response.cookies.delete({
+    name: AUTH_SESSION_COOKIE_NAME,
+    path: AUTH_SESSION_COOKIE_PATH,
+  });
 }
 
 /** Read the raw auth session cookie value, if present. */

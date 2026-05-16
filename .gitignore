@@ -44,3 +44,7 @@ yarn-error.log*
 # VitePress
 apps/docs/.vitepress/cache
 apps/docs/.vitepress/dist
+
+# Cursor (ignore local debug logs, keep rules etc.)
+.cursor/*.log
+.cursor/debug-*.log

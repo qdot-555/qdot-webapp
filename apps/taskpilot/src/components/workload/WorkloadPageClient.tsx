@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, Info } from "lucide-react";
@@ -18,7 +18,6 @@ import { WorkloadHeader } from "@/components/workload/WorkloadHeader";
 import { WorkloadKpiCards } from "@/components/workload/WorkloadKpiCards";
 import { WorklogInsights } from "@/components/workload/WorklogInsights";
 import {
-  isWorkloadFiltersEqual,
   parseWorkloadFilters,
   toSearchParams,
 } from "@/lib/workload/dashboard";
@@ -35,7 +34,22 @@ export default function WorkloadPageClient() {
   const searchParamsKey = searchParams.toString();
   const { data: wsData, isLoading: wsLoading } = useWorkspaces();
   const activeWorkspaceId = wsData?.activeWorkspaceId;
-  const [filters, setFilters] = useState<WorkloadFiltersType>(() => parseWorkloadFilters(new URLSearchParams(searchParamsKey)));
+
+  const filters = useMemo(
+    () => parseWorkloadFilters(new URLSearchParams(searchParamsKey)),
+    [searchParamsKey]
+  );
+
+  const setFilters = useCallback(
+    (update: WorkloadFiltersType | ((prev: WorkloadFiltersType) => WorkloadFiltersType)) => {
+      const prev = parseWorkloadFilters(new URLSearchParams(searchParams.toString()));
+      const next = typeof update === "function" ? update(prev) : update;
+      const qs = toSearchParams(next).toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams]
+  );
+
   const [searchValue, setSearchValue] = useState("");
   const [drilldown, setDrilldown] = useState<DrilldownState>({
     open: false,
@@ -43,19 +57,6 @@ export default function WorkloadPageClient() {
     bucket: "allOpen",
     title: "",
   });
-
-  useEffect(() => {
-    const next = parseWorkloadFilters(new URLSearchParams(searchParamsKey));
-    setFilters((current) => (isWorkloadFiltersEqual(current, next) ? current : next));
-  }, [searchParamsKey]);
-
-  useEffect(() => {
-    const next = toSearchParams(filters).toString();
-    const current = searchParamsKey;
-    if (next !== current) {
-      router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false });
-    }
-  }, [filters, pathname, router, searchParamsKey]);
 
   const { data: boardsRes, isLoading: boardsLoading } = useQuery({
     queryKey: ["boards", "workload"],

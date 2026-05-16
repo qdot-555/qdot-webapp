@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Crown,
@@ -19,6 +19,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -307,6 +308,9 @@ interface MembersTabProps {
 }
 
 export default function MembersTab({ orgId, initialBranchFilter }: MembersTabProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<FilterState>(defaultFilters);
   const [memberToRemove, setMemberToRemove] = useState<Member | null>(null);
@@ -327,20 +331,37 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
   const currentUserRole: Role = data?.currentUserRole || "member";
   const canBulkEdit = currentUserRole === "owner" || currentUserRole === "admin";
 
-  // Apply initial branch filter from URL parameters
-  useEffect(() => {
-    if (initialBranchFilter && availableBranches.length > 0) {
-      // Check if the branch exists in available branches
-      const branchExists = availableBranches.some(b => b.id === initialBranchFilter.branchId);
-      if (branchExists) {
-        setFilters(prev => ({
-          ...prev,
-          branches: [initialBranchFilter.branchId],
-        }));
-        setShowFilters(true);
-      }
+  /** Branch IDs applied when filtering (URL branch applies if user has not chosen other branches). */
+  const effectiveBranchIds = useMemo(() => {
+    if (filters.branches.length > 0) return filters.branches;
+    if (
+      initialBranchFilter &&
+      availableBranches.some((b) => b.id === initialBranchFilter.branchId)
+    ) {
+      return [initialBranchFilter.branchId];
     }
-  }, [initialBranchFilter, availableBranches]);
+    return filters.branches;
+  }, [filters.branches, initialBranchFilter, availableBranches]);
+
+  /** Filters as shown in the filter panel (includes URL-implied branch when applicable). */
+  const filtersForUi = useMemo(
+    (): FilterState => ({
+      ...filters,
+      branches: effectiveBranchIds,
+    }),
+    [filters, effectiveBranchIds]
+  );
+
+  const urlBranchFilterActive = useMemo(
+    () =>
+      Boolean(
+        initialBranchFilter &&
+          availableBranches.some((b) => b.id === initialBranchFilter.branchId)
+      ),
+    [initialBranchFilter, availableBranches]
+  );
+
+  const showFiltersPanel = showFilters || urlBranchFilterActive;
 
   // Apply filters
   const filteredMembers = useMemo(() => {
@@ -369,23 +390,25 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
       }
 
       // Specific branch filter
-      if (filters.branches.length > 0) {
+      if (effectiveBranchIds.length > 0) {
         const memberBranchIds = memberBranches.map((b) => b.branchId);
-        const hasMatchingBranch = filters.branches.some((bid) => memberBranchIds.includes(bid));
+        const hasMatchingBranch = effectiveBranchIds.some((bid) =>
+          memberBranchIds.includes(bid)
+        );
         if (!hasMatchingBranch) return false;
       }
 
       return true;
     });
-  }, [members, search, filters]);
+  }, [members, search, filters, effectiveBranchIds]);
 
   const activeFilterCount = useMemo(() => {
     let count = 0;
     if (filters.roles.length > 0) count++;
-    if (filters.branches.length > 0) count++;
+    if (effectiveBranchIds.length > 0) count++;
     if (filters.branchAssignment !== "any") count++;
     return count;
-  }, [filters]);
+  }, [filters, effectiveBranchIds]);
 
   // Selection handlers
   const handleSelect = useCallback((memberId: string, selected: boolean) => {
@@ -430,7 +453,9 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
   return (
     <div className="space-y-4">
       {/* Branch Filter Info Banner */}
-      {initialBranchFilter && filters.branches.includes(initialBranchFilter.branchId) && (
+      {initialBranchFilter &&
+        urlBranchFilterActive &&
+        effectiveBranchIds.includes(initialBranchFilter.branchId) && (
         <div className="flex items-center justify-between gap-4 p-3 rounded-lg border bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800">
           <div className="flex items-center gap-2">
             <Building2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
@@ -443,10 +468,13 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
             size="sm"
             className="h-7 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
             onClick={() => {
-              // Clear the branch filter
-              setFilters(prev => ({ ...prev, branches: [] }));
-              // Clear URL parameters by navigating to clean URL
-              window.history.replaceState({}, '', '/settings/team?tab=members');
+              setFilters((prev) => ({ ...prev, branches: [] }));
+              const p = new URLSearchParams(searchParams.toString());
+              p.delete("branchId");
+              p.delete("branchName");
+              p.set("tab", "members");
+              const qs = p.toString();
+              router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
             }}
           >
             Clear filter
@@ -543,10 +571,10 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
         </div>
 
         {/* Filter Bar */}
-        {showFilters && (
+        {showFiltersPanel && (
           <MemberFilters
             branches={availableBranches}
-            filters={filters}
+            filters={filtersForUi}
             onFiltersChange={setFilters}
           />
         )}

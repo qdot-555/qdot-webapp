@@ -47,21 +47,26 @@ export const memberBranchKeys = {
 /**
  * Fetch all branch assignments for a member
  */
-export function useMemberBranches(orgId: string | undefined, memberId: string | undefined) {
+export function useMemberBranches(
+  orgId: string | undefined,
+  memberId: string | undefined,
+  options?: { enabled?: boolean }
+) {
+  const extraEnabled = options?.enabled ?? true;
   return useQuery({
     queryKey: memberBranchKeys.forMember(orgId || "", memberId || ""),
     queryFn: async (): Promise<{ ok: boolean; branches: MemberBranchAssignment[] }> => {
       if (!orgId || !memberId) return { ok: false, branches: [] };
-      
+
       const res = await fetch(`/api/organizations/${orgId}/members/${memberId}/branches`);
       const data = await res.json();
-      
+
       if (!res.ok) {
         throw new Error(data.error || "Failed to fetch member branches");
       }
       return data;
     },
-    enabled: !!orgId && !!memberId,
+    enabled: !!orgId && !!memberId && extraEnabled,
     staleTime: 1000 * 60, // 1 minute
   });
 }

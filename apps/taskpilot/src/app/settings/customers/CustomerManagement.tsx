@@ -370,7 +370,8 @@ export default function CustomerManagement() {
       ) : filteredCustomers.length === 0 ? (
         searchQuery ? (
           <div className="text-center py-12 text-muted-foreground">
-            No customers found matching "{searchQuery}"
+            No customers found matching{" "}
+            <span className="font-medium text-foreground">&ldquo;{searchQuery}&rdquo;</span>
           </div>
         ) : (
           <EmptyCustomers onAddCustomer={handleAddCustomer} />

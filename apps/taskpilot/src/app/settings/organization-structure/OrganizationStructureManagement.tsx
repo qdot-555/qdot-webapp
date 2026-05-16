@@ -9,10 +9,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import Link from "next/link";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import BranchesTab from "./BranchesTab";
 import CreateOrganizationDialog from "@/components/workspace/CreateOrganizationDialog";
-import { useState, useEffect } from "react";
+import { useState, useMemo, useCallback } from "react";
 
 // ============================================================================
 // Empty/Error States
@@ -171,20 +171,27 @@ function WizardReturnBanner({
 
 export default function OrganizationStructureManagement() {
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
-  const [showWizardBanner, setShowWizardBanner] = useState(false);
-  const [returnStep, setReturnStep] = useState<string | null>(null);
   const { data, isLoading, error } = useWorkspaces();
   const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
 
-  // Check if user came from wizard
-  useEffect(() => {
+  const { showWizardBanner, returnStep } = useMemo(() => {
     const fromWizard = searchParams.get("from") === "wizard";
     const step = searchParams.get("returnStep");
     if (fromWizard && step) {
-      setShowWizardBanner(true);
-      setReturnStep(step);
+      return { showWizardBanner: true as const, returnStep: step };
     }
+    return { showWizardBanner: false as const, returnStep: null as string | null };
   }, [searchParams]);
+
+  const dismissWizardBanner = useCallback(() => {
+    const p = new URLSearchParams(searchParams.toString());
+    p.delete("from");
+    p.delete("returnStep");
+    const qs = p.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [pathname, router, searchParams]);
 
   if (isLoading) {
     return <LoadingSkeleton />;
@@ -253,7 +260,7 @@ export default function OrganizationStructureManagement() {
         <WizardReturnBanner
           orgId={orgId}
           returnStep={returnStep}
-          onDismiss={() => setShowWizardBanner(false)}
+          onDismiss={dismissWizardBanner}
         />
       )}
       <BranchesTab orgId={orgId} />

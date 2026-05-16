@@ -1,7 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { isMsg91AuthEnabled } from "@/lib/auth/feature-flags";
-import { AUTH_SESSION_COOKIE_NAME } from "@/lib/auth/cookies";
+import {
+  AUTH_SESSION_COOKIE_NAME,
+  deleteAuthSessionCookieOnResponse,
+} from "@/lib/auth/cookies";
 import { verifySession } from "@/lib/auth/session";
 
 /**
@@ -27,8 +30,9 @@ export async function middleware(request: NextRequest) {
     if (sessionCookie) {
       const payload = await verifySession(sessionCookie);
       if (!payload) {
-        // Stale or tampered token: clear it so subsequent requests look unauthenticated.
-        response.cookies.delete(AUTH_SESSION_COOKIE_NAME);
+        // Stale or tampered token: clear it (with the same path used at set
+        // time) so subsequent requests look unauthenticated.
+        deleteAuthSessionCookieOnResponse(response);
       }
     }
     return response;
