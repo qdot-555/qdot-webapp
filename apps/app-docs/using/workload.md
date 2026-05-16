@@ -31,8 +31,8 @@ Exact charts and tables depend on your workspace configuration.
 
 | Tool | Best for |
 |------|----------|
-| **Workload** | Live balance across assignees right now |
-| **Reports** | Trends over time, exports, and org-wide summaries |
+| **Workload** | Who is busy right now — open it fast from the drawer |
+| **Reports** | Team workload plus longer-term summaries (tasks, time logged, productivity, and more) for managers and admins |
 
 ## Permissions
 
