@@ -6,7 +6,7 @@ A modern, JIRA-like task management web application built with Next.js 16, featu
 
 > 🤖 **AI Coding Assistant?** Start with the [AI Agent Quick Reference](apps/taskpilot/docs/AI_QUICK_REFERENCE.md) for development guidelines and patterns.
 
-> 📚 **Documentation?** Run `yarn docs:dev` to view the full documentation site.
+> 📚 **Documentation?** Product help: `yarn app-docs:dev` · Technical docs: `yarn docs:dev` (or `yarn tech-docs:dev`).
 
 ## 📁 Monorepo Structure
 
@@ -16,7 +16,8 @@ This is a Yarn Workspaces monorepo containing:
 task-management/
 ├── apps/
 │   ├── taskpilot/     # Main Next.js application
-│   └── docs/          # VitePress documentation site
+│   ├── app-docs/      # VitePress product help (end users)
+│   └── tech-docs/     # VitePress technical documentation (developers)
 ├── packages/          # Shared packages (future)
 ├── package.json       # Root workspace configuration
 └── README.md
@@ -535,9 +536,11 @@ Run these from the root directory using `yarn <script-name>`.
 
 | Command | What it Does |
 |---------|--------------|
-| `yarn docs:dev` | Start docs dev server |
-| `yarn docs:build` | Build docs for production |
-| `yarn docs:preview` | Preview built docs |
+| `yarn app-docs:dev` | Start **product help** site (`apps/app-docs`) |
+| `yarn app-docs:build` | Build product help for production |
+| `yarn docs:dev` | Start **technical** docs (`apps/tech-docs`, workspace name `docs`) |
+| `yarn docs:build` | Build technical docs for production |
+| `yarn tech-docs:dev` | Alias for `yarn docs:dev` |
 
 ### Workspace-Specific Commands
 
@@ -547,8 +550,11 @@ You can also run commands in specific workspaces:
 # Run command in taskpilot workspace
 yarn workspace taskpilot <command>
 
-# Run command in docs workspace
+# Run command in technical docs workspace
 yarn workspace docs <command>
+
+# Run command in product help workspace
+yarn workspace app-docs <command>
 ```
 
 ---
@@ -569,11 +575,15 @@ task-management/
 │   │   ├── tests/            # Test files
 │   │   ├── docs/             # Markdown documentation
 │   │   └── package.json
-│   └── docs/                 # 📚 VitePress documentation site
-│       ├── .vitepress/       # VitePress configuration
-│       ├── guide/            # User guides
-│       ├── api/              # API reference
-│       └── package.json
+│   ├── app-docs/             # 📖 VitePress product help (public)
+│   │   ├── guide/            # Getting started
+│   │   ├── using/            # Feature how-tos
+│   │   └── help/             # FAQ & glossary
+│   └── tech-docs/            # 📚 VitePress technical docs (developers)
+│       ├── guide/            # Setup & development
+│       ├── features/         # Feature specs
+│       ├── technical/        # Architecture & API
+│       └── package.json      # workspace name: docs
 ├── packages/                 # 📦 Shared packages (future)
 ├── package.json              # Root workspace configuration
 └── README.md
@@ -583,14 +593,19 @@ task-management/
 
 ## Documentation
 
-This project has two types of documentation:
+This project has three documentation surfaces:
 
-1. **VitePress Site** (`apps/docs/`) - Interactive documentation site
+1. **Product help** (`apps/app-docs/`) — For end users learning TaskPilot
    ```bash
-   yarn docs:dev  # Start at http://localhost:5173
+   yarn app-docs:dev  # http://localhost:5173 (default VitePress port)
    ```
 
-2. **Markdown Docs** (`apps/taskpilot/docs/`) - Development documentation
+2. **Technical docs** (`apps/tech-docs/`, yarn workspace `docs`) — For developers
+   ```bash
+   yarn docs:dev
+   ```
+
+3. **Markdown Docs** (`apps/taskpilot/docs/`) — Internal development notes
    - [Technical Overview](apps/taskpilot/docs/TECHNICAL_OVERVIEW.md)
    - [AI Quick Reference](apps/taskpilot/docs/AI_QUICK_REFERENCE.md)
    - [Multi-Tenancy Spec](apps/taskpilot/docs/MULTI_TENANCY_SPEC.md)

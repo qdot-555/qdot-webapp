@@ -16,6 +16,12 @@
     "docs:dev": "yarn workspace docs dev",
     "docs:build": "yarn workspace docs build",
     "docs:preview": "yarn workspace docs preview",
+    "app-docs:dev": "yarn workspace app-docs dev",
+    "app-docs:build": "yarn workspace app-docs build",
+    "app-docs:preview": "yarn workspace app-docs preview",
+    "tech-docs:dev": "yarn workspace docs dev",
+    "tech-docs:build": "yarn workspace docs build",
+    "tech-docs:preview": "yarn workspace docs preview",
     "prepare": "husky install",
     "env:sync": "node scripts/sync-deployment-env.mjs",
     "env:sync:dry-run": "node scripts/sync-deployment-env.mjs --dry-run"

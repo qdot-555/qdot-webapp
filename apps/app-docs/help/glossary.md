@@ -1,0 +1,77 @@
+# Glossary
+
+Plain-language definitions for terms you will see in TaskPilot.
+
+## A–C
+
+**Admin**  
+Organization role that can manage members, settings, and most reports. See [Team & roles](/using/team-and-roles).
+
+**Assignee**  
+The team member responsible for completing a task.
+
+**Board**  
+A Kanban-style workspace for tasks, divided into columns. Opened from **Task Bucket**.
+
+**Branch**  
+A department, office, or location within an organization used to group people or work.
+
+**Column**  
+A stage on a board (for example To Do, In Progress, Done). Tasks live in one column at a time.
+
+**Customer**  
+A client account your organization links to tasks and reports.
+
+## D–O
+
+**Dashboard**  
+Home overview showing summaries and tasks that need attention.
+
+**Delegate**  
+Hand off a task to someone else with a message; history is kept for context.
+
+**Due date**  
+The target date to finish a task. Overdue tasks may be highlighted.
+
+**Member**  
+Standard organization role — can work on boards and tasks with normal edit rights.
+
+**Organization**  
+A company or team workspace shared by multiple users with roles and settings.
+
+**Owner**  
+Highest organization role; full control over settings and membership.
+
+## P–W
+
+**Personal workspace**  
+Private workspace created when you sign up on your own, separate from a company.
+
+**Priority**  
+Urgency label on a task: Low, Medium, High, or Urgent.
+
+**Report**  
+A built-in summary page (tasks, worklog, productivity, etc.) for analysis.
+
+**Task**  
+A single work item on a board with title, details, assignee, and related data.
+
+**Task Bucket**  
+The app area where boards and Kanban columns live.
+
+**Viewer**  
+Organization role with read-only access to much of the workspace.
+
+**Worklog**  
+Time recorded against a task (hours, days, or months depending on settings).
+
+**Workload**  
+View showing how tasks are distributed across assignees.
+
+**Workspace**  
+The container for boards, tasks, and reports you are currently viewing. Switch workspaces with the top-bar switcher.
+
+## Related
+
+- [What is TaskPilot?](/guide/)
+- [FAQ](/help/faq)
