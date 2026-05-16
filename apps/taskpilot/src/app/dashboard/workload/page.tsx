@@ -1,5 +1,7 @@
-import WorkloadPageClient from "@/components/workload/WorkloadPageClient";
+import { redirect } from "next/navigation";
+import { APP_ROUTES } from "@/lib/app-routes";
 
-export default function DashboardWorkloadPage() {
-  return <WorkloadPageClient />;
+/** @deprecated Workload now lives at {@link APP_ROUTES.WORKLOAD}. */
+export default function LegacyDashboardWorkloadPage() {
+  redirect(APP_ROUTES.WORKLOAD);
 }

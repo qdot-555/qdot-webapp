@@ -15,6 +15,7 @@ import {
   FileKey,
   FileText,
   BarChart3,
+  FileBarChart,
   UserCircle,
   Lock,
   GitBranch,
@@ -84,6 +85,7 @@ export const financeItems: NavItem[] = [
 
 /** Reports section items (operational views live under main app; link out from Settings) */
 export const reportsItems: NavItem[] = [
+  { title: "Reports hub", href: APP_ROUTES.REPORTS, icon: FileBarChart },
   { title: "Team workload", href: APP_ROUTES.WORKLOAD, icon: BarChart3 },
 ];
 

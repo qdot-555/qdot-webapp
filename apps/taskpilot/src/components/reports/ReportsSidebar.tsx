@@ -2,35 +2,67 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { LayoutGrid } from "lucide-react";
+import { APP_ROUTES } from "@/lib/app-routes";
+import type { OrgMembershipRole } from "@/lib/auth";
+import { getReportsForRole } from "@/lib/reports/catalog";
 import { cn } from "@/lib/utils";
 
-const ITEMS = [
-  { href: "/reports/tasks", label: "Tasks" },
-  { href: "/reports/worklog", label: "Worklog" },
-  { href: "/reports/productivity", label: "Productivity" },
-  { href: "/reports/audit", label: "Audit" },
-  { href: "/reports/customers", label: "Customers" },
-  { href: "/reports/members", label: "Members" },
-];
+interface ReportsSidebarProps {
+  /** Active org membership role, or `null` for workspace-only users. */
+  role: OrgMembershipRole | null;
+}
 
-export default function ReportsSidebar() {
+export default function ReportsSidebar({ role }: ReportsSidebarProps) {
   const pathname = usePathname();
+  const reports = getReportsForRole(role);
+  const isHubActive = pathname === APP_ROUTES.REPORTS;
+
   return (
-    <aside className="w-full border-b p-4 md:w-56 md:border-b-0 md:border-r">
-      <nav className="flex flex-wrap gap-2 md:flex-col">
-        {ITEMS.map((item) => (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={cn(
-              "rounded-md px-3 py-2 text-sm hover:bg-muted",
-              pathname === item.href ? "bg-muted font-medium" : "text-muted-foreground"
-            )}
-          >
-            {item.label}
-          </Link>
-        ))}
+    <aside className="w-full border-b p-4 md:w-64 md:border-b-0 md:border-r">
+      <nav className="flex flex-wrap gap-2 md:flex-col" aria-label="Reports navigation">
+        <SidebarLink
+          href={APP_ROUTES.REPORTS}
+          label="All reports"
+          icon={LayoutGrid}
+          active={isHubActive}
+        />
+        {reports.map((item) => {
+          const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+          return (
+            <SidebarLink
+              key={item.id}
+              href={item.href}
+              label={item.title}
+              icon={item.icon}
+              active={active}
+            />
+          );
+        })}
       </nav>
     </aside>
+  );
+}
+
+interface SidebarLinkProps {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  active: boolean;
+}
+
+function SidebarLink({ href, label, icon: Icon, active }: SidebarLinkProps) {
+  return (
+    <Link
+      href={href}
+      className={cn(
+        "flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors hover:bg-muted",
+        active ? "bg-muted font-medium text-foreground" : "text-muted-foreground"
+      )}
+      aria-current={active ? "page" : undefined}
+    >
+      <Icon className="h-4 w-4" aria-hidden="true" />
+      <span>{label}</span>
+    </Link>
   );
 }

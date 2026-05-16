@@ -68,3 +68,17 @@ due date for (gstfiling, incometax, MCA, TDS, ESI, PF, Professional Tax), to be 
 fetch password based on action type (open app and paste the details to clipboard) --next week
 
 cross organization creation
+
+reports (bar graph with task illustartion).
+Allow user to look at this own report. (compare it against allocated work)
+legends for graph
+
+Link password to customer table, allow them to update username and password
+
+
+bug//
+1. phone number linked to multiple accounts causes login issue
+2. login functionality fails with otp change
+
+documentation
+reports

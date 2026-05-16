@@ -3,8 +3,8 @@
  */
 
 export const APP_ROUTES = {
-  /** Team assignee workload (main app shell, not Settings). */
-  WORKLOAD: "/dashboard/workload",
+  /** Team assignee workload, now part of the Reports hub. */
+  WORKLOAD: "/reports/team-workload",
   /** Organization-wide reporting surface. */
   REPORTS: "/reports",
 } as const;

@@ -1,25 +1,34 @@
 import { redirect } from "next/navigation";
-import { getOrgContext, canAccessOrgReports } from "@/lib/auth";
+import { eq } from "drizzle-orm";
+import { db } from "@/data/store";
+import { profiles } from "@/db/schema";
+import { getOrgContext, getServerUser } from "@/lib/auth";
+import DashboardHeader from "@/app/dashboard/DashboardHeader";
 import ReportsHeader from "@/components/reports/ReportsHeader";
 import ReportsSidebar from "@/components/reports/ReportsSidebar";
-import ReportsEmptyState from "@/components/reports/ReportsEmptyState";
 
 export default async function ReportsLayout({ children }: { children: React.ReactNode }) {
+  const user = await getServerUser();
+  if (!user) redirect("/login");
+
+  const normalizedEmail = user.email.toLowerCase().trim();
+  const profileRow = await db
+    .select({ displayName: profiles.displayName })
+    .from(profiles)
+    .where(eq(profiles.email, normalizedEmail))
+    .limit(1)
+    .then((rows) => rows[0]);
+
+  const displayName = profileRow?.displayName || user.email;
   const org = await getOrgContext();
-  if (!org) {
-    return (
-      <div className="p-6">
-        <ReportsEmptyState title="Reports require an organization" description="Switch to an organization workspace to access reports." />
-      </div>
-    );
-  }
-  if (!canAccessOrgReports(org.role)) redirect("/dashboard");
+
   return (
-    <div className="min-h-screen">
-      <ReportsHeader orgName={org.organizationName} />
-      <div className="flex flex-col md:flex-row">
-        <ReportsSidebar />
-        <main className="flex-1 p-6">{children}</main>
+    <div className="flex min-h-screen flex-col">
+      <DashboardHeader userName={displayName} userEmail={user.email} />
+      <ReportsHeader orgName={org?.organizationName ?? null} />
+      <div className="flex flex-1 flex-col md:flex-row">
+        <ReportsSidebar role={org?.role ?? null} />
+        <main className="flex-1">{children}</main>
       </div>
     </div>
   );
