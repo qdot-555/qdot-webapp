@@ -41,7 +41,7 @@ export const dashboardTour: TourDefinition = {
       element: '[data-tour="dashboard-boards-quick"]',
       title: "Open your boards",
       description:
-        "Kanban boards live here. Open an existing board or use the section below to create a new one.",
+        "Open Kanban boards from here. Pick a recent board below, or scroll down to create a new one.",
       side: "top",
     },
     {

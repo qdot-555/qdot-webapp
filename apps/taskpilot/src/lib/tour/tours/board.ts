@@ -49,7 +49,7 @@ export const boardTour: TourDefinition = {
       element: '[aria-label="Board menu"]',
       title: "Board options",
       description:
-        "Duplicate the board, open settings, add columns, or manage workflow rules from this menu.",
+        "Rename or duplicate the board, add columns, adjust board settings, and manage other board options from this menu.",
       side: "bottom",
     },
     {

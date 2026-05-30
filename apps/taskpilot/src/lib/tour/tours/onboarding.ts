@@ -9,7 +9,7 @@ export const onboardingTour: TourDefinition = {
       element: '[data-tour="onboarding-welcome"]',
       title: "Welcome to TaskPilot",
       description:
-        "Your account is ready. This quick setup helps your team recognize you and gets you into your workspace faster.",
+        "Your account is ready. A short setup helps teammates recognize you and gets you into your workspace faster.",
       side: "bottom",
     },
     {
@@ -25,7 +25,7 @@ export const onboardingTour: TourDefinition = {
       element: '[data-tour="onboarding-actions"]',
       title: "Continue or skip",
       description:
-        "Fill in your profile now, or skip and complete it later from Settings → Personal Profile.",
+        "Complete your profile now, or choose Skip and finish later under Settings → Personal Profile.",
       side: "top",
     },
   ],

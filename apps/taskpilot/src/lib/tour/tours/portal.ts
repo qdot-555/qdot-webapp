@@ -10,7 +10,7 @@ export const portalHubTour: TourDefinition = {
       element: '[data-tour="portal-header"]',
       title: "Customer portal",
       description:
-        "View boards and tasks shared with you as a customer. This is a read-only view of work created for you.",
+        "When your organization shares work with you as a customer, your boards and tasks appear here. Everything in this area is read-only.",
       side: "bottom",
     },
     {
@@ -18,7 +18,7 @@ export const portalHubTour: TourDefinition = {
       element: '[data-tour="portal-boards"]',
       title: "Your boards",
       description:
-        "Open a board to see tasks assigned to you. Boards are grouped by workspace when applicable.",
+        "Select a board to view tasks created for you. If you belong to multiple workspaces, boards are grouped by workspace.",
       side: "top",
     },
   ],

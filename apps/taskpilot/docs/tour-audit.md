@@ -44,8 +44,18 @@ Redirect-only paths have no tour: `/board`, `/board/[id]/workflow`, `/dashboard/
 
 ## Playwright verification
 
-- **MCP**: Use Playwright MCP against `http://localhost:3000` with a logged-in session; `browser_snapshot` each route and confirm selectors above.
+- **MCP**: Use Playwright MCP against `http://localhost:3000` with a logged-in session; mock `GET /api/preferences` with `{}` so tours auto-start; clear `sessionStorage` key `taskpilot:tour:v2` between routes.
 - **E2E**: Run `yarn workspace taskpilot test:e2e` with `e2e/.auth/user.json` storage state for authenticated smoke tests.
+
+### Last audit (2026-05-30)
+
+Full walkthrough: click **Next** / **Done** on every step (`.driver-popover-next-btn`), assert step count and titles match the registry. Run via Playwright MCP or `e2e/tours/full-tour-walkthrough.spec.ts`.
+
+| Result | Notes |
+|--------|-------|
+| 31/31 routes | All steps advanced via Next; final step shows Done; overlay dismissed. Total steps walked: 78. |
+| `/portal/board/[boardId]` | Redirects to `/portal` when the signed-in user has no customer record; `portal.hub` tour (2 steps) runs instead of `portal.board`. Test with a customer-linked account to verify `portal.board` (2 steps: Read-only board, Task columns). |
+| Copy | Step descriptions updated in `src/lib/tour/tours/*` for credentials, WIP modules, org reports sidebar, portal, onboarding, and board menu. |
 
 ## Preferences
 

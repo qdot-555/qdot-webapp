@@ -77,7 +77,8 @@ function orgReportTour(
         id: `${id}-sidebar`,
         element: '[data-tour="reports-sidebar"]',
         title: "Reports navigation",
-        description: "Switch between organization reports from the sidebar.",
+        description:
+          "Open any organization report from the sidebar — tasks, worklogs, productivity, audit, customers, and members.",
         side: "right",
       },
       {

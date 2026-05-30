@@ -15,7 +15,7 @@ function settingsPageTour(
           element: '[data-tour="settings-sidebar"]',
           title: "Settings navigation",
           description:
-            "Use the sidebar to jump between settings. Search to find any setting quickly.",
+            "Use the sidebar to move between settings pages. Search finds any page by name.",
           side: "right" as const,
         },
         {
@@ -82,8 +82,8 @@ export const settingsPasswordTour = settingsPageTour(
   "settings.password",
   "/settings/password",
   "settings-page-content",
-  "Credentials manager",
-  "Securely store external application login credentials for your team."
+  "Credential manager",
+  "Store usernames and passwords for external apps (portals, vendors, government sites) in one secure place. Organization owners and admins can add, edit, and export credentials for the team."
 );
 
 export const settingsEmployeeProfileTour = settingsPageTour(
@@ -142,46 +142,62 @@ export const settingsCustomersTour = settingsPageTour(
   "Add customers, link contacts, and invite them to the customer portal."
 );
 
-function wipModuleTour(id: string, pathname: string, title: string): TourDefinition {
+function wipModuleTour(
+  id: string,
+  pathname: string,
+  title: string,
+  description: string
+): TourDefinition {
   return settingsPageTour(
     id,
     pathname,
     "settings-wip-content",
     title,
-    "This module is under development. Check back in an upcoming release for full functionality."
+    `${description} Full controls are coming in an upcoming release.`
   );
 }
 
 export const settingsClientTour = wipModuleTour(
   "settings.client",
   "/settings/client",
-  "Client module"
+  "Client module",
+  "You will manage client records and linked projects here."
 );
 export const settingsVendorTour = wipModuleTour(
   "settings.vendor",
   "/settings/vendor",
-  "Vendor module"
+  "Vendor module",
+  "You will track vendor contacts, contracts, and procurement here."
 );
-export const settingsTaskTour = wipModuleTour("settings.task", "/settings/task", "Task settings");
+export const settingsTaskTour = wipModuleTour(
+  "settings.task",
+  "/settings/task",
+  "Task settings",
+  "You will configure task templates, defaults, and workflow rules here."
+);
 export const settingsDocInOutTour = wipModuleTour(
   "settings.doc-in-out",
   "/settings/doc-in-out",
-  "Document tracking"
+  "Document tracking",
+  "You will log incoming and outgoing documents here."
 );
 export const settingsDscTour = wipModuleTour(
   "settings.dsc",
   "/settings/dsc",
-  "Digital signature certificates"
+  "Digital signature certificates",
+  "You will manage DSC tokens and expiry reminders here."
 );
 export const settingsLicensesTour = wipModuleTour(
   "settings.licenses",
   "/settings/licenses",
-  "Licenses"
+  "Licenses",
+  "You will track business licenses and renewal dates here."
 );
 export const settingsBillingTour = wipModuleTour(
   "settings.billing",
   "/settings/billing",
-  "Billing"
+  "Billing",
+  "You will configure invoices, plans, and payment settings here."
 );
 
 export const allSettingsTours: TourDefinition[] = [
