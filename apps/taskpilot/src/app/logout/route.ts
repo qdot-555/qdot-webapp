@@ -20,6 +20,8 @@ export async function POST(request: NextRequest) {
   await clearWorkspaceCookie();
 
   const origin = request.nextUrl.origin;
-  return NextResponse.redirect(new URL("/login", origin));
+  // 303 See Other: after POST logout the client must follow up with GET /login.
+  // Default 307 preserves POST, but /login is a static page on Vercel (GET only).
+  return NextResponse.redirect(new URL("/login", origin), 303);
 }
 
