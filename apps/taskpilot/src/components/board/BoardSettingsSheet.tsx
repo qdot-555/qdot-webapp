@@ -26,7 +26,7 @@ type SheetColumn = { id: string; name: string; position: number; quickAddEnabled
 type Transition = { fromColumnId: string; toColumnId: string };
 
 const COLUMN_ACCENT = [
-  "bg-slate-500",
+  "bg-primary/60",
   "bg-blue-500",
   "bg-emerald-500",
   "bg-amber-500",

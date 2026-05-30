@@ -25,6 +25,13 @@ export const API = {
     `/api/tasks/${taskId}/description-attachments/${attachmentId}`,
   TASK_WORKLOGS: (taskId: string) => `/api/tasks/${taskId}/worklogs`,
   TASK_WORKLOG: (taskId: string, worklogId: string) => `/api/tasks/${taskId}/worklogs/${worklogId}`,
+  TASK_COMMENTS: (taskId: string) => `/api/tasks/${taskId}/comments`,
+  TASK_COMMENT: (taskId: string, commentId: string) =>
+    `/api/tasks/${taskId}/comments/${commentId}`,
+  TASK_COMMENT_HISTORY: (taskId: string, commentId?: string) =>
+    commentId
+      ? `/api/tasks/${taskId}/comment-history?commentId=${commentId}`
+      : `/api/tasks/${taskId}/comment-history`,
   WORKSPACES: "/api/workspaces",
   WORKSPACE_SWITCH: (workspaceId: string) => `/api/workspaces/${workspaceId}/switch`,
   WORKSPACE_MEMBERS: (workspaceId: string) => `/api/workspaces/${workspaceId}/members`,
@@ -63,6 +70,13 @@ export const API = {
     `/api/boards/${boardId}/columns/${columnId}/clone`,
   CUSTOMERS: "/api/customers",
   CUSTOMER: (customerId: string) => `/api/customers/${customerId}`,
+  MENTION_SEARCH: (params: { taskId: string; q?: string; types?: string; limit?: number }) => {
+    const sp = new URLSearchParams({ taskId: params.taskId });
+    if (params.q) sp.set("q", params.q);
+    if (params.types) sp.set("types", params.types);
+    if (params.limit != null) sp.set("limit", String(params.limit));
+    return `/api/mentions/search?${sp.toString()}`;
+  },
   CHECK_EMAIL: "/api/auth/check-email",
   NOTIFICATIONS: "/api/notifications",
   NOTIFICATIONS_MARK_READ: "/api/notifications/mark-read",

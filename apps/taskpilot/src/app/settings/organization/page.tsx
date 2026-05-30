@@ -9,6 +9,7 @@ export default function OrganizationSettingsPage() {
       title="Company / Organization Profile"
       description="Manage your company or organization details including registration numbers, addresses, and branch information"
       maxWidth="lg"
+      variant="plain"
     >
       <CompanyProfileForm />
     </SettingsPageLayout>

@@ -9,6 +9,7 @@ export default function ProfileSettingsPage() {
       title="Personal Profile"
       description="Manage your personal information, avatar, and contact details"
       maxWidth="lg"
+      variant="plain"
     >
       <ProfileForm />
     </SettingsPageLayout>

@@ -141,16 +141,18 @@ export default function WorkloadPageClient() {
         onRefresh={() => refetch()}
       />
 
-      <WorkloadFilters
-        filters={filters}
-        boards={boardOptions}
-        members={memberOptions}
-        searchValue={searchValue}
-        onSearchChange={setSearchValue}
-        onFiltersChange={setFilters}
-        isBoardsLoading={boardsLoading}
-        isMembersLoading={membersLoading}
-      />
+      <div data-tour="reports-workload-filters">
+        <WorkloadFilters
+          filters={filters}
+          boards={boardOptions}
+          members={memberOptions}
+          searchValue={searchValue}
+          onSearchChange={setSearchValue}
+          onFiltersChange={setFilters}
+          isBoardsLoading={boardsLoading}
+          isMembersLoading={membersLoading}
+        />
+      </div>
 
       <Alert>
         <Info className="h-4 w-4" aria-hidden="true" />
@@ -186,7 +188,9 @@ export default function WorkloadPageClient() {
 
       {!isLoading && data && (
         <>
-          <WorkloadKpiCards data={data} />
+          <div data-tour="reports-workload-kpis">
+            <WorkloadKpiCards data={data} />
+          </div>
 
           <WorkloadCharts
             data={data}
@@ -202,18 +206,20 @@ export default function WorkloadPageClient() {
 
           <WorklogInsights data={data} />
 
-          <WorkloadAssigneeTable
-            rows={filteredAssignees}
-            searchValue={searchValue}
-            onOpenDrilldown={({ assigneeUserId, bucket, title }) =>
-              setDrilldown({
-                open: true,
-                assigneeUserId,
-                bucket,
-                title,
-              })
-            }
-          />
+          <div data-tour="reports-workload-table">
+            <WorkloadAssigneeTable
+              rows={filteredAssignees}
+              searchValue={searchValue}
+              onOpenDrilldown={({ assigneeUserId, bucket, title }) =>
+                setDrilldown({
+                  open: true,
+                  assigneeUserId,
+                  bucket,
+                  title,
+                })
+              }
+            />
+          </div>
 
           <WorkloadDrilldownSheet
             workspaceId={activeWorkspaceId}

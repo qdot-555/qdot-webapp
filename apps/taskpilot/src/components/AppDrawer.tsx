@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { HeaderIconButton } from "@/components/layout/HeaderToolbar";
 import {
   Popover,
   PopoverContent,
@@ -153,21 +153,10 @@ export default function AppDrawer() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className={cn(
-            "h-10 w-10 rounded-full",
-            "text-muted-foreground hover:text-foreground",
-            "hover:bg-accent/80 active:bg-accent",
-            "transition-colors duration-200",
-            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-          )}
-          aria-label="Open apps menu"
-        >
-          <AppsGridIcon className="h-[22px] w-[22px]" />
+        <HeaderIconButton aria-label="Open apps menu">
+          <AppsGridIcon className="h-5 w-5" />
           <span className="sr-only">Apps</span>
-        </Button>
+        </HeaderIconButton>
       </PopoverTrigger>
       <PopoverContent
         align="end"

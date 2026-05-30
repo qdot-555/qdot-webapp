@@ -23,18 +23,18 @@ export function WorkloadKpiCards({ data }: { data: WorkloadSuccessResponse }) {
           <Card
             key={card.key}
             className={cn(
-              "overflow-hidden",
-              card.tone === "danger" && "border-red-200 bg-red-50/50 dark:border-red-900/50 dark:bg-red-950/10",
-              card.tone === "warning" &&
-                "border-amber-200 bg-amber-50/50 dark:border-amber-900/50 dark:bg-amber-950/10"
+              "overflow-hidden border-primary/15",
+              card.tone === "danger" && "border-red-200 bg-red-50/50",
+              card.tone === "warning" && "border-amber-200 bg-amber-50/50",
+              !card.tone && "bg-primary/[0.03]"
             )}
           >
             <CardContent className="space-y-3 pt-6">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-medium text-muted-foreground">{card.label}</span>
-                <Icon className="h-4 w-4 text-muted-foreground" />
+                <Icon className={cn("h-4 w-4", card.tone ? "text-muted-foreground" : "text-primary")} />
               </div>
-              <div className="text-3xl font-semibold tracking-tight">{card.value}</div>
+              <div className={cn("text-3xl font-semibold tracking-tight", !card.tone && "text-primary")}>{card.value}</div>
               <p className="text-xs text-muted-foreground">{card.helper}</p>
             </CardContent>
           </Card>

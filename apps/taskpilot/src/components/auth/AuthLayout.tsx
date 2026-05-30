@@ -4,7 +4,10 @@ import { cn } from "@/lib/utils";
 
 interface AuthLayoutProps {
   children: ReactNode;
+  /** Classes for the right-hand content column (e.g. scroll on long forms) */
   className?: string;
+  /** Override default `max-w-md` for wider forms (e.g. onboarding profile) */
+  contentClassName?: string;
 }
 
 /** Shared gradient shell for login/signup auth pages */
@@ -31,7 +34,11 @@ function AuthGradientBackground() {
   );
 }
 
-export function AuthLayout({ children, className }: AuthLayoutProps) {
+export function AuthLayout({
+  children,
+  className,
+  contentClassName,
+}: AuthLayoutProps) {
   return (
     <div className="relative min-h-screen overflow-hidden">
       <AuthGradientBackground />
@@ -46,7 +53,7 @@ export function AuthLayout({ children, className }: AuthLayoutProps) {
             className
           )}
         >
-          <div className="w-full max-w-md">
+          <div className={cn("w-full max-w-md", contentClassName)}>
             <AuthMobileHeader />
             {children}
           </div>

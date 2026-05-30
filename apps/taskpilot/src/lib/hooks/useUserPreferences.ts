@@ -18,16 +18,28 @@ export interface CredentialManagerPreferences {
   nav_layout?: "sidebar" | "dropdown";
 }
 
+/** Product tour completion state */
+export interface ProductTourPreferences {
+  /** Per-tour completion map (tourId → true). */
+  completed?: Record<string, boolean>;
+  /** Global opt-out from auto-starting tours. */
+  dismissed?: boolean;
+  /** @deprecated Legacy linear tour flag — migrated to `completed` map. */
+  dashboard_completed?: boolean;
+}
+
 /** Full preferences structure - extensible for future customizations */
 export interface UserPreferences {
   credential_manager?: CredentialManagerPreferences;
   /** App IDs pinned as shortcuts in the navbar */
   app_shortcuts?: string[];
+  product_tour?: ProductTourPreferences;
 }
 
 export interface PatchPreferencesInput {
   credential_manager?: Partial<CredentialManagerPreferences>;
   app_shortcuts?: string[];
+  product_tour?: Partial<ProductTourPreferences>;
 }
 
 // ============================================================================
@@ -45,7 +57,7 @@ export const userPreferencesKeys = {
 /**
  * Fetch user preferences
  */
-export function useUserPreferences() {
+export function useUserPreferences(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: userPreferencesKeys.all,
     queryFn: async () => {
@@ -56,6 +68,7 @@ export function useUserPreferences() {
       return (data?.preferences ?? {}) as UserPreferences;
     },
     staleTime: 1000 * 60 * 5, // 5 minutes
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -93,7 +106,9 @@ export function useUpdateUserPreferences() {
     },
     onMutate: async (arg: MutateArg) => {
       const { patch } = normalizeMutateArg(arg);
-      if (patch.app_shortcuts === undefined) return undefined;
+      if (patch.app_shortcuts === undefined && patch.product_tour === undefined) {
+        return undefined;
+      }
 
       await queryClient.cancelQueries({ queryKey: userPreferencesKeys.all });
 
@@ -101,7 +116,23 @@ export function useUpdateUserPreferences() {
 
       queryClient.setQueryData<UserPreferences>(userPreferencesKeys.all, (old) => ({
         ...(old ?? {}),
-        app_shortcuts: patch.app_shortcuts,
+        ...(patch.app_shortcuts !== undefined ? { app_shortcuts: patch.app_shortcuts } : {}),
+        ...(patch.product_tour !== undefined
+          ? {
+              product_tour: {
+                ...(old?.product_tour ?? {}),
+                ...patch.product_tour,
+                ...(patch.product_tour.completed
+                  ? {
+                      completed: {
+                        ...(old?.product_tour?.completed ?? {}),
+                        ...patch.product_tour.completed,
+                      },
+                    }
+                  : {}),
+              },
+            }
+          : {}),
       }));
 
       return { previous };

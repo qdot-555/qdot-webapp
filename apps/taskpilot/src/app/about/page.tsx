@@ -58,8 +58,8 @@ export default function AboutPage() {
   };
 
   return (
-    <div className="max-w-xl mx-auto p-6 h-full">
-      <h1 className="text-2xl font-bold mb-4">About</h1>
+    <div className="max-w-xl mx-auto p-6 h-full bg-gradient-to-b from-primary/[0.04] to-background min-h-screen">
+      <h1 className="text-2xl font-bold mb-4 text-primary">About</h1>
 
       <StickyFormLayout
         maxHeight="calc(100vh - 200px)"
@@ -144,14 +144,14 @@ export default function AboutPage() {
       />
 
           {/* ✅ Agreement Section */}
-          <div className="border rounded-lg p-4 bg-blue-50 flex items-start gap-3 mt-4">
+          <div className="border border-primary/20 rounded-lg p-4 bg-primary/5 flex items-start gap-3 mt-4">
             <input
               type="checkbox"
               checked={agreed}
               onChange={(e) => setAgreed(e.target.checked)}
               className="mt-1"
             />
-            <p className="text-sm text-gray-700">
+            <p className="text-sm text-foreground">
               I solemnly agree that I&apos;m ready to sync my data ledger to vendor portal
               also agreeing for lean, cibil, and statutory compliances.
             </p>

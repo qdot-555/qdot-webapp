@@ -46,7 +46,7 @@ export default function WorklogReportClient({ orgId }: { orgId: string }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-tour="reports-worklog-content">
       <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards items={[{ label: "Total mins", value: s.totalLoggedMinutes }, { label: "Entries", value: s.worklogCount }, { label: "Tasks", value: s.taskCountWithLoggedTime }, { label: "Avg mins/entry", value: s.averageMinutesPerEntry }]} />
 

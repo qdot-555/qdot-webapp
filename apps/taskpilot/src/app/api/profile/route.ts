@@ -10,7 +10,8 @@ import {
   IdentityVerificationDetails,
   IdentityVerificationSummary,
 } from "@/lib/identity/types";
-import { toCanonicalPhoneOrNull } from "@/lib/auth/profile-lookup";
+import { toCanonicalPhoneOrNull, phoneForDisplay } from "@/lib/auth/profile-lookup";
+import type { AppUser } from "@/lib/auth";
 
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
@@ -50,6 +51,8 @@ const PatchSchema = z.object({
 });
 
 const profileSelectFields = {
+  id: profiles.id,
+  userId: profiles.userId,
   email: profiles.email,
   displayName: profiles.displayName,
   jobTitle: profiles.jobTitle,
@@ -136,16 +139,37 @@ function buildIdentityVerificationDetails(
   };
 }
 
+async function loadProfileRow(user: AppUser) {
+  const normalizedEmail = user.email.toLowerCase().trim();
+
+  const byUserId = await db
+    .select(profileSelectFields)
+    .from(profiles)
+    .where(eq(profiles.userId, user.id))
+    .limit(1);
+
+  if (byUserId[0]) return byUserId[0];
+
+  return (
+    await db
+      .select(profileSelectFields)
+      .from(profiles)
+      .where(eq(profiles.email, normalizedEmail))
+      .limit(1)
+  )[0];
+}
+
 function buildProfileResponse(
   row: Record<string, unknown> | undefined,
   userEmail: string
 ) {
+  const storedPhone = (row?.phoneNumber as string | null | undefined) ?? "";
   return {
     email: (row?.email as string | undefined) ?? userEmail,
     displayName: (row?.displayName as string | null | undefined) ?? "",
     jobTitle: (row?.jobTitle as string | null | undefined) ?? "",
     department: (row?.department as string | null | undefined) ?? "",
-    phoneNumber: (row?.phoneNumber as string | null | undefined) ?? "",
+    phoneNumber: phoneForDisplay(storedPhone) || storedPhone,
     address: (row?.address as string | null | undefined) ?? "",
     city: (row?.city as string | null | undefined) ?? "",
     state: (row?.state as string | null | undefined) ?? "",
@@ -179,17 +203,8 @@ export async function GET() {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const normalizedEmail = user.email.toLowerCase().trim();
-
   try {
-    const row = (
-      await db
-        .select(profileSelectFields)
-        .from(profiles)
-        .where(eq(profiles.email, normalizedEmail))
-        .limit(1)
-    )[0];
-
+    const row = await loadProfileRow(user);
     const profile = buildProfileResponse(row, user.email);
     return NextResponse.json({ ok: true, profile });
   } catch (e) {
@@ -223,16 +238,7 @@ export async function PATCH(req: NextRequest) {
   } = parse.data;
 
   try {
-    const existing = (
-      await db
-        .select({
-          email: profiles.email,
-          displayName: profiles.displayName,
-        })
-        .from(profiles)
-        .where(eq(profiles.email, normalizedEmail))
-        .limit(1)
-    )[0];
+    const existing = await loadProfileRow(user);
 
     const now = new Date();
 
@@ -272,7 +278,7 @@ export async function PATCH(req: NextRequest) {
       const updated = await db
         .update(profiles)
         .set(updateData)
-        .where(eq(profiles.email, normalizedEmail))
+        .where(eq(profiles.id, existing.id))
         .returning(profileSelectFields);
       return NextResponse.json({
         ok: true,

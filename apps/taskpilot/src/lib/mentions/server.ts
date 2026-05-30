@@ -1,0 +1,222 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { db } from "@/data/store";
+import { customers, memberships, mentions, notifications, tasks } from "@/db/schema";
+import { uniqueMentions, type MentionEntity } from "@/lib/mentions/token";
+import { parseMentionsFromHtml } from "@/lib/mentions/html";
+import { isLikelyHtml, richTextToPlain } from "@/lib/richtext/serialize";
+
+type DbExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export type MentionSourceType = "task_description" | "comment";
+
+export type ResolvedMention = MentionEntity & {
+  /** Auth user id to notify (member id, or customer's linked portal user). null if none. */
+  recipientUserId: string | null;
+};
+
+export type MentionContext = {
+  orgId: string;
+  workspaceId: string | null;
+  createdByUserId: string;
+};
+
+/**
+ * Parse mention tokens from text and validate each one against the org /
+ * workspace. Returns only mentions that resolve to a real, in-scope entity.
+ * This prevents persisting or notifying foreign users/customers.
+ */
+export async function resolveAndValidateMentions(
+  text: string | null | undefined,
+  ctx: MentionContext
+): Promise<ResolvedMention[]> {
+  const parsed = isLikelyHtml(text) ? parseMentionsFromHtml(text) : uniqueMentions(text);
+  if (parsed.length === 0) return [];
+
+  const memberIds = parsed.filter((m) => m.type === "member").map((m) => m.id);
+  const customerIds = parsed.filter((m) => m.type === "customer").map((m) => m.id);
+
+  const validMemberIds = new Set<string>();
+  if (memberIds.length > 0) {
+    const rows = await db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.orgId, ctx.orgId),
+          eq(memberships.status, "active"),
+          inArray(memberships.userId, memberIds)
+        )
+      );
+    for (const r of rows) validMemberIds.add(r.userId);
+  }
+
+  const validCustomers = new Map<string, string | null>();
+  if (customerIds.length > 0) {
+    const conditions = [
+      eq(customers.orgId, ctx.orgId),
+      eq(customers.isActive, true),
+      inArray(customers.id, customerIds),
+    ];
+    if (ctx.workspaceId) conditions.push(eq(customers.workspaceId, ctx.workspaceId));
+    const rows = await db
+      .select({ id: customers.id, userId: customers.userId })
+      .from(customers)
+      .where(and(...conditions));
+    for (const r of rows) validCustomers.set(r.id, r.userId ?? null);
+  }
+
+  const resolved: ResolvedMention[] = [];
+  for (const m of parsed) {
+    if (m.type === "member" && validMemberIds.has(m.id)) {
+      resolved.push({ ...m, recipientUserId: m.id });
+    } else if (m.type === "customer" && validCustomers.has(m.id)) {
+      resolved.push({ ...m, recipientUserId: validCustomers.get(m.id) ?? null });
+    }
+  }
+  return resolved;
+}
+
+/**
+ * Replace the mention rows for a given source (description or comment) with the
+ * supplied resolved mentions. Returns the set of newly-added mention keys
+ * (compared to what existed before) so callers can notify only new mentions.
+ */
+export async function syncMentions(
+  tx: DbExecutor,
+  source: {
+    sourceType: MentionSourceType;
+    sourceId: string;
+    taskId: string;
+    orgId: string;
+    createdByUserId: string;
+  },
+  resolved: ResolvedMention[]
+): Promise<Set<string>> {
+  const existing = await tx
+    .select({
+      mentionedType: mentions.mentionedType,
+      mentionedUserId: mentions.mentionedUserId,
+      mentionedCustomerId: mentions.mentionedCustomerId,
+    })
+    .from(mentions)
+    .where(
+      and(
+        eq(mentions.sourceType, source.sourceType),
+        eq(mentions.sourceId, source.sourceId)
+      )
+    );
+
+  const existingKeys = new Set(
+    existing.map((e) =>
+      e.mentionedType === "member"
+        ? `member:${e.mentionedUserId}`
+        : `customer:${e.mentionedCustomerId}`
+    )
+  );
+
+  await tx
+    .delete(mentions)
+    .where(
+      and(
+        eq(mentions.sourceType, source.sourceType),
+        eq(mentions.sourceId, source.sourceId)
+      )
+    );
+
+  if (resolved.length > 0) {
+    await tx.insert(mentions).values(
+      resolved.map((m) => ({
+        orgId: source.orgId,
+        taskId: source.taskId,
+        sourceType: source.sourceType,
+        sourceId: source.sourceId,
+        mentionedType: m.type,
+        mentionedUserId: m.type === "member" ? m.id : null,
+        mentionedCustomerId: m.type === "customer" ? m.id : null,
+        createdByUserId: source.createdByUserId,
+      }))
+    );
+  }
+
+  const newKeys = new Set<string>();
+  for (const m of resolved) {
+    const key = `${m.type}:${m.id}`;
+    if (!existingKeys.has(key)) newKeys.add(key);
+  }
+  return newKeys;
+}
+
+/**
+ * Create in-app notifications for newly-added mentions. Skips the author
+ * (self-mention) and any mention without a notifiable auth user (e.g. a
+ * customer who has not accepted a portal invite — handled in Phase 2 via email).
+ */
+export async function notifyNewMentions(params: {
+  resolved: ResolvedMention[];
+  newKeys: Set<string>;
+  sourceType: MentionSourceType;
+  taskId: string;
+  boardId: string;
+  commentId?: string | null;
+  actorUserId: string;
+  /** Recipients to skip (e.g. assignee who already gets a task_comment notice). */
+  excludeUserIds?: Iterable<string>;
+}): Promise<void> {
+  const { resolved, newKeys, sourceType, taskId, boardId, commentId, actorUserId } = params;
+  const excluded = new Set(params.excludeUserIds ?? []);
+
+  const [taskMeta] = await db
+    .select({ title: tasks.title })
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
+    .limit(1);
+  const taskTitle = taskMeta?.title ?? "Task";
+
+  const type = sourceType === "comment" ? "mention_comment" : "mention_description";
+  const tab = sourceType === "comment" ? "comments" : "overview";
+
+  const recipients = new Set<string>();
+  for (const m of resolved) {
+    if (!newKeys.has(`${m.type}:${m.id}`)) continue;
+    if (!m.recipientUserId) continue;
+    if (m.recipientUserId === actorUserId) continue;
+    if (excluded.has(m.recipientUserId)) continue;
+    recipients.add(m.recipientUserId);
+  }
+
+  for (const recipientUserId of recipients) {
+    try {
+      await db.insert(notifications).values({
+        recipientUserId,
+        type,
+        title:
+          sourceType === "comment"
+            ? `You were mentioned in a comment on ${taskTitle}`
+            : `You were mentioned on ${taskTitle}`,
+        body: null,
+        meta: { boardId, taskId, tab, ...(commentId ? { commentId } : {}) },
+        entityType: "task",
+        entityId: taskId,
+      });
+    } catch (err) {
+      console.error("[Mentions] Failed to create notification:", err);
+    }
+  }
+}
+
+/** Convenience preview used by callers that want plain-text excerpts. */
+export function mentionPreview(text: string, max = 120): string {
+  const plain = richTextToPlain(text);
+  return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;
+}
+
+/** Remove all mention rows for a deleted source (e.g. comment deletion). */
+export async function clearMentionsForSource(
+  tx: DbExecutor,
+  sourceType: MentionSourceType,
+  sourceId: string
+): Promise<void> {
+  await tx
+    .delete(mentions)
+    .where(and(eq(mentions.sourceType, sourceType), eq(mentions.sourceId, sourceId)));
+}

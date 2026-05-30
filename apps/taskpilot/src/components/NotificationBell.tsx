@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Archive, ArchiveRestore, Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HeaderIconButton } from "@/components/layout/HeaderToolbar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -229,8 +230,23 @@ export default function NotificationBell() {
   };
 
   const getLink = (n: Notification) => {
-    const meta = n.meta as { boardId?: string; taskId?: string } | null;
+    const meta = n.meta as { boardId?: string; taskId?: string; tab?: string } | null;
+    if (meta?.boardId && meta?.taskId) {
+      const tab =
+        meta.tab === "comments" ||
+        meta.tab === "activity" ||
+        meta.tab === "time" ||
+        meta.tab === "details"
+          ? `&tab=${meta.tab}`
+          : n.type === "task_comment" || n.type === "mention_comment"
+            ? "&tab=comments"
+            : "";
+      return `/board/${meta.boardId}?task=${meta.taskId}${tab}`;
+    }
     if (meta?.boardId) return `/board/${meta.boardId}`;
+    if (n.entityType === "task" && n.entityId && meta?.boardId) {
+      return `/board/${meta.boardId}?task=${n.entityId}`;
+    }
     return "/dashboard";
   };
 
@@ -355,10 +371,10 @@ export default function NotificationBell() {
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative h-9 w-9">
+        <HeaderIconButton className="relative" aria-label="Notifications">
           <Bell
             className={cn("h-4 w-4", showAnimations && "animate-bell-ring")}
-            aria-label="Notifications"
+            aria-hidden
           />
           {unreadCount > 0 && (
             <span
@@ -370,7 +386,7 @@ export default function NotificationBell() {
               {unreadCount > 99 ? "99+" : unreadCount}
             </span>
           )}
-        </Button>
+        </HeaderIconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-80 max-h-[400px] overflow-y-auto p-0">
         <div className="flex items-center justify-between px-3 py-2 border-b">

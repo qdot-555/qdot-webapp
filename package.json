@@ -24,7 +24,8 @@
     "tech-docs:preview": "yarn workspace docs preview",
     "prepare": "husky install",
     "env:sync": "node scripts/sync-deployment-env.mjs",
-    "env:sync:dry-run": "node scripts/sync-deployment-env.mjs --dry-run"
+    "env:sync:dry-run": "node scripts/sync-deployment-env.mjs --dry-run",
+    "mcp:patch-shadcn": "node scripts/patch-shadcn-mcp.mjs"
   },
   "devDependencies": {
     "husky": "^9.1.7",

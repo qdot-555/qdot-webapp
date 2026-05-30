@@ -6,6 +6,7 @@ import {
   phoneDigits,
   toCanonicalPhone,
   toCanonicalPhoneOrNull,
+  phoneForDisplay,
 } from "@/lib/auth/profile-lookup";
 
 describe("auth/profile-lookup", () => {
@@ -145,6 +146,17 @@ describe("auth/profile-lookup", () => {
       expect(authIdentifiersAgree("", "+919876543210")).toBe(true);
       expect(authIdentifiersAgree("+919876543210", "")).toBe(true);
       expect(authIdentifiersAgree(null, "alice@example.com")).toBe(true);
+    });
+  });
+
+  describe("phoneForDisplay", () => {
+    it("formats canonical India numbers for text inputs", () => {
+      expect(phoneForDisplay("919876543210")).toBe("+91 98765 43210");
+    });
+
+    it("returns empty string for null/empty", () => {
+      expect(phoneForDisplay(null)).toBe("");
+      expect(phoneForDisplay("")).toBe("");
     });
   });
 });

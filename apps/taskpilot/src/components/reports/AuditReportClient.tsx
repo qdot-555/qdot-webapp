@@ -35,7 +35,7 @@ export default function AuditReportClient({ orgId }: { orgId: string }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-tour="reports-audit-content">
       <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards items={[{ label: "Rows", value: report.rows.length }, { label: "Total", value: report.total }, { label: "Actions", value: report.byAction.length }, { label: "Actors", value: report.byActor.length }]} />
 

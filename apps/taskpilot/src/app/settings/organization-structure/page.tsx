@@ -7,8 +7,9 @@ export default function OrganizationStructurePage() {
     <SettingsPageLayout
       icon={GitBranch}
       title="Organization Structure"
-      description="Define your organizational hierarchy with departments, offices, teams, and custom units"
+      description="Define departments, offices, teams, and how your org is structured"
       maxWidth="xl"
+      variant="plain"
     >
       <OrganizationStructureManagement />
     </SettingsPageLayout>

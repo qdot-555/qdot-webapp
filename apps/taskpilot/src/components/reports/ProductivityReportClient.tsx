@@ -46,7 +46,7 @@ export default function ProductivityReportClient({ orgId }: { orgId: string }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-tour="reports-productivity-content">
       <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards items={[{ label: "Created", value: s.createdInRange }, { label: "Completed", value: s.completedInRange }, { label: "Avg cycle (h)", value: s.avgCycleTimeHours ?? 0 }]} />
 

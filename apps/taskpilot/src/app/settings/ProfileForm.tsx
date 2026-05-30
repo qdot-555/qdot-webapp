@@ -31,6 +31,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
+import { LocationFields } from "@/components/location/LocationFields";
+import { DEFAULT_COUNTRY } from "@/lib/location/countries";
 import { toast } from "sonner";
 import {
   User,
@@ -422,7 +424,7 @@ export default function ProfileForm() {
     <>
       <form onSubmit={handleSubmit(onSubmit)} className="h-full">
         <StickyFormLayout
-          maxHeight="calc(100vh - 280px)"
+          maxHeight="calc(100vh - 220px)"
           actions={
             <FormActions
               secondaryAction={
@@ -448,10 +450,10 @@ export default function ProfileForm() {
             />
           }
         >
-          <div className="space-y-6">
-            {/* Profile Header */}
-            <div className="flex items-start gap-4 pb-4 border-b">
-              <Avatar className="h-16 w-16 shrink-0 border">
+          <div className="space-y-5">
+            {/* Compact profile summary */}
+            <div className="flex items-center gap-4 rounded-xl border border-border/80 bg-card/60 px-4 py-3">
+              <Avatar className="h-14 w-14 shrink-0 border">
                 {avatarPreview ? (
                   <AvatarImage src={avatarPreview} alt="Avatar" />
                 ) : null}
@@ -466,7 +468,7 @@ export default function ProfileForm() {
               <div className="flex-1 min-w-0 space-y-2">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3
-                    className={`font-semibold text-lg truncate ${
+                    className={`font-semibold truncate ${
                       verifiedName ? "" : "text-muted-foreground font-normal"
                     }`}
                   >
@@ -532,29 +534,144 @@ export default function ProfileForm() {
                 </TabsList>
               </div>
 
-              {/* About Tab: PAN-first */}
-              <TabsContent value="about" className="pt-6 space-y-6">
-                {/* Verified identity (only when verified and not re-verifying) */}
+              {/* About Tab: contact first, then identity */}
+              <TabsContent value="about" className="pt-5 space-y-6">
+                <ProfileSection
+                  title="Contact & location"
+                  description="Phone, address, and PIN code. Enter your PIN to auto-fill city and state."
+                >
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="phoneNumber">Mobile number</Label>
+                      <Input
+                        id="phoneNumber"
+                        type="tel"
+                        placeholder="9999999999"
+                        {...register("phoneNumber")}
+                        disabled={isSubmitting}
+                      />
+                      {errors.phoneNumber && (
+                        <p className="text-xs text-destructive">
+                          {errors.phoneNumber.message}
+                        </p>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="email">Email</Label>
+                      <Input
+                        id="email"
+                        type="email"
+                        value={email}
+                        readOnly
+                        disabled
+                        className="bg-muted"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="address">Address</Label>
+                    <Textarea
+                      id="address"
+                      placeholder="Enter your address"
+                      rows={3}
+                      {...register("address")}
+                      disabled={isSubmitting}
+                    />
+                    {errors.address && (
+                      <p className="text-xs text-destructive">
+                        {errors.address.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <LocationFields
+                    values={{
+                      country: watch("country") || DEFAULT_COUNTRY,
+                      state: watch("state") || "",
+                      city: watch("city") || "",
+                    }}
+                    pinCode={watch("pinCode") || ""}
+                    onPinCodeLookup={(result) => {
+                      setValue("state", result.state, { shouldDirty: true });
+                      setValue("city", result.city, { shouldDirty: true });
+                      setValue("country", DEFAULT_COUNTRY, { shouldDirty: true });
+                    }}
+                    onPinLookupError={() => {
+                      toast.error(
+                        "Could not look up this PIN code. Check the number or enter city and state manually."
+                      );
+                    }}
+                    onChange={(field, value) => {
+                      if (field === "pinCode") {
+                        setValue("pinCode", value, {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        });
+                        return;
+                      }
+                      setValue(field, value, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      });
+                    }}
+                    onBlur={() => {}}
+                    errors={{
+                      country: errors.country?.message,
+                      state: errors.state?.message,
+                      city: errors.city?.message,
+                      pinCode: errors.pinCode?.message,
+                    }}
+                    touched={{
+                      country: Boolean(errors.country),
+                      state: Boolean(errors.state),
+                      city: Boolean(errors.city),
+                      pinCode: Boolean(errors.pinCode),
+                    }}
+                    disabled={isSubmitting}
+                  />
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="avatarUrl">Avatar URL</Label>
+                    <Input
+                      id="avatarUrl"
+                      placeholder="https://..."
+                      {...register("avatarUrl")}
+                      disabled={isSubmitting}
+                    />
+                    {errors.avatarUrl && (
+                      <p className="text-xs text-destructive">
+                        {errors.avatarUrl.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="bio">Bio</Label>
+                    <Textarea
+                      id="bio"
+                      placeholder="Short bio"
+                      rows={3}
+                      {...register("bio")}
+                      disabled={isSubmitting}
+                    />
+                    {errors.bio && (
+                      <p className="text-xs text-destructive">
+                        {errors.bio.message}
+                      </p>
+                    )}
+                  </div>
+                </ProfileSection>
+
                 {isVerified && !isReVerifying && (
-                  <Card className="p-5 space-y-5">
-                    <div className="flex items-start justify-between gap-3 flex-wrap">
-                      <div className="flex items-start gap-2 min-w-0">
-                        <ShieldCheck
-                          className="h-5 w-5 text-primary shrink-0 mt-0.5"
-                          aria-hidden="true"
-                        />
-                        <div className="min-w-0">
-                          <h4 className="font-semibold text-base leading-tight">
-                            Verified identity
-                          </h4>
-                          <p className="text-xs text-muted-foreground mt-1">
-                            Auto-filled from your PAN via Setu.
-                            {verificationDate
-                              ? ` Verified on ${verificationDate}.`
-                              : ""}
-                          </p>
-                        </div>
-                      </div>
+                  <ProfileSection
+                    title="Verified identity"
+                    description={
+                      verificationDate
+                        ? `Auto-filled from your PAN via Setu. Verified on ${verificationDate}.`
+                        : "Auto-filled from your PAN via Setu."
+                    }
+                    action={
                       <Button
                         type="button"
                         variant="ghost"
@@ -564,13 +681,11 @@ export default function ProfileForm() {
                           setVerificationError(null);
                         }}
                         disabled={isSubmitting || isStartingVerification}
-                        className="shrink-0"
                       >
                         Re-verify
                       </Button>
-                    </div>
-
-                    {/* Name */}
+                    }
+                  >
                     <DetailGroup title="Name">
                       <DetailRow
                         label="Full name"
@@ -618,26 +733,15 @@ export default function ProfileForm() {
                         />
                       </div>
                     </DetailGroup>
-                  </Card>
+                  </ProfileSection>
                 )}
 
-                {/* Identity input (shown when not verified, or when re-verifying) */}
                 {showIdentityInput && (
-                  <Card className="p-5 space-y-5">
-                    <div className="flex items-start justify-between gap-3 flex-wrap">
-                      <div className="min-w-0 flex-1">
-                        <h4 className="font-semibold text-base leading-tight">
-                          {isReVerifying
-                            ? "Re-verify your PAN"
-                            : "Verify your identity"}
-                        </h4>
-                        <p className="text-sm text-muted-foreground mt-1">
-                          Enter your PAN and give consent. We will verify it
-                          with the Income Tax department via Setu and auto-fill
-                          your verified name.
-                        </p>
-                      </div>
-                      {isReVerifying && (
+                  <ProfileSection
+                    title={isReVerifying ? "Re-verify your PAN" : "Verify your identity"}
+                    description="Enter your PAN and give consent. We verify with the Income Tax department via Setu and auto-fill your verified name."
+                    action={
+                      isReVerifying ? (
                         <Button
                           type="button"
                           variant="ghost"
@@ -647,13 +751,12 @@ export default function ProfileForm() {
                             setVerificationError(null);
                           }}
                           disabled={isStartingVerification}
-                          className="shrink-0"
                         >
                           Cancel
                         </Button>
-                      )}
-                    </div>
-
+                      ) : undefined
+                    }
+                  >
                     <div className="space-y-1.5">
                       <Label htmlFor="pan">
                         PAN <span className="text-destructive">*</span>
@@ -746,162 +849,16 @@ export default function ProfileForm() {
                         </span>
                       </div>
                     )}
-                  </Card>
+                  </ProfileSection>
                 )}
-
-                {/* Additional details */}
-                <Card className="p-5 space-y-5">
-                  <div>
-                    <h4 className="font-semibold text-base">
-                      Additional details
-                    </h4>
-                    <p className="text-sm text-muted-foreground mt-1">
-                      Optional contact and address information.
-                    </p>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="avatarUrl">Avatar URL</Label>
-                    <Input
-                      id="avatarUrl"
-                      placeholder="https://..."
-                      {...register("avatarUrl")}
-                      disabled={isSubmitting}
-                    />
-                    {errors.avatarUrl && (
-                      <p className="text-xs text-destructive">
-                        {errors.avatarUrl.message}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="phoneNumber">Mobile number</Label>
-                      <Input
-                        id="phoneNumber"
-                        type="tel"
-                        placeholder="9999999999"
-                        {...register("phoneNumber")}
-                        disabled={isSubmitting}
-                      />
-                      {errors.phoneNumber && (
-                        <p className="text-xs text-destructive">
-                          {errors.phoneNumber.message}
-                        </p>
-                      )}
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="email">Email</Label>
-                      <Input
-                        id="email"
-                        type="email"
-                        value={email}
-                        readOnly
-                        disabled
-                        className="bg-muted"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="address">Address</Label>
-                    <Textarea
-                      id="address"
-                      placeholder="Enter your address"
-                      rows={3}
-                      {...register("address")}
-                      disabled={isSubmitting}
-                    />
-                    {errors.address && (
-                      <p className="text-xs text-destructive">
-                        {errors.address.message}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="city">City</Label>
-                      <Input
-                        id="city"
-                        placeholder="Enter city"
-                        {...register("city")}
-                        disabled={isSubmitting}
-                      />
-                      {errors.city && (
-                        <p className="text-xs text-destructive">
-                          {errors.city.message}
-                        </p>
-                      )}
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="pinCode">Pin code</Label>
-                      <Input
-                        id="pinCode"
-                        placeholder="Enter pin code"
-                        {...register("pinCode")}
-                        disabled={isSubmitting}
-                      />
-                      {errors.pinCode && (
-                        <p className="text-xs text-destructive">
-                          {errors.pinCode.message}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="state">State</Label>
-                      <Input
-                        id="state"
-                        placeholder="Enter state"
-                        {...register("state")}
-                        disabled={isSubmitting}
-                      />
-                      {errors.state && (
-                        <p className="text-xs text-destructive">
-                          {errors.state.message}
-                        </p>
-                      )}
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="country">Country</Label>
-                      <Input
-                        id="country"
-                        placeholder="Enter country"
-                        {...register("country")}
-                        disabled={isSubmitting}
-                      />
-                      {errors.country && (
-                        <p className="text-xs text-destructive">
-                          {errors.country.message}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="bio">Bio</Label>
-                    <Textarea
-                      id="bio"
-                      placeholder="Short bio"
-                      rows={3}
-                      {...register("bio")}
-                      disabled={isSubmitting}
-                    />
-                    {errors.bio && (
-                      <p className="text-xs text-destructive">
-                        {errors.bio.message}
-                      </p>
-                    )}
-                  </div>
-                </Card>
               </TabsContent>
 
               {/* Bank Details Tab */}
-              <TabsContent value="bank" className="pt-6 space-y-5">
+              <TabsContent value="bank" className="pt-5">
+                <ProfileSection
+                  title="Bank account"
+                  description="Used for payroll and reimbursements. Account numbers are stored securely."
+                >
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <Label htmlFor="bankAccountNumber">
@@ -1079,6 +1036,7 @@ export default function ProfileForm() {
                     </p>
                   )}
                 </div>
+                </ProfileSection>
               </TabsContent>
 
               {/* Other Details Tab */}
@@ -1195,6 +1153,33 @@ export default function ProfileForm() {
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+function ProfileSection({
+  title,
+  description,
+  action,
+  children,
+}: {
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="rounded-xl border border-border/80 bg-card/40 p-5 sm:p-6 space-y-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h4 className="font-semibold text-base leading-tight">{title}</h4>
+          {description ? (
+            <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+          ) : null}
+        </div>
+        {action ? <div className="shrink-0">{action}</div> : null}
+      </div>
+      {children}
+    </section>
   );
 }
 

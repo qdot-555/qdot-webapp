@@ -10,6 +10,14 @@ import { buildDelegationRelatedChanges, getTaskSnapshotForDelegation } from "@/l
 import { insertDescriptionHistoryWithAttachments } from "@/lib/description-history";
 import { isValidDelegationStagingPath } from "@/lib/delegation-storage";
 import { isValidDescriptionStagingPath } from "@/lib/description-storage";
+import {
+  notifyNewMentions,
+  resolveAndValidateMentions,
+  syncMentions,
+  type ResolvedMention,
+} from "@/lib/mentions/server";
+import { prepareRichText } from "@/lib/richtext/sanitize";
+import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
@@ -25,7 +33,7 @@ const delegationAttachmentSchema = z.object({
 
 const UpdateBody = z.object({
   title: z.string().min(1).max(200).optional(),
-  description: z.string().max(4000).nullable().optional(),
+  description: z.string().max(RICHTEXT_MAX_HTML).nullable().optional(),
   columnId: z.string().uuid().optional(),
   boardId: z.string().uuid().optional(),
   priority: prioritySchema.optional(),
@@ -70,6 +78,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         columnId: tasks.columnId,
         assigneeUserId: tasks.assigneeUserId,
         workspaceId: tasks.workspaceId,
+        orgId: tasks.orgId,
         description: tasks.description,
       })
       .from(tasks)
@@ -79,6 +88,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
 
     const boardId = current[0].boardId as string;
     const taskWorkspaceId = current[0].workspaceId as string | null;
+    const taskOrgId = current[0].orgId as string | null;
 
     let effectiveWorkspaceId = taskWorkspaceId;
     if (!effectiveWorkspaceId) {
@@ -143,9 +153,21 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       return s ?? "";
     }
 
+    let sanitizedDescription: string | null | undefined = undefined;
+    if (description !== undefined) {
+      const preparedDesc = prepareRichText(description, {
+        maxPlain: RICHTEXT_MAX_PLAIN.description,
+        required: false,
+      });
+      if (!preparedDesc.ok) {
+        return NextResponse.json({ ok: false, error: preparedDesc.error }, { status: 400 });
+      }
+      sanitizedDescription = preparedDesc.html || null;
+    }
+
     const curDesc = normalizeDescription(current[0].description as string | null);
     const nextDesc =
-      description !== undefined ? normalizeDescription(description) : curDesc;
+      sanitizedDescription !== undefined ? normalizeDescription(sanitizedDescription) : curDesc;
     const textChanged = description !== undefined && curDesc !== nextDesc;
     const hasDescriptionAttachments = descriptionAttachments.length > 0;
     const shouldRecordDescriptionHistory = textChanged || hasDescriptionAttachments;
@@ -178,7 +200,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       updatedAt: new Date(),
     };
     if (title !== undefined) updateData.title = title;
-    if (description !== undefined) updateData.description = description ?? null;
+    if (description !== undefined) updateData.description = sanitizedDescription ?? null;
     if (priority !== undefined) updateData.priority = priority;
     if (assigneeUserId !== undefined) updateData.assigneeUserId = assigneeUserId ?? null;
     if (customerId !== undefined) updateData.customerId = customerId ?? null;
@@ -207,6 +229,16 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       delegationReason != null && String(delegationReason).trim().length > 0
         ? String(delegationReason).trim()
         : null;
+
+    const shouldSyncDescriptionMentions = textChanged && Boolean(taskOrgId);
+    const resolvedDescriptionMentions: ResolvedMention[] = shouldSyncDescriptionMentions
+      ? await resolveAndValidateMentions(nextDesc, {
+          orgId: taskOrgId!,
+          workspaceId: effectiveWorkspaceId,
+          createdByUserId: user.id,
+        })
+      : [];
+    let newDescriptionMentionKeys = new Set<string>();
 
     const needsWriteTx = assigneeChanged || shouldRecordDescriptionHistory;
 
@@ -243,9 +275,33 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
             })),
           });
         }
+        if (shouldSyncDescriptionMentions) {
+          newDescriptionMentionKeys = await syncMentions(
+            tx,
+            {
+              sourceType: "task_description",
+              sourceId: taskId,
+              taskId,
+              orgId: taskOrgId!,
+              createdByUserId: user.id,
+            },
+            resolvedDescriptionMentions
+          );
+        }
       });
     } else {
       await db.update(tasks).set(updateData).where(eq(tasks.id, taskId));
+    }
+
+    if (newDescriptionMentionKeys.size > 0) {
+      await notifyNewMentions({
+        resolved: resolvedDescriptionMentions,
+        newKeys: newDescriptionMentionKeys,
+        sourceType: "task_description",
+        taskId,
+        boardId,
+        actorUserId: user.id,
+      });
     }
 
     if (toColumnId !== fromColumnId) {

@@ -61,7 +61,7 @@ export default function TasksReportClient({ orgId }: { orgId: string }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-tour="reports-tasks-content">
       <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards
         items={[

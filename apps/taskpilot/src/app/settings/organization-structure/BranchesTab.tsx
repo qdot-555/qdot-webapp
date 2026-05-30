@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { motion, Reorder } from "framer-motion";
 import {
   Building2,
@@ -12,7 +13,6 @@ import {
   Users,
   ChevronRight,
   ChevronDown,
-  Filter,
   MapPin,
   Layers,
   GripVertical,
@@ -21,7 +21,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu,
@@ -38,14 +37,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { staggerContainer, staggerItem, fadeInUp } from "@/lib/animations";
+import { staggerContainer, staggerItem } from "@/lib/animations";
 import {
   useBranches,
   useDeleteBranch,
@@ -53,241 +45,192 @@ import {
   type Branch,
 } from "@/lib/hooks/useBranches";
 import BranchDialog from "./BranchDialog";
+import {
+  StructureEmptyState,
+  StructureListRow,
+  StructurePanel,
+  StructureToolbar,
+  StructureTypeChip,
+} from "./structure-ui";
 import { cn } from "@/lib/utils";
-
-// ============================================================================
-// Types & Constants
-// ============================================================================
 
 type BranchType = "all" | "department" | "office" | "team" | "custom";
 
 const branchTypeConfig = {
-  department: { icon: Building2, color: "text-blue-500", bg: "bg-blue-500/10" },
-  office: { icon: MapPin, color: "text-green-500", bg: "bg-green-500/10" },
-  team: { icon: Users, color: "text-purple-500", bg: "bg-purple-500/10" },
-  custom: { icon: Layers, color: "text-orange-500", bg: "bg-orange-500/10" },
-};
+  department: {
+    icon: Building2,
+    label: "Dept",
+    chipLabel: "Departments",
+    color: "text-blue-500",
+    bg: "bg-blue-500/10",
+  },
+  office: {
+    icon: MapPin,
+    label: "Office",
+    chipLabel: "Offices",
+    color: "text-green-500",
+    bg: "bg-green-500/10",
+  },
+  team: {
+    icon: Users,
+    label: "Team",
+    chipLabel: "Teams",
+    color: "text-purple-500",
+    bg: "bg-purple-500/10",
+  },
+  custom: {
+    icon: Layers,
+    label: "Custom",
+    chipLabel: "Custom",
+    color: "text-orange-500",
+    bg: "bg-orange-500/10",
+  },
+} as const;
 
 interface BranchesTabProps {
   orgId: string;
 }
 
-// ============================================================================
-// Empty State Component
-// ============================================================================
-
-function EmptyState({ onCreateBranch }: { onCreateBranch: () => void }) {
-  return (
-    <motion.div
-      variants={fadeInUp}
-      initial="hidden"
-      animate="visible"
-      className="flex flex-col items-center justify-center py-16 px-4 text-center"
-    >
-      <div className="rounded-full bg-muted p-4 mb-4">
-        <Building2 className="h-8 w-8 text-muted-foreground" />
-      </div>
-      <h3 className="text-lg font-semibold mb-2">No branches yet</h3>
-      <p className="text-muted-foreground mb-6 max-w-sm">
-        Create branches to organize your team into departments, offices, teams, or custom groups.
-      </p>
-      <Button onClick={onCreateBranch}>
-        <Plus className="mr-2 h-4 w-4" />
-        Create First Branch
-      </Button>
-    </motion.div>
-  );
-}
-
-// ============================================================================
-// Loading State Component
-// ============================================================================
-
-function LoadingSkeleton() {
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-10 w-32" />
-      </div>
-      <div className="space-y-3">
-        {[1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-20 w-full" />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ============================================================================
-// Branch Card Component
-// ============================================================================
-
-interface BranchCardProps {
+interface BranchRowProps {
   branch: Branch;
+  childBranches: Branch[];
   allBranchChildren: Map<string, Branch[]>;
+  depth: number;
   onEdit: (branch: Branch) => void;
   onDelete: (branch: Branch) => void;
   onViewMembers: (branch: Branch) => void;
   isReordering: boolean;
 }
 
-function BranchCard({
+function BranchRow({
   branch,
+  childBranches,
   allBranchChildren,
+  depth,
   onEdit,
   onDelete,
   onViewMembers,
   isReordering,
-}: BranchCardProps) {
-  const [expanded, setExpanded] = useState(false);
+}: BranchRowProps) {
+  const [expanded, setExpanded] = useState(depth === 0);
   const config = branchTypeConfig[branch.type];
   const Icon = config.icon;
-  // Look up children for THIS branch from the map
-  const childBranches = allBranchChildren.get(branch.id) || [];
   const hasChildren = childBranches.length > 0;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2 }}
-      layout
-    >
-      <Card className={cn(
-        "transition-all hover:shadow-md",
-        isReordering && "cursor-grab active:cursor-grabbing",
-        !branch.isActive && "opacity-60"
-      )}>
-        <CardContent className="p-4">
-          <div className="flex items-center gap-3">
-            {/* Drag Handle */}
-            {isReordering && (
-              <GripVertical className="h-5 w-5 text-muted-foreground flex-shrink-0" />
-            )}
-
-            {/* Expand/Collapse for children */}
-            {hasChildren ? (
-              <button
-                onClick={() => setExpanded(!expanded)}
-                className="p-1 hover:bg-muted rounded transition-colors"
-              >
-                {expanded ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
-                )}
-              </button>
-            ) : (
-              <div className="w-6" />
-            )}
-
-            {/* Icon */}
-            <div className={cn("p-2 rounded-lg", config.bg)}>
-              <Icon className={cn("h-5 w-5", config.color)} />
-            </div>
-
-            {/* Info */}
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <h4 className="font-medium truncate">{branch.name}</h4>
-                {!branch.isActive && (
-                  <Badge variant="secondary" className="text-xs">Inactive</Badge>
-                )}
-              </div>
-              {branch.description && (
-                <p className="text-sm text-muted-foreground truncate">
-                  {branch.description}
-                </p>
+    <div className="space-y-2">
+      <StructureListRow depth={depth}>
+        <div
+          className={cn(
+            "flex items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4",
+            isReordering && "cursor-grab active:cursor-grabbing"
+          )}
+        >
+          {isReordering ? (
+            <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          ) : hasChildren ? (
+            <button
+              type="button"
+              onClick={() => setExpanded(!expanded)}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
+              aria-expanded={expanded}
+              aria-label={expanded ? "Collapse" : "Expand"}
+            >
+              {expanded ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
               )}
-            </div>
+            </button>
+          ) : (
+            <span className="w-7 shrink-0" aria-hidden="true" />
+          )}
 
-            {/* Stats */}
-            <div className="flex items-center gap-4 text-sm text-muted-foreground">
-              <div className="flex items-center gap-1">
-                <Users className="h-4 w-4" />
-                <span>{branch.memberCount}</span>
-              </div>
-              {hasChildren && (
-                <Badge variant="outline" className="text-xs">
-                  {childBranches.length} sub-branches
+          <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg", config.bg)}>
+            <Icon className={cn("h-4 w-4", config.color)} aria-hidden="true" />
+          </span>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="truncate font-medium">{branch.name}</p>
+              {!branch.isActive ? (
+                <Badge variant="secondary" className="h-5 text-[10px] font-normal">
+                  Inactive
                 </Badge>
-              )}
-              <Badge variant="outline" className="capitalize text-xs">
-                {branch.type}
-              </Badge>
+              ) : null}
             </div>
-
-            {/* Actions */}
-            {!isReordering && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-8 w-8">
-                    <MoreHorizontal className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => onViewMembers(branch)}>
-                    <Users className="mr-2 h-4 w-4" />
-                    View Members
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onEdit(branch)}>
-                    <Edit className="mr-2 h-4 w-4" />
-                    Edit Branch
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => onDelete(branch)}
-                    className="text-destructive focus:text-destructive"
-                  >
-                    <Trash2 className="mr-2 h-4 w-4" />
-                    Delete Branch
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
+            {branch.description ? (
+              <p className="truncate text-xs text-muted-foreground">{branch.description}</p>
+            ) : null}
           </div>
 
-          {/* Child Branches */}
-          {expanded && hasChildren && (
-            <motion.div
-              variants={staggerContainer}
-              initial="hidden"
-              animate="visible"
-              className="mt-3 ml-8 pl-4 border-l-2 border-muted space-y-2"
-            >
-              {childBranches.map((child) => (
-                <BranchCard
-                  key={child.id}
-                  branch={child}
-                  allBranchChildren={allBranchChildren}
-                  onEdit={onEdit}
-                  onDelete={onDelete}
-                  onViewMembers={onViewMembers}
-                  isReordering={isReordering}
-                />
-              ))}
-            </motion.div>
-          )}
-        </CardContent>
-      </Card>
-    </motion.div>
+          <div className="hidden items-center gap-3 text-xs text-muted-foreground sm:flex">
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              {branch.memberCount}
+            </span>
+            {hasChildren ? (
+              <span className="tabular-nums">{childBranches.length} nested</span>
+            ) : null}
+            <Badge variant="outline" className="h-5 capitalize font-normal">
+              {branch.type}
+            </Badge>
+          </div>
+
+          {!isReordering ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 shrink-0"
+                  aria-label={`Actions for ${branch.name}`}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => onViewMembers(branch)}>
+                  <Users className="mr-2 h-4 w-4" />
+                  View members
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onEdit(branch)}>
+                  <Edit className="mr-2 h-4 w-4" />
+                  Edit branch
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => onDelete(branch)}
+                  className="text-destructive focus:text-destructive"
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete branch
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </div>
+      </StructureListRow>
+
+      {expanded && hasChildren ? (
+        <div className="space-y-2">
+          {childBranches.map((child) => (
+            <BranchRow
+              key={child.id}
+              branch={child}
+              childBranches={allBranchChildren.get(child.id) || []}
+              allBranchChildren={allBranchChildren}
+              depth={depth + 1}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              onViewMembers={onViewMembers}
+              isReordering={isReordering}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
-}
-
-
-// ============================================================================
-// Delete Confirmation Dialog
-// ============================================================================
-
-interface DeleteDialogProps {
-  branch: Branch | null;
-  childBranchCount: number;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
-  isPending: boolean;
-  error: string | null;
 }
 
 function DeleteConfirmDialog({
@@ -298,49 +241,52 @@ function DeleteConfirmDialog({
   onConfirm,
   isPending,
   error,
-}: DeleteDialogProps) {
+}: {
+  branch: Branch | null;
+  childBranchCount: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+  isPending: boolean;
+  error: string | null;
+}) {
   const hasChildren = childBranchCount > 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <AlertTriangle className="h-5 w-5 text-destructive" />
-            Delete Branch
+            Delete branch?
           </DialogTitle>
           <DialogDescription asChild>
-            <div>
-              Are you sure you want to delete <strong>{branch?.name}</strong>?
-              {branch && branch.memberCount > 0 && (
-                <span className="block mt-2 text-amber-600 dark:text-amber-400">
-                  This branch has {branch.memberCount} member(s) who will be unassigned.
-                </span>
-              )}
-              {hasChildren && (
-                <span className="block mt-2 text-destructive font-medium">
-                  ⚠️ This branch has {childBranchCount} sub-branch{childBranchCount !== 1 ? 'es' : ''}.
-                  You must delete or reassign all sub-branches before deleting this branch.
-                </span>
-              )}
+            <div className="space-y-2 text-sm text-muted-foreground">
+              <p>
+                Remove <span className="font-medium text-foreground">{branch?.name}</span> from
+                your organization structure?
+              </p>
+              {branch && branch.memberCount > 0 ? (
+                <p className="text-amber-700 dark:text-amber-300">
+                  {branch.memberCount} member{branch.memberCount !== 1 ? "s" : ""} will be
+                  unassigned from this branch.
+                </p>
+              ) : null}
+              {hasChildren ? (
+                <p className="text-destructive">
+                  Delete or move {childBranchCount} nested branch
+                  {childBranchCount !== 1 ? "es" : ""} first.
+                </p>
+              ) : null}
             </div>
           </DialogDescription>
         </DialogHeader>
-
-        {/* Error Display */}
-        {error && (
-          <div className="rounded-md bg-destructive/10 border border-destructive/20 p-3 text-sm text-destructive">
-            <div className="flex items-start gap-2">
-              <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
-              <div>
-                <p className="font-medium">Unable to delete branch</p>
-                <p className="mt-1 text-destructive/80">{error}</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <DialogFooter>
+        {error ? (
+          <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <DialogFooter className="gap-2 sm:justify-end">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>
             Cancel
           </Button>
@@ -348,11 +294,10 @@ function DeleteConfirmDialog({
             variant="destructive"
             onClick={onConfirm}
             loading={isPending}
-            loadingText="Deleting branch..."
+            loadingText="Deleting…"
             disabled={isPending || hasChildren}
-            title={hasChildren ? "Cannot delete branch with sub-branches" : undefined}
           >
-            Delete Branch
+            Delete branch
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -360,11 +305,17 @@ function DeleteConfirmDialog({
   );
 }
 
-// ============================================================================
-// Main Component
-// ============================================================================
+function LoadingSkeleton() {
+  return (
+    <div className="space-y-4">
+      <Skeleton className="h-[4.5rem] w-full rounded-xl" />
+      <Skeleton className="h-64 w-full rounded-xl" />
+    </div>
+  );
+}
 
 export default function BranchesTab({ orgId }: BranchesTabProps) {
+  const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<BranchType>("all");
   const [showDialog, setShowDialog] = useState(false);
@@ -379,11 +330,17 @@ export default function BranchesTab({ orgId }: BranchesTabProps) {
 
   const branches = data?.branches || [];
 
-  // Filter and organize branches
+  const typeCounts = useMemo(() => {
+    const counts = { department: 0, office: 0, team: 0, custom: 0 };
+    for (const b of branches) {
+      counts[b.type] += 1;
+    }
+    return counts;
+  }, [branches]);
+
   const { filteredBranches, topLevelBranches, branchChildren } = useMemo(() => {
     let filtered = branches;
 
-    // Search filter
     if (searchQuery) {
       const query = searchQuery.toLowerCase();
       filtered = filtered.filter(
@@ -393,23 +350,17 @@ export default function BranchesTab({ orgId }: BranchesTabProps) {
       );
     }
 
-    // Type filter
     if (typeFilter !== "all") {
       filtered = filtered.filter((b) => b.type === typeFilter);
     }
 
-    // Create a set of valid branch IDs for quick lookup
     const filteredBranchIds = new Set(filtered.map((b) => b.id));
-
-    // Organize into hierarchy
     const childMap = new Map<string, Branch[]>();
     const topLevel: Branch[] = [];
 
     filtered.forEach((branch) => {
-      // A branch is top-level if:
-      // 1. It has no parent (parentBranchId is null/undefined), OR
-      // 2. Its parent doesn't exist in the filtered list (orphan branch)
-      const isTopLevel = !branch.parentBranchId || !filteredBranchIds.has(branch.parentBranchId);
+      const isTopLevel =
+        !branch.parentBranchId || !filteredBranchIds.has(branch.parentBranchId);
 
       if (isTopLevel) {
         topLevel.push(branch);
@@ -420,11 +371,8 @@ export default function BranchesTab({ orgId }: BranchesTabProps) {
       }
     });
 
-    // Sort by position
     topLevel.sort((a, b) => a.position - b.position);
-    childMap.forEach((children) => {
-      children.sort((a, b) => a.position - b.position);
-    });
+    childMap.forEach((children) => children.sort((a, b) => a.position - b.position));
 
     return {
       filteredBranches: filtered,
@@ -438,85 +386,47 @@ export default function BranchesTab({ orgId }: BranchesTabProps) {
     setShowDialog(true);
   };
 
-  const handleEditBranch = (branch: Branch) => {
-    setEditingBranch(branch);
-    setShowDialog(true);
-  };
-
-  const handleDeleteBranch = (branch: Branch) => {
-    setDeleteError(null); // Clear any previous error
-    setDeletingBranch(branch);
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deletingBranch) return;
-    setDeleteError(null);
-    try {
-      await deleteBranch.mutateAsync(deletingBranch.id);
-      setDeletingBranch(null);
-    } catch (err) {
-      // Show error in dialog - the toast will also show from the mutation
-      const errorMessage = err instanceof Error ? err.message : "Failed to delete branch";
-      setDeleteError(errorMessage);
-    }
-  };
-
-  const handleCloseDeleteDialog = (open: boolean) => {
-    if (!open) {
-      setDeletingBranch(null);
-      setDeleteError(null);
-    }
-  };
-
-  // Get child branch count for delete dialog
-  const deletingBranchChildCount = deletingBranch
-    ? (branchChildren.get(deletingBranch.id)?.length || 0)
-    : 0;
-
   const handleViewMembers = (branch: Branch) => {
-    // Navigate to team settings with branch filter applied
     const params = new URLSearchParams({
       tab: "members",
       branchId: branch.id,
       branchName: branch.name,
     });
-    window.location.href = `/settings/team?${params.toString()}`;
+    router.push(`/settings/team?${params.toString()}`);
   };
 
   const handleReorder = async (newOrder: Branch[]) => {
-    // Update positions for reordered branches
-    const updates = newOrder.map((branch, index) => ({
-      branchId: branch.id,
-      position: index,
-    }));
-
-    try {
-      await reorderBranches.mutateAsync(updates);
-    } catch {
-      // Error handled by mutation
-    }
+    await reorderBranches.mutateAsync(
+      newOrder.map((branch, index) => ({ branchId: branch.id, position: index }))
+    );
   };
 
-  if (isLoading) {
-    return <LoadingSkeleton />;
-  }
+  if (isLoading) return <LoadingSkeleton />;
 
   if (error) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 text-center">
-        <AlertTriangle className="h-8 w-8 text-destructive mb-4" />
-        <h3 className="text-lg font-semibold mb-2">Failed to load branches</h3>
-        <p className="text-muted-foreground">
-          {error instanceof Error ? error.message : "An error occurred"}
-        </p>
-      </div>
+      <StructureEmptyState
+        icon={AlertTriangle}
+        title="Couldn't load branches"
+        description={error instanceof Error ? error.message : "Something went wrong. Try again."}
+      />
     );
   }
 
   if (branches.length === 0) {
     return (
       <>
-        <EmptyState onCreateBranch={handleCreateBranch} />
+        <StructureEmptyState
+          icon={Building2}
+          title="Build your organization structure"
+          description="Branches group your team by department, office, or team. You'll need at least one before inviting members."
+          action={
+            <Button onClick={handleCreateBranch}>
+              <Plus className="mr-2 h-4 w-4" />
+              Create first branch
+            </Button>
+          }
+        />
         <BranchDialog
           orgId={orgId}
           open={showDialog}
@@ -528,134 +438,167 @@ export default function BranchesTab({ orgId }: BranchesTabProps) {
     );
   }
 
+  const listMeta =
+    filteredBranches.length === branches.length
+      ? `${branches.length} branch${branches.length !== 1 ? "es" : ""} · drag to reorder top-level units`
+      : `Showing ${filteredBranches.length} of ${branches.length}`;
+
   return (
     <motion.div
       variants={staggerContainer}
       initial="hidden"
       animate="visible"
-      className="space-y-6"
+      className="space-y-4"
     >
-      {/* Header with Search, Filter, and Actions */}
-      <motion.div variants={staggerItem} className="flex flex-col sm:flex-row gap-4">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Search branches..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-        <div className="flex gap-2">
-          <Select value={typeFilter} onValueChange={(v) => setTypeFilter(v as BranchType)}>
-            <SelectTrigger className="w-40">
-              <Filter className="mr-2 h-4 w-4" />
-              <SelectValue placeholder="Filter type" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Types</SelectItem>
-              <SelectItem value="department">Departments</SelectItem>
-              <SelectItem value="office">Offices</SelectItem>
-              <SelectItem value="team">Teams</SelectItem>
-              <SelectItem value="custom">Custom</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button onClick={handleCreateBranch}>
-            <Plus className="mr-2 h-4 w-4" />
-            <span className="hidden sm:inline">New Branch</span>
-          </Button>
-        </div>
-      </motion.div>
-
-      {/* Stats Summary */}
       <motion.div variants={staggerItem}>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {Object.entries(branchTypeConfig).map(([type, config]) => {
-            const count = branches.filter((b) => b.type === type).length;
-            const Icon = config.icon;
-            return (
-              <Card key={type} className="p-4">
-                <div className="flex items-center gap-3">
-                  <div className={cn("p-2 rounded-lg", config.bg)}>
-                    <Icon className={cn("h-4 w-4", config.color)} />
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold">{count}</p>
-                    <p className="text-xs text-muted-foreground capitalize">{type}s</p>
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      </motion.div>
-
-      {/* Branches List */}
-      <motion.div variants={staggerItem}>
-        <Card>
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle>Organization Structure</CardTitle>
-                <CardDescription>
-                  {filteredBranches.length} branch{filteredBranches.length !== 1 ? "es" : ""} found
-                </CardDescription>
-              </div>
+        <StructureToolbar
+          actions={
+            <>
               <Button
-                variant="outline"
+                variant={isReordering ? "secondary" : "outline"}
                 size="sm"
                 onClick={() => setIsReordering(!isReordering)}
               >
                 <GripVertical className="mr-2 h-4 w-4" />
                 {isReordering ? "Done" : "Reorder"}
               </Button>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {filteredBranches.length === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                No branches match your search criteria.
-              </div>
-            ) : isReordering ? (
-              <Reorder.Group
-                axis="y"
-                values={topLevelBranches}
-                onReorder={handleReorder}
-                className="space-y-3"
-              >
-                {topLevelBranches.map((branch) => (
-                  <Reorder.Item key={branch.id} value={branch}>
-                    <BranchCard
-                      branch={branch}
-                      allBranchChildren={branchChildren}
-                      onEdit={handleEditBranch}
-                      onDelete={handleDeleteBranch}
-                      onViewMembers={handleViewMembers}
-                      isReordering={isReordering}
-                    />
-                  </Reorder.Item>
-                ))}
-              </Reorder.Group>
-            ) : (
-              <div className="space-y-3">
-                {topLevelBranches.map((branch) => (
-                  <BranchCard
-                    key={branch.id}
-                    branch={branch}
-                    allBranchChildren={branchChildren}
-                    onEdit={handleEditBranch}
-                    onDelete={handleDeleteBranch}
-                    onViewMembers={handleViewMembers}
-                    isReordering={isReordering}
-                  />
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+              <Button size="sm" onClick={handleCreateBranch}>
+                <Plus className="mr-2 h-4 w-4" />
+                New branch
+              </Button>
+            </>
+          }
+        >
+          <div className="relative w-full sm:max-w-xs">
+            <Search
+              className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              placeholder="Search branches…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="h-9 pl-9"
+              aria-label="Search branches"
+            />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <StructureTypeChip
+              label="All"
+              count={branches.length}
+              active={typeFilter === "all"}
+              onClick={() => setTypeFilter("all")}
+              icon={Layers}
+            />
+            {(Object.keys(branchTypeConfig) as Array<keyof typeof branchTypeConfig>).map((type) => {
+              const cfg = branchTypeConfig[type];
+              return (
+                <StructureTypeChip
+                  key={type}
+                  label={cfg.label}
+                  count={typeCounts[type]}
+                  active={typeFilter === type}
+                  onClick={() => setTypeFilter(type)}
+                  icon={cfg.icon}
+                  iconClassName={cfg.color}
+                />
+              );
+            })}
+          </div>
+        </StructureToolbar>
       </motion.div>
 
-      {/* Dialogs */}
+      <motion.div variants={staggerItem}>
+        <StructurePanel
+          title="Branches"
+          description={listMeta}
+          action={
+            isReordering ? (
+              <Badge variant="secondary" className="font-normal">
+                Drag rows to reorder
+              </Badge>
+            ) : null
+          }
+        >
+          {filteredBranches.length === 0 ? (
+            <div className="py-10 text-center text-sm text-muted-foreground">
+              No branches match your search.{" "}
+              <button
+                type="button"
+                className="font-medium text-primary hover:underline"
+                onClick={() => {
+                  setSearchQuery("");
+                  setTypeFilter("all");
+                }}
+              >
+                Clear filters
+              </button>
+            </div>
+          ) : isReordering ? (
+            <Reorder.Group
+              axis="y"
+              values={topLevelBranches}
+              onReorder={handleReorder}
+              className="space-y-2"
+            >
+              {topLevelBranches.map((branch) => (
+                <Reorder.Item key={branch.id} value={branch}>
+                  <BranchRow
+                    branch={branch}
+                    childBranches={branchChildren.get(branch.id) || []}
+                    allBranchChildren={branchChildren}
+                    depth={0}
+                    onEdit={(b) => {
+                      setEditingBranch(b);
+                      setShowDialog(true);
+                    }}
+                    onDelete={(b) => {
+                      setDeleteError(null);
+                      setDeletingBranch(b);
+                    }}
+                    onViewMembers={handleViewMembers}
+                    isReordering
+                  />
+                </Reorder.Item>
+              ))}
+            </Reorder.Group>
+          ) : (
+            <div className="space-y-2">
+              {topLevelBranches.map((branch) => (
+                <BranchRow
+                  key={branch.id}
+                  branch={branch}
+                  childBranches={branchChildren.get(branch.id) || []}
+                  allBranchChildren={branchChildren}
+                  depth={0}
+                  onEdit={(b) => {
+                    setEditingBranch(b);
+                    setShowDialog(true);
+                  }}
+                  onDelete={(b) => {
+                    setDeleteError(null);
+                    setDeletingBranch(b);
+                  }}
+                  onViewMembers={handleViewMembers}
+                  isReordering={false}
+                />
+              ))}
+            </div>
+          )}
+        </StructurePanel>
+      </motion.div>
+
+      <p className="text-center text-xs text-muted-foreground">
+        Assign people to branches from{" "}
+        <button
+          type="button"
+          className="font-medium text-primary hover:underline"
+          onClick={() => router.push("/settings/team?tab=members")}
+        >
+          Team Management → Members
+        </button>
+      </p>
+
       <BranchDialog
         orgId={orgId}
         open={showDialog}
@@ -666,15 +609,29 @@ export default function BranchesTab({ orgId }: BranchesTabProps) {
 
       <DeleteConfirmDialog
         branch={deletingBranch}
-        childBranchCount={deletingBranchChildCount}
+        childBranchCount={
+          deletingBranch ? branchChildren.get(deletingBranch.id)?.length || 0 : 0
+        }
         open={!!deletingBranch}
-        onOpenChange={handleCloseDeleteDialog}
-        onConfirm={handleConfirmDelete}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeletingBranch(null);
+            setDeleteError(null);
+          }
+        }}
+        onConfirm={async () => {
+          if (!deletingBranch) return;
+          setDeleteError(null);
+          try {
+            await deleteBranch.mutateAsync(deletingBranch.id);
+            setDeletingBranch(null);
+          } catch (err) {
+            setDeleteError(err instanceof Error ? err.message : "Failed to delete branch");
+          }
+        }}
         isPending={deleteBranch.isPending}
         error={deleteError}
       />
     </motion.div>
   );
 }
-
-

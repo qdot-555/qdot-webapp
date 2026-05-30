@@ -44,8 +44,8 @@ export const PRIORITY_OPTIONS: { value: WorkloadPriorityKey; label: string }[] =
 export const URGENCY_COLORS = {
   overdue: "#ef4444",
   dueWithin7Days: "#f59e0b",
-  dueLater: "#3b82f6",
-  noDueDate: "#94a3b8",
+  dueLater: "#2563eb",
+  noDueDate: "#64748b",
 } as const;
 
 export const PRIORITY_COLORS = {

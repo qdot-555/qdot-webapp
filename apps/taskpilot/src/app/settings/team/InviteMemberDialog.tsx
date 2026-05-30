@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -8,16 +8,15 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Mail,
   UserPlus,
-  Copy,
-  Check,
   Shield,
   User,
   Eye,
-  PartyPopper,
   Building2,
   X,
   AlertCircle,
+  Star,
 } from "lucide-react";
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -26,13 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { FormError } from "@/components/ui/form-error";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -40,14 +33,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { fadeInScale, fadeInUp, successPulse, checkmarkPath } from "@/lib/animations";
 import { useCreateInvitation, type BranchAssignmentInput } from "@/lib/hooks/useInvitations";
 import { useBranches, type Branch } from "@/lib/hooks/useBranches";
 import { toast } from "sonner";
-
-// ============================================================================
-// Schema & Types
-// ============================================================================
+import {
+  CopyLinkField,
+  TeamDialogBody,
+  TeamDialogFooter,
+  TeamDialogHeader,
+  teamDialogContentClass,
+} from "./team-ui";
 
 const inviteSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
@@ -55,7 +52,6 @@ const inviteSchema = z.object({
 });
 
 type InviteFormData = z.infer<typeof inviteSchema>;
-
 type Step = "form" | "success";
 
 type SelectedBranch = {
@@ -65,34 +61,26 @@ type SelectedBranch = {
   isPrimary: boolean;
 };
 
-// ============================================================================
-// Role Info
-// ============================================================================
-
 const roleInfo = {
   admin: {
     icon: Shield,
     label: "Admin",
-    description: "Can manage members and workspace settings",
+    description: "Manage members and settings",
     color: "text-blue-500",
   },
   member: {
     icon: User,
     label: "Member",
-    description: "Can create and edit content",
+    description: "Create and edit content",
     color: "text-green-500",
   },
   viewer: {
     icon: Eye,
     label: "Viewer",
-    description: "Can only view content",
-    color: "text-gray-500",
+    description: "View only",
+    color: "text-muted-foreground",
   },
 };
-
-// ============================================================================
-// Success Animation
-// ============================================================================
 
 function SuccessState({
   email,
@@ -117,94 +105,53 @@ function SuccessState({
   };
 
   return (
-    <motion.div
-      variants={fadeInScale}
-      initial="hidden"
-      animate="visible"
-      className="flex flex-col items-center py-6 text-center"
-    >
-      {/* Success Icon */}
-      <motion.div
-        variants={successPulse}
-        initial="hidden"
-        animate="visible"
-        className="mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
-      >
-        <motion.svg
-          viewBox="0 0 24 24"
-          className="h-8 w-8 text-green-600 dark:text-green-400"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={3}
+    <div className="flex flex-col">
+      <div className="flex flex-col items-center px-6 pb-2 pt-8 text-center">
+        <motion.div
+          variants={successPulse}
+          initial="hidden"
+          animate="visible"
+          className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
         >
-          <motion.path
-            variants={checkmarkPath}
-            initial="hidden"
-            animate="visible"
-            d="M5 13l4 4L19 7"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </motion.svg>
-      </motion.div>
-
-      <motion.div variants={fadeInUp} initial="hidden" animate="visible">
-        <PartyPopper className="h-6 w-6 text-amber-500 mx-auto mb-2" />
-        <h3 className="text-lg font-semibold mb-2">Invitation Sent!</h3>
-        <p className="text-muted-foreground mb-4">
-          We&apos;ve sent an invitation to <span className="font-medium text-foreground">{email}</span>
-        </p>
-        {selectedBranches.length > 0 && (
-          <div className="mb-4">
-            <p className="text-xs text-muted-foreground mb-2">Will be assigned to:</p>
-            <div className="flex flex-wrap gap-1 justify-center">
+          <motion.svg
+            viewBox="0 0 24 24"
+            className="h-7 w-7 text-green-600 dark:text-green-400"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={3}
+          >
+            <motion.path
+              variants={checkmarkPath}
+              initial="hidden"
+              animate="visible"
+              d="M5 13l4 4L19 7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </motion.svg>
+        </motion.div>
+        <motion.div variants={fadeInUp} initial="hidden" animate="visible" className="space-y-2">
+          <h3 className="text-lg font-semibold tracking-tight">Invitation sent</h3>
+          <p className="text-sm text-muted-foreground">
+            We emailed <span className="font-medium text-foreground">{email}</span>
+          </p>
+          {selectedBranches.length > 0 ? (
+            <div className="flex flex-wrap justify-center gap-1.5 pt-1">
               {selectedBranches.map((branch) => (
-                <Badge key={branch.id} variant="secondary" className="text-xs">
-                  <Building2 className="h-3 w-3 mr-1" />
+                <Badge key={branch.id} variant="secondary" className="text-xs font-normal">
                   {branch.name}
-                  {branch.isPrimary && <span className="ml-1 text-primary">★</span>}
+                  {branch.isPrimary ? (
+                    <Star className="ml-1 h-3 w-3 text-primary" aria-label="Primary branch" />
+                  ) : null}
                 </Badge>
               ))}
             </div>
-          </div>
-        )}
-      </motion.div>
-
-      {/* Copy Link Section */}
-      <motion.div
-        variants={fadeInUp}
-        initial="hidden"
-        animate="visible"
-        className="w-full space-y-4"
-      >
-        <div className="flex items-center gap-2 rounded-lg border bg-muted/50 p-3">
-          <input
-            type="text"
-            value={inviteUrl}
-            readOnly
-            className="flex-1 bg-transparent text-sm text-muted-foreground truncate outline-none"
-          />
-          <Button
-            size="sm"
-            variant={copied ? "default" : "outline"}
-            onClick={handleCopy}
-            className="shrink-0"
-          >
-            {copied ? (
-              <>
-                <Check className="mr-1 h-4 w-4" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Copy className="mr-1 h-4 w-4" />
-                Copy
-              </>
-            )}
-          </Button>
-        </div>
-
-        <div className="flex gap-3">
+          ) : null}
+        </motion.div>
+      </div>
+      <div className="space-y-4 px-6 pb-6">
+        <CopyLinkField value={inviteUrl} onCopy={handleCopy} copied={copied} copyLabel="Copy link" />
+        <div className="flex gap-2">
           <Button variant="outline" className="flex-1" onClick={onInviteAnother}>
             Invite another
           </Button>
@@ -212,14 +159,10 @@ function SuccessState({
             Done
           </Button>
         </div>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }
-
-// ============================================================================
-// Main Component
-// ============================================================================
 
 interface InviteMemberDialogProps {
   orgId: string;
@@ -246,25 +189,48 @@ export default function InviteMemberDialog({
 
   const form = useForm<InviteFormData>({
     resolver: zodResolver(inviteSchema),
-    defaultValues: {
-      email: "",
-      role: "member",
-    },
+    defaultValues: { email: "", role: "member" },
   });
+
+  useEffect(() => {
+    if (!open) return;
+    if (availableBranches.length === 1) {
+      const only = availableBranches[0];
+      setSelectedBranches((prev) =>
+        prev.length === 0
+          ? [{ id: only.id, name: only.name, role: "branch_member", isPrimary: true }]
+          : prev
+      );
+    }
+  }, [open, availableBranches.length, availableBranches[0]?.id]);
 
   const handleBranchToggle = (branch: Branch) => {
     setSelectedBranches((prev) => {
       const existing = prev.find((b) => b.id === branch.id);
       if (existing) {
-        return prev.filter((b) => b.id !== branch.id);
+        const filtered = prev.filter((b) => b.id !== branch.id);
+        if (filtered.length > 0 && !filtered.some((b) => b.isPrimary)) {
+          filtered[0].isPrimary = true;
+        }
+        return filtered;
       }
-      // Clear error when a branch is selected
       setBranchError(null);
-      return [...prev, { id: branch.id, name: branch.name, role: "branch_member" as const, isPrimary: prev.length === 0 }];
+      return [
+        ...prev,
+        {
+          id: branch.id,
+          name: branch.name,
+          role: "branch_member" as const,
+          isPrimary: prev.length === 0,
+        },
+      ];
     });
   };
 
-  const handleBranchRoleChange = (branchId: string, role: "branch_admin" | "branch_member") => {
+  const handleBranchRoleChange = (
+    branchId: string,
+    role: "branch_admin" | "branch_member"
+  ) => {
     setSelectedBranches((prev) =>
       prev.map((b) => (b.id === branchId ? { ...b, role } : b))
     );
@@ -279,7 +245,6 @@ export default function InviteMemberDialog({
   const removeBranch = (branchId: string) => {
     setSelectedBranches((prev) => {
       const filtered = prev.filter((b) => b.id !== branchId);
-      // If we removed the primary branch, make the first one primary
       if (filtered.length > 0 && !filtered.some((b) => b.isPrimary)) {
         filtered[0].isPrimary = true;
       }
@@ -287,72 +252,67 @@ export default function InviteMemberDialog({
     });
   };
 
-  const handleSubmit = async (data: InviteFormData) => {
-    // Clear any previous API error
+  const resetForm = () => {
+    setStep("form");
+    setInviteResult(null);
+    setSelectedBranches(
+      availableBranches.length === 1
+        ? [
+            {
+              id: availableBranches[0].id,
+              name: availableBranches[0].name,
+              role: "branch_member",
+              isPrimary: true,
+            },
+          ]
+        : []
+    );
+    setBranchError(null);
     setApiError(null);
+    form.reset();
+  };
 
-    // Validate branch selection (required)
+  const handleClose = () => {
+    onOpenChange(false);
+    setTimeout(resetForm, 200);
+  };
+
+  const handleSubmit = async (data: InviteFormData) => {
+    setApiError(null);
     if (selectedBranches.length === 0) {
-      setBranchError("Please select at least one branch. Every team member must be assigned to a branch.");
+      setBranchError("Select at least one branch");
       return;
     }
 
     try {
-      // Convert selected branches to API format
       const branchAssignments: BranchAssignmentInput[] = selectedBranches.map((b) => ({
         branchId: b.id,
         role: b.role,
         isPrimary: b.isPrimary,
       }));
 
-      const result = await createInvitation.mutateAsync({
-        ...data,
-        branches: branchAssignments,
-      });
+      const result = await createInvitation.mutateAsync({ ...data, branches: branchAssignments });
       setInviteResult({
         email: data.email,
-        url: result.invitation?.invitationUrl || `${window.location.origin}/invite/${result.invitation?.token}`,
+        url:
+          result.invitation?.invitationUrl ||
+          `${window.location.origin}/invite/${result.invitation?.token}`,
       });
       setStep("success");
-
-      // Call onSuccess callback if provided
       onSuccess?.();
     } catch (err) {
-      // Show error inline in the dialog instead of just relying on toast
-      const errorMessage = err instanceof Error ? err.message : "Failed to send invitation";
-      setApiError(errorMessage);
+      setApiError(err instanceof Error ? err.message : "Failed to send invitation");
     }
   };
 
-  const handleClose = () => {
-    onOpenChange(false);
-    // Reset after animation
-    setTimeout(() => {
-      setStep("form");
-      setInviteResult(null);
-      setSelectedBranches([]);
-      setBranchError(null);
-      setApiError(null);
-      form.reset();
-    }, 200);
-  };
-
-  const handleInviteAnother = () => {
-    setStep("form");
-    setInviteResult(null);
-    setSelectedBranches([]);
-    setBranchError(null);
-    setApiError(null);
-    form.reset();
-  };
-
-  // eslint-disable-next-line react-hooks/incompatible-library -- React Hook Form's watch() is required for reactive role selection
   const selectedRole = form.watch("role");
-  const RoleIcon = roleInfo[selectedRole]?.icon || User;
+  const unselectedBranches = availableBranches.filter(
+    (b) => !selectedBranches.some((sb) => sb.id === b.id)
+  );
 
   return (
-    <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-md">
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(next) : handleClose())}>
+      <DialogContent className={cn(teamDialogContentClass, "sm:max-w-lg")}>
         <AnimatePresence mode="wait">
           {step === "form" ? (
             <motion.div
@@ -361,236 +321,302 @@ export default function InviteMemberDialog({
               initial="hidden"
               animate="visible"
               exit="exit"
+              className="flex min-h-0 flex-1 flex-col"
             >
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <UserPlus className="h-5 w-5" />
-                  Invite team member
-                </DialogTitle>
-                <DialogDescription>
-                  Send an invitation to join your organization.
-                </DialogDescription>
-              </DialogHeader>
+              <TeamDialogHeader
+                icon={UserPlus}
+                title="Invite team member"
+                description="Send an email invite with organization role and branch access."
+              />
 
-              <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4 mt-4">
-                {/* API Error Display */}
-                <FormError message={apiError} />
+              <TeamDialogBody className="space-y-6 py-5">
+                <form
+                  id="invite-member-form"
+                  onSubmit={form.handleSubmit(handleSubmit)}
+                  className="space-y-6"
+                >
+                  <FormError message={apiError} />
 
-                {/* Email Input */}
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email address</Label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      id="email"
-                      type="email"
-                      placeholder="colleague@company.com"
-                      className="pl-9"
-                      {...form.register("email")}
-                    />
-                  </div>
-                  {form.formState.errors.email && (
-                    <p className="text-sm text-destructive">
-                      {form.formState.errors.email.message}
-                    </p>
-                  )}
-                </div>
-
-                {/* Role Selection */}
-                <div className="space-y-2">
-                  <Label htmlFor="role">Role</Label>
-                  <Select
-                    value={selectedRole}
-                    onValueChange={(value) => form.setValue("role", value as InviteFormData["role"])}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select a role" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(roleInfo).map(([value, info]) => (
-                        <SelectItem key={value} value={value}>
-                          <div className="flex items-center gap-2">
-                            <info.icon className={cn("h-4 w-4", info.color)} />
-                            <span>{info.label}</span>
-                          </div>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-xs text-muted-foreground flex items-center gap-1">
-                    <RoleIcon className={cn("h-3 w-3", roleInfo[selectedRole]?.color)} />
-                    {roleInfo[selectedRole]?.description}
-                  </p>
-                </div>
-
-                {/* Branch Selection (Required) */}
-                <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                    <Building2 className="h-4 w-4 text-muted-foreground" />
-                    <Label className="flex items-center gap-1">
-                      Assign to branches
-                      <span className="text-destructive">*</span>
-                    </Label>
-                    {selectedBranches.length > 0 && (
-                      <Badge variant="secondary" className="ml-1">
-                        {selectedBranches.length} selected
-                      </Badge>
-                    )}
-                  </div>
-
-                  {/* Selected branches */}
-                  {selectedBranches.length > 0 && (
-                    <div className="space-y-2">
-                      <Label className="text-xs text-muted-foreground">Selected branches</Label>
-                      <div className="space-y-2">
-                        {selectedBranches.map((branch) => (
-                          <div
-                            key={branch.id}
-                            className="flex items-center justify-between rounded-md border p-2"
-                          >
-                            <div className="flex items-center gap-2">
-                              <Building2 className="h-4 w-4 text-muted-foreground" />
-                              <span className="text-sm font-medium">{branch.name}</span>
-                              {branch.isPrimary && (
-                                <Badge variant="outline" className="text-xs">Primary</Badge>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <Select
-                                value={branch.role}
-                                onValueChange={(v) => handleBranchRoleChange(branch.id, v as "branch_admin" | "branch_member")}
-                              >
-                                <SelectTrigger className="h-7 w-28 text-xs">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="branch_member">Member</SelectItem>
-                                  <SelectItem value="branch_admin">Admin</SelectItem>
-                                </SelectContent>
-                              </Select>
-                              {!branch.isPrimary && selectedBranches.length > 1 && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-7 text-xs"
-                                  onClick={() => handlePrimaryChange(branch.id)}
-                                >
-                                  Set primary
-                                </Button>
-                              )}
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="h-7 w-7"
-                                onClick={() => removeBranch(branch.id)}
-                              >
-                                <X className="h-3 w-3" />
-                              </Button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Available branches */}
                   <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground">
-                      {selectedBranches.length > 0 ? "Add more branches" : "Select at least one branch"}
-                    </Label>
-                    {branchesLoading ? (
-                      <div className="flex items-center justify-center gap-2 py-4 rounded-md border">
-                        <LoadingSpinner size="sm" className="text-muted-foreground" />
-                        <span className="text-sm text-muted-foreground">Loading branches...</span>
-                      </div>
-                    ) : availableBranches.length === 0 ? (
-                      <div className="flex flex-col items-center justify-center py-4 rounded-md border border-dashed">
-                        <Building2 className="h-8 w-8 text-muted-foreground mb-2" />
-                        <p className="text-sm text-muted-foreground text-center">
-                          No branches available.
-                        </p>
-                        <p className="text-xs text-muted-foreground text-center mt-1">
-                          Please create a branch first before inviting members.
-                        </p>
-                      </div>
-                    ) : (
-                      <div className={cn(
-                        "max-h-40 overflow-y-auto space-y-1 rounded-md border p-2",
-                        branchError && "border-destructive"
-                      )}>
-                        {availableBranches
-                          .filter((b) => !selectedBranches.some((sb) => sb.id === b.id))
-                          .map((branch) => (
-                            <div
-                              key={branch.id}
-                              className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted cursor-pointer"
-                              onClick={() => handleBranchToggle(branch)}
-                            >
-                              <Checkbox
-                                checked={selectedBranches.some((b) => b.id === branch.id)}
-                                onCheckedChange={() => handleBranchToggle(branch)}
-                              />
-                              <Building2 className="h-4 w-4 text-muted-foreground" />
-                              <span className="text-sm">{branch.name}</span>
-                              <Badge variant="outline" className="text-xs ml-auto">
-                                {branch.type}
-                              </Badge>
-                            </div>
-                          ))}
-                        {availableBranches.filter((b) => !selectedBranches.some((sb) => sb.id === b.id)).length === 0 && (
-                          <p className="text-sm text-muted-foreground text-center py-2">
-                            All branches selected
-                          </p>
-                        )}
-                      </div>
-                    )}
+                    <Label htmlFor="email">Email address</Label>
+                    <div className="relative">
+                      <Mail
+                        className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <Input
+                        id="email"
+                        type="email"
+                        placeholder="colleague@company.com"
+                        className="h-10 pl-9"
+                        autoFocus
+                        {...form.register("email")}
+                      />
+                    </div>
+                    {form.formState.errors.email ? (
+                      <p className="text-xs text-destructive">
+                        {form.formState.errors.email.message}
+                      </p>
+                    ) : null}
                   </div>
 
-                  {/* Error message */}
-                  {branchError && (
-                    <p className="text-sm text-destructive flex items-center gap-1">
-                      <AlertCircle className="h-4 w-4" />
-                      {branchError}
-                    </p>
-                  )}
+                  <div className="space-y-2.5">
+                    <Label>Organization role</Label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(Object.entries(roleInfo) as [InviteFormData["role"], (typeof roleInfo)["admin"]][]).map(
+                        ([value, info]) => {
+                          const Icon = info.icon;
+                          const selected = selectedRole === value;
+                          return (
+                            <button
+                              key={value}
+                              type="button"
+                              onClick={() =>
+                                form.setValue("role", value, { shouldDirty: true })
+                              }
+                              className={cn(
+                                "flex flex-col items-center rounded-xl border px-2 py-3 text-center transition-all",
+                                selected
+                                  ? "border-primary/50 bg-primary/5 shadow-sm"
+                                  : "border-border/60 bg-background hover:border-border hover:bg-muted/30"
+                              )}
+                            >
+                              <Icon
+                                className={cn("h-4 w-4", info.color)}
+                                aria-hidden="true"
+                              />
+                              <span className="mt-1.5 text-sm font-medium">{info.label}</span>
+                              <span
+                                className={cn(
+                                  "mt-0.5 text-[11px] leading-tight text-muted-foreground",
+                                  !selected && "line-clamp-1"
+                                )}
+                              >
+                                {info.description}
+                              </span>
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                  </div>
 
-                  {/* Help text */}
-                  <p className="text-xs text-muted-foreground">
-                    Every team member must be assigned to at least one branch. They&apos;ll be added to the selected branches upon accepting the invitation.
-                  </p>
-                </div>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="flex items-center gap-1">
+                        Branches
+                        <span className="text-destructive">*</span>
+                      </Label>
+                      {selectedBranches.length > 0 ? (
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {selectedBranches.length} selected
+                        </span>
+                      ) : null}
+                    </div>
 
-                {/* Submit */}
-                <div className="flex justify-end gap-3 pt-4">
-                  <Button type="button" variant="outline" onClick={handleClose}>
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    loading={createInvitation.isPending}
-                    loadingText="Sending invitation..."
-                    disabled={createInvitation.isPending || branchesLoading || availableBranches.length === 0}
-                  >
-                    Send invitation
-                  </Button>
-                </div>
-              </form>
+                    <div
+                      className={cn(
+                        "overflow-hidden rounded-xl border bg-muted/20",
+                        branchError && "border-destructive"
+                      )}
+                    >
+                      {branchesLoading ? (
+                        <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+                          <LoadingSpinner size="sm" />
+                          Loading branches…
+                        </div>
+                      ) : availableBranches.length === 0 ? (
+                        <div className="space-y-3 px-4 py-8 text-center">
+                          <Building2
+                            className="mx-auto h-8 w-8 text-muted-foreground/70"
+                            aria-hidden="true"
+                          />
+                          <p className="text-sm text-muted-foreground">
+                            Create a branch before inviting members.
+                          </p>
+                          <Button type="button" variant="outline" size="sm" asChild>
+                            <Link
+                              href="/settings/organization-structure"
+                              onClick={handleClose}
+                            >
+                              Set up branches
+                            </Link>
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          {selectedBranches.length > 0 ? (
+                            <ul className="divide-y divide-border/60">
+                              {selectedBranches.map((branch) => (
+                                <li
+                                  key={branch.id}
+                                  className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:flex-nowrap"
+                                >
+                                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                                    <span className="truncate text-sm font-medium">
+                                      {branch.name}
+                                    </span>
+                                    {branch.isPrimary ? (
+                                      <Badge
+                                        variant="secondary"
+                                        className="h-5 shrink-0 gap-0.5 px-1.5 text-[10px] font-normal"
+                                      >
+                                        <Star className="h-2.5 w-2.5" />
+                                        Primary
+                                      </Badge>
+                                    ) : selectedBranches.length > 1 ? (
+                                      <button
+                                        type="button"
+                                        className="shrink-0 text-[11px] text-primary hover:underline"
+                                        onClick={() => handlePrimaryChange(branch.id)}
+                                      >
+                                        Make primary
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    <Select
+                                      value={branch.role}
+                                      onValueChange={(v) =>
+                                        handleBranchRoleChange(
+                                          branch.id,
+                                          v as "branch_admin" | "branch_member"
+                                        )
+                                      }
+                                    >
+                                      <SelectTrigger className="h-8 w-[7.5rem] text-xs">
+                                        <SelectValue />
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectItem value="branch_member">Member</SelectItem>
+                                        <SelectItem value="branch_admin">Admin</SelectItem>
+                                      </SelectContent>
+                                    </Select>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                                      aria-label={`Remove ${branch.name}`}
+                                      onClick={() => removeBranch(branch.id)}
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </Button>
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+
+                          {selectedBranches.length > 0 && unselectedBranches.length > 0 ? (
+                            <Separator />
+                          ) : null}
+
+                          {unselectedBranches.length > 0 ? (
+                            <div className="max-h-36 space-y-0.5 overflow-y-auto p-2">
+                              {unselectedBranches.map((branch) => (
+                                <label
+                                  key={branch.id}
+                                  className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-background/80"
+                                >
+                                  <Checkbox
+                                    checked={false}
+                                    onCheckedChange={() => handleBranchToggle(branch)}
+                                  />
+                                  <span className="text-sm">{branch.name}</span>
+                                </label>
+                              ))}
+                            </div>
+                          ) : selectedBranches.length > 0 &&
+                            unselectedBranches.length === 0 ? (
+                            <p className="border-t border-border/60 px-3 py-2 text-center text-xs text-muted-foreground">
+                              All branches assigned
+                            </p>
+                          ) : (
+                            <div className="max-h-36 space-y-0.5 overflow-y-auto p-2">
+                              {availableBranches.map((branch) => (
+                                <label
+                                  key={branch.id}
+                                  className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-background/80"
+                                >
+                                  <Checkbox
+                                    checked={selectedBranches.some((b) => b.id === branch.id)}
+                                    onCheckedChange={() => handleBranchToggle(branch)}
+                                  />
+                                  <span className="text-sm">{branch.name}</span>
+                                </label>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    {branchError ? (
+                      <p className="flex items-center gap-1.5 text-xs text-destructive">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                        {branchError}
+                      </p>
+                    ) : null}
+                  </div>
+                </form>
+              </TeamDialogBody>
+
+              <TeamDialogFooter>
+                <Button type="button" variant="outline" onClick={handleClose}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  form="invite-member-form"
+                  loading={createInvitation.isPending}
+                  loadingText="Sending…"
+                  disabled={
+                    createInvitation.isPending ||
+                    branchesLoading ||
+                    availableBranches.length === 0
+                  }
+                >
+                  Send invitation
+                </Button>
+              </TeamDialogFooter>
             </motion.div>
           ) : (
-            <SuccessState
+            <motion.div
               key="success"
-              email={inviteResult?.email || ""}
-              inviteUrl={inviteResult?.url || ""}
-              selectedBranches={selectedBranches}
-              onClose={handleClose}
-              onInviteAnother={handleInviteAnother}
-            />
+              variants={fadeInScale}
+              initial="hidden"
+              animate="visible"
+            >
+              <SuccessState
+                email={inviteResult?.email || ""}
+                inviteUrl={inviteResult?.url || ""}
+                selectedBranches={selectedBranches}
+                onClose={handleClose}
+                onInviteAnother={() => {
+                  setStep("form");
+                  setInviteResult(null);
+                  setBranchError(null);
+                  setApiError(null);
+                  form.reset({ email: "", role: "member" });
+                  setSelectedBranches(
+                    availableBranches.length === 1
+                      ? [
+                          {
+                            id: availableBranches[0].id,
+                            name: availableBranches[0].name,
+                            role: "branch_member",
+                            isPrimary: true,
+                          },
+                        ]
+                      : []
+                  );
+                }}
+              />
+            </motion.div>
           )}
         </AnimatePresence>
       </DialogContent>
     </Dialog>
   );
 }
-

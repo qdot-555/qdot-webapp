@@ -35,7 +35,7 @@ export default function MembersReportClient({ orgId }: { orgId: string }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-tour="reports-members-content">
       <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards items={[{ label: "Members", value: rows.length }, { label: "Open assigned", value: rows.reduce((a, r) => a + r.openTasksAssigned, 0) }, { label: "Completed assigned", value: rows.reduce((a, r) => a + r.completedTasksAssigned, 0) }]} />
 

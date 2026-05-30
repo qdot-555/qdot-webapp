@@ -20,10 +20,6 @@ import { FormError } from "@/components/ui/form-error";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
 } from "@/components/ui/dialog";
 import {
   Select,
@@ -35,6 +31,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { fadeInScale, staggerContainer, staggerItem } from "@/lib/animations";
+import { TeamDialogBody, TeamDialogFooter, TeamDialogHeader, teamDialogContentClass } from "./team-ui";
 import { useBranches, type Branch } from "@/lib/hooks/useBranches";
 import {
   useMemberBranches,
@@ -226,22 +223,24 @@ export default function ManageMemberBranchesDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Building2 className="h-5 w-5" />
-            Manage Branch Assignments
-          </DialogTitle>
-          <DialogDescription>
-            Assign branches to{" "}
-            <span className="font-medium text-foreground">
-              {member.displayName || member.email}
-            </span>
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent className={cn(teamDialogContentClass, "sm:max-w-xl")}>
+        <TeamDialogHeader
+          icon={Building2}
+          title="Manage branch assignments"
+          description={
+            <>
+              Assign branches to{" "}
+              <span className="font-medium text-foreground">
+                {member.displayName || member.email}
+              </span>
+              .
+            </>
+          }
+        />
 
+        <TeamDialogBody className="space-y-4 py-4">
         {/* Member Info */}
-        <div className="flex items-center gap-3 p-3 rounded-lg bg-muted/50">
+        <div className="flex items-center gap-3 rounded-lg bg-muted/50 p-3">
           <Avatar className="h-10 w-10">
             <AvatarFallback className="text-sm font-medium bg-primary/10 text-primary">
               {getInitials(member.displayName || "", member.email)}
@@ -383,21 +382,22 @@ export default function ManageMemberBranchesDialog({
             )}
           </div>
         )}
+        </TeamDialogBody>
 
-        <DialogFooter>
+        <TeamDialogFooter>
           <Button variant="outline" onClick={() => handleDialogOpenChange(false)}>
             Cancel
           </Button>
           <Button
             onClick={handleSave}
             loading={updateBranches.isPending}
-            loadingText="Saving changes..."
+            loadingText="Saving..."
             disabled={!hasChanges || updateBranches.isPending}
           >
             <Check className="mr-2 h-4 w-4" />
-            Save Changes
+            Save changes
           </Button>
-        </DialogFooter>
+        </TeamDialogFooter>
       </DialogContent>
     </Dialog>
   );

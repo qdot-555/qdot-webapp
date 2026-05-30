@@ -6,11 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  Building2,
-  PartyPopper,
-  Check,
-} from "lucide-react";
+import { Building2, ChevronDown, PartyPopper } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,7 +20,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { fadeInScale, fadeInUp, successPulse, checkmarkPath } from "@/lib/animations";
+import {
+  ORGANIZATION_CODE_MAX_LENGTH,
+  suggestOrganizationCode,
+} from "@/lib/organization-code";
 import { useCreateOrganization } from "@/lib/hooks/useWorkspaces";
+import { cn } from "@/lib/utils";
 
 // ============================================================================
 // Schema
@@ -35,8 +36,11 @@ const createOrgSchema = z.object({
   organizationCode: z
     .string()
     .min(1, "Organization code is required")
-    .max(10, "Organization code must be 10 characters or less")
-    .regex(/^[A-Z0-9-]+$/, "Organization code must contain only uppercase letters, numbers, and hyphens")
+    .max(ORGANIZATION_CODE_MAX_LENGTH, "Organization code must be 10 characters or less")
+    .regex(
+      /^[A-Z0-9-]+$/,
+      "Organization code must contain only uppercase letters, numbers, and hyphens"
+    )
     .transform((val) => val.toUpperCase()),
   description: z.string().max(500).optional(),
 });
@@ -44,6 +48,24 @@ const createOrgSchema = z.object({
 type CreateOrgFormData = z.infer<typeof createOrgSchema>;
 
 type Step = "form" | "success";
+
+function resetFormState(
+  form: ReturnType<typeof useForm<CreateOrgFormData>>,
+  setters: {
+    setStep: (step: Step) => void;
+    setCreatedOrgName: (name: string) => void;
+    setApiError: (error: string | null) => void;
+    setShowDescription: (show: boolean) => void;
+    setCodeManuallyEdited: (edited: boolean) => void;
+  }
+) {
+  setters.setStep("form");
+  setters.setCreatedOrgName("");
+  setters.setApiError(null);
+  setters.setShowDescription(false);
+  setters.setCodeManuallyEdited(false);
+  form.reset();
+}
 
 // ============================================================================
 // Success State
@@ -63,7 +85,6 @@ function SuccessState({
       animate="visible"
       className="flex flex-col items-center py-6 text-center"
     >
-      {/* Success Icon */}
       <motion.div
         variants={successPulse}
         initial="hidden"
@@ -149,6 +170,8 @@ export default function CreateOrganizationDialog({
   const [step, setStep] = useState<Step>("form");
   const [createdOrgName, setCreatedOrgName] = useState("");
   const [apiError, setApiError] = useState<string | null>(null);
+  const [showDescription, setShowDescription] = useState(false);
+  const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
 
   const router = useRouter();
   const createOrg = useCreateOrganization();
@@ -162,8 +185,10 @@ export default function CreateOrganizationDialog({
     },
   });
 
+  const organizationCode = form.watch("organizationCode") ?? "";
+  const codeLength = organizationCode.length;
+
   const handleSubmit = async (data: CreateOrgFormData) => {
-    // Clear previous error
     setApiError(null);
 
     try {
@@ -171,44 +196,58 @@ export default function CreateOrganizationDialog({
       setCreatedOrgName(data.name);
       setStep("success");
     } catch (err) {
-      // Show error inline in the dialog
       const errorMessage = err instanceof Error ? err.message : "Failed to create organization";
       setApiError(errorMessage);
     }
   };
 
+  const resetDialog = () => {
+    resetFormState(form, {
+      setStep,
+      setCreatedOrgName,
+      setApiError,
+      setShowDescription,
+      setCodeManuallyEdited,
+    });
+  };
+
   const handleClose = () => {
     onOpenChange(false);
-    // Reset after animation
-    setTimeout(() => {
-      setStep("form");
-      setCreatedOrgName("");
-      setApiError(null);
-      form.reset();
-    }, 200);
+    setTimeout(resetDialog, 200);
   };
 
   const handleGetStarted = (skipSetup: boolean) => {
-    // Close the dialog
     onOpenChange(false);
-    // Navigate to setup wizard or hub based on user choice
     if (skipSetup) {
       router.push("/settings/organization/hub");
     } else {
       router.push("/settings/organization/setup");
     }
-    // Reset dialog state after navigation
-    setTimeout(() => {
-      setStep("form");
-      setCreatedOrgName("");
-      setApiError(null);
-      form.reset();
-    }, 200);
+    setTimeout(resetDialog, 200);
+  };
+
+  const handleNameChange = (value: string) => {
+    form.setValue("name", value, { shouldValidate: true, shouldDirty: true });
+    if (!codeManuallyEdited) {
+      form.setValue("organizationCode", suggestOrganizationCode(value), {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+    }
+  };
+
+  const handleCodeChange = (value: string) => {
+    const normalized = value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
+    setCodeManuallyEdited(true);
+    form.setValue("organizationCode", normalized, {
+      shouldValidate: true,
+      shouldDirty: true,
+    });
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-md">
+    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(next) : handleClose())}>
+      <DialogContent className="gap-0 sm:max-w-md">
         <AnimatePresence mode="wait">
           {step === "form" ? (
             <motion.div
@@ -218,89 +257,118 @@ export default function CreateOrganizationDialog({
               animate="visible"
               exit="exit"
             >
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <Building2 className="h-5 w-5" />
+              <DialogHeader className="space-y-2 pb-2">
+                <DialogTitle className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+                    <Building2 className="h-4 w-4 text-primary" aria-hidden="true" />
+                  </span>
                   Create Organization
                 </DialogTitle>
-                <DialogDescription>
-                  Create an organization to collaborate with your team. You can invite members after creation.
+                <DialogDescription className="text-sm leading-relaxed">
+                  Set up a workspace for your team. You can invite members right after creation.
                 </DialogDescription>
               </DialogHeader>
 
-              <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4 mt-4">
-                {/* API Error Display */}
+              <form onSubmit={form.handleSubmit(handleSubmit)} className="mt-2 space-y-5">
                 <FormError message={apiError} />
 
-                {/* Name Input */}
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label htmlFor="name">Organization name</Label>
                   <Input
                     id="name"
                     placeholder="Acme Inc."
+                    autoComplete="organization"
                     {...form.register("name")}
+                    onChange={(e) => handleNameChange(e.target.value)}
                   />
-                  {form.formState.errors.name && (
-                    <p className="text-sm text-destructive">
+                  {form.formState.errors.name ? (
+                    <p className="text-xs text-destructive">
                       {form.formState.errors.name.message}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      The name your team will recognize.
                     </p>
                   )}
                 </div>
 
-                {/* Organization Code Input */}
-                <div className="space-y-2">
-                  <Label htmlFor="organizationCode" className="flex items-center gap-2">
-                    Organization Code
-                    <span className="text-xs text-muted-foreground font-normal">
-                      (Used in payroll & business operations)
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="organizationCode">Organization code</Label>
+                    <span
+                      className={cn(
+                        "text-xs tabular-nums text-muted-foreground",
+                        codeLength > ORGANIZATION_CODE_MAX_LENGTH && "text-destructive"
+                      )}
+                      aria-live="polite"
+                    >
+                      {codeLength}/{ORGANIZATION_CODE_MAX_LENGTH}
                     </span>
-                  </Label>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    A short identifier used on reports, documents, and payroll exports. You can
+                    edit the suggestion below.
+                  </p>
                   <Input
                     id="organizationCode"
                     placeholder="ACME"
-                    maxLength={10}
-                    className="font-mono uppercase"
-                    {...form.register("organizationCode")}
-                    onChange={(e) => {
-                      e.target.value = e.target.value.toUpperCase();
-                      form.register("organizationCode").onChange(e);
-                    }}
+                    maxLength={ORGANIZATION_CODE_MAX_LENGTH}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono uppercase tracking-wide"
+                    value={organizationCode}
+                    onChange={(e) => handleCodeChange(e.target.value)}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    Max 10 characters. Only uppercase letters, numbers, and hyphens allowed.
-                  </p>
-                  {form.formState.errors.organizationCode && (
-                    <p className="text-sm text-destructive">
+                  {form.formState.errors.organizationCode ? (
+                    <p className="text-xs text-destructive">
                       {form.formState.errors.organizationCode.message}
                     </p>
-                  )}
-                </div>
-
-                {/* Description Input */}
-                <div className="space-y-2">
-                  <Label htmlFor="description">Description (optional)</Label>
-                  <Textarea
-                    id="description"
-                    placeholder="A brief description of your organization..."
-                    rows={3}
-                    {...form.register("description")}
-                  />
-                  {form.formState.errors.description && (
-                    <p className="text-sm text-destructive">
-                      {form.formState.errors.description.message}
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Uppercase letters, numbers, and hyphens only.
                     </p>
                   )}
                 </div>
 
-                {/* Submit */}
-                <div className="flex justify-end gap-3 pt-4">
+                <div className="space-y-2">
+                  {!showDescription ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-muted-foreground hover:text-foreground"
+                      onClick={() => setShowDescription(true)}
+                    >
+                      <ChevronDown className="mr-1 h-4 w-4" aria-hidden="true" />
+                      Add description (optional)
+                    </Button>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="description">Description</Label>
+                      <Textarea
+                        id="description"
+                        placeholder="A brief description of your organization..."
+                        rows={3}
+                        className="resize-y min-h-[80px]"
+                        {...form.register("description")}
+                      />
+                      {form.formState.errors.description ? (
+                        <p className="text-xs text-destructive">
+                          {form.formState.errors.description.message}
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex justify-end gap-2 border-t border-border/60 pt-4">
                   <Button type="button" variant="outline" onClick={handleClose}>
                     Cancel
                   </Button>
                   <Button
                     type="submit"
                     loading={createOrg.isPending}
-                    loadingText="Creating organization..."
+                    loadingText="Creating..."
                   >
                     Create Organization
                   </Button>
@@ -319,4 +387,3 @@ export default function CreateOrganizationDialog({
     </Dialog>
   );
 }
-

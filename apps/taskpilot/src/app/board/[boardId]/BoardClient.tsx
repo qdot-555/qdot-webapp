@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   DndContext,
   DragEndEvent,
@@ -39,14 +39,19 @@ import {
   sortableKeyboardCoordinates,
 } from "@dnd-kit/sortable";
 import BoardSettingsSheet, { type BoardSettingsSaveResult } from "@/components/board/BoardSettingsSheet";
-import BoardSwitcher from "@/components/board/BoardSwitcher";
+import { BoardToolbar, type BoardFilterChip } from "@/components/board/BoardToolbar";
 import { DuplicateBoardDialog } from "@/components/board/DuplicateBoardDialog";
 import { DuplicateColumnDialog } from "@/components/board/DuplicateColumnDialog";
-import { TaskCard } from "@/components/board/TaskCard";
-import { DroppableColumn } from "@/components/board/DroppableColumn";
+import { BoardColumn } from "@/components/board/BoardColumn";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
-import type { ColumnDTO, TaskDTO, Member, TaskTimeSummary } from "@/components/board/board-types";
+import type {
+  ColumnDTO,
+  TaskDTO,
+  Member,
+  TaskSheetTab,
+  TaskTimeSummary,
+} from "@/components/board/board-types";
 import {
   BOARD_SORT_DEFAULT,
   BOARD_SORT_KINDS,
@@ -63,6 +68,13 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
   Tooltip,
@@ -70,21 +82,24 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
-  Search,
   MoreHorizontal,
   Pencil,
   Trash2,
   Copy,
   Plus,
-  Settings,
   Ban,
   AlertTriangle,
   Repeat,
   GitBranch,
-  ArrowUpDown,
+  Settings,
   GripVertical,
   Check,
 } from "lucide-react";
+import {
+  applyBoardFilters,
+  BOARD_DUE_FILTER_LABELS,
+  type BoardDueFilter,
+} from "@/lib/board-filters";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import type { TaskFormValues } from "@/lib/task-form-schema";
 import type { TaskAddMode } from "@/lib/board-task-add-mode";
@@ -102,6 +117,7 @@ export default function BoardClient({
   canManageWorkflow = false,
   taskAddMode = "inline_and_dialog",
   autoOpenSettingsTab,
+  currentUserId,
 }: {
   readonly boardName: string;
   readonly columns: ColumnDTO[];
@@ -109,6 +125,7 @@ export default function BoardClient({
   readonly boardId: string;
   readonly boardOrgId: string;
   readonly boardWorkspaceId: string;
+  readonly currentUserId?: string;
   readonly readOnly?: boolean;
   readonly canManageWorkflow?: boolean;
   readonly taskAddMode?: TaskAddMode;
@@ -121,10 +138,16 @@ export default function BoardClient({
   const [searchQuery, setSearchQuery] = useState("");
   const [filterAssignee, setFilterAssignee] = useState<string | null>(null);
   const [filterPriority, setFilterPriority] = useState<string | null>(null);
+  const [filterCustomerId, setFilterCustomerId] = useState<string | null>(null);
+  const [filterDue, setFilterDue] = useState<BoardDueFilter>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const boardScrollRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [columnSortKinds, setColumnSortKinds] = useState<Record<string, BoardSortKind>>({});
   const [members, setMembers] = useState<Member[]>([]);
   const [customerList, setCustomerList] = useState<{ id: string; customerName: string; email: string }[]>([]);
-  const router = useRouter();
   const [openCreate, setOpenCreate] = useState(false);
   const [createSheetColumnId, setCreateSheetColumnId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
@@ -515,32 +538,178 @@ export default function BoardClient({
     [boardId, boardOrgId, boardWorkspaceId, members, persistCreateColumnSession, router]
   );
 
-  const filteredItems = useMemo(() => {
-    let result = items;
+  const filteredItems = useMemo(
+    () =>
+      applyBoardFilters(items, {
+        searchQuery,
+        assignee: filterAssignee,
+        priority: filterPriority,
+        customerId: filterCustomerId,
+        due: filterDue,
+      }),
+    [items, searchQuery, filterAssignee, filterPriority, filterCustomerId, filterDue]
+  );
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      result = result.filter(
-        (t) =>
-          t.title.toLowerCase().includes(q) ||
-          (t.description?.toLowerCase().includes(q) ?? false)
-      );
+  const activeFilterCount = useMemo(() => {
+    let n = 0;
+    if (filterAssignee) n += 1;
+    if (filterPriority) n += 1;
+    if (filterCustomerId) n += 1;
+    if (filterDue) n += 1;
+    return n;
+  }, [filterAssignee, filterPriority, filterCustomerId, filterDue]);
+
+  const filterChips = useMemo((): BoardFilterChip[] => {
+    const chips: BoardFilterChip[] = [];
+    if (filterAssignee === "__unassigned__") {
+      chips.push({
+        id: "assignee",
+        label: "Assignee: Unassigned",
+        onRemove: () => setFilterAssignee(null),
+      });
+    } else if (filterAssignee) {
+      const name = members.find((m) => m.userId === filterAssignee)?.displayName ?? "Unknown";
+      chips.push({
+        id: "assignee",
+        label: `Assignee: ${name}`,
+        onRemove: () => setFilterAssignee(null),
+      });
     }
-
-    if (filterAssignee) {
-      if (filterAssignee === "__unassigned__") {
-        result = result.filter((t) => !t.assigneeUserId);
-      } else {
-        result = result.filter((t) => t.assigneeUserId === filterAssignee);
-      }
-    }
-
     if (filterPriority) {
-      result = result.filter((t) => (t.priority ?? "medium") === filterPriority);
+      chips.push({
+        id: "priority",
+        label: `Priority: ${filterPriority.charAt(0).toUpperCase()}${filterPriority.slice(1)}`,
+        onRemove: () => setFilterPriority(null),
+      });
     }
+    if (filterCustomerId) {
+      const name =
+        customerList.find((c) => c.id === filterCustomerId)?.customerName ?? "Customer";
+      chips.push({
+        id: "customer",
+        label: `Customer: ${name}`,
+        onRemove: () => setFilterCustomerId(null),
+      });
+    }
+    if (filterDue) {
+      chips.push({
+        id: "due",
+        label: BOARD_DUE_FILTER_LABELS[filterDue],
+        onRemove: () => setFilterDue(null),
+      });
+    }
+    return chips;
+  }, [filterAssignee, filterPriority, filterCustomerId, filterDue, members, customerList]);
 
-    return result;
-  }, [items, searchQuery, filterAssignee, filterPriority]);
+  const clearAllFilters = useCallback(() => {
+    setSearchQuery("");
+    setFilterAssignee(null);
+    setFilterPriority(null);
+    setFilterCustomerId(null);
+    setFilterDue(null);
+  }, []);
+
+  const boardViewFiltered =
+    searchQuery.trim().length > 0 || activeFilterCount > 0;
+  const boardIsEmpty = items.length === 0;
+
+  const parseTaskTabFromUrl = useCallback((raw: string | null): TaskSheetTab | undefined => {
+    if (
+      raw === "overview" ||
+      raw === "details" ||
+      raw === "time" ||
+      raw === "activity" ||
+      raw === "comments"
+    ) {
+      return raw;
+    }
+    return undefined;
+  }, []);
+
+  const setTaskQueryParam = useCallback(
+    (taskId: string | null, tab?: TaskSheetTab | null) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (taskId) params.set("task", taskId);
+      else {
+        params.delete("task");
+        params.delete("tab");
+      }
+      if (taskId && tab) params.set("tab", tab);
+      else if (taskId && tab === null) params.delete("tab");
+      const q = params.toString();
+      router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams]
+  );
+
+  const openTaskSheet = useCallback(
+    (task: TaskDTO, tab?: TaskSheetTab) => {
+      setEditingTask(task);
+      setTaskQueryParam(task.id, tab ?? null);
+    },
+    [setTaskQueryParam]
+  );
+
+  const closeTaskSheet = useCallback(() => {
+    setEditingTask(null);
+    setTaskQueryParam(null);
+  }, [setTaskQueryParam]);
+
+  const taskIdFromUrl = searchParams.get("task");
+  const taskTabFromUrl = parseTaskTabFromUrl(searchParams.get("tab"));
+
+  const handleCommentCountChange = useCallback((taskId: string, count: number) => {
+    setItems((prev) =>
+      prev.map((task) =>
+        task.id === taskId && (task.commentCount ?? 0) !== count
+          ? { ...task, commentCount: count }
+          : task
+      )
+    );
+    setEditingTask((current) =>
+      current?.id === taskId && (current.commentCount ?? 0) !== count
+        ? { ...current, commentCount: count }
+        : current
+    );
+  }, []);
+
+  const handleTaskTabChange = useCallback(
+    (tab: TaskSheetTab) => {
+      if (editingTask) setTaskQueryParam(editingTask.id, tab);
+    },
+    [editingTask, setTaskQueryParam]
+  );
+
+  useEffect(() => {
+    if (!taskIdFromUrl) return;
+    const task = items.find((t) => t.id === taskIdFromUrl);
+    if (task) setEditingTask(task);
+  }, [taskIdFromUrl, items]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const typing =
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable;
+      if (typing) return;
+      if (e.key === "/" && !readOnly) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+      if (e.key === "n" && !readOnly && localTaskAddMode !== "none" && !editingTask && !openCreate) {
+        e.preventDefault();
+        setCreateSheetColumnId(null);
+        setOpenCreate(true);
+      }
+      if (e.key === "Escape" && editingTask) {
+        closeTaskSheet();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [readOnly, localTaskAddMode, editingTask, openCreate, closeTaskSheet]);
 
   const grouped = useMemo(() => {
     const map: Record<string, TaskDTO[]> = {};
@@ -777,166 +946,60 @@ export default function BoardClient({
 
   return (
     <div className="flex flex-col h-[calc(100vh-3.5rem)] bg-muted/30">
-      {/* Header */}
-      <div className="flex flex-col gap-3 p-4 sm:p-6 pb-2 bg-background border-b">
-        <div className="flex items-center justify-between gap-4">
-          {readOnly ? (
-            <Link href="/portal" className="text-xl font-bold hover:underline flex items-center gap-2">
-              <span className="text-muted-foreground">←</span>
-              {boardName}
-            </Link>
-          ) : (
-            <BoardSwitcher
-              currentBoardId={boardId}
-              currentBoardName={boardName}
-              onDuplicateBoard={() => setDuplicateBoardOpen(true)}
-              className="text-xl font-bold"
-            />
-          )}
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Search tasks..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-9 w-40 sm:w-48 pl-8 text-sm"
-              />
-            </div>
-            <Select value={filterAssignee ?? "all"} onValueChange={(v) => setFilterAssignee(v === "all" ? null : v)}>
-              <SelectTrigger className="h-9 w-32 sm:w-36">
-                <SelectValue placeholder="Assignee" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All assignees</SelectItem>
-                <SelectItem value="__unassigned__">Unassigned</SelectItem>
-                {members.map((m) => (
-                  <SelectItem key={m.userId} value={m.userId}>{m.displayName}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={filterPriority ?? "all"} onValueChange={(v) => setFilterPriority(v === "all" ? null : v)}>
-              <SelectTrigger className="h-9 w-28 sm:w-32">
-                <SelectValue placeholder="Priority" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All priorities</SelectItem>
-                <SelectItem value="low">Low</SelectItem>
-                <SelectItem value="medium">Medium</SelectItem>
-                <SelectItem value="high">High</SelectItem>
-                <SelectItem value="urgent">Urgent</SelectItem>
-              </SelectContent>
-            </Select>
-            {!readOnly && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-9 w-9 shrink-0"
-                    type="button"
-                    onClick={() => setDuplicateBoardOpen(true)}
-                    aria-label="Duplicate board"
-                  >
-                    <Copy className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">Duplicate board</TooltipContent>
-              </Tooltip>
-            )}
-            {canManageWorkflow && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-9 w-9 shrink-0"
-                    type="button"
-                    onClick={() => {
-                      setBoardSettingsDefaultTab("task-creation");
-                      setBoardSettingsOpen(true);
-                    }}
-                    aria-label="Board settings"
-                  >
-                    <Settings className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">Board settings</TooltipContent>
-              </Tooltip>
-            )}
-            {!readOnly && localTaskAddMode !== "none" && (
-              <>
-                <Button
-                  variant="default"
-                  size="sm"
-                  onClick={() => {
-                    setCreateSheetColumnId(null);
-                    setOpenCreate(true);
-                  }}
-                  className="shadow-sm hover:shadow-md transition-shadow shrink-0"
-                >
-                  <svg className="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-                  </svg>
-                  Add task
-                </Button>
-                {process.env.NODE_ENV === "development" && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={async () => {
-                      try {
-                        const res = await fetch("/api/cron/recurring-tasks?test=1");
-                        const data = await res.json();
-                        if (res.ok && data.ok) {
-                          toast.success(`Created ${data.created ?? 0} recurring instance(s)`);
-                          router.refresh();
-                        } else {
-                          toast.error(data.error ?? "Failed");
-                        }
-                      } catch {
-                        toast.error("Failed to run recurring tasks");
-                      }
-                    }}
-                    title="Local dev only: trigger recurring task generation (runs automatically in production)"
-                  >
-                    <Repeat className="h-4 w-4 mr-1.5" />
-                    Run recurring
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-3 text-xs items-center">
-          {cols.map((c, index) => {
-            const accentColors = ['bg-slate-500', 'bg-blue-500', 'bg-emerald-500'];
-            return (
-              <span key={c.id} className="inline-flex items-center gap-1.5 text-muted-foreground">
-                <span className={`w-2 h-2 rounded-full ${accentColors[index % accentColors.length]}`} />
-                {c.name}
-                <Badge variant="secondary" className="h-4 text-[10px] px-1.5">
-                  {grouped[c.id]?.length ?? 0}
-                </Badge>
-              </span>
-            );
-          })}
-          {!readOnly && (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 text-xs text-muted-foreground hover:text-foreground"
-                onClick={() => { setOpenAddColumn(true); setAddColumnName(""); }}
-              >
-                <Plus className="h-3.5 w-3.5 mr-1" />
-                Add column
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
+      <BoardToolbar
+        boardId={boardId}
+        boardName={boardName}
+        readOnly={readOnly}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        searchInputRef={searchInputRef}
+        filterAssignee={filterAssignee}
+        onFilterAssigneeChange={setFilterAssignee}
+        filterPriority={filterPriority}
+        onFilterPriorityChange={setFilterPriority}
+        filterCustomerId={filterCustomerId}
+        onFilterCustomerIdChange={setFilterCustomerId}
+        filterDue={filterDue}
+        onFilterDueChange={setFilterDue}
+        members={members}
+        customers={customerList}
+        filterChips={filterChips}
+        activeFilterCount={activeFilterCount}
+        filteredCount={filteredItems.length}
+        totalCount={items.length}
+        onClearAllFilters={clearAllFilters}
+        canManageWorkflow={canManageWorkflow}
+        onOpenBoardSettings={() => {
+          setBoardSettingsDefaultTab("task-creation");
+          setBoardSettingsOpen(true);
+        }}
+        onDuplicateBoard={() => setDuplicateBoardOpen(true)}
+        onAddTask={() => {
+          setCreateSheetColumnId(null);
+          setOpenCreate(true);
+        }}
+        onAddColumn={() => {
+          setOpenAddColumn(true);
+          setAddColumnName("");
+        }}
+        showAddTask={!readOnly && localTaskAddMode !== "none"}
+        showDevRecurring={process.env.NODE_ENV === "development" && !readOnly}
+        onRunDevRecurring={async () => {
+          try {
+            const res = await fetch("/api/cron/recurring-tasks?test=1");
+            const data = await res.json();
+            if (res.ok && data.ok) {
+              toast.success(`Created ${data.created ?? 0} recurring instance(s)`);
+              router.refresh();
+            } else {
+              toast.error(data.error ?? "Failed");
+            }
+          } catch {
+            toast.error("Failed to run recurring tasks");
+          }
+        }}
+        showKeyboardHints={!readOnly}
+      />
 
       {/* Columns */}
       <DndContext
@@ -957,262 +1020,106 @@ export default function BoardClient({
           sourceColumnIdRef.current = null;
         }}
       >
-        <div className="flex min-h-0 flex-1 flex-row flex-nowrap items-stretch gap-4 overflow-x-auto overflow-y-hidden overscroll-x-contain p-4 pt-4 sm:gap-5 sm:p-6 sm:pt-4 [scrollbar-gutter:stable]">
+        <div
+          ref={boardScrollRef}
+          className="relative flex min-h-0 flex-1 flex-row flex-nowrap items-stretch gap-4 overflow-x-auto overflow-y-hidden overscroll-x-contain p-4 pt-4 sm:gap-5 sm:p-6 sm:pt-4 [scrollbar-gutter:stable]"
+        >
+          {filteredItems.length === 0 && items.length > 0 ? (
+            <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-6">
+              <div className="pointer-events-auto max-w-md rounded-lg border bg-background/95 p-6 text-center shadow-lg backdrop-blur-sm">
+                <p className="text-sm font-medium">No tasks match your filters</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Try adjusting search or filter criteria.
+                </p>
+                <Button variant="outline" size="sm" className="mt-4" onClick={clearAllFilters}>
+                  Clear filters
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {cols.map((c, index) => {
             const list = grouped[c.id] ?? [];
+            if (boardIsEmpty && index > 0) {
+              return null;
+            }
+            if (boardViewFiltered && list.length === 0) {
+              return null;
+            }
+            const columnSort = columnSortKinds[c.id] ?? BOARD_SORT_DEFAULT;
             const columnColors = [
-              { bg: "bg-slate-50 dark:bg-slate-900/50", border: "border-slate-200 dark:border-slate-800", accent: "bg-slate-500" },
-              { bg: "bg-blue-50 dark:bg-blue-950/30", border: "border-blue-200 dark:border-blue-900", accent: "bg-blue-500" },
-              { bg: "bg-emerald-50 dark:bg-emerald-950/30", border: "border-emerald-200 dark:border-emerald-900", accent: "bg-emerald-500" },
-              { bg: "bg-amber-50 dark:bg-amber-950/30", border: "border-amber-200 dark:border-amber-900", accent: "bg-amber-500" },
-              { bg: "bg-violet-50 dark:bg-violet-950/30", border: "border-violet-200 dark:border-violet-900", accent: "bg-violet-500" },
-              { bg: "bg-rose-50 dark:bg-rose-950/30", border: "border-rose-200 dark:border-rose-900", accent: "bg-rose-500" },
+              { bg: "bg-primary/5", border: "border-primary/25", accent: "bg-primary" },
+              { bg: "bg-blue-50", border: "border-blue-200", accent: "bg-blue-500" },
+              { bg: "bg-emerald-50", border: "border-emerald-200", accent: "bg-emerald-500" },
+              { bg: "bg-amber-50", border: "border-amber-200", accent: "bg-amber-500" },
+              { bg: "bg-violet-50", border: "border-violet-200", accent: "bg-violet-500" },
+              { bg: "bg-rose-50", border: "border-rose-200", accent: "bg-rose-500" },
             ];
             const colorScheme = columnColors[index % columnColors.length];
 
-            const isDeleting = deletingColumnId === c.id;
-
             return (
-              <div
+              <BoardColumn
                 key={c.id}
-                className={`
-                  relative flex h-full min-h-0 w-72 min-w-72 shrink-0 flex-col rounded-xl border-2
-                  ${colorScheme.bg} ${colorScheme.border}
-                  transition-colors duration-200
-                `}
-              >
-                {isDeleting && (
-                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-xl bg-background/80 backdrop-blur-sm">
-                    <LoadingSpinner size="lg" />
-                    <span className="text-sm font-medium text-muted-foreground">Deleting column...</span>
-                  </div>
-                )}
-                {/* Column Header */}
-                <div className="p-3 pb-2 flex-shrink-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <div className={`w-2 h-2 rounded-full shrink-0 ${colorScheme.accent}`} />
-                      <h3 className="font-semibold text-sm tracking-tight truncate">{c.name}</h3>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <Badge
-                        variant="secondary"
-                        className="h-5 min-w-[20px] justify-center text-xs font-medium"
-                      >
-                        {list.length}
-                      </Badge>
-                      {!readOnly && (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7"
-                              disabled={isDeleting}
-                            >
-                              <MoreHorizontal className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => { setRenamingColumnId(c.id); setRenameColumnName(c.name); }}>
-                              <Pencil className="h-4 w-4" />
-                              Rename
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={deletingColumnId !== null}
-                              onClick={() =>
-                                setDuplicateColumnRequest({
-                                  columnId: c.id,
-                                  columnName: c.name,
-                                  taskCount: list.length,
-                                })
-                              }
-                            >
-                              <Copy className="h-4 w-4" />
-                              Duplicate column
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              variant="destructive"
-                              disabled={deletingColumnId !== null}
-                              onClick={() => openDeleteColumnDialog(c.id, c.name)}
-                            >
-                              {deletingColumnId === c.id ? (
-                                <>
-                                  <LoadingSpinner size="sm" />
-                                  Deleting...
-                                </>
-                              ) : (
-                                <>
-                                  <Trash2 className="h-4 w-4" />
-                                  Delete
-                                </>
-                              )}
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      )}
-                    </div>
-                  </div>
-                  <div className="relative mt-2 min-w-0">
-                    <ArrowUpDown className="pointer-events-none absolute left-2 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <Select
-                      value={columnSortKinds[c.id] ?? BOARD_SORT_DEFAULT}
-                      onValueChange={(v) => {
-                        if (!(BOARD_SORT_KINDS as readonly string[]).includes(v)) return;
-                        const k = v as BoardSortKind;
-                        setColumnSortKinds((prev) => {
-                          const next = { ...prev, [c.id]: k };
-                          writeStoredColumnSorts(boardId, next);
-                          return next;
-                        });
-                      }}
-                    >
-                      <SelectTrigger
-                        className="h-8 w-full min-w-0 pl-7 text-xs"
-                        aria-label={`Sort order for column ${c.name}`}
-                        title={
-                          (columnSortKinds[c.id] ?? BOARD_SORT_DEFAULT) === "manual"
-                            ? "This column saves its own sort on this device. Drag cards to reorder within this column."
-                            : "This column saves its own sort on this device. Drag reorder is off until you choose Manual order for this column."
-                        }
-                      >
-                        <SelectValue placeholder="Sort" />
-                      </SelectTrigger>
-                      <SelectContent position="popper" className="max-h-[min(24rem,70vh)]">
-                        {BOARD_SORT_KINDS.map((k) => (
-                          <SelectItem key={k} value={k} className="text-xs">
-                            {BOARD_SORT_LABELS[k]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                {/* Tasks Container */}
-                <DroppableColumn
-                  id={c.id}
-                  isDropDisabled={
-                    !readOnly &&
-                    !!activeId &&
-                    !!sourceColumnId &&
-                    !canMoveTo(sourceColumnId, c.id)
-                  }
-                  sourceColumnName={
-                    sourceColumnId ? cols.find((col) => col.id === sourceColumnId)?.name : undefined
-                  }
-                  targetColumnName={c.name}
-                  footerClassName={`${colorScheme.bg} supports-[backdrop-filter]:backdrop-blur-sm`}
-                  footer={
-                    !readOnly &&
-                    localTaskAddMode !== "none" &&
-                    c.quickAddEnabled !== false ? (
-                      <div
-                        className={`flex gap-1.5 items-center min-w-0 ${
-                          localTaskAddMode === "dialog_only" ? "justify-end" : ""
-                        }`}
-                      >
-                        {localTaskAddMode === "inline_and_dialog" ? (
-                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                            <Input
-                              ref={(el) => {
-                                quickAddInputRefs.current[c.id] = el;
-                              }}
-                              placeholder="Task title — Enter or Add"
-                              value={quickAddByColumn[c.id] ?? ""}
-                              disabled={quickAddBusyColumnId === c.id}
-                              onChange={(e) =>
-                                setQuickAddByColumn((prev) => ({ ...prev, [c.id]: e.target.value }))
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.preventDefault();
-                                  void submitQuickAdd(c.id, (e.currentTarget as HTMLInputElement).value);
-                                }
-                                if (e.key === "Escape") {
-                                  setQuickAddByColumn((prev) => ({ ...prev, [c.id]: "" }));
-                                }
-                              }}
-                              className="h-8 min-w-0 flex-1 text-sm"
-                              aria-label={`Add task to ${c.name}`}
-                            />
-                            {quickAddBusyColumnId === c.id ? (
-                              <LoadingSpinner size="sm" className="shrink-0" />
-                            ) : null}
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="icon"
-                              className="h-8 w-8 shrink-0"
-                              title="Add task"
-                              aria-label={`Add task with title to ${c.name}`}
-                              disabled={quickAddBusyColumnId === c.id}
-                              onClick={() =>
-                                void submitQuickAdd(c.id, quickAddByColumn[c.id] ?? "")
-                              }
-                            >
-                              <Check className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        ) : null}
-                        <Button
-                          type="button"
-                          variant={localTaskAddMode === "dialog_only" ? "outline" : "ghost"}
-                          size="sm"
-                          className={`h-8 shrink-0 gap-1.5 text-muted-foreground hover:text-primary ${
-                            localTaskAddMode === "dialog_only" ? "px-2.5" : "w-8 px-0"
-                          }`}
-                          title="Open full task form"
-                          aria-label={`Open full task form for ${c.name}`}
-                          onClick={() => {
-                            persistCreateColumnSession(c.id);
-                            setCreateSheetColumnId(c.id);
-                            setOpenCreate(true);
-                          }}
-                        >
-                          <Plus className="h-4 w-4 shrink-0" />
-                          <span
-                            className={
-                              localTaskAddMode === "dialog_only"
-                                ? "text-xs font-medium"
-                                : "sr-only sm:not-sr-only sm:text-xs sm:font-medium"
-                            }
-                          >
-                            {localTaskAddMode === "dialog_only" ? "Add task" : "Full form"}
-                          </span>
-                        </Button>
-                      </div>
-                    ) : undefined
-                  }
-                >
-                  <SortableContext items={list.map((t) => t.id)}>
-                    {list.length === 0 ? (
-                      <div className="rounded-lg border-2 border-dashed border-muted-foreground/20 p-4 text-center">
-                        <p className="text-xs text-muted-foreground">No tasks yet</p>
-                        <p className="text-xs text-muted-foreground/60 mt-1">
-                          {readOnly ||
-                          localTaskAddMode === "none" ||
-                          c.quickAddEnabled === false
-                            ? "Drag tasks here"
-                            : "Drag tasks here or create new"}
-                        </p>
-                      </div>
-                    ) : (
-                      list.map((t) => (
-                        <TaskCard
-                          key={t.id}
-                          task={t}
-                          onClick={() => setEditingTask(t)}
-                          dragDisabled={
-                            readOnly || (columnSortKinds[c.id] ?? BOARD_SORT_DEFAULT) !== "manual"
-                          }
-                          isMoveSaving={persistingMoveTaskId === t.id}
-                        />
-                      ))
-                    )}
-                  </SortableContext>
-                </DroppableColumn>
-              </div>
+                tourAnchor={index === 0}
+                boardIsEmpty={boardIsEmpty}
+                isPrimaryColumn={index === 0}
+                onCreateFirstTask={
+                  !readOnly && localTaskAddMode !== "none"
+                    ? () => {
+                        setCreateSheetColumnId(cols[0]?.id ?? null);
+                        setOpenCreate(true);
+                      }
+                    : undefined
+                }
+                column={c}
+                tasks={list}
+                colorScheme={colorScheme}
+                columnSort={columnSort}
+                readOnly={readOnly}
+                localTaskAddMode={localTaskAddMode}
+                isDeleting={deletingColumnId === c.id}
+                deletingColumnId={deletingColumnId}
+                quickAddValue={quickAddByColumn[c.id] ?? ""}
+                quickAddBusy={quickAddBusyColumnId === c.id}
+                activeId={activeId}
+                sourceColumnId={sourceColumnId}
+                sourceColumnName={
+                  sourceColumnId ? cols.find((col) => col.id === sourceColumnId)?.name : undefined
+                }
+                canMoveTo={canMoveTo}
+                persistingMoveTaskId={persistingMoveTaskId}
+                onOpenTask={openTaskSheet}
+                onSortChange={(k) => {
+                  setColumnSortKinds((prev) => {
+                    const next = { ...prev, [c.id]: k };
+                    writeStoredColumnSorts(boardId, next);
+                    return next;
+                  });
+                }}
+                onRename={() => {
+                  setRenamingColumnId(c.id);
+                  setRenameColumnName(c.name);
+                }}
+                onDuplicate={() =>
+                  setDuplicateColumnRequest({
+                    columnId: c.id,
+                    columnName: c.name,
+                    taskCount: list.length,
+                  })
+                }
+                onDelete={() => openDeleteColumnDialog(c.id, c.name)}
+                onQuickAddChange={(value) =>
+                  setQuickAddByColumn((prev) => ({ ...prev, [c.id]: value }))
+                }
+                onQuickAddSubmit={() => void submitQuickAdd(c.id, quickAddByColumn[c.id] ?? "")}
+                onOpenFullForm={() => {
+                  persistCreateColumnSession(c.id);
+                  setCreateSheetColumnId(c.id);
+                  setOpenCreate(true);
+                }}
+                quickAddInputRef={(el) => {
+                  quickAddInputRefs.current[c.id] = el;
+                }}
+              />
             );
           })}
 
@@ -1236,7 +1143,7 @@ export default function BoardClient({
             <div
               className={`
                 flex gap-1 rounded-lg border-2 p-3 text-sm
-                bg-white dark:bg-slate-800
+                bg-card
                 shadow-2xl
                 rotate-[2deg] scale-105
                 ${overInvalidColumn ? "border-muted-foreground/50 ring-2 ring-muted-foreground/30" : "border-primary/40 ring-2 ring-primary/15"}
@@ -1277,9 +1184,13 @@ export default function BoardClient({
           submitting={submitting}
           setSubmitting={setSubmitting}
           initialColumnId={createSheetColumnId ?? sessionCreateColumnId ?? undefined}
+          currentUserId={currentUserId}
           onTaskCreated={(task) => {
             persistCreateColumnSession(task.columnId);
             setItems((prev) => [...prev, task]);
+            setOpenCreate(false);
+            setCreateSheetColumnId(null);
+            openTaskSheet(task);
           }}
           onAfterMutate={() => router.refresh()}
         />
@@ -1291,11 +1202,12 @@ export default function BoardClient({
           mode="edit"
           open={true}
           onOpenChange={(v) => {
-            if (!v) setEditingTask(null);
+            if (!v) closeTaskSheet();
           }}
           task={editingTask}
           readOnly={readOnly}
           boardId={boardId}
+          currentUserId={currentUserId}
           columns={cols}
           members={members}
           customerList={customerList}
@@ -1307,6 +1219,10 @@ export default function BoardClient({
           onAfterMutate={() => router.refresh()}
           onTaskCloned={(newTaskId) => setPendingScrollTaskId(newTaskId)}
           onTaskTimeSummaryChange={handleTaskTimeSummaryChange}
+          initialTab={taskTabFromUrl}
+          onTaskTabChange={handleTaskTabChange}
+          canManageWorkspace={canManageWorkflow}
+          onCommentCountChange={handleCommentCountChange}
         />
       )}
 

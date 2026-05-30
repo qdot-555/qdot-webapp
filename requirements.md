@@ -82,3 +82,8 @@ bug//
 
 documentation
 reports
+
+
+chat portal
+task related discussion
+inline annotations

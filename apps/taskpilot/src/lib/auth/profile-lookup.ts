@@ -90,6 +90,22 @@ export function toCanonicalPhoneOrNull(
   return canonical || null;
 }
 
+/** Formats a canonical DB phone value for display in text inputs. */
+export function phoneForDisplay(stored: string | null | undefined): string {
+  if (!stored?.trim()) return "";
+  const digits = phoneDigits(stored);
+  if (digits.length === 12 && digits.startsWith(DEFAULT_COUNTRY_CODE)) {
+    const local = digits.slice(2);
+    if (local.length === LOCAL_SUBSCRIBER_LENGTH) {
+      return `+${DEFAULT_COUNTRY_CODE} ${local.slice(0, 5)} ${local.slice(5)}`;
+    }
+  }
+  if (digits.length === LOCAL_SUBSCRIBER_LENGTH) {
+    return `+${DEFAULT_COUNTRY_CODE} ${digits.slice(0, 5)} ${digits.slice(5)}`;
+  }
+  return stored;
+}
+
 /**
  * Looks up a profile by phone number, format-agnostic.
  *

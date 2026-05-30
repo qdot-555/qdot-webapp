@@ -3,13 +3,14 @@
 import { useState } from "react";
 import { FileText, Paperclip } from "lucide-react";
 import { formatRelativeTime } from "@/lib/format-relative-time";
+import { richTextToPlain } from "@/lib/richtext/serialize";
 import type { DescriptionHistoryEntry } from "./board-types";
 
 const PREVIEW_LEN = 160;
 
 function TextSnippet({ label, text }: { label: string; text: string | null }) {
   const [open, setOpen] = useState(false);
-  const raw = text ?? "";
+  const raw = richTextToPlain(text);
   const needsTruncate = raw.length > PREVIEW_LEN;
   const shown = open || !needsTruncate ? raw : `${raw.slice(0, PREVIEW_LEN)}…`;
 

@@ -37,7 +37,7 @@ export default function CustomersReportClient({ orgId }: { orgId: string }) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-tour="reports-customers-content">
       <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards items={[{ label: "Customers", value: rows.length }, { label: "Open tasks", value: open }, { label: "Completed tasks", value: completed }]} />
 

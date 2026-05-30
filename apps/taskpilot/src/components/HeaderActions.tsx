@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { ChevronDown, LogOut, Settings, User } from "lucide-react";
+import { ChevronDown, LogOut, Settings, Sparkles, User } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -16,15 +16,18 @@ import {
 import AppDrawer from "@/components/AppDrawer";
 import NavbarShortcuts from "@/components/NavbarShortcuts";
 import NotificationBell from "@/components/NotificationBell";
+import { HeaderToolbarGroup } from "@/components/layout/HeaderToolbar";
+import { useProductTour } from "@/components/tour/ProductTourProvider";
+import { formatDisplayName } from "@/lib/format-display-name";
+import { cn } from "@/lib/utils";
 
 interface HeaderActionsProps {
   userName: string;
   userEmail: string;
+  /** Show “Welcome, …” in the bar (e.g. customer portal). Default false — dashboard greets on-page. */
+  showWelcome?: boolean;
 }
 
-/**
- * Get initials from a user name (first letter of first and last name)
- */
 function getInitials(name: string): string {
   return name
     .split(" ")
@@ -34,92 +37,122 @@ function getInitials(name: string): string {
     .slice(0, 2);
 }
 
-export default function HeaderActions({ userName, userEmail }: HeaderActionsProps) {
+export default function HeaderActions({
+  userName,
+  userEmail,
+  showWelcome = false,
+}: HeaderActionsProps) {
+  const { startTour, canTakeTour } = useProductTour();
+  const displayName = formatDisplayName(userName);
+  const firstName = displayName.split(/\s+/)[0] || displayName;
+
   return (
-    <div className="flex items-center gap-2 sm:gap-3">
-        {/* Welcome message - visible on larger screens */}
-        <span className="text-sm text-muted-foreground hidden md:inline">
-          Welcome, {userName}
+    <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+      {showWelcome && (
+        <span className="hidden text-sm text-muted-foreground md:inline">
+          Welcome,{" "}
+          <span className="font-medium text-foreground">{displayName}</span>
         </span>
+      )}
 
-        {/* User Dropdown Menu */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              className="relative flex items-center gap-2 px-2 py-1.5 h-auto"
-              aria-label="Open user menu"
-            >
-              <Avatar className="h-8 w-8">
-                <AvatarFallback className="text-xs font-medium bg-primary/10 text-primary">
-                  {getInitials(userName)}
-                </AvatarFallback>
-              </Avatar>
-              {/* Show name on small screens where welcome isn't visible */}
-              <span className="text-sm font-medium hidden sm:inline md:hidden max-w-[120px] truncate">
-                {userName}
-              </span>
-              <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              <span className="sr-only">Open user menu</span>
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            {/* User Info Header */}
-            <DropdownMenuLabel className="font-normal">
-              <div className="flex flex-col space-y-1">
-                <p className="text-sm font-medium leading-none">{userName}</p>
-                <p className="text-xs leading-none text-muted-foreground truncate">
-                  {userEmail}
-                </p>
-              </div>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-
-            {/* Navigation Items */}
-            <DropdownMenuGroup>
-              <DropdownMenuItem asChild className="cursor-pointer">
-                <a
-                  href="/profile/standalone"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <User className="mr-2 h-4 w-4" aria-hidden="true" />
-                  <span>Profile</span>
-                </a>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild className="cursor-pointer">
-                <Link href="/settings">
-                  <Settings className="mr-2 h-4 w-4" aria-hidden="true" />
-                  <span>Settings</span>
-                </Link>
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
-
-            {/* Logout */}
-            <DropdownMenuItem asChild className="cursor-pointer text-destructive focus:text-destructive">
-              <form action="/logout" method="post" className="w-full">
-                <button type="submit" className="flex w-full items-center">
-                  <LogOut className="mr-2 h-4 w-4" aria-hidden="true" />
-                  <span>Log out</span>
-                </button>
-              </form>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        {/* Notifications */}
+      <div
+        className="rounded-lg border border-border/70 bg-card/50 p-0.5 shadow-sm"
+        role="group"
+        aria-label="Notifications"
+      >
         <NotificationBell />
+      </div>
 
-        {/* Separator - visible on larger screens */}
-        <div className="hidden sm:block h-6 w-px bg-border" aria-hidden="true" />
+      <div className="h-7 w-px bg-border/60" aria-hidden />
 
-        {/* App shortcuts - pinned apps for quick access */}
+      <HeaderToolbarGroup aria-label="Pinned app shortcuts">
         <NavbarShortcuts />
-
-        {/* App Drawer - Google-style apps grid */}
         <AppDrawer />
+      </HeaderToolbarGroup>
+
+      <div className="hidden h-7 w-px bg-border/80 sm:block" aria-hidden />
+
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="outline"
+            className={cn(
+              "h-9 gap-2 rounded-lg border-border/70 bg-card/60 px-1.5 pr-2 shadow-sm",
+              "hover:border-primary/25 hover:bg-primary/[0.04]"
+            )}
+            aria-label="Open user menu"
+          >
+            <Avatar className="h-7 w-7">
+              <AvatarFallback className="bg-primary/15 text-xs font-semibold text-primary">
+                {getInitials(displayName)}
+              </AvatarFallback>
+            </Avatar>
+            <span className="hidden max-w-[7rem] truncate text-sm font-medium lg:inline">
+              {firstName}
+            </span>
+            <ChevronDown
+              className="h-4 w-4 shrink-0 text-muted-foreground"
+              aria-hidden
+            />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuLabel className="font-normal">
+            <div className="flex flex-col space-y-1">
+              <p className="text-sm font-medium leading-none">{displayName}</p>
+              <p className="truncate text-xs leading-none text-muted-foreground">
+                {userEmail}
+              </p>
+            </div>
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+
+          <DropdownMenuGroup>
+            <DropdownMenuItem
+              className="cursor-pointer"
+              disabled={!canTakeTour}
+              onSelect={(event) => {
+                event.preventDefault();
+                if (canTakeTour) {
+                  startTour();
+                }
+              }}
+            >
+              <Sparkles className="mr-2 h-4 w-4" aria-hidden />
+              <span>Tour this page</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild className="cursor-pointer">
+              <a
+                href="/profile/standalone"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <User className="mr-2 h-4 w-4" aria-hidden />
+                <span>Profile</span>
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild className="cursor-pointer">
+              <Link href="/settings">
+                <Settings className="mr-2 h-4 w-4" aria-hidden />
+                <span>Settings</span>
+              </Link>
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+
+          <DropdownMenuItem
+            asChild
+            className="cursor-pointer text-destructive focus:text-destructive"
+          >
+            <form action="/logout" method="post" className="w-full">
+              <button type="submit" className="flex w-full items-center">
+                <LogOut className="mr-2 h-4 w-4" aria-hidden />
+                <span>Log out</span>
+              </button>
+            </form>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
-

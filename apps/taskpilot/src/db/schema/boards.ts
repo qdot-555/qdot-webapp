@@ -161,6 +161,7 @@ export const comments = pgTable(
     authorUserId: uuid("author_user_id").notNull(),
     body: text("body").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }),
   },
   (t) => [index("comments_task_idx").on(t.taskId)]
 );

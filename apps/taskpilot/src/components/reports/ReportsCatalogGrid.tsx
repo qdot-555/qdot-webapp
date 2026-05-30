@@ -18,12 +18,12 @@ export default function ReportsCatalogGrid({ role }: ReportsCatalogGridProps) {
   const reports = getReportsForRole(role);
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" data-tour="reports-catalog">
       {reports.map((item) => {
         const Icon = item.icon;
         return (
           <Link key={item.id} href={item.href} className="group focus:outline-none">
-            <Card className="h-full transition-colors group-hover:bg-muted/40 group-focus-visible:ring-2 group-focus-visible:ring-ring">
+            <Card className="h-full border-primary/15 transition-colors group-hover:border-primary/30 group-hover:bg-primary/5 group-focus-visible:ring-2 group-focus-visible:ring-ring">
               <CardHeader className="flex flex-row items-center gap-3 space-y-0">
                 <span className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10 text-primary">
                   <Icon className="h-5 w-5" aria-hidden="true" />

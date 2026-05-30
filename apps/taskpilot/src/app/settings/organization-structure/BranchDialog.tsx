@@ -1,29 +1,17 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { motion } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  Building2,
-  Users,
-  MapPin,
-  Layers,
-} from "lucide-react";
+import { Building2, Users, MapPin, Layers } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { FormError } from "@/components/ui/form-error";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -31,17 +19,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { fadeInScale } from "@/lib/animations";
 import {
   useCreateBranch,
   useUpdateBranch,
   type Branch,
   type CreateBranchInput,
 } from "@/lib/hooks/useBranches";
-
-// ============================================================================
-// Schema & Types
-// ============================================================================
+import {
+  TeamDialogBody,
+  TeamDialogFooter,
+  TeamDialogHeader,
+  teamDialogContentClass,
+} from "../team/team-ui";
 
 const branchSchema = z.object({
   name: z.string().min(1, "Name is required").max(100, "Name is too long"),
@@ -53,15 +42,11 @@ const branchSchema = z.object({
 type BranchFormData = z.infer<typeof branchSchema>;
 
 const branchTypes = [
-  { value: "department", label: "Department", icon: Building2, description: "A major division of your organization" },
-  { value: "office", label: "Office", icon: MapPin, description: "A physical location or regional office" },
-  { value: "team", label: "Team", icon: Users, description: "A working group or project team" },
-  { value: "custom", label: "Custom", icon: Layers, description: "A custom organizational unit" },
-] as const;
-
-// ============================================================================
-// Props
-// ============================================================================
+  { value: "department" as const, label: "Department", icon: Building2 },
+  { value: "office" as const, label: "Office", icon: MapPin },
+  { value: "team" as const, label: "Team", icon: Users },
+  { value: "custom" as const, label: "Custom", icon: Layers },
+];
 
 interface BranchDialogProps {
   orgId: string;
@@ -71,10 +56,6 @@ interface BranchDialogProps {
   parentBranches?: Branch[];
   onSuccess?: () => void;
 }
-
-// ============================================================================
-// Component
-// ============================================================================
 
 export default function BranchDialog({
   orgId,
@@ -99,32 +80,28 @@ export default function BranchDialog({
     },
   });
 
-  // Reset form and error when dialog opens/closes or branch changes
   useEffect(() => {
-    if (open) {
-      setApiError(null);
-      if (branch) {
-        form.reset({
-          name: branch.name,
-          description: branch.description || "",
-          type: branch.type,
-          parentBranchId: branch.parentBranchId,
-        });
-      } else {
-        form.reset({
-          name: "",
-          description: "",
-          type: "team",
-          parentBranchId: null,
-        });
-      }
+    if (!open) return;
+    setApiError(null);
+    if (branch) {
+      form.reset({
+        name: branch.name,
+        description: branch.description || "",
+        type: branch.type,
+        parentBranchId: branch.parentBranchId,
+      });
+    } else {
+      form.reset({
+        name: "",
+        description: "",
+        type: "team",
+        parentBranchId: null,
+      });
     }
   }, [open, branch, form]);
 
   const handleSubmit = async (data: BranchFormData) => {
-    // Clear previous error
     setApiError(null);
-
     try {
       if (isEditing && branch) {
         await updateBranch.mutateAsync({
@@ -144,162 +121,150 @@ export default function BranchDialog({
         await createBranch.mutateAsync(input);
       }
       onOpenChange(false);
-
-      // Call onSuccess callback if provided
       onSuccess?.();
     } catch (err) {
-      // Show error inline in the dialog
-      const errorMessage = err instanceof Error ? err.message : "Failed to save branch";
-      setApiError(errorMessage);
+      setApiError(err instanceof Error ? err.message : "Failed to save branch");
     }
   };
 
   const isPending = createBranch.isPending || updateBranch.isPending;
   const selectedType = form.watch("type");
 
-  // Filter out current branch and its children from parent options
   const availableParents = parentBranches.filter(
     (b) => b.id !== branch?.id && b.parentBranchId !== branch?.id
   );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <motion.div variants={fadeInScale} initial="hidden" animate="visible">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Building2 className="h-5 w-5" />
-              {isEditing ? "Edit Branch" : "Create Branch"}
-            </DialogTitle>
-            <DialogDescription>
-              {isEditing
-                ? "Update the branch details below."
-                : "Create a new organizational branch to group team members."}
-            </DialogDescription>
-          </DialogHeader>
+      <DialogContent className={teamDialogContentClass}>
+        <TeamDialogHeader
+          icon={Building2}
+          title={isEditing ? "Edit branch" : "New branch"}
+          description={
+            isEditing
+              ? "Update how this unit appears in your hierarchy."
+              : "Add a department, office, team, or custom unit to your org."
+          }
+        />
 
-          <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4 mt-4">
-            {/* API Error Display */}
+        <TeamDialogBody>
+          <form
+            id="branch-form"
+            onSubmit={form.handleSubmit(handleSubmit)}
+            className="space-y-5"
+          >
             <FormError message={apiError} />
 
-            {/* Name */}
-            <div className="space-y-2">
-              <Label htmlFor="name">Branch Name *</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor="branch-name">Name</Label>
               <Input
-                id="name"
-                placeholder="e.g., Engineering, Sales, Marketing"
+                id="branch-name"
+                placeholder="e.g. Engineering, APAC Office"
+                autoFocus
                 {...form.register("name")}
               />
-              {form.formState.errors.name && (
-                <p className="text-sm text-destructive">
-                  {form.formState.errors.name.message}
-                </p>
-              )}
+              {form.formState.errors.name ? (
+                <p className="text-xs text-destructive">{form.formState.errors.name.message}</p>
+              ) : null}
             </div>
 
-            {/* Type */}
             <div className="space-y-2">
-              <Label>Branch Type *</Label>
-              <div className="grid grid-cols-2 gap-2">
+              <Label>Type</Label>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {branchTypes.map((type) => {
                   const Icon = type.icon;
-                  const isSelected = selectedType === type.value;
+                  const selected = selectedType === type.value;
                   return (
                     <button
                       key={type.value}
                       type="button"
                       onClick={() => form.setValue("type", type.value)}
-                      className={`
-                        flex items-start gap-3 p-3 rounded-lg border-2 text-left transition-all
-                        ${isSelected
-                          ? "border-primary bg-primary/5"
-                          : "border-border hover:border-muted-foreground/30"
-                        }
-                      `}
+                      className={cn(
+                        "flex flex-col items-center rounded-xl border px-2 py-2.5 text-center transition-colors",
+                        selected
+                          ? "border-primary/50 bg-primary/5"
+                          : "border-border/70 hover:bg-muted/40"
+                      )}
                     >
-                      <Icon className={`h-5 w-5 mt-0.5 ${isSelected ? "text-primary" : "text-muted-foreground"}`} />
-                      <div>
-                        <p className={`text-sm font-medium ${isSelected ? "text-primary" : ""}`}>
-                          {type.label}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {type.description}
-                        </p>
-                      </div>
+                      <Icon
+                        className={cn(
+                          "h-4 w-4",
+                          selected ? "text-primary" : "text-muted-foreground"
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="mt-1 text-xs font-medium">{type.label}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Parent Branch */}
-            {availableParents.length > 0 && (
-              <div className="space-y-2">
-                <Label htmlFor="parentBranch">Parent Branch (Optional)</Label>
+            {availableParents.length > 0 ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="parent-branch">Parent branch</Label>
                 <Select
                   value={form.watch("parentBranchId") || "none"}
-                  onValueChange={(v) => form.setValue("parentBranchId", v === "none" ? null : v)}
+                  onValueChange={(v) =>
+                    form.setValue("parentBranchId", v === "none" ? null : v)
+                  }
                 >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select parent branch" />
+                  <SelectTrigger id="parent-branch">
+                    <SelectValue placeholder="Top-level (no parent)" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">No parent (top-level)</SelectItem>
+                    <SelectItem value="none">Top-level (no parent)</SelectItem>
                     {availableParents.map((parent) => (
                       <SelectItem key={parent.id} value={parent.id}>
-                        <span className="flex items-center gap-2">
-                          <Building2 className="h-3 w-3" />
-                          {parent.name}
-                        </span>
+                        {parent.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  Create hierarchy by nesting branches under a parent.
+                  Optional — nest under another branch to build hierarchy.
                 </p>
               </div>
-            )}
+            ) : null}
 
-            {/* Description */}
-            <div className="space-y-2">
-              <Label htmlFor="description">Description (Optional)</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor="branch-description">Description</Label>
               <Textarea
-                id="description"
-                placeholder="A brief description of this branch..."
-                rows={3}
+                id="branch-description"
+                placeholder="What does this branch do? (optional)"
+                rows={2}
+                className="min-h-[4.5rem] resize-y"
                 {...form.register("description")}
               />
-              {form.formState.errors.description && (
-                <p className="text-sm text-destructive">
+              {form.formState.errors.description ? (
+                <p className="text-xs text-destructive">
                   {form.formState.errors.description.message}
                 </p>
-              )}
+              ) : null}
             </div>
-
-            <DialogFooter className="pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => onOpenChange(false)}
-                disabled={isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                loading={isPending}
-                loadingText={isEditing ? "Saving changes..." : "Creating branch..."}
-                disabled={isPending}
-              >
-                {isEditing ? "Save Changes" : "Create Branch"}
-              </Button>
-            </DialogFooter>
           </form>
-        </motion.div>
+        </TeamDialogBody>
+
+        <TeamDialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            disabled={isPending}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form="branch-form"
+            loading={isPending}
+            loadingText={isEditing ? "Saving…" : "Creating…"}
+            disabled={isPending}
+          >
+            {isEditing ? "Save changes" : "Create branch"}
+          </Button>
+        </TeamDialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
-
-

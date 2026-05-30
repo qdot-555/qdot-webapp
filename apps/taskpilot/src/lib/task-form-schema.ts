@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { richTextToPlain } from "@/lib/richtext/serialize";
+import { RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 
 export const recurrenceConfigSchema = z
   .object({
@@ -12,7 +14,14 @@ export const recurrenceConfigSchema = z
 
 export const TaskFormSchema = z.object({
   title: z.string().min(1, "Title is required"),
-  description: z.string().max(4000).optional().nullable(),
+  description: z
+    .string()
+    .optional()
+    .nullable()
+    .refine(
+      (v) => richTextToPlain(v).length <= RICHTEXT_MAX_PLAIN.description,
+      `Description exceeds ${RICHTEXT_MAX_PLAIN.description} characters`
+    ),
   columnId: z.string().uuid(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   assigneeUserId: z.string().uuid().optional().nullable(),

@@ -63,7 +63,7 @@ export default function AuthLoadingOverlay({
           aria-busy="true"
         >
           {/* Background gradient */}
-          <div className="absolute inset-0 bg-gradient-to-br from-background via-background to-muted/30" />
+          <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-background to-muted/30" />
 
           {/* Content */}
           <motion.div

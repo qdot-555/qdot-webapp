@@ -24,7 +24,7 @@ export default async function ReportsLayout({ children }: { children: React.Reac
   const hub = await getReportsHubContext();
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background">
       <DashboardHeader userName={displayName} userEmail={user.email} />
       <ReportsHeader orgName={hub.orgName} />
       <div className="flex flex-1 flex-col md:flex-row">

@@ -12,6 +12,7 @@ import Link from "next/link";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import BranchesTab from "./BranchesTab";
 import CreateOrganizationDialog from "@/components/workspace/CreateOrganizationDialog";
+import { StructureEmptyState } from "./structure-ui";
 import { useState, useMemo, useCallback } from "react";
 
 // ============================================================================
@@ -20,25 +21,17 @@ import { useState, useMemo, useCallback } from "react";
 
 function NoOrganization({ onCreateOrg }: { onCreateOrg: () => void }) {
   return (
-    <motion.div
-      variants={fadeInUp}
-      initial="hidden"
-      animate="visible"
-      className="flex flex-col items-center justify-center py-16 px-4 text-center"
-    >
-      <div className="rounded-full bg-muted p-4 mb-4">
-        <Building2 className="h-8 w-8 text-muted-foreground" />
-      </div>
-      <h3 className="text-lg font-semibold mb-2">No Organization Found</h3>
-      <p className="text-muted-foreground mb-6 max-w-sm">
-        You need to be part of an organization to manage organizational structure.
-        Create an organization or join one through an invitation.
-      </p>
-      <Button onClick={onCreateOrg}>
-        <Building2 className="mr-2 h-4 w-4" />
-        Create Organization
-      </Button>
-    </motion.div>
+    <StructureEmptyState
+      icon={Building2}
+      title="No organization yet"
+      description="Create an organization to define departments, offices, and teams."
+      action={
+        <Button onClick={onCreateOrg}>
+          <Building2 className="mr-2 h-4 w-4" />
+          Create organization
+        </Button>
+      }
+    />
   );
 }
 
@@ -50,35 +43,27 @@ function PersonalWorkspaceMessage({
   hasOrganization: boolean;
 }) {
   return (
-    <motion.div
-      variants={fadeInUp}
-      initial="hidden"
-      animate="visible"
-      className="flex flex-col items-center justify-center py-16 px-4 text-center"
-    >
-      <div className="rounded-full bg-amber-100 dark:bg-amber-900/30 p-4 mb-4">
-        <AlertCircle className="h-8 w-8 text-amber-600 dark:text-amber-400" />
-      </div>
-      <h3 className="text-lg font-semibold mb-2">Personal Workspace Selected</h3>
-      <p className="text-muted-foreground mb-6 max-w-sm">
-        Organization structure management is available for organization workspaces.
-        {hasOrganization
-          ? " Switch to your organization workspace using the workspace switcher in the header."
-          : " Create a new organization to get started."}
-      </p>
-      <div className="flex gap-3">
-        {hasOrganization ? (
+    <StructureEmptyState
+      icon={AlertCircle}
+      title="Switch to your organization"
+      description={
+        hasOrganization
+          ? "Organization structure is managed in your org workspace. Use the workspace switcher in the header."
+          : "Create an organization workspace to set up branches and hierarchy."
+      }
+      action={
+        hasOrganization ? (
           <Button variant="outline" asChild>
-            <Link href="/dashboard">Go to Dashboard</Link>
+            <Link href="/dashboard">Go to dashboard</Link>
           </Button>
         ) : (
           <Button onClick={onCreateOrg}>
             <Building2 className="mr-2 h-4 w-4" />
-            Create Organization
+            Create organization
           </Button>
-        )}
-      </div>
-    </motion.div>
+        )
+      }
+    />
   );
 }
 

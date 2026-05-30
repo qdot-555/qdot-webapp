@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks, profiles, customers, taskWorklogs } from "@/db/schema";
+import { boards, columns, tasks, profiles, customers, taskWorklogs, comments } from "@/db/schema";
 import { eq, asc, and, sql } from "drizzle-orm";
 import BoardClient from "./BoardClient";
 import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
@@ -63,6 +63,15 @@ export default async function BoardPage(context: {
     .groupBy(taskWorklogs.taskId)
     .as("task_worklog_summary");
 
+  const taskCommentSummary = db
+    .select({
+      taskId: comments.taskId,
+      commentCount: sql<number>`count(${comments.id})::int`.as("comment_count"),
+    })
+    .from(comments)
+    .groupBy(comments.taskId)
+    .as("task_comment_summary");
+
   const taskRows = await db
     .select({
       id: tasks.id,
@@ -86,11 +95,13 @@ export default async function BoardPage(context: {
       customerName: customers.customerName,
       loggedMinutes: taskWorklogSummary.loggedMinutes,
       worklogCount: taskWorklogSummary.worklogCount,
+      commentCount: taskCommentSummary.commentCount,
     })
     .from(tasks)
     .leftJoin(profiles, eq(profiles.userId, tasks.assigneeUserId))
     .leftJoin(customers, eq(tasks.customerId, customers.id))
     .leftJoin(taskWorklogSummary, eq(taskWorklogSummary.taskId, tasks.id))
+    .leftJoin(taskCommentSummary, eq(taskCommentSummary.taskId, tasks.id))
     .where(eq(tasks.boardId, boardId))
     .orderBy(asc(tasks.position));
 
@@ -108,6 +119,7 @@ export default async function BoardPage(context: {
     remainingEstimateMinutes: t.remainingEstimateMinutes ?? null,
     loggedMinutes: Number(t.loggedMinutes ?? 0),
     worklogCount: Number(t.worklogCount ?? 0),
+    commentCount: Number(t.commentCount ?? 0),
     createdAt: t.createdAt?.toISOString() ?? null,
     updatedAt: t.updatedAt?.toISOString() ?? null,
     assigneeDisplayName: t.assigneeDisplayName ?? null,
@@ -126,6 +138,7 @@ export default async function BoardPage(context: {
       boardWorkspaceId={ctx.activeWorkspace.id}
       columns={cols}
       tasks={tasksWithAssignee}
+      currentUserId={ctx.id}
       canManageWorkflow={canManageWorkspace(ctx.activeWorkspace.role)}
       taskAddMode={normalizeTaskAddMode(boardRow.taskAddMode)}
       autoOpenSettingsTab={autoOpenSettingsTab}

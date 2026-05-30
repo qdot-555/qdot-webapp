@@ -178,3 +178,17 @@ export function getAppById(id: string): AppDrawerItem | undefined {
   return appDrawerItems.find((app) => app.id === id);
 }
 
+/** Whether the current path matches an app drawer link (for shortcut active state). */
+export function isAppDrawerHrefActive(pathname: string, href: string): boolean {
+  if (href === "/dashboard") {
+    return pathname === "/dashboard";
+  }
+  if (href === "/board") {
+    return pathname === "/board" || pathname.startsWith("/board/");
+  }
+  if (pathname === href) {
+    return true;
+  }
+  return pathname.startsWith(`${href}/`);
+}
+

@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { LayoutGrid, ChevronRight } from "lucide-react";
+import { LayoutGrid } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
 import WorkspaceSwitcher from "@/components/workspace/WorkspaceSwitcher";
+import { cn } from "@/lib/utils";
 
 interface DashboardHeaderProps {
   userName: string;
@@ -11,37 +12,58 @@ interface DashboardHeaderProps {
 }
 
 /**
- * Dashboard header/navbar component
- * Displays the app branding, workspace switcher, and header actions
+ * App shell header: brand, workspace context, and global actions.
  */
 export default function DashboardHeader({
   userName,
   userEmail,
 }: DashboardHeaderProps) {
+  const appName = process.env.NEXT_PUBLIC_APP_NAME || "TaskPilot";
+
   return (
-    <header className="sticky top-0 z-40 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <div className="flex h-14 items-center justify-between px-4 lg:px-6">
-        {/* Left side - Logo/Brand + Workspace Switcher */}
-        <div className="flex items-center gap-2">
+    <header className="sticky top-0 z-40 w-full border-b border-primary/20 bg-background/85 shadow-sm backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
+      <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-primary/30 via-primary/10 to-transparent" />
+      <div className="flex h-[3.25rem] items-center justify-between gap-3 px-4 lg:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
           <Link
             href="/dashboard"
-            className="flex items-center gap-2 font-semibold hover:opacity-80 transition-opacity"
+            data-tour="dashboard-brand"
+            className="group flex shrink-0 items-center gap-2.5 rounded-lg border border-transparent px-2 py-1.5 transition-colors hover:border-primary/15 hover:bg-primary/[0.06]"
           >
-            <LayoutGrid className="h-5 w-5 text-primary" />
-            <span className="hidden sm:inline">TaskPilot</span>
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 ring-1 ring-primary/20 transition-transform group-hover:scale-[1.02]">
+              <LayoutGrid className="h-5 w-5 text-primary" aria-hidden />
+            </span>
+            <span className="hidden flex-col sm:flex">
+              <span className="text-sm font-semibold leading-none tracking-tight">
+                {appName}
+              </span>
+              <span className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                Workspace
+              </span>
+            </span>
           </Link>
 
-          {/* Separator */}
-          <ChevronRight className="h-4 w-4 text-muted-foreground/50 hidden sm:block" />
+          <div
+            className="hidden h-6 w-px shrink-0 bg-border/80 sm:block"
+            aria-hidden
+          />
 
-          {/* Workspace Switcher */}
-          <WorkspaceSwitcher />
+          <div className="min-w-0 flex-1 sm:flex-initial">
+            <WorkspaceSwitcher
+              className={cn(
+                "h-9 max-w-full rounded-lg border border-border/60 bg-muted/30 px-2.5 shadow-sm",
+                "hover:bg-muted/50 data-[state=open]:bg-muted/60"
+              )}
+            />
+          </div>
         </div>
 
-        {/* Right side - Header Actions */}
-        <HeaderActions userName={userName} userEmail={userEmail} />
+        <HeaderActions
+          userName={userName}
+          userEmail={userEmail}
+          showWelcome={false}
+        />
       </div>
     </header>
   );
 }
-

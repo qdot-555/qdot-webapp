@@ -26,21 +26,27 @@ export default async function PortalLayout({
   const displayName = profileRow?.displayName || user.email;
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-40 w-full border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+    <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background">
+      <header className="sticky top-0 z-40 w-full border-b border-primary/15 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
         <div className="flex h-14 items-center justify-between px-4 lg:px-6">
           <div className="flex items-center gap-2">
             <Link
               href="/portal"
               className="flex items-center gap-2 font-semibold hover:opacity-80 transition-opacity"
             >
-              <LayoutGrid className="h-5 w-5 text-primary" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10">
+                <LayoutGrid className="h-5 w-5 text-primary" />
+              </span>
               <span className="hidden sm:inline">TaskPilot</span>
               <span className="text-muted-foreground text-sm font-normal hidden md:inline">— Customer Portal</span>
             </Link>
           </div>
           <div className="flex items-center gap-2">
-            <HeaderActions userName={displayName} userEmail={user.email} />
+            <HeaderActions
+              userName={displayName}
+              userEmail={user.email}
+              showWelcome
+            />
           </div>
         </div>
       </header>

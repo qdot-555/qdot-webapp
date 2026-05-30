@@ -19,7 +19,7 @@ export default function ReportsSidebar({ role }: ReportsSidebarProps) {
   const isHubActive = pathname === APP_ROUTES.REPORTS;
 
   return (
-    <aside className="w-full border-b p-4 md:w-64 md:border-b-0 md:border-r">
+    <aside className="w-full border-b border-sidebar-border bg-sidebar p-4 md:w-64 md:border-b-0 md:border-r" data-tour="reports-sidebar">
       <nav className="flex flex-wrap gap-2 md:flex-col" aria-label="Reports navigation">
         <SidebarLink
           href={APP_ROUTES.REPORTS}
@@ -56,8 +56,8 @@ function SidebarLink({ href, label, icon: Icon, active }: SidebarLinkProps) {
     <Link
       href={href}
       className={cn(
-        "flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors hover:bg-muted",
-        active ? "bg-muted font-medium text-foreground" : "text-muted-foreground"
+        "flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors hover:bg-accent",
+        active ? "bg-primary/10 font-medium text-primary" : "text-muted-foreground"
       )}
       aria-current={active ? "page" : undefined}
     >

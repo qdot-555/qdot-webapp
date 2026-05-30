@@ -33,7 +33,10 @@ export type TaskDTO = {
   remainingEstimateMinutes?: number | null;
   loggedMinutes?: number;
   worklogCount?: number;
+  commentCount?: number;
 };
+
+export type TaskSheetTab = "overview" | "details" | "time" | "activity" | "comments";
 
 export type Member = { userId: string; displayName: string; avatarUrl: string | null };
 

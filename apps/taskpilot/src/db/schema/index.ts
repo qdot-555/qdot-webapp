@@ -13,5 +13,7 @@ export * from "./customers";
 export * from "./credentials";
 export * from "./delegation";
 export * from "./description";
+export * from "./comment-history";
+export * from "./mentions";
 export * from "./user-preferences";
 export * from "./workload";

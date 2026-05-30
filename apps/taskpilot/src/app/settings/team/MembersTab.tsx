@@ -6,6 +6,7 @@ import {
   Crown,
   Shield,
   User,
+  Users,
   Eye,
   MoreHorizontal,
   UserMinus,
@@ -18,6 +19,7 @@ import {
   CheckSquare,
   Square,
   X,
+  UserPlus,
 } from "lucide-react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -37,10 +39,6 @@ import {
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
 } from "@/components/ui/dialog";
 import {
   Select,
@@ -60,6 +58,17 @@ import { useBranches } from "@/lib/hooks/useBranches";
 import ManageMemberBranchesDialog from "./ManageMemberBranchesDialog";
 import MemberFilters, { type FilterState } from "./MemberFilters";
 import BulkAssignDialog from "./BulkAssignDialog";
+import InviteMemberDialog from "./InviteMemberDialog";
+import {
+  TeamDialogFooter,
+  TeamDialogHeader,
+  TeamEmptyState,
+  TeamFilterPanel,
+  TeamListRow,
+  TeamToolbar,
+  teamDialogContentClass,
+} from "./team-ui";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 
 // ============================================================================
 // Types & Constants
@@ -81,7 +90,7 @@ const roleConfig: Record<Role, { label: string; icon: React.ComponentType<{ clas
   owner: { label: "Owner", icon: Crown, color: "text-amber-500" },
   admin: { label: "Admin", icon: Shield, color: "text-blue-500" },
   member: { label: "Member", icon: User, color: "text-green-500" },
-  viewer: { label: "Viewer", icon: Eye, color: "text-gray-500" },
+  viewer: { label: "Viewer", icon: Eye, color: "text-muted-foreground" },
 };
 
 const defaultFilters: FilterState = {
@@ -134,13 +143,8 @@ function MemberRow({
   const memberBranches = member.branches || [];
 
   return (
-    <motion.div
-      variants={staggerItem}
-      className={cn(
-        "rounded-lg border bg-card overflow-hidden",
-        isSelected && "ring-2 ring-primary"
-      )}
-    >
+    <motion.div variants={staggerItem}>
+      <TeamListRow className={cn("overflow-hidden", isSelected && "ring-2 ring-primary")}>
       <div className="flex items-center justify-between gap-4 p-4 hover:bg-accent/30 transition-colors">
         <div className="flex items-center gap-3 min-w-0">
           {selectionMode && (
@@ -207,7 +211,12 @@ function MemberRow({
           {canManage && member.role !== "owner" && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8"
+                  aria-label={`Actions for ${member.displayName || member.email}`}
+                >
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
@@ -275,6 +284,7 @@ function MemberRow({
           </motion.div>
         )}
       </AnimatePresence>
+      </TeamListRow>
     </motion.div>
   );
 }
@@ -319,6 +329,7 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showBulkDialog, setShowBulkDialog] = useState(false);
+  const [showInviteDialog, setShowInviteDialog] = useState(false);
 
   // Fetch members with branch data for filtering
   const { data, isLoading } = useOrganizationMembers(orgId, { includeBranches: true });
@@ -456,17 +467,19 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
       {initialBranchFilter &&
         urlBranchFilterActive &&
         effectiveBranchIds.includes(initialBranchFilter.branchId) && (
-        <div className="flex items-center justify-between gap-4 p-3 rounded-lg border bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800">
-          <div className="flex items-center gap-2">
-            <Building2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-            <span className="text-sm font-medium text-blue-900 dark:text-blue-100">
-              Viewing members of: <span className="font-semibold">{initialBranchFilter.branchName}</span>
+        <Alert className="border-primary/30 bg-primary/5">
+          <Building2 className="h-4 w-4 text-primary" />
+          <AlertDescription className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              Showing members assigned to{" "}
+              <span className="font-semibold text-foreground">
+                {initialBranchFilter.branchName}
+              </span>
             </span>
-          </div>
-          <Button
-            variant="ghost"
+            <Button
+            variant="outline"
             size="sm"
-            className="h-7 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+            className="h-7 shrink-0 self-start sm:self-center"
             onClick={() => {
               setFilters((prev) => ({ ...prev, branches: [] }));
               const p = new URLSearchParams(searchParams.toString());
@@ -477,14 +490,15 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
               router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
             }}
           >
-            Clear filter
+            Clear branch filter
           </Button>
-        </div>
+          </AlertDescription>
+        </Alert>
       )}
 
       {/* Selection Mode Bar */}
       {selectionMode && (
-        <div className="flex items-center justify-between gap-4 p-3 rounded-lg border bg-primary/5">
+        <div className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <Button
               variant="ghost"
@@ -500,7 +514,7 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
               {selectedIds.size === filteredMembers.length ? "Deselect all" : "Select all"}
             </Button>
             <span className="text-sm text-muted-foreground">
-              {selectedIds.size} selected
+              {selectedIds.size} of {filteredMembers.length} selected
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -511,82 +525,106 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
               onClick={() => setShowBulkDialog(true)}
             >
               <Building2 className="h-4 w-4 mr-1" />
-              Bulk Branch Action
+              Bulk branch action
             </Button>
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
               onClick={exitSelectionMode}
             >
-              <X className="h-4 w-4" />
+              Cancel
             </Button>
           </div>
         </div>
       )}
 
       {/* Search, Filter Toggle & Stats */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex-1 sm:w-72">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Search members..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <Button
-              variant={showFilters || activeFilterCount > 0 ? "secondary" : "outline"}
-              size="sm"
-              className="h-9 gap-1"
-              onClick={() => setShowFilters(!showFilters)}
-            >
-              <Filter className="h-4 w-4" />
-              Filters
-              {activeFilterCount > 0 && (
-                <Badge variant="default" className="ml-1 h-5 px-1.5 text-xs">
-                  {activeFilterCount}
-                </Badge>
-              )}
+      <TeamToolbar
+        meta={
+          filteredMembers.length === members.length
+            ? `${members.length} member${members.length !== 1 ? "s" : ""} in this organization`
+            : `Showing ${filteredMembers.length} of ${members.length} members`
+        }
+        actions={
+          (currentUserRole === "owner" || currentUserRole === "admin") && !selectionMode ? (
+            <Button size="sm" onClick={() => setShowInviteDialog(true)}>
+              <UserPlus className="mr-2 h-4 w-4" />
+              Invite member
             </Button>
-            {canBulkEdit && !selectionMode && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-9"
-                onClick={() => setSelectionMode(true)}
-              >
-                <CheckSquare className="h-4 w-4 mr-1" />
-                Select
-              </Button>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {filteredMembers.length === members.length
-              ? `${members.length} member${members.length !== 1 ? "s" : ""}`
-              : `${filteredMembers.length} of ${members.length} members`}
-          </p>
+          ) : null
+        }
+      >
+        <div className="relative w-full sm:w-72">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder="Search by name or email..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-9 pl-9"
+            aria-label="Search members"
+          />
         </div>
+        <Button
+          variant={showFiltersPanel || activeFilterCount > 0 ? "secondary" : "outline"}
+          size="sm"
+          className="h-9 gap-1"
+          onClick={() => setShowFilters(!showFilters)}
+          aria-expanded={showFiltersPanel}
+        >
+          <Filter className="h-4 w-4" />
+          Filters
+          {activeFilterCount > 0 && (
+            <Badge variant="default" className="ml-1 h-5 px-1.5 text-xs">
+              {activeFilterCount}
+            </Badge>
+          )}
+        </Button>
+        {canBulkEdit && !selectionMode && members.length > 1 && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9"
+            onClick={() => setSelectionMode(true)}
+          >
+            <CheckSquare className="h-4 w-4 mr-1" />
+            Select
+          </Button>
+        )}
+      </TeamToolbar>
 
-        {/* Filter Bar */}
-        {showFiltersPanel && (
+      {showFiltersPanel && (
+        <TeamFilterPanel
+          onClose={urlBranchFilterActive ? undefined : () => setShowFilters(false)}
+        >
           <MemberFilters
             branches={availableBranches}
             filters={filtersForUi}
             onFiltersChange={setFilters}
           />
-        )}
-      </div>
+        </TeamFilterPanel>
+      )}
 
       {/* Members List */}
       {filteredMembers.length === 0 ? (
-        <div className="text-center py-8 text-muted-foreground">
-          {search || activeFilterCount > 0
-            ? "No members match your filters"
-            : "No members found"}
-        </div>
+        <TeamEmptyState
+          icon={Users}
+          title={search || activeFilterCount > 0 ? "No matching members" : "No members yet"}
+          description={
+            search || activeFilterCount > 0
+              ? "Try adjusting your search or filters to find team members."
+              : "Invite colleagues to collaborate on boards and tasks."
+          }
+          action={
+            search || activeFilterCount > 0 ? undefined : (
+              (currentUserRole === "owner" || currentUserRole === "admin") ? (
+                <Button onClick={() => setShowInviteDialog(true)}>
+                  <UserPlus className="mr-2 h-4 w-4" />
+                  Invite member
+                </Button>
+              ) : undefined
+            )
+          }
+        />
       ) : (
         <motion.div
           variants={staggerContainer}
@@ -612,19 +650,28 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
       )}
 
       {/* Remove Confirmation Dialog */}
+      <InviteMemberDialog
+        orgId={orgId}
+        open={showInviteDialog}
+        onOpenChange={setShowInviteDialog}
+      />
+
       <Dialog open={!!memberToRemove} onOpenChange={() => setMemberToRemove(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Remove team member?</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to remove{" "}
-              <span className="font-medium text-foreground">
-                {memberToRemove?.displayName || memberToRemove?.email}
-              </span>{" "}
-              from the team? They will lose access to all organization workspaces.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
+        <DialogContent className={teamDialogContentClass}>
+          <TeamDialogHeader
+            icon={UserMinus}
+            title="Remove team member?"
+            description={
+              <>
+                Are you sure you want to remove{" "}
+                <span className="font-medium text-foreground">
+                  {memberToRemove?.displayName || memberToRemove?.email}
+                </span>{" "}
+                from the team? They will lose access to all organization workspaces.
+              </>
+            }
+          />
+          <TeamDialogFooter>
             <Button variant="outline" onClick={() => setMemberToRemove(null)}>
               Cancel
             </Button>
@@ -632,11 +679,11 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
               variant="destructive"
               onClick={handleRemove}
               loading={removeMember.isPending}
-              loadingText="Removing member..."
+              loadingText="Removing..."
             >
-              Remove
+              Remove member
             </Button>
-          </DialogFooter>
+          </TeamDialogFooter>
         </DialogContent>
       </Dialog>
 

@@ -21,6 +21,14 @@ const PatchPreferencesSchema = z.object({
     .optional(),
   /** App IDs pinned as shortcuts in the navbar */
   app_shortcuts: z.array(z.string()).optional(),
+  product_tour: z
+    .object({
+      completed: z.record(z.string(), z.boolean()).optional(),
+      dismissed: z.boolean().optional(),
+      /** @deprecated Legacy linear tour flag — still accepted for migration. */
+      dashboard_completed: z.boolean().optional(),
+    })
+    .optional(),
   // Add more preference groups as needed - schema is extensible
 }).strict();
 
