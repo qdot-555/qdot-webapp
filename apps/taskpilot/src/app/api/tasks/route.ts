@@ -29,10 +29,15 @@ const recurrenceConfigSchema = z
   .optional()
   .nullable();
 
+const optionalUuid = z.preprocess(
+  (val) => (val === "" || val === null ? undefined : val),
+  z.string().uuid().optional()
+);
+
 const CreateBody = z.object({
   boardId: z.string().uuid(),
-  orgId: z.string().uuid().optional(),
-  workspaceId: z.string().uuid().optional(),
+  orgId: optionalUuid,
+  workspaceId: optionalUuid,
   columnId: z.string().uuid(),
   title: z.string().min(1).max(200),
   description: z.string().max(RICHTEXT_MAX_HTML).optional().nullable(),
@@ -83,7 +88,11 @@ export async function POST(req: NextRequest) {
 
     // Validate board exists and get workspaceId for customer validation
     const [boardRow] = await db
-      .select({ workspaceId: boards.workspaceId, taskAddMode: boards.taskAddMode })
+      .select({
+        workspaceId: boards.workspaceId,
+        orgId: boards.orgId,
+        taskAddMode: boards.taskAddMode,
+      })
       .from(boards)
       .where(eq(boards.id, boardId))
       .limit(1);
@@ -97,6 +106,8 @@ export async function POST(req: NextRequest) {
       );
     }
     const boardWorkspaceId = boardRow.workspaceId;
+    const effectiveOrgId = orgId ?? boardRow.orgId ?? null;
+    const effectiveWorkspaceId = workspaceId ?? boardWorkspaceId ?? null;
 
     const [columnRow] = await db
       .select({ columnKind: columns.columnKind })
@@ -139,8 +150,8 @@ export async function POST(req: NextRequest) {
       .insert(tasks)
       .values({
         boardId,
-        orgId: orgId ?? null,
-        workspaceId: workspaceId ?? null,
+        orgId: effectiveOrgId,
+        workspaceId: effectiveWorkspaceId,
         columnId,
         title,
         description: descriptionHtml,
@@ -185,8 +196,8 @@ export async function POST(req: NextRequest) {
       const firstInstanceDue = new Date(now.getTime() + 60000); // 1 minute from now
       await db.insert(tasks).values({
         boardId,
-        orgId: orgId ?? null,
-        workspaceId: workspaceId ?? null,
+        orgId: effectiveOrgId,
+        workspaceId: effectiveWorkspaceId,
         columnId,
         title,
         description: descriptionHtml,
@@ -275,11 +286,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Index + notify @mentions in the description (fire-and-forget)
-    if (task && orgId && descriptionHtml) {
+    if (task && effectiveOrgId && descriptionHtml) {
       try {
         const resolved = await resolveAndValidateMentions(descriptionHtml, {
-          orgId,
-          workspaceId: workspaceId ?? null,
+          orgId: effectiveOrgId,
+          workspaceId: effectiveWorkspaceId,
           createdByUserId: user.id,
         });
         if (resolved.length > 0) {
@@ -290,7 +301,7 @@ export async function POST(req: NextRequest) {
                 sourceType: "task_description",
                 sourceId: task.id,
                 taskId: task.id,
-                orgId,
+                orgId: effectiveOrgId,
                 createdByUserId: user.id,
               },
               resolved

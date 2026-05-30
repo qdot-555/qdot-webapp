@@ -134,7 +134,7 @@ export default async function BoardPage(context: {
     <BoardClient
       boardName={boardRow.name}
       boardId={boardId}
-      boardOrgId={boardRow.orgId ?? ""}
+      boardOrgId={boardRow.orgId ?? ctx.activeWorkspace.orgId ?? ""}
       boardWorkspaceId={ctx.activeWorkspace.id}
       columns={cols}
       tasks={tasksWithAssignee}

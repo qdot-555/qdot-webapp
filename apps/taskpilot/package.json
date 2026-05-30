@@ -16,6 +16,7 @@
     "drizzle:generate": "drizzle-kit generate",
     "drizzle:push": "drizzle-kit push",
     "db:apply-labels": "tsx scripts/apply-migration-0018.ts",
+    "db:apply-mentions": "tsx scripts/apply-migration-0036.ts",
     "db:rls": "tsx scripts/apply-rls.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:seed:credentials": "tsx scripts/seed-credential-types.ts"
