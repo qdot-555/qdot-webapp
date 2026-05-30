@@ -234,7 +234,7 @@ export default function TeamManagement() {
   const { data: invitationsData } = useOrganizationInvitations(orgId);
   const memberCount = membersData?.members?.length ?? 0;
   const pendingInviteCount =
-    invitationsData?.invitations?.filter((i) => i.status === "pending").length ?? 0;
+    invitationsData?.invitations?.filter((inv: { status: string }) => inv.status === "pending").length ?? 0;
 
   if (isLoading) {
     return <LoadingSkeleton />;
