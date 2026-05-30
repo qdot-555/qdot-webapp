@@ -1,17 +1,36 @@
 "use client";
+
 import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { toast } from "sonner";
-import { CheckCircle2, ArrowRight, User, Building2, Rocket } from "lucide-react";
+import {
+  CheckCircle2,
+  ArrowRight,
+  ArrowLeft,
+  User,
+  LayoutDashboard,
+  Rocket,
+  type LucideIcon,
+} from "lucide-react";
+import { AuthLayout } from "@/components/auth/AuthLayout";
+import { OnboardingStepIndicator } from "@/components/onboarding/OnboardingStepIndicator";
+import { OptionalFormSection } from "@/components/onboarding/OptionalFormSection";
 import { Button } from "@/components/ui/button";
 import { LoadingOverlay } from "@/components/ui/loading-overlay";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { FormField } from "@/components/ui/form-field";
-import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
+import { StickyFormLayout } from "@/components/ui/sticky-form-layout";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
+import { formatDisplayName } from "@/lib/format-display-name";
 import { useFormValidation, type FieldConfig } from "@/lib/hooks/useFormValidation";
 import {
   validateName,
@@ -19,6 +38,47 @@ import {
   validatePinCode,
   validateOptionalText,
 } from "@/lib/validations/form-validation";
+import {
+  validateCity,
+  validateCountry,
+  validateState,
+} from "@/lib/location/validate-location";
+import { DEFAULT_COUNTRY } from "@/lib/location/countries";
+import { LocationFields } from "@/components/location/LocationFields";
+import type { ProfileData } from "@/lib/validations/profile";
+import { cn } from "@/lib/utils";
+
+function mergeSavedProfileIntoForm(
+  prev: ProfileFormData,
+  saved: ProfileData | null | undefined,
+  metadata: Record<string, unknown>,
+  oauthDisplayName: string
+): ProfileFormData {
+  const metaPhone =
+    typeof metadata.phone_number === "string" ? metadata.phone_number : "";
+  const metaPin =
+    typeof metadata.pin_code === "string" ? metadata.pin_code : "";
+
+  return {
+    ...prev,
+    displayName:
+      (saved?.displayName && saved.displayName.trim()) ||
+      oauthDisplayName ||
+      prev.displayName,
+    phoneNumber: saved?.phoneNumber?.trim() || metaPhone || prev.phoneNumber,
+    pinCode: saved?.pinCode?.trim() || metaPin || prev.pinCode,
+    city: saved?.city?.trim() || (metadata.city as string) || prev.city,
+    state: saved?.state?.trim() || (metadata.state as string) || prev.state,
+    country:
+      saved?.country?.trim() ||
+      (metadata.country as string) ||
+      prev.country ||
+      DEFAULT_COUNTRY,
+    jobTitle: saved?.jobTitle?.trim() || prev.jobTitle,
+    department: saved?.department?.trim() || prev.department,
+    bio: saved?.bio?.trim() || prev.bio,
+  };
+}
 
 type Step = "loading" | "welcome" | "profile" | "complete";
 
@@ -28,7 +88,7 @@ interface UserInfo {
   avatarUrl?: string;
 }
 
-interface ProfileFormData extends Record<string, unknown> {
+interface ProfileFormData {
   displayName: string;
   phoneNumber: string;
   pinCode: string;
@@ -40,39 +100,98 @@ interface ProfileFormData extends Record<string, unknown> {
   bio: string;
 }
 
-// Form validators configuration - matches standard signup form
+const ONBOARDING_CARD_CLASS =
+  "w-full border-white/50 bg-card/95 shadow-xl backdrop-blur-md md:border-border/60 md:bg-card";
+
+/** Keeps long profile forms within the viewport with visible action buttons */
+const ONBOARDING_PROFILE_CARD_CLASS =
+  "flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-h-[calc(100dvh-2.5rem)]";
+
 const formValidators: Partial<Record<keyof ProfileFormData, FieldConfig>> = {
   displayName: { validator: (v) => validateName(v as string, "Name") },
   phoneNumber: { validator: (v) => validatePhone(v as string) },
   pinCode: { validator: (v) => validatePinCode(v as string) },
-  city: { validator: (v) => validateOptionalText(v as string, "City") },
-  state: { validator: (v) => validateOptionalText(v as string, "State") },
-  country: { validator: (v) => validateOptionalText(v as string, "Country") },
+  country: { validator: (v) => validateCountry(v as string) },
+  state: {
+    validator: (v, all) =>
+      validateState(v as string, (all?.country as string) || DEFAULT_COUNTRY),
+    dependsOn: ["country"],
+  },
+  city: {
+    validator: (v, all) =>
+      validateCity(v as string, (all?.country as string) || DEFAULT_COUNTRY),
+    dependsOn: ["country"],
+  },
   jobTitle: { validator: (v) => validateOptionalText(v as string, "Job Title") },
   department: { validator: (v) => validateOptionalText(v as string, "Department") },
   bio: { validator: (v) => validateOptionalText(v as string, "Bio", 500) },
 };
 
-// Initial form data for the profile form
 const initialFormData: ProfileFormData = {
   displayName: "",
   phoneNumber: "",
   pinCode: "",
   city: "",
   state: "",
-  country: "",
+  country: DEFAULT_COUNTRY,
   jobTitle: "",
   department: "",
   bio: "",
 };
 
+function getOnboardingStepNumber(step: Step): 1 | 2 | 3 | null {
+  if (step === "welcome") return 1;
+  if (step === "profile") return 2;
+  if (step === "complete") return 3;
+  return null;
+}
+
+function ChecklistItem({
+  icon: Icon,
+  title,
+  description,
+  status = "pending",
+}: {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  status?: "done" | "current" | "pending";
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <span
+        className={cn(
+          "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ring-1",
+          status === "done" &&
+            "bg-green-500/10 ring-green-500/25 text-green-600",
+          status === "current" &&
+            "bg-primary/10 ring-primary/20 text-primary",
+          status === "pending" &&
+            "bg-muted/80 ring-border/60 text-muted-foreground"
+        )}
+      >
+        {status === "done" ? (
+          <CheckCircle2 className="h-5 w-5" aria-hidden />
+        ) : (
+          <Icon className="h-5 w-5" aria-hidden />
+        )}
+      </span>
+      <div className="min-w-0 space-y-0.5">
+        <p className="font-medium leading-snug">{title}</p>
+        <p className="text-sm text-muted-foreground leading-relaxed">{description}</p>
+      </div>
+    </div>
+  );
+}
+
 export default function OnboardingPage() {
   const [step, setStep] = useState<Step>("loading");
   const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [locationOpen, setLocationOpen] = useState(true);
+  const [professionalOpen, setProfessionalOpen] = useState(false);
   const router = useRouter();
 
-  // Form validation hook - matches standard signup form pattern
   const {
     values: formData,
     errors,
@@ -87,7 +206,6 @@ export default function OnboardingPage() {
     validators: formValidators,
   });
 
-  // Handle input change
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       const { name, value } = e.target;
@@ -96,7 +214,6 @@ export default function OnboardingPage() {
     [setValue]
   );
 
-  // Handle field blur for validation
   const handleFieldBlur = useCallback(
     (fieldName: keyof ProfileFormData) => () => {
       handleBlur(fieldName);
@@ -104,47 +221,90 @@ export default function OnboardingPage() {
     [handleBlur]
   );
 
-  // Focus first error field after validation
+  const applyPinLookup = useCallback(
+    (result: { city: string; state: string }) => {
+      setValue("state", result.state);
+      setValue("city", result.city);
+      setValue("country", DEFAULT_COUNTRY);
+      setLocationOpen(true);
+    },
+    [setValue]
+  );
+
+  const handlePinLookupError = useCallback(() => {
+    toast.error(
+      "Could not look up this PIN code. Check the number or enter city and state manually."
+    );
+  }, []);
+
   const focusFirstError = useCallback(() => {
-    if (firstErrorField) {
-      const element = document.getElementById(firstErrorField as string);
-      element?.focus();
+    if (!firstErrorField) return;
+
+    const field = firstErrorField as string;
+    if (["pinCode", "city", "state", "country"].includes(field)) {
+      setLocationOpen(true);
     }
+    if (["jobTitle", "department", "bio"].includes(field)) {
+      setProfessionalOpen(true);
+    }
+
+    requestAnimationFrame(() => {
+      const el = document.getElementById(field);
+      el?.focus();
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
   }, [firstErrorField]);
 
-  // Fetch user info on mount
   useEffect(() => {
     async function fetchUserInfo() {
       try {
         const supabase = createSupabaseBrowser();
-        const { data: { user } } = await supabase.auth.getUser();
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        let savedProfile: ProfileData | null = null;
+        try {
+          const profileRes = await fetch("/api/profile", { cache: "no-store" });
+          if (profileRes.ok) {
+            const profileJson = (await profileRes.json()) as {
+              ok?: boolean;
+              profile?: ProfileData;
+            };
+            if (profileJson.ok && profileJson.profile) {
+              savedProfile = profileJson.profile;
+            }
+          }
+        } catch {
+          // Profile may not exist yet for brand-new users
+        }
 
         if (user?.email) {
           const metadata = user.user_metadata || {};
-          // Get display name from various possible sources
-          const displayName =
+          const rawName =
             metadata.display_name ||
             metadata.full_name ||
             metadata.name ||
             user.email.split("@")[0];
+          const displayName = formatDisplayName(String(rawName));
 
           setUserInfo({
             email: user.email,
-            displayName: displayName,
+            displayName,
             avatarUrl: metadata.avatar_url || metadata.picture,
           });
 
-          // Pre-fill the form with all available user info from metadata
-          // These fields are stored during signup in user_metadata
-          setValues((prev) => ({
-            ...prev,
-            displayName: displayName,
-            phoneNumber: metadata.phone_number || prev.phoneNumber,
-            pinCode: metadata.pin_code || prev.pinCode,
-            city: metadata.city || prev.city,
-            state: metadata.state || prev.state,
-            country: metadata.country || prev.country,
-          }));
+          setValues((prev) =>
+            mergeSavedProfileIntoForm(prev, savedProfile, metadata, displayName)
+          );
+
+          const hasLocation =
+            savedProfile?.pinCode ||
+            savedProfile?.city ||
+            savedProfile?.state;
+          if (hasLocation) {
+            setLocationOpen(true);
+          }
         }
       } catch (error) {
         console.error("Failed to fetch user info:", error);
@@ -159,7 +319,6 @@ export default function OnboardingPage() {
   async function handleProfileSubmit(e?: FormEvent) {
     if (e) e.preventDefault();
 
-    // Validate required fields
     const isValid = validateAll();
     if (!isValid) {
       focusFirstError();
@@ -192,6 +351,18 @@ export default function OnboardingPage() {
         return;
       }
 
+      const data = (await res.json()) as { ok?: boolean; profile?: ProfileData };
+      if (data.ok && data.profile) {
+        setValues((prev) =>
+          mergeSavedProfileIntoForm(
+            prev,
+            data.profile,
+            {},
+            (formData.displayName as string) || ""
+          )
+        );
+      }
+
       toast.success("Profile updated successfully!");
       setStep("complete");
     } catch {
@@ -209,74 +380,103 @@ export default function OnboardingPage() {
     router.push("/dashboard");
   }
 
-  // Loading state while fetching user info
+  const stepNumber = getOnboardingStepNumber(step);
+  const formattedWelcomeName = userInfo?.displayName
+    ? formatDisplayName(userInfo.displayName)
+    : null;
+
   if (step === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 p-4">
-        <Card className="w-full max-w-lg">
+      <AuthLayout contentClassName="max-w-lg">
+        <Card className={ONBOARDING_CARD_CLASS}>
           <CardContent className="flex flex-col items-center justify-center py-12">
-            <LoadingOverlay message="Setting up your account..." size="lg" className="py-0" />
+            <LoadingOverlay
+              message="Setting up your account..."
+              size="lg"
+              className="py-0"
+            />
           </CardContent>
         </Card>
-      </div>
+      </AuthLayout>
     );
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 p-4">
-      <Card className="w-full max-w-lg">
-        {/* Step: Welcome */}
+    <AuthLayout
+      className={
+        step === "profile"
+          ? "min-h-0 justify-center py-4 sm:py-6 md:h-screen md:max-h-screen md:overflow-hidden"
+          : undefined
+      }
+      contentClassName={
+        step === "profile"
+          ? "max-w-2xl flex max-h-full min-h-0 w-full flex-col"
+          : "max-w-lg"
+      }
+    >
+      <Card
+        className={cn(
+          ONBOARDING_CARD_CLASS,
+          step === "profile" && ONBOARDING_PROFILE_CARD_CLASS
+        )}
+      >
+        {stepNumber !== null && step !== "complete" && (
+          <div className="shrink-0 px-6 pt-6">
+            <OnboardingStepIndicator currentStep={stepNumber} />
+          </div>
+        )}
+
         {step === "welcome" && (
           <>
-            <CardHeader className="text-center">
+            <CardHeader className="text-center pb-2" data-tour="onboarding-welcome">
               {userInfo?.avatarUrl ? (
                 <Image
                   src={userInfo.avatarUrl}
-                  alt="Profile"
+                  alt=""
                   width={64}
                   height={64}
-                  className="mx-auto mb-4 h-16 w-16 rounded-full object-cover"
+                  className="mx-auto mb-4 h-16 w-16 rounded-full object-cover ring-2 ring-primary/15"
                 />
               ) : (
-                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-                  <Rocket className="h-8 w-8 text-primary" />
+                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10 ring-2 ring-primary/15">
+                  <Rocket className="h-8 w-8 text-primary" aria-hidden />
                 </div>
               )}
-              <CardTitle className="text-2xl">
-                Welcome{userInfo?.displayName ? `, ${userInfo.displayName}` : " to TaskPilot"}!
+              <CardTitle className="text-2xl font-semibold tracking-tight">
+                Welcome
+                {formattedWelcomeName ? `, ${formattedWelcomeName}` : " to TaskPilot"}!
               </CardTitle>
-              <CardDescription>
-                Your account has been created successfully. Let&apos;s get you set up for success.
+              <CardDescription className="text-base">
+                Your account is ready. A quick profile helps your team recognize you.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
-              <div className="space-y-4">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 className="h-5 w-5 text-green-500 mt-0.5" />
-                  <div>
-                    <p className="font-medium">Account Created</p>
-                    <p className="text-sm text-muted-foreground">
-                      {userInfo?.email ? `Signed in as ${userInfo.email}` : "Your account is ready to use"}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3">
-                  <User className="h-5 w-5 text-muted-foreground mt-0.5" />
-                  <div>
-                    <p className="font-medium">Complete Your Profile</p>
-                    <p className="text-sm text-muted-foreground">Add job title and department info</p>
-                  </div>
-                </div>
-                <div className="flex items-start gap-3">
-                  <Building2 className="h-5 w-5 text-muted-foreground mt-0.5" />
-                  <div>
-                    <p className="font-medium">Join or Create a Team</p>
-                    <p className="text-sm text-muted-foreground">Collaborate with your colleagues</p>
-                  </div>
-                </div>
+              <div className="space-y-4" data-tour="onboarding-checklist">
+                <ChecklistItem
+                  icon={CheckCircle2}
+                  title="Account created"
+                  description={
+                    userInfo?.email
+                      ? `Signed in as ${userInfo.email}`
+                      : "Your account is ready to use"
+                  }
+                  status="done"
+                />
+                <ChecklistItem
+                  icon={User}
+                  title="Complete your profile"
+                  description="Name, phone, PIN, and optional location & work info"
+                  status="current"
+                />
+                <ChecklistItem
+                  icon={LayoutDashboard}
+                  title="Open your workspace"
+                  description="Create boards and invite teammates anytime from settings"
+                  status="pending"
+                />
               </div>
 
-              <div className="flex gap-3">
+              <div className="flex gap-3" data-tour="onboarding-actions">
                 <Button variant="outline" onClick={handleSkip} className="flex-1">
                   Skip for now
                 </Button>
@@ -289,277 +489,244 @@ export default function OnboardingPage() {
           </>
         )}
 
-        {/* Step: Profile - matches standard signup form layout and styling */}
         {step === "profile" && (
           <>
-            <CardHeader>
-              <CardTitle>Complete Your Profile</CardTitle>
+            <CardHeader className="shrink-0 space-y-1 pb-2">
+              <CardTitle className="text-2xl font-semibold tracking-tight">
+                Complete your profile
+              </CardTitle>
               <CardDescription>
-                Fill in your details to complete your registration for {process.env.NEXT_PUBLIC_APP_NAME || "TaskPilot"}
+                Fill in your details for{" "}
+                {process.env.NEXT_PUBLIC_APP_NAME || "TaskPilot"}. You can update
+                these later in settings.
               </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="flex min-h-0 flex-1 flex-col pb-4">
               <form
                 onSubmit={handleProfileSubmit}
                 aria-label="Complete profile form"
                 noValidate
+                className="flex min-h-0 flex-1 flex-col"
               >
                 <StickyFormLayout
-                  maxHeight="calc(100vh - 350px)"
+                  fillParent
+                  actionsClassName="bg-card/95 backdrop-blur-sm px-1 -mx-1"
                   actions={
-                    <div className="flex gap-3">
+                    <div className="space-y-2">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setStep("welcome")}
+                          disabled={isLoading}
+                          className="w-full sm:w-auto sm:shrink-0"
+                        >
+                          <ArrowLeft className="mr-2 h-4 w-4" />
+                          Back
+                        </Button>
+                        <Button
+                          type="submit"
+                          loading={isLoading}
+                          loadingText="Saving..."
+                          disabled={isLoading}
+                          className="flex-1"
+                        >
+                          Save & continue
+                          <ArrowRight className="ml-2 h-4 w-4" />
+                        </Button>
+                      </div>
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="link"
                         onClick={handleSkip}
                         disabled={isLoading}
-                        className="flex-1"
+                        className="h-auto w-full py-0 text-muted-foreground"
                       >
                         Skip for now
-                      </Button>
-                      <Button
-                        type="submit"
-                        loading={isLoading}
-                        loadingText="Saving..."
-                        disabled={isLoading}
-                        className="flex-1"
-                      >
-                        Complete Profile
-                        <ArrowRight className="ml-2 h-4 w-4" />
                       </Button>
                     </div>
                   }
                 >
-                  <div className="space-y-4">
-                    {/* Live region for form-level announcements */}
+                  <div className="space-y-6">
                     <div aria-live="assertive" aria-atomic="true" className="sr-only">
                       {Object.values(errors).filter(Boolean).length > 0 &&
                         `Form has ${Object.values(errors).filter(Boolean).length} errors`}
                     </div>
 
-                    {/* Account Information Section - matches standard signup form */}
-                <fieldset className="space-y-4">
-                  <legend className="text-sm font-medium text-muted-foreground mb-2">
-                    Account Information
-                  </legend>
+                    <fieldset className="space-y-4">
+                      <legend className="text-sm font-medium text-muted-foreground mb-2">
+                        Account information
+                      </legend>
 
-                  {/* Row 1: Name and Phone */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <FormField
-                      id="displayName"
-                      label="Name"
-                      required
-                      error={errors.displayName}
-                      touched={touched.displayName}
-                      showSuccess
-                      disabled={isLoading}
-                    >
-                      <Input
-                        name="displayName"
-                        type="text"
-                        placeholder="John Doe"
-                        value={formData.displayName as string}
-                        onChange={handleChange}
-                        onBlur={handleFieldBlur("displayName")}
-                        autoComplete="name"
-                        autoFocus
-                        disabled={isLoading}
-                      />
-                    </FormField>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <FormField
+                          id="displayName"
+                          label="Name"
+                          required
+                          error={errors.displayName}
+                          touched={touched.displayName}
+                          showSuccess
+                          disabled={isLoading}
+                        >
+                          <Input
+                            name="displayName"
+                            type="text"
+                            placeholder="John Doe"
+                            value={formData.displayName as string}
+                            onChange={handleChange}
+                            onBlur={handleFieldBlur("displayName")}
+                            autoComplete="name"
+                            autoFocus
+                            disabled={isLoading}
+                          />
+                        </FormField>
 
-                    <FormField
-                      id="phoneNumber"
-                      label="Phone Number"
-                      required
-                      error={errors.phoneNumber}
-                      touched={touched.phoneNumber}
-                      showSuccess
-                      disabled={isLoading}
-                      hint="Include country code (e.g., +91)"
-                    >
-                      <Input
-                        name="phoneNumber"
-                        type="tel"
-                        inputMode="tel"
-                        placeholder="+91 98765 43210"
-                        value={formData.phoneNumber as string}
-                        onChange={handleChange}
-                        onBlur={handleFieldBlur("phoneNumber")}
-                        autoComplete="tel"
-                        disabled={isLoading}
-                      />
-                    </FormField>
-                  </div>
+                        <FormField
+                          id="phoneNumber"
+                          label="Phone number"
+                          required
+                          error={errors.phoneNumber}
+                          touched={touched.phoneNumber}
+                          showSuccess
+                          disabled={isLoading}
+                          hint="Include country code (e.g., +91)"
+                        >
+                          <Input
+                            name="phoneNumber"
+                            type="tel"
+                            inputMode="tel"
+                            placeholder="+91 90000 00000"
+                            value={formData.phoneNumber as string}
+                            onChange={handleChange}
+                            onBlur={handleFieldBlur("phoneNumber")}
+                            autoComplete="tel"
+                            disabled={isLoading}
+                          />
+                        </FormField>
+                      </div>
 
-                  {/* Row 2: Pin Code (Email is pre-filled from OAuth) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <FormField
-                      id="email-display"
-                      label="Email"
-                      disabled
-                    >
-                      <Input
-                        name="email-display"
-                        type="email"
-                        value={userInfo?.email || ""}
+                      <FormField
+                        id="email-display"
+                        label="Email"
                         disabled
-                        className="bg-muted"
-                      />
-                    </FormField>
+                        hint="From your sign-in provider and cannot be changed here."
+                      >
+                        <Input
+                          name="email-display"
+                          type="email"
+                          value={userInfo?.email || ""}
+                          disabled
+                          className="bg-muted"
+                        />
+                      </FormField>
+                    </fieldset>
 
-                    <FormField
-                      id="pinCode"
-                      label="Pin Code"
-                      required
-                      error={errors.pinCode}
-                      touched={touched.pinCode}
-                      showSuccess
-                      disabled={isLoading}
+                    <OptionalFormSection
+                      title="Location details"
+                      description="PIN required · city & state auto-fill for India"
+                      open={locationOpen}
+                      onOpenChange={setLocationOpen}
                     >
-                      <Input
-                        name="pinCode"
-                        type="text"
-                        inputMode="numeric"
-                        placeholder="123456"
-                        value={formData.pinCode as string}
-                        onChange={handleChange}
-                        onBlur={handleFieldBlur("pinCode")}
-                        autoComplete="postal-code"
+                      <LocationFields
+                        values={{
+                          country: (formData.country as string) || DEFAULT_COUNTRY,
+                          state: formData.state as string,
+                          city: formData.city as string,
+                        }}
+                        pinCode={formData.pinCode as string}
+                        pinCodeRequired
+                        onPinCodeLookup={applyPinLookup}
+                        onPinLookupError={handlePinLookupError}
+                        onChange={(field, value) =>
+                          setValue(
+                            field as keyof ProfileFormData,
+                            value
+                          )
+                        }
+                        onBlur={(field) =>
+                          handleBlur(field as keyof ProfileFormData)
+                        }
+                        errors={{
+                          country: errors.country,
+                          state: errors.state,
+                          city: errors.city,
+                          pinCode: errors.pinCode,
+                        }}
+                        touched={{
+                          country: touched.country,
+                          state: touched.state,
+                          city: touched.city,
+                          pinCode: touched.pinCode,
+                        }}
                         disabled={isLoading}
                       />
-                    </FormField>
-                  </div>
-                </fieldset>
+                    </OptionalFormSection>
 
-                {/* Location Details Section (Optional) - matches standard signup form */}
-                <fieldset className="space-y-4">
-                  <legend className="text-sm font-medium text-muted-foreground mb-2">
-                    Location Details <span className="text-xs font-normal">(Optional)</span>
-                  </legend>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <FormField
-                      id="city"
-                      label="City"
-                      error={errors.city}
-                      touched={touched.city}
-                      disabled={isLoading}
+                    <OptionalFormSection
+                      title="Professional details (optional)"
+                      description="Job title, department, and bio"
+                      open={professionalOpen}
+                      onOpenChange={setProfessionalOpen}
                     >
-                      <Input
-                        name="city"
-                        type="text"
-                        placeholder="Mumbai"
-                        value={formData.city as string}
-                        onChange={handleChange}
-                        onBlur={handleFieldBlur("city")}
-                        autoComplete="address-level2"
-                        disabled={isLoading}
-                      />
-                    </FormField>
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <FormField
+                            id="jobTitle"
+                            label="Job title"
+                            error={errors.jobTitle}
+                            touched={touched.jobTitle}
+                            disabled={isLoading}
+                          >
+                            <Input
+                              name="jobTitle"
+                              type="text"
+                              placeholder="e.g. Software Engineer"
+                              value={formData.jobTitle as string}
+                              onChange={handleChange}
+                              onBlur={handleFieldBlur("jobTitle")}
+                              autoComplete="organization-title"
+                              disabled={isLoading}
+                            />
+                          </FormField>
 
-                    <FormField
-                      id="state"
-                      label="State"
-                      error={errors.state}
-                      touched={touched.state}
-                      disabled={isLoading}
-                    >
-                      <Input
-                        name="state"
-                        type="text"
-                        placeholder="Maharashtra"
-                        value={formData.state as string}
-                        onChange={handleChange}
-                        onBlur={handleFieldBlur("state")}
-                        autoComplete="address-level1"
-                        disabled={isLoading}
-                      />
-                    </FormField>
+                          <FormField
+                            id="department"
+                            label="Department"
+                            error={errors.department}
+                            touched={touched.department}
+                            disabled={isLoading}
+                          >
+                            <Input
+                              name="department"
+                              type="text"
+                              placeholder="e.g. Engineering"
+                              value={formData.department as string}
+                              onChange={handleChange}
+                              onBlur={handleFieldBlur("department")}
+                              disabled={isLoading}
+                            />
+                          </FormField>
+                        </div>
 
-                    <FormField
-                      id="country"
-                      label="Country"
-                      error={errors.country}
-                      touched={touched.country}
-                      disabled={isLoading}
-                    >
-                      <Input
-                        name="country"
-                        type="text"
-                        placeholder="India"
-                        value={formData.country as string}
-                        onChange={handleChange}
-                        onBlur={handleFieldBlur("country")}
-                        autoComplete="country-name"
-                        disabled={isLoading}
-                      />
-                    </FormField>
-                  </div>
-                </fieldset>
-
-                {/* Professional Details Section (Optional) */}
-                <fieldset className="space-y-4">
-                  <legend className="text-sm font-medium text-muted-foreground mb-2">
-                    Professional Details <span className="text-xs font-normal">(Optional)</span>
-                  </legend>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <FormField
-                      id="jobTitle"
-                      label="Job Title"
-                      error={errors.jobTitle}
-                      touched={touched.jobTitle}
-                      disabled={isLoading}
-                    >
-                      <Input
-                        name="jobTitle"
-                        type="text"
-                        placeholder="e.g. Software Engineer"
-                        value={formData.jobTitle as string}
-                        onChange={handleChange}
-                        onBlur={handleFieldBlur("jobTitle")}
-                        autoComplete="organization-title"
-                        disabled={isLoading}
-                      />
-                    </FormField>
-
-                    <FormField
-                      id="department"
-                      label="Department"
-                      error={errors.department}
-                      touched={touched.department}
-                      disabled={isLoading}
-                    >
-                      <Input
-                        name="department"
-                        type="text"
-                        placeholder="e.g. Engineering"
-                        value={formData.department as string}
-                        onChange={handleChange}
-                        onBlur={handleFieldBlur("department")}
-                        disabled={isLoading}
-                      />
-                    </FormField>
-                  </div>
-
-                  <FormField
-                    id="bio"
-                    label="Bio"
-                    error={errors.bio}
-                    touched={touched.bio}
-                    disabled={isLoading}
-                  >
-                    <Textarea
-                      name="bio"
-                      placeholder="Tell us a bit about yourself..."
-                      value={formData.bio as string}
-                      onChange={handleChange}
-                      onBlur={handleFieldBlur("bio")}
-                      disabled={isLoading}
-                      rows={3}
-                    />
-                  </FormField>
-                </fieldset>
+                        <FormField
+                          id="bio"
+                          label="Bio"
+                          error={errors.bio}
+                          touched={touched.bio}
+                          disabled={isLoading}
+                        >
+                          <Textarea
+                            name="bio"
+                            placeholder="Tell us a bit about yourself..."
+                            value={formData.bio as string}
+                            onChange={handleChange}
+                            onBlur={handleFieldBlur("bio")}
+                            disabled={isLoading}
+                            rows={3}
+                          />
+                        </FormField>
+                      </div>
+                    </OptionalFormSection>
                   </div>
                 </StickyFormLayout>
               </form>
@@ -567,27 +734,37 @@ export default function OnboardingPage() {
           </>
         )}
 
-        {/* Step: Complete */}
         {step === "complete" && (
           <>
-            <CardHeader className="text-center">
-              <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-green-100">
-                <CheckCircle2 className="h-8 w-8 text-green-600" />
+            <div className="shrink-0 px-6 pt-6">
+              <OnboardingStepIndicator currentStep={3} variant="success" />
+            </div>
+            <CardHeader className="text-center pb-2">
+              <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-green-500/10 ring-2 ring-green-500/20">
+                <CheckCircle2 className="h-8 w-8 text-green-600" aria-hidden />
               </div>
-              <CardTitle className="text-2xl">You&apos;re All Set!</CardTitle>
-              <CardDescription>
-                Your account is ready. Start managing your tasks and projects.
+              <CardTitle className="text-2xl font-semibold tracking-tight">
+                You&apos;re all set!
+              </CardTitle>
+              <CardDescription className="text-base">
+                {formattedWelcomeName
+                  ? `${formattedWelcomeName}, your workspace is ready.`
+                  : "Your workspace is ready."}{" "}
+                Create your first board or explore reports from the dashboard.
               </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-3">
               <Button onClick={goToDashboard} className="w-full">
-                Go to Dashboard
+                Go to dashboard
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
+              <p className="text-center text-xs text-muted-foreground">
+                You can finish your profile anytime under Settings → Profile.
+              </p>
             </CardContent>
           </>
         )}
       </Card>
-    </div>
+    </AuthLayout>
   );
 }

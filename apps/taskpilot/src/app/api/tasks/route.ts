@@ -7,8 +7,16 @@ import { getServerUser } from "@/lib/auth";
 import { sendTaskCreatedEmail } from "@/lib/email";
 import { recordDelegation } from "@/lib/delegation";
 import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
+import {
+  notifyNewMentions,
+  resolveAndValidateMentions,
+  syncMentions,
+} from "@/lib/mentions/server";
+import { prepareRichText } from "@/lib/richtext/sanitize";
+import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
+const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
 
 const recurrenceConfigSchema = z
   .object({
@@ -27,11 +35,13 @@ const CreateBody = z.object({
   workspaceId: z.string().uuid().optional(),
   columnId: z.string().uuid(),
   title: z.string().min(1).max(200),
-  description: z.string().max(4000).optional().nullable(),
+  description: z.string().max(RICHTEXT_MAX_HTML).optional().nullable(),
   priority: prioritySchema.optional(),
   assigneeUserId: z.string().uuid().optional().nullable(),
   customerId: z.string().uuid().optional().nullable(),
   dueDate: z.string().optional().nullable(),
+  originalEstimateMinutes: estimateMinutesSchema.optional().nullable(),
+  remainingEstimateMinutes: estimateMinutesSchema.optional().nullable(),
   recurrenceType: z.enum(["none", "daily", "weekly", "monthly", "custom", "minute"]).optional(),
   recurrenceConfig: recurrenceConfigSchema,
 });
@@ -56,9 +66,20 @@ export async function POST(req: NextRequest) {
       assigneeUserId,
       customerId,
       dueDate,
+      originalEstimateMinutes,
+      remainingEstimateMinutes,
       recurrenceType,
       recurrenceConfig,
     } = parsed;
+
+    const preparedDesc = prepareRichText(description, {
+      maxPlain: RICHTEXT_MAX_PLAIN.description,
+      required: false,
+    });
+    if (!preparedDesc.ok) {
+      return NextResponse.json({ ok: false, error: preparedDesc.error }, { status: 400 });
+    }
+    const descriptionHtml = preparedDesc.html || null;
 
     // Validate board exists and get workspaceId for customer validation
     const [boardRow] = await db
@@ -108,6 +129,9 @@ export async function POST(req: NextRequest) {
 
     const hasRecurrence =
       recurrenceType && recurrenceType !== "none";
+    const normalizedOriginalEstimateMinutes = originalEstimateMinutes ?? null;
+    const normalizedRemainingEstimateMinutes =
+      remainingEstimateMinutes ?? normalizedOriginalEstimateMinutes;
     const now = new Date();
     const initialLastGenerated =
       hasRecurrence && dueDate ? new Date(dueDate) : hasRecurrence ? now : null;
@@ -119,11 +143,13 @@ export async function POST(req: NextRequest) {
         workspaceId: workspaceId ?? null,
         columnId,
         title,
-        description: description ?? null,
+        description: descriptionHtml,
         priority: priority ?? "medium",
         assigneeUserId: assigneeUserId ?? null,
         customerId: customerId ?? null,
         dueDate: dueDate ? new Date(dueDate) : null,
+        originalEstimateMinutes: normalizedOriginalEstimateMinutes,
+        remainingEstimateMinutes: normalizedRemainingEstimateMinutes,
         completedAt: columnRow.columnKind === "done" ? now : null,
         position: Number(c),
         recurrenceType: hasRecurrence ? recurrenceType : null,
@@ -141,6 +167,8 @@ export async function POST(req: NextRequest) {
         assigneeUserId: tasks.assigneeUserId,
         customerId: tasks.customerId,
         dueDate: tasks.dueDate,
+        originalEstimateMinutes: tasks.originalEstimateMinutes,
+        remainingEstimateMinutes: tasks.remainingEstimateMinutes,
         recurrenceType: tasks.recurrenceType,
         recurrenceConfig: tasks.recurrenceConfig,
         recurrenceTemplateId: tasks.recurrenceTemplateId,
@@ -161,11 +189,13 @@ export async function POST(req: NextRequest) {
         workspaceId: workspaceId ?? null,
         columnId,
         title,
-        description: description ?? null,
+        description: descriptionHtml,
         priority: priority ?? "medium",
         assigneeUserId: assigneeUserId ?? null,
         customerId: customerId ?? null,
         dueDate: firstInstanceDue,
+        originalEstimateMinutes: normalizedOriginalEstimateMinutes,
+        remainingEstimateMinutes: normalizedRemainingEstimateMinutes,
         completedAt: null,
         position: Number(colCount),
         recurrenceType: null,
@@ -241,6 +271,43 @@ export async function POST(req: NextRequest) {
         .limit(1);
       if (cust?.userId) {
         await createNotification(cust.userId, `Task created: ${title}`);
+      }
+    }
+
+    // Index + notify @mentions in the description (fire-and-forget)
+    if (task && orgId && descriptionHtml) {
+      try {
+        const resolved = await resolveAndValidateMentions(descriptionHtml, {
+          orgId,
+          workspaceId: workspaceId ?? null,
+          createdByUserId: user.id,
+        });
+        if (resolved.length > 0) {
+          const newKeys = await db.transaction((tx) =>
+            syncMentions(
+              tx,
+              {
+                sourceType: "task_description",
+                sourceId: task.id,
+                taskId: task.id,
+                orgId,
+                createdByUserId: user.id,
+              },
+              resolved
+            )
+          );
+          await notifyNewMentions({
+            resolved,
+            newKeys,
+            sourceType: "task_description",
+            taskId: task.id,
+            boardId,
+            actorUserId: user.id,
+            excludeUserIds: assigneeUserId ? [assigneeUserId] : [],
+          });
+        }
+      } catch (err) {
+        console.error("[Tasks] Failed to sync description mentions:", err);
       }
     }
 

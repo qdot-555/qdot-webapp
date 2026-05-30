@@ -1,17 +1,18 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Users, Mail, Settings, Building2, AlertCircle, CheckCircle2, ArrowRight, ArrowLeft } from "lucide-react";
-import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
+import { useWorkspaces, useOrganizationMembers } from "@/lib/hooks/useWorkspaces";
 import { useOrganizationInvitations } from "@/lib/hooks/useInvitations";
+import { cn } from "@/lib/utils";
 import { fadeInUp, pageTransition } from "@/lib/animations";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import Link from "next/link";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import MembersTab from "./MembersTab";
 import InvitationsTab from "./InvitationsTab";
 import OrgSettingsTab from "./OrgSettingsTab";
@@ -23,17 +24,12 @@ import CreateOrganizationDialog from "@/components/workspace/CreateOrganizationD
 
 function NoOrganization({ onCreateOrg }: { onCreateOrg: () => void }) {
   return (
-    <motion.div
-      variants={fadeInUp}
-      initial="hidden"
-      animate="visible"
-      className="flex flex-col items-center justify-center py-16 px-4 text-center"
-    >
-      <div className="rounded-full bg-muted p-4 mb-4">
-        <Building2 className="h-8 w-8 text-muted-foreground" />
+    <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-6 py-12 text-center sm:px-10">
+      <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+        <Building2 className="h-6 w-6 text-muted-foreground" />
       </div>
       <h3 className="text-lg font-semibold mb-2">No Organization Found</h3>
-      <p className="text-muted-foreground mb-6 max-w-sm">
+      <p className="text-muted-foreground mb-6 mx-auto max-w-sm text-sm">
         You need to be part of an organization to manage team members.
         Create an organization or join one through an invitation.
       </p>
@@ -41,7 +37,7 @@ function NoOrganization({ onCreateOrg }: { onCreateOrg: () => void }) {
         <Building2 className="mr-2 h-4 w-4" />
         Create Organization
       </Button>
-    </motion.div>
+    </div>
   );
 }
 
@@ -53,23 +49,18 @@ function PersonalWorkspaceMessage({
   hasOrganization: boolean;
 }) {
   return (
-    <motion.div
-      variants={fadeInUp}
-      initial="hidden"
-      animate="visible"
-      className="flex flex-col items-center justify-center py-16 px-4 text-center"
-    >
-      <div className="rounded-full bg-amber-100 dark:bg-amber-900/30 p-4 mb-4">
-        <AlertCircle className="h-8 w-8 text-amber-600 dark:text-amber-400" />
+    <div className="rounded-xl border border-dashed border-amber-300/60 bg-amber-50/50 px-6 py-12 text-center dark:bg-amber-950/10 sm:px-10">
+      <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/30">
+        <AlertCircle className="h-6 w-6 text-amber-600 dark:text-amber-400" />
       </div>
       <h3 className="text-lg font-semibold mb-2">Personal Workspace Selected</h3>
-      <p className="text-muted-foreground mb-6 max-w-sm">
+      <p className="text-muted-foreground mb-6 mx-auto max-w-sm text-sm">
         Team management is available for organization workspaces.
         {hasOrganization
-          ? "Switch to your organization workspace using the workspace switcher in the header."
-          : "Create a new organization to get started."}
+          ? " Switch to your organization workspace using the workspace switcher in the header."
+          : " Create a new organization to get started."}
       </p>
-      <div className="flex gap-3">
+      <div className="flex justify-center gap-3">
         {hasOrganization ? (
           <Button variant="outline" asChild>
             <Link href="/dashboard">Go to Dashboard</Link>
@@ -81,7 +72,7 @@ function PersonalWorkspaceMessage({
           </Button>
         )}
       </div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -179,37 +170,54 @@ function WizardReturnBanner({
 // Main Component
 // ============================================================================
 
+const TEAM_TABS = ["members", "invitations", "settings"] as const;
+
+const TAB_HINTS: Record<(typeof TEAM_TABS)[number], string> = {
+  members: "View roles, search and filter members, and manage branch assignments.",
+  invitations: "Invite new people by email or share your organization switch link.",
+  settings: "Update organization details, sharing links, and danger-zone actions.",
+};
+
 export default function TeamManagement() {
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState("members");
+  const router = useRouter();
+  const pathname = usePathname();
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
-  const [showWizardBanner, setShowWizardBanner] = useState(false);
-  const [initialBranchFilter, setInitialBranchFilter] = useState<{ branchId: string; branchName: string } | null>(null);
   const { data, isLoading } = useWorkspaces();
 
-  // Read URL parameters for branch filtering and wizard return
-  useEffect(() => {
-    const tab = searchParams.get("tab");
+  const tabParam = searchParams.get("tab");
+  const activeTab =
+    tabParam && TEAM_TABS.includes(tabParam as (typeof TEAM_TABS)[number])
+      ? tabParam
+      : "members";
+
+  const initialBranchFilter = useMemo(() => {
     const branchId = searchParams.get("branchId");
     const branchName = searchParams.get("branchName");
-    const fromWizard = searchParams.get("from") === "wizard";
-
-    if (tab) {
-      setActiveTab(tab);
-    }
-
     if (branchId && branchName) {
-      setInitialBranchFilter({ branchId, branchName });
-    } else {
-      // Clear the filter if URL params are removed
-      setInitialBranchFilter(null);
+      return { branchId, branchName };
     }
-
-    // Show wizard banner if coming from wizard
-    if (fromWizard) {
-      setShowWizardBanner(true);
-    }
+    return null;
   }, [searchParams]);
+
+  const showWizardBanner = searchParams.get("from") === "wizard";
+
+  const dismissWizardBanner = useCallback(() => {
+    const p = new URLSearchParams(searchParams.toString());
+    p.delete("from");
+    const qs = p.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [pathname, router, searchParams]);
+
+  const setActiveTab = useCallback(
+    (tab: string) => {
+      const p = new URLSearchParams(searchParams.toString());
+      p.set("tab", tab);
+      const qs = p.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams]
+  );
 
   // Find workspaces
   const workspaces = data?.workspaces || [];
@@ -221,6 +229,12 @@ export default function TeamManagement() {
   const handleCreateOrg = () => {
     setShowCreateOrgDialog(true);
   };
+
+  const { data: membersData } = useOrganizationMembers(orgId);
+  const { data: invitationsData } = useOrganizationInvitations(orgId);
+  const memberCount = membersData?.members?.length ?? 0;
+  const pendingInviteCount =
+    invitationsData?.invitations?.filter((inv: { status: string }) => inv.status === "pending").length ?? 0;
 
   if (isLoading) {
     return <LoadingSkeleton />;
@@ -264,25 +278,62 @@ export default function TeamManagement() {
       {showWizardBanner && (
         <WizardReturnBanner
           orgId={orgId}
-          onDismiss={() => setShowWizardBanner(false)}
+          onDismiss={dismissWizardBanner}
         />
       )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full max-w-lg grid-cols-3">
-          <TabsTrigger value="members" className="gap-2">
-            <Users className="h-4 w-4" />
-            <span className="hidden sm:inline">Members</span>
-          </TabsTrigger>
-          <TabsTrigger value="invitations" className="gap-2">
-            <Mail className="h-4 w-4" />
-            <span className="hidden sm:inline">Invitations</span>
-          </TabsTrigger>
-          <TabsTrigger value="settings" className="gap-2">
-            <Settings className="h-4 w-4" />
-            <span className="hidden sm:inline">Settings</span>
-          </TabsTrigger>
-        </TabsList>
+        <div className="border-b border-border/80 overflow-x-auto">
+          <TabsList className="h-auto w-max justify-start rounded-none bg-transparent p-0">
+            <TabsTrigger
+              value="members"
+              className={cn(
+                "gap-2 rounded-none border-b-2 border-transparent px-4 pb-3 pt-1",
+                "data-[state=active]:border-primary data-[state=active]:bg-transparent",
+                "data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:font-semibold"
+              )}
+            >
+              <Users className="h-4 w-4" aria-hidden="true" />
+              Members
+              {memberCount > 0 ? (
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-normal tabular-nums">
+                  {memberCount}
+                </span>
+              ) : null}
+            </TabsTrigger>
+            <TabsTrigger
+              value="invitations"
+              className={cn(
+                "gap-2 rounded-none border-b-2 border-transparent px-4 pb-3 pt-1",
+                "data-[state=active]:border-primary data-[state=active]:bg-transparent",
+                "data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:font-semibold"
+              )}
+            >
+              <Mail className="h-4 w-4" aria-hidden="true" />
+              Invitations
+              {pendingInviteCount > 0 ? (
+                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-normal text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 tabular-nums">
+                  {pendingInviteCount}
+                </span>
+              ) : null}
+            </TabsTrigger>
+            <TabsTrigger
+              value="settings"
+              className={cn(
+                "gap-2 rounded-none border-b-2 border-transparent px-4 pb-3 pt-1",
+                "data-[state=active]:border-primary data-[state=active]:bg-transparent",
+                "data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:font-semibold"
+              )}
+            >
+              <Settings className="h-4 w-4" aria-hidden="true" />
+              Settings
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        <p className="text-sm text-muted-foreground">
+          {TAB_HINTS[activeTab as (typeof TEAM_TABS)[number]]}
+        </p>
 
         <AnimatePresence mode="wait">
           <motion.div
@@ -291,7 +342,7 @@ export default function TeamManagement() {
             initial="hidden"
             animate="visible"
             exit="exit"
-            className="mt-6"
+            className="mt-4"
           >
             <TabsContent value="members" className="mt-0">
               <MembersTab orgId={orgId} initialBranchFilter={initialBranchFilter} />

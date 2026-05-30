@@ -8,6 +8,11 @@ export interface StickyFormLayoutProps {
   children: React.ReactNode;
   /** Action buttons (Save, Cancel, etc.) that will stick to bottom */
   actions: React.ReactNode;
+  /**
+   * When true, fills a flex parent so actions stay visible at the bottom while
+   * only the form body scrolls. Parent must use flex column + min-h-0 + height cap.
+   */
+  fillParent?: boolean;
   /** Maximum height for the scrollable area. Defaults to "calc(100vh - 200px)" */
   maxHeight?: string;
   /** Additional className for the container */
@@ -41,6 +46,7 @@ export interface StickyFormLayoutProps {
 export function StickyFormLayout({
   children,
   actions,
+  fillParent = false,
   maxHeight = "calc(100vh - 200px)",
   className,
   contentClassName,
@@ -48,22 +54,30 @@ export function StickyFormLayout({
   showActionsBorder = true,
 }: StickyFormLayoutProps) {
   return (
-    <div className={cn("flex flex-col", className)}>
-      {/* Scrollable Content Area */}
+    <div
+      className={cn(
+        "flex flex-col",
+        fillParent && "min-h-0 flex-1",
+        className
+      )}
+    >
+      {/* Scrollable Content Area — inner padding keeps focus rings from clipping at edges */}
       <div
         className={cn(
-          "flex-1 overflow-y-auto pr-1",
+          "flex-1 overflow-y-auto overscroll-contain px-1.5 py-1 -mx-1.5",
+          fillParent && "min-h-0",
           contentClassName
         )}
-        style={{ maxHeight }}
+        style={fillParent ? undefined : { maxHeight }}
       >
         {children}
       </div>
-      
-      {/* Sticky Action Buttons */}
+
+      {/* Action buttons — pinned in fillParent mode, sticky otherwise */}
       <div
         className={cn(
-          "sticky bottom-0 bg-background pt-4 pb-2 mt-4",
+          "bg-background pt-4 pb-2",
+          fillParent ? "mt-0 shrink-0" : "sticky bottom-0 mt-4",
           showActionsBorder && "border-t",
           actionsClassName
         )}

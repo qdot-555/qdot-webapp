@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, Info } from "lucide-react";
@@ -16,8 +16,8 @@ import { WorkloadDrilldownSheet, type DrilldownState } from "@/components/worklo
 import { WorkloadFilters } from "@/components/workload/WorkloadFilters";
 import { WorkloadHeader } from "@/components/workload/WorkloadHeader";
 import { WorkloadKpiCards } from "@/components/workload/WorkloadKpiCards";
+import { WorklogInsights } from "@/components/workload/WorklogInsights";
 import {
-  isWorkloadFiltersEqual,
   parseWorkloadFilters,
   toSearchParams,
 } from "@/lib/workload/dashboard";
@@ -34,7 +34,22 @@ export default function WorkloadPageClient() {
   const searchParamsKey = searchParams.toString();
   const { data: wsData, isLoading: wsLoading } = useWorkspaces();
   const activeWorkspaceId = wsData?.activeWorkspaceId;
-  const [filters, setFilters] = useState<WorkloadFiltersType>(() => parseWorkloadFilters(new URLSearchParams(searchParamsKey)));
+
+  const filters = useMemo(
+    () => parseWorkloadFilters(new URLSearchParams(searchParamsKey)),
+    [searchParamsKey]
+  );
+
+  const setFilters = useCallback(
+    (update: WorkloadFiltersType | ((prev: WorkloadFiltersType) => WorkloadFiltersType)) => {
+      const prev = parseWorkloadFilters(new URLSearchParams(searchParams.toString()));
+      const next = typeof update === "function" ? update(prev) : update;
+      const qs = toSearchParams(next).toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams]
+  );
+
   const [searchValue, setSearchValue] = useState("");
   const [drilldown, setDrilldown] = useState<DrilldownState>({
     open: false,
@@ -42,19 +57,6 @@ export default function WorkloadPageClient() {
     bucket: "allOpen",
     title: "",
   });
-
-  useEffect(() => {
-    const next = parseWorkloadFilters(new URLSearchParams(searchParamsKey));
-    setFilters((current) => (isWorkloadFiltersEqual(current, next) ? current : next));
-  }, [searchParamsKey]);
-
-  useEffect(() => {
-    const next = toSearchParams(filters).toString();
-    const current = searchParamsKey;
-    if (next !== current) {
-      router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false });
-    }
-  }, [filters, pathname, router, searchParamsKey]);
 
   const { data: boardsRes, isLoading: boardsLoading } = useQuery({
     queryKey: ["boards", "workload"],
@@ -139,16 +141,18 @@ export default function WorkloadPageClient() {
         onRefresh={() => refetch()}
       />
 
-      <WorkloadFilters
-        filters={filters}
-        boards={boardOptions}
-        members={memberOptions}
-        searchValue={searchValue}
-        onSearchChange={setSearchValue}
-        onFiltersChange={setFilters}
-        isBoardsLoading={boardsLoading}
-        isMembersLoading={membersLoading}
-      />
+      <div data-tour="reports-workload-filters">
+        <WorkloadFilters
+          filters={filters}
+          boards={boardOptions}
+          members={memberOptions}
+          searchValue={searchValue}
+          onSearchChange={setSearchValue}
+          onFiltersChange={setFilters}
+          isBoardsLoading={boardsLoading}
+          isMembersLoading={membersLoading}
+        />
+      </div>
 
       <Alert>
         <Info className="h-4 w-4" aria-hidden="true" />
@@ -184,7 +188,9 @@ export default function WorkloadPageClient() {
 
       {!isLoading && data && (
         <>
-          <WorkloadKpiCards data={data} />
+          <div data-tour="reports-workload-kpis">
+            <WorkloadKpiCards data={data} />
+          </div>
 
           <WorkloadCharts
             data={data}
@@ -198,18 +204,22 @@ export default function WorkloadPageClient() {
             }
           />
 
-          <WorkloadAssigneeTable
-            rows={filteredAssignees}
-            searchValue={searchValue}
-            onOpenDrilldown={({ assigneeUserId, bucket, title }) =>
-              setDrilldown({
-                open: true,
-                assigneeUserId,
-                bucket,
-                title,
-              })
-            }
-          />
+          <WorklogInsights data={data} />
+
+          <div data-tour="reports-workload-table">
+            <WorkloadAssigneeTable
+              rows={filteredAssignees}
+              searchValue={searchValue}
+              onOpenDrilldown={({ assigneeUserId, bucket, title }) =>
+                setDrilldown({
+                  open: true,
+                  assigneeUserId,
+                  bucket,
+                  title,
+                })
+              }
+            />
+          </div>
 
           <WorkloadDrilldownSheet
             workspaceId={activeWorkspaceId}

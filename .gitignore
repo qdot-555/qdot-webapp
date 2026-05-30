@@ -12,6 +12,8 @@ node_modules
 
 # testing
 coverage
+.playwright-mcp/
+apps/taskpilot/e2e/.auth/
 
 # next.js
 .next/
@@ -44,3 +46,8 @@ yarn-error.log*
 # VitePress
 apps/docs/.vitepress/cache
 apps/docs/.vitepress/dist
+
+# Cursor (ignore local debug logs, keep rules etc.)
+.cursor/*.log
+.cursor/debug-*.log
+.env*.local

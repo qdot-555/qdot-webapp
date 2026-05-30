@@ -57,7 +57,7 @@ const roleOptions: { value: Role; label: string; icon: React.ComponentType<{ cla
   { value: "owner", label: "Owner", icon: Crown, color: "text-amber-500" },
   { value: "admin", label: "Admin", icon: Shield, color: "text-blue-500" },
   { value: "member", label: "Member", icon: User, color: "text-green-500" },
-  { value: "viewer", label: "Viewer", icon: Eye, color: "text-gray-500" },
+  { value: "viewer", label: "Viewer", icon: Eye, color: "text-muted-foreground" },
 ];
 
 const assignmentOptions = [

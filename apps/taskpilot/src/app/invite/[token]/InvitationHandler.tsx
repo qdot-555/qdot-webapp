@@ -57,7 +57,7 @@ const INVITATION_RETURN_KEY = "invitation_return_from_auth";
 const roleConfig = {
   admin: { icon: Shield, label: "Admin", color: "text-blue-500", bg: "bg-blue-500/10" },
   member: { icon: User, label: "Member", color: "text-green-500", bg: "bg-green-500/10" },
-  viewer: { icon: Eye, label: "Viewer", color: "text-gray-500", bg: "bg-gray-500/10" },
+  viewer: { icon: Eye, label: "Viewer", color: "text-muted-foreground", bg: "bg-muted" },
 };
 
 // ============================================================================
@@ -357,7 +357,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted/30 p-4">
+    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/5 via-background to-muted/30 p-4">
       <AnimatePresence mode="wait">
         {/* Check success/declined FIRST - these should take precedence over query errors */}
         {status === "success" ? (

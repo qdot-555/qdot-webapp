@@ -9,6 +9,7 @@ export default function OrganizationHubPage() {
       title="Organization Settings"
       description="Manage all aspects of your organization from one central location"
       maxWidth="xl"
+      variant="plain"
     >
       <OrganizationHub />
     </SettingsPageLayout>

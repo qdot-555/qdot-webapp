@@ -14,7 +14,7 @@ export interface FieldConfig<T = string> {
   dependsOn?: string[];
 }
 
-export interface UseFormValidationOptions<T extends Record<string, unknown>> {
+export interface UseFormValidationOptions<T extends object> {
   initialValues: T;
   validators: Partial<Record<keyof T, FieldConfig>>;
   /** Validate on change (default: true) */
@@ -29,7 +29,7 @@ export interface FieldState {
   valid: boolean;
 }
 
-export function useFormValidation<T extends Record<string, unknown>>({
+export function useFormValidation<T extends object>({
   initialValues,
   validators,
   validateOnChange = true,
@@ -65,15 +65,17 @@ export function useFormValidation<T extends Record<string, unknown>>({
           }));
 
           // Check for dependent field validation
-          Object.entries(validators).forEach(([key, config]) => {
-            if (config?.dependsOn?.includes(fieldName as string) && touched[key as keyof T]) {
-              const depResult = validateField(key as keyof T, newValues[key as keyof T], newValues);
+          (Object.entries(validators) as [keyof T, FieldConfig | undefined][]).forEach(
+            ([key, config]) => {
+            if (config?.dependsOn?.includes(fieldName as string) && touched[key]) {
+              const depResult = validateField(key, newValues[key], newValues);
               setErrors((prevErrors) => ({
                 ...prevErrors,
                 [key]: depResult.message,
               }));
             }
-          });
+          }
+          );
         }
         
         return newValues;
@@ -126,11 +128,11 @@ export function useFormValidation<T extends Record<string, unknown>>({
     [errors, touched]
   );
 
-  // Get the first field with an error (for focus management)
+  // Get the first field with an error (for focus management after submit)
   const firstErrorField = useMemo(() => {
     const fieldNames = Object.keys(validators) as (keyof T)[];
-    return fieldNames.find((name) => errors[name] && touched[name]);
-  }, [errors, touched, validators]);
+    return fieldNames.find((name) => errors[name]);
+  }, [errors, validators]);
 
   // Reset form to initial values
   const reset = useCallback(() => {

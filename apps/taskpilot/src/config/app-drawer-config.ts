@@ -13,6 +13,7 @@ import {
   Users,
   Building2,
   FileText,
+  FileBarChart,
   type LucideIcon,
 } from "lucide-react";
 import { APP_ROUTES } from "@/lib/app-routes";
@@ -98,12 +99,21 @@ export const appDrawerItems: AppDrawerItem[] = [
     enabled: true,
   },
   {
-    id: "reports",
+    id: "workload",
     name: "Workload",
     description: "Team workload for assigned tasks",
     icon: BarChart3,
     href: APP_ROUTES.WORKLOAD,
     color: appColors.purple,
+    enabled: true,
+  },
+  {
+    id: "reports",
+    name: "Reports",
+    description: "Organization-wide reporting module",
+    icon: FileBarChart,
+    href: APP_ROUTES.REPORTS,
+    color: appColors.red,
     enabled: true,
   },
   {
@@ -166,5 +176,19 @@ export function getEnabledApps(): AppDrawerItem[] {
  */
 export function getAppById(id: string): AppDrawerItem | undefined {
   return appDrawerItems.find((app) => app.id === id);
+}
+
+/** Whether the current path matches an app drawer link (for shortcut active state). */
+export function isAppDrawerHrefActive(pathname: string, href: string): boolean {
+  if (href === "/dashboard") {
+    return pathname === "/dashboard";
+  }
+  if (href === "/board") {
+    return pathname === "/board" || pathname.startsWith("/board/");
+  }
+  if (pathname === href) {
+    return true;
+  }
+  return pathname.startsWith(`${href}/`);
 }
 

@@ -11,6 +11,7 @@ export {
   useCredentials,
   useCredentialTypes,
   useCreateCredentialType,
+  useUpdateCredentialType,
   useCredential,
   useCreateCredential,
   useUpdateCredential,
@@ -39,4 +40,13 @@ export {
   type CredentialManagerPreferences,
   type PatchPreferencesInput,
 } from "./useUserPreferences";
+export {
+  useTasksReport,
+  useWorklogReport,
+  useProductivityReport,
+  useAuditReport,
+  useCustomersReport,
+  useMembersReport,
+  reportKeys,
+} from "./useReports";
 

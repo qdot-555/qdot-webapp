@@ -27,10 +27,14 @@ export const API_ERRORS = {
   // Profile
   PROFILE_LOAD: "Failed to load profile",
   PROFILE_UPDATE: "Failed to update profile",
+  PROFILE_IDENTITY_VERIFICATION_START:
+    "Failed to verify PAN with Setu",
 
   // Company
   COMPANY_PROFILE_LOAD: "Failed to load company profile",
   COMPANY_PROFILE_UPDATE: "Failed to update company profile",
+  COMPANY_IDENTITY_VERIFICATION_START:
+    "Failed to verify GSTIN with Setu",
 
   // Tasks
   TASK_CREATE: "Failed to create task",
@@ -88,4 +92,7 @@ export const API_ERRORS = {
 
   // Workload
   WORKLOAD_LOAD: "Failed to load workload",
+
+  // Reports
+  REPORTS_LOAD: "Failed to load report",
 } as const;

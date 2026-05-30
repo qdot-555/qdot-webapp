@@ -23,6 +23,7 @@ export default function CredentialsPage() {
         title="Credential Manager"
         description="Securely store and manage external application credentials"
         maxWidth="full"
+        variant="plain"
       >
         <div className="space-y-4">
           <Skeleton className="h-10 w-full" />
@@ -40,6 +41,7 @@ export default function CredentialsPage() {
         title="Credential Manager"
         description="Securely store and manage external application credentials"
         maxWidth="lg"
+        variant="plain"
       >
         <Alert>
           <Building2 className="h-4 w-4" />
@@ -61,6 +63,7 @@ export default function CredentialsPage() {
         title="Credential Manager"
         description="Securely store and manage external application credentials"
         maxWidth="lg"
+        variant="plain"
       >
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
@@ -80,6 +83,7 @@ export default function CredentialsPage() {
       title="Credential Manager"
       description="Securely store and manage external application credentials for your organization"
       maxWidth="full"
+      variant="plain"
     >
       <CredentialDataGrid orgId={orgId!} />
     </SettingsPageLayout>

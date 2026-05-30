@@ -3,14 +3,25 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { ChevronDown, ChevronRight, LayoutGrid } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ExternalLink,
+  LayoutGrid,
+  Search,
+  X,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   settingsNavSections,
+  overviewItem,
   defaultExpandedSections,
   isRouteActive,
+  filterNavItems,
   type NavItem,
+  type NavSection,
 } from "@/config/settings-navigation";
 
 interface SettingsSidebarProps {
@@ -20,7 +31,16 @@ interface SettingsSidebarProps {
 
 export default function SettingsSidebar({ className, onNavigate }: SettingsSidebarProps) {
   const pathname = usePathname();
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(defaultExpandedSections);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(
+    defaultExpandedSections
+  );
+
+  const isSearching = searchQuery.trim().length > 0;
+  const searchResults = useMemo(
+    () => filterNavItems(searchQuery).filter((item) => item.href !== "/settings"),
+    [searchQuery]
+  );
 
   const toggleSection = (section: string) => {
     setExpandedSections((prev) => ({ ...prev, [section]: !prev[section] }));
@@ -30,64 +50,75 @@ export default function SettingsSidebar({ className, onNavigate }: SettingsSideb
     onNavigate?.();
   };
 
-  const renderNavItems = (items: NavItem[]) =>
-    items.map((item) => (
-      <Link
-        key={item.title}
-        href={item.href!}
-        onClick={handleLinkClick}
-        className={cn(
-          "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors",
-          isRouteActive(item.href!, pathname)
-            ? "bg-primary text-primary-foreground"
-            : "text-foreground hover:bg-muted"
-        )}
-      >
-        <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span>{item.title}</span>
-      </Link>
-    ));
+  const renderNavLink = (item: NavItem) => {
+    const active = isRouteActive(item.href, pathname);
+    const isExternal = item.external;
 
-  const renderSection = (key: string, title: string, items: NavItem[]) => (
-    <div key={key} className="mb-3">
-      <p className="px-3 mb-2 text-xs font-medium text-muted-foreground uppercase tracking-wider">
-        {title}
-      </p>
-      {renderNavItems(items)}
-    </div>
-  );
-
-  const renderExpandableSection = (
-    key: string,
-    title: string,
-    items: NavItem[],
-    icon?: React.ComponentType<{ className?: string }>
-  ) => {
-    const Icon = icon;
     return (
-      <div key={key} className="mb-3">
-        <Button
-          variant="ghost"
-          onClick={() => toggleSection(key)}
-          className={cn(
-            "w-full justify-between px-3 py-2 h-auto text-xs font-medium uppercase tracking-wider",
-            "text-muted-foreground hover:text-foreground hover:bg-transparent"
-          )}
-          aria-expanded={expandedSections[key]}
-        >
-          <span className="flex items-center gap-2">
-            {Icon && <Icon className="h-4 w-4" aria-hidden="true" />}
-            {title}
-          </span>
-          {expandedSections[key] ? (
-            <ChevronDown className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          )}
-        </Button>
-        {expandedSections[key] && (
-          <div className="mt-1 space-y-1 pl-2">{renderNavItems(items)}</div>
+      <Link
+        key={item.href}
+        href={item.href}
+        onClick={handleLinkClick}
+        target={isExternal ? "_blank" : undefined}
+        rel={isExternal ? "noopener noreferrer" : undefined}
+        className={cn(
+          "group flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
+          active
+            ? "bg-primary/10 font-medium text-primary"
+            : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
         )}
+        aria-current={active ? "page" : undefined}
+      >
+        <span
+          className={cn(
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors",
+            active
+              ? "bg-primary/15 text-primary"
+              : "bg-muted/60 text-muted-foreground group-hover:bg-muted"
+          )}
+        >
+          <item.icon className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1 truncate">{item.title}</span>
+        {isExternal ? (
+          <ExternalLink
+            className="h-3.5 w-3.5 shrink-0 opacity-50 group-hover:opacity-100"
+            aria-hidden="true"
+          />
+        ) : null}
+      </Link>
+    );
+  };
+
+  const renderSection = (section: NavSection) => {
+    const isExpanded = section.collapsible ? expandedSections[section.key] : true;
+
+    return (
+      <div key={section.key} className="space-y-1">
+        {section.collapsible ? (
+          <Button
+            variant="ghost"
+            onClick={() => toggleSection(section.key)}
+            className="h-8 w-full justify-between px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:bg-transparent hover:text-foreground"
+            aria-expanded={isExpanded}
+          >
+            <span>{section.title}</span>
+            <ChevronDown
+              className={cn(
+                "h-4 w-4 transition-transform",
+                isExpanded ? "rotate-0" : "-rotate-90"
+              )}
+              aria-hidden="true"
+            />
+          </Button>
+        ) : (
+          <p className="px-3 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {section.title}
+          </p>
+        )}
+        {isExpanded ? (
+          <div className="space-y-0.5">{section.items.map(renderNavLink)}</div>
+        ) : null}
       </div>
     );
   };
@@ -95,27 +126,84 @@ export default function SettingsSidebar({ className, onNavigate }: SettingsSideb
   return (
     <aside
       className={cn(
-        "flex flex-col h-full bg-sidebar text-sidebar-foreground",
+        "flex h-full flex-col bg-sidebar text-sidebar-foreground",
         className
       )}
     >
-      {/* Sidebar Header */}
-      <div className="flex items-center h-14 px-4 border-b border-sidebar-border">
-        <Link href="/dashboard" className="flex items-center gap-2 font-semibold">
-          <LayoutGrid className="h-5 w-5 text-primary" />
-          <span>TaskPilot</span>
+      {/* Back + brand */}
+      <div className="border-b border-sidebar-border px-4 py-4">
+        <Link
+          href="/dashboard"
+          onClick={handleLinkClick}
+          className="mb-4 inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          Back to app
         </Link>
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+            <LayoutGrid className="h-4 w-4 text-primary" aria-hidden="true" />
+          </span>
+          <div>
+            <p className="text-sm font-semibold leading-tight">Settings</p>
+            <p className="text-xs text-muted-foreground">TaskPilot workspace</p>
+          </div>
+        </div>
       </div>
 
-      {/* Navigation - Driven by config */}
-      <nav className="flex-1 overflow-y-auto p-3 space-y-1" aria-label="Settings navigation">
-        {settingsNavSections.map((section) =>
-          section.expandable
-            ? renderExpandableSection(section.key, section.title, section.items, section.icon)
-            : renderSection(section.key, section.title, section.items)
+      {/* Search */}
+      <div className="border-b border-sidebar-border px-3 py-3">
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search settings…"
+            className="h-9 border-sidebar-border bg-background/60 pl-9 pr-8 text-sm"
+            aria-label="Search settings"
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+              aria-label="Clear search"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Navigation */}
+      <nav
+        className="flex-1 space-y-5 overflow-y-auto p-3"
+        aria-label="Settings navigation"
+        data-tour="settings-sidebar"
+      >
+        {!isSearching ? (
+          <>
+            <div className="space-y-0.5">
+              {renderNavLink(overviewItem)}
+            </div>
+            {settingsNavSections.map(renderSection)}
+          </>
+        ) : searchResults.length > 0 ? (
+          <div className="space-y-0.5">
+            <p className="px-3 pb-1 text-xs font-medium text-muted-foreground">
+              {searchResults.length} result{searchResults.length === 1 ? "" : "s"}
+            </p>
+            {searchResults.map(renderNavLink)}
+          </div>
+        ) : (
+          <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+            No settings match &ldquo;{searchQuery}&rdquo;
+          </p>
         )}
       </nav>
     </aside>
   );
 }
-

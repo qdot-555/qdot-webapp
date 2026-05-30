@@ -5,28 +5,32 @@ import { motion } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Building2, Save, AlertTriangle, Trash2, Copy, Check, Link2 } from "lucide-react";
+import { Save, AlertTriangle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
 } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { fadeInUp, staggerContainer, staggerItem } from "@/lib/animations";
+import { staggerContainer, staggerItem } from "@/lib/animations";
+import { ORGANIZATION_CODE_MAX_LENGTH } from "@/lib/organization-code";
 import { useOrganization } from "@/lib/hooks/useWorkspaces";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import { cn } from "@/lib/utils";
+import {
+  TeamDialogFooter,
+  TeamDialogHeader,
+  TeamOrgLinkCard,
+  TeamSection,
+  teamDialogContentClass,
+} from "./team-ui";
 
 // ============================================================================
 // Schema
@@ -202,19 +206,14 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
     }
   }, [showDeleteDialog]);
 
+  const organizationCode = form.watch("organizationCode") ?? "";
+  const codeLength = organizationCode.length;
+
   if (isLoading) {
     return (
-      <div className="space-y-6">
-        <Card>
-          <CardHeader>
-            <Skeleton className="h-6 w-48" />
-            <Skeleton className="h-4 w-64" />
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-24 w-full" />
-          </CardContent>
-        </Card>
+      <div className="space-y-4">
+        <Skeleton className="h-48 w-full rounded-xl" />
+        <Skeleton className="h-32 w-full rounded-xl" />
       </div>
     );
   }
@@ -224,224 +223,165 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
       variants={staggerContainer}
       initial="hidden"
       animate="visible"
-      className="space-y-6"
+      className="space-y-5"
     >
-      {/* General Settings */}
       <motion.div variants={staggerItem}>
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Building2 className="h-5 w-5" />
-              General Settings
-            </CardTitle>
-            <CardDescription>
-              Update your organization&apos;s name and description
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="name">Organization name</Label>
-                <Input
-                  id="name"
-                  placeholder="Acme Inc."
-                  {...form.register("name")}
-                />
-                {form.formState.errors.name && (
-                  <p className="text-sm text-destructive">
-                    {form.formState.errors.name.message}
-                  </p>
-                )}
-              </div>
+        <TeamSection
+          title="General settings"
+          description="Update your organization's name, code, and description."
+        >
+          <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-5">
+            <div className="space-y-1.5">
+              <Label htmlFor="name">Organization name</Label>
+              <Input id="name" placeholder="Acme Inc." {...form.register("name")} />
+              {form.formState.errors.name ? (
+                <p className="text-xs text-destructive">{form.formState.errors.name.message}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground">The name your team will recognize.</p>
+              )}
+            </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="organizationCode" className="flex items-center gap-2">
-                  Organization Code
-                  <span className="text-xs text-muted-foreground font-normal">
-                    (Used in payroll & business operations)
-                  </span>
-                </Label>
-                <Input
-                  id="organizationCode"
-                  placeholder="ACME"
-                  maxLength={10}
-                  className="font-mono uppercase"
-                  {...form.register("organizationCode")}
-                  onChange={(e) => {
-                    e.target.value = e.target.value.toUpperCase();
-                    form.register("organizationCode").onChange(e);
-                  }}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Max 10 characters. Only uppercase letters, numbers, and hyphens allowed.
-                </p>
-                {form.formState.errors.organizationCode && (
-                  <p className="text-sm text-destructive">
-                    {form.formState.errors.organizationCode.message}
-                  </p>
-                )}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="organizationCode">Organization code</Label>
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {codeLength}/{ORGANIZATION_CODE_MAX_LENGTH}
+                </span>
               </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="description">Description (optional)</Label>
-                <Textarea
-                  id="description"
-                  placeholder="A brief description of your organization..."
-                  rows={3}
-                  {...form.register("description")}
-                />
-                {form.formState.errors.description && (
-                  <p className="text-sm text-destructive">
-                    {form.formState.errors.description.message}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex justify-end">
-                <Button
-                  type="submit"
-                  loading={updateOrg.isPending}
-                  loadingText="Saving changes..."
-                  disabled={!form.formState.isDirty || updateOrg.isPending}
-                >
-                  <Save className="mr-2 h-4 w-4" />
-                  Save changes
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      </motion.div>
-
-      {/* Share Organization Link */}
-      <motion.div variants={staggerItem}>
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Link2 className="h-5 w-5" />
-              Share Organization Link
-            </CardTitle>
-            <CardDescription>
-              Share this link to let members quickly switch to this organization
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {deepLinkUrl ? (
-              <div className="flex items-center gap-2">
-                <div className="flex-1 flex items-center gap-2 rounded-lg border bg-muted/50 p-3">
-                  <input
-                    type="text"
-                    value={deepLinkUrl}
-                    readOnly
-                    className="flex-1 bg-transparent text-sm text-muted-foreground truncate outline-none font-mono"
-                  />
-                </div>
-                <Button
-                  size="sm"
-                  variant={copied ? "default" : "outline"}
-                  onClick={handleCopyDeepLink}
-                  className="shrink-0"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="mr-1 h-4 w-4" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="mr-1 h-4 w-4" />
-                      Copy Link
-                    </>
-                  )}
-                </Button>
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                Deep link not available for this organization.
+              <p className="text-xs text-muted-foreground">
+                Short identifier used on reports, documents, and payroll exports.
               </p>
-            )}
-            <p className="mt-3 text-xs text-muted-foreground">
-              When users click this link, they&apos;ll be prompted to log in if needed,
-              then automatically switched to this organization.
-            </p>
-          </CardContent>
-        </Card>
-      </motion.div>
-
-      {/* Organization Info */}
-      <motion.div variants={staggerItem}>
-        <Card>
-          <CardHeader>
-            <CardTitle>Organization Info</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Organization Code</span>
-              <code className="bg-muted px-2 py-0.5 rounded text-xs font-mono font-semibold">
-                {org?.organizationCode}
-              </code>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Slug</span>
-              <code className="bg-muted px-2 py-0.5 rounded text-xs">
-                {org?.slug}
-              </code>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Created</span>
-              <span>{org?.createdAt ? new Date(org.createdAt).toLocaleDateString() : "—"}</span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Organization ID</span>
-              <code className="bg-muted px-2 py-0.5 rounded text-xs font-mono">
-                {orgId.slice(0, 8)}...
-              </code>
-            </div>
-          </CardContent>
-        </Card>
-      </motion.div>
-
-      {/* Danger Zone */}
-      <motion.div variants={staggerItem}>
-        <Card className="border-destructive/50">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="h-5 w-5" />
-              Danger Zone
-            </CardTitle>
-            <CardDescription>
-              Irreversible and destructive actions
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-medium">Delete organization</p>
-                <p className="text-sm text-muted-foreground">
-                  Permanently delete this organization and all its data
+              <Input
+                id="organizationCode"
+                placeholder="ACME"
+                maxLength={ORGANIZATION_CODE_MAX_LENGTH}
+                className="font-mono uppercase tracking-wide"
+                value={organizationCode}
+                onChange={(e) => {
+                  const normalized = e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
+                  form.setValue("organizationCode", normalized, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  });
+                }}
+              />
+              {form.formState.errors.organizationCode ? (
+                <p className="text-xs text-destructive">
+                  {form.formState.errors.organizationCode.message}
                 </p>
-              </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Uppercase letters, numbers, and hyphens only.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="description">Description (optional)</Label>
+              <Textarea
+                id="description"
+                placeholder="A brief description of your organization..."
+                rows={3}
+                className="resize-y min-h-[80px]"
+                {...form.register("description")}
+              />
+              {form.formState.errors.description && (
+                <p className="text-xs text-destructive">
+                  {form.formState.errors.description.message}
+                </p>
+              )}
+            </div>
+
+            <div className="flex justify-end border-t border-border/60 pt-4">
               <Button
-                variant="destructive"
-                onClick={() => setShowDeleteDialog(true)}
+                type="submit"
+                loading={updateOrg.isPending}
+                loadingText="Saving..."
+                disabled={!form.formState.isDirty || updateOrg.isPending}
               >
-                <Trash2 className="mr-2 h-4 w-4" />
-                Delete
+                <Save className="mr-2 h-4 w-4" />
+                Save changes
               </Button>
             </div>
-          </CardContent>
-        </Card>
+          </form>
+        </TeamSection>
       </motion.div>
 
-      {/* Delete Confirmation Dialog */}
+      <motion.div variants={staggerItem}>
+        {deepLinkUrl ? (
+          <TeamOrgLinkCard
+            title="Share organization link"
+            description="Let existing members switch to this organization with one click. They are prompted to sign in if needed."
+            value={deepLinkUrl}
+            onCopy={handleCopyDeepLink}
+            copied={copied}
+          />
+        ) : (
+          <TeamSection
+            title="Share organization link"
+            description="Let existing members switch to this organization with one click."
+          >
+            <p className="text-sm text-muted-foreground">
+              Deep link not available for this organization.
+            </p>
+          </TeamSection>
+        )}
+      </motion.div>
+
+      <motion.div variants={staggerItem}>
+        <TeamSection title="Organization info">
+          <dl className="grid gap-3 sm:grid-cols-2">
+            {[
+              { label: "Organization code", value: org?.organizationCode, mono: true },
+              { label: "Slug", value: org?.slug, mono: true },
+              {
+                label: "Created",
+                value: org?.createdAt ? new Date(org.createdAt).toLocaleDateString() : "—",
+              },
+              { label: "Organization ID", value: `${orgId.slice(0, 8)}…`, mono: true },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5 text-sm"
+              >
+                <dt className="text-muted-foreground">{item.label}</dt>
+                <dd className={cn("font-medium", item.mono && "font-mono text-xs")}>
+                  {item.value || "—"}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </TeamSection>
+      </motion.div>
+
+      <motion.div variants={staggerItem}>
+        <TeamSection
+          variant="danger"
+          title="Danger zone"
+          description="Irreversible and destructive actions."
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="font-medium">Delete organization</p>
+              <p className="text-sm text-muted-foreground">
+                Permanently delete this organization and all its data.
+              </p>
+            </div>
+            <Button variant="destructive" onClick={() => setShowDeleteDialog(true)}>
+              <Trash2 className="mr-2 h-4 w-4" />
+              Delete
+            </Button>
+          </div>
+        </TeamSection>
+      </motion.div>
+
       <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <DialogContent className="sm:max-w-[500px]">
-          <DialogHeader>
-            <DialogTitle>Delete Organization</DialogTitle>
-            <DialogDescription>
-              This action cannot be undone. All data will be permanently deleted.
-            </DialogDescription>
-          </DialogHeader>
+        <DialogContent className={cn(teamDialogContentClass, "sm:max-w-[500px]")}>
+          <TeamDialogHeader
+            icon={AlertTriangle}
+            title="Delete organization"
+            description="This action cannot be undone. All data will be permanently deleted."
+          />
 
           {deleteError && (
             <Alert variant="destructive">
@@ -455,14 +395,14 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
               <p>
                 Are you sure you want to delete <strong>{org?.name}</strong>?
               </p>
-              <DialogFooter>
+              <TeamDialogFooter>
                 <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>
                   Cancel
                 </Button>
                 <Button variant="destructive" onClick={handleCheckDeletion}>
                   Continue
                 </Button>
-              </DialogFooter>
+              </TeamDialogFooter>
             </div>
           )}
 
@@ -519,7 +459,7 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
                 />
               </div>
 
-              <DialogFooter>
+              <TeamDialogFooter>
                 <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>
                   Cancel
                 </Button>
@@ -528,9 +468,9 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
                   onClick={handleDeleteOrganization}
                   disabled={deleteConfirmation !== org?.slug}
                 >
-                  Delete Organization
+                  Delete organization
                 </Button>
-              </DialogFooter>
+              </TeamDialogFooter>
             </div>
           )}
 

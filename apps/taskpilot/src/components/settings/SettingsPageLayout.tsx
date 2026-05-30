@@ -1,15 +1,11 @@
 import { LucideIcon } from "lucide-react";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 /** Available max-width options for settings pages */
 export type SettingsPageWidth = "sm" | "md" | "lg" | "xl" | "full";
+
+/** `plain` drops the outer card — use for forms and data-heavy pages */
+export type SettingsPageVariant = "card" | "plain";
 
 const widthClasses: Record<SettingsPageWidth, string> = {
   sm: "max-w-2xl",
@@ -20,7 +16,7 @@ const widthClasses: Record<SettingsPageWidth, string> = {
 };
 
 export interface SettingsPageLayoutProps {
-  /** Optional icon to display in the card header */
+  /** Optional icon — shown when `showHeader` is true */
   icon?: LucideIcon;
   /** The title of the settings page */
   title: string;
@@ -32,11 +28,20 @@ export interface SettingsPageLayoutProps {
   maxWidth?: SettingsPageWidth;
   /** Additional className for the container */
   className?: string;
+  /** Optional actions aligned to the header row */
+  actions?: React.ReactNode;
+  /** When false, title/description are omitted (layout header handles them) */
+  showHeader?: boolean;
+  /** `plain` renders content directly without an outer card wrapper */
+  variant?: SettingsPageVariant;
+  /** Tour anchor id for contextual product tour (defaults to settings-page-content). */
+  dataTourId?: string;
 }
 
 /**
- * A consistent layout component for settings pages.
- * Provides a standard Card-based layout with configurable width.
+ * Consistent content shell for settings pages.
+ * Page title and breadcrumbs are provided by SettingsLayoutClient; this component
+ * focuses on content width, optional inline headers, and section spacing.
  */
 export default function SettingsPageLayout({
   icon: Icon,
@@ -45,29 +50,40 @@ export default function SettingsPageLayout({
   children,
   maxWidth = "md",
   className,
+  actions,
+  showHeader = false,
+  variant = "card",
+  dataTourId = "settings-page-content",
 }: SettingsPageLayoutProps) {
   return (
-    <div className={cn(widthClasses[maxWidth], "space-y-6", className)}>
-      <Card>
-        <CardHeader>
-          {Icon ? (
-            <div className="flex items-center gap-3">
-              <Icon className="h-6 w-6 text-primary" />
-              <div>
-                <CardTitle>{title}</CardTitle>
-                <CardDescription>{description}</CardDescription>
-              </div>
+    <div
+      className={cn(widthClasses[maxWidth], "space-y-6", className)}
+      data-tour={dataTourId}
+    >
+      {showHeader ? (
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex gap-4">
+            {Icon ? (
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10">
+                <Icon className="h-5 w-5 text-primary" aria-hidden="true" />
+              </span>
+            ) : null}
+            <div>
+              <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{description}</p>
             </div>
-          ) : (
-            <>
-              <CardTitle>{title}</CardTitle>
-              <CardDescription>{description}</CardDescription>
-            </>
-          )}
-        </CardHeader>
-        <CardContent>{children}</CardContent>
-      </Card>
+          </div>
+          {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+        </div>
+      ) : null}
+
+      {variant === "plain" ? (
+        children
+      ) : (
+        <div className="rounded-xl border border-border/80 bg-card shadow-sm">
+          <div className="p-5 sm:p-6 lg:p-8">{children}</div>
+        </div>
+      )}
     </div>
   );
 }
-

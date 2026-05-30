@@ -9,6 +9,7 @@ export default function OrganizationSetupPage() {
       title="Organization Setup"
       description="Let's get your organization set up in a few quick steps"
       maxWidth="xl"
+      variant="plain"
     >
       <OrganizationSetupWizard />
     </SettingsPageLayout>

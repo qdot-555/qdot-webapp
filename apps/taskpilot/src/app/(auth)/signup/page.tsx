@@ -23,11 +23,18 @@ import {
   validatePinCode,
   validatePassword,
   validateConfirmPassword,
-  validateOptionalText,
 } from "@/lib/validations/form-validation";
+import {
+  validateCity,
+  validateCountry,
+  validateState,
+} from "@/lib/location/validate-location";
+import { DEFAULT_COUNTRY } from "@/lib/location/countries";
+import { LocationFields } from "@/components/location/LocationFields";
+import { OptionalFormSection } from "@/components/onboarding/OptionalFormSection";
 import AuthLoadingOverlay, { type AuthLoadingStep } from "@/components/auth/AuthLoadingOverlay";
 
-interface SignupFormData extends Record<string, unknown> {
+interface SignupFormData {
   name: string;
   phoneNumber: string;
   email: string;
@@ -46,7 +53,7 @@ const initialFormData: SignupFormData = {
   pinCode: "",
   city: "",
   state: "",
-  country: "",
+  country: DEFAULT_COUNTRY,
   password: "",
   confirmPassword: "",
 };
@@ -57,9 +64,17 @@ const formValidators: Partial<Record<keyof SignupFormData, FieldConfig>> = {
   phoneNumber: { validator: (v) => validatePhone(v as string) },
   email: { validator: (v) => validateEmail(v as string) },
   pinCode: { validator: (v) => validatePinCode(v as string) },
-  city: { validator: (v) => validateOptionalText(v as string, "City") },
-  state: { validator: (v) => validateOptionalText(v as string, "State") },
-  country: { validator: (v) => validateOptionalText(v as string, "Country") },
+  country: { validator: (v) => validateCountry(v as string) },
+  state: {
+    validator: (v, all) =>
+      validateState(v as string, (all?.country as string) || DEFAULT_COUNTRY),
+    dependsOn: ["country"],
+  },
+  city: {
+    validator: (v, all) =>
+      validateCity(v as string, (all?.country as string) || DEFAULT_COUNTRY),
+    dependsOn: ["country"],
+  },
   password: { validator: (v) => validatePassword(v as string) },
   confirmPassword: {
     validator: (v, allValues) =>
@@ -80,6 +95,7 @@ function SignupPageContent() {
   const [isLoading, setIsLoading] = useState(false);
   const [isOAuthLoading, setIsOAuthLoading] = useState<"google" | "microsoft" | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [locationOpen, setLocationOpen] = useState(true);
   const [isAuthSuccess, setIsAuthSuccess] = useState(false);
   const [authLoadingStep, setAuthLoadingStep] = useState<AuthLoadingStep>("authenticating");
 
@@ -147,12 +163,34 @@ function SignupPageContent() {
     [handleBlur]
   );
 
+  const applyPinLookup = useCallback(
+    (result: { city: string; state: string }) => {
+      setValue("state", result.state);
+      setValue("city", result.city);
+      setValue("country", DEFAULT_COUNTRY);
+      setLocationOpen(true);
+    },
+    [setValue]
+  );
+
+  const handlePinLookupError = useCallback(() => {
+    toast.error(
+      "Could not look up this PIN code. Check the number or enter city and state manually."
+    );
+  }, []);
+
   // Focus first error field after validation
   const focusFirstError = useCallback(() => {
-    if (firstErrorField) {
-      const element = document.getElementById(firstErrorField as string);
-      element?.focus();
+    if (!firstErrorField) return;
+    const field = firstErrorField as string;
+    if (["pinCode", "city", "state", "country"].includes(field)) {
+      setLocationOpen(true);
     }
+    requestAnimationFrame(() => {
+      const el = document.getElementById(field);
+      el?.focus();
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
   }, [firstErrorField]);
 
   async function onSubmit(e: FormEvent) {
@@ -298,7 +336,7 @@ function SignupPageContent() {
 
       <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
       {/* Branding Area */}
-      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 p-8 text-white">
+      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-200 p-8 text-white md:bg-gradient-to-r md:from-indigo-950 md:via-indigo-700 md:via-45% md:to-violet-100">
         <div className="max-w-md space-y-4">
           <div className="flex items-center gap-3">
             <Image src="/globe.svg" alt="Company logo" width={32} height={32} className="invert" />
@@ -326,10 +364,10 @@ function SignupPageContent() {
             {isInvitationSignup && (
               <div
                 role="alert"
-                className="mb-6 rounded-lg p-4 bg-blue-50 border border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-200"
+                className="mb-6 rounded-lg p-4 bg-primary/10 border border-primary/20 text-foreground"
               >
                 <div className="flex items-start gap-3">
-                  <Mail className="h-5 w-5 flex-shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+                  <Mail className="h-5 w-5 flex-shrink-0 mt-0.5 text-primary" />
                   <div className="space-y-1">
                     <p className="font-medium">You have a pending invitation!</p>
                     <p className="text-sm opacity-90">
@@ -349,9 +387,9 @@ function SignupPageContent() {
 
             {/* Divider */}
             <div className="mb-6 flex items-center gap-3">
-              <div className="flex-1 border-t border-gray-200" />
+              <div className="flex-1 border-t border-border" />
               <span className="text-xs text-muted-foreground font-medium">or continue with email</span>
-              <div className="flex-1 border-t border-gray-200" />
+              <div className="flex-1 border-t border-border" />
             </div>
 
             <form
@@ -410,7 +448,7 @@ function SignupPageContent() {
                       name="phoneNumber"
                       type="tel"
                       inputMode="tel"
-                      placeholder="+91 98765 43210"
+                      placeholder="+91 90000 00000"
                       value={formData.phoneNumber as string}
                       onChange={handleChange}
                       onBlur={handleFieldBlur("phoneNumber")}
@@ -420,125 +458,70 @@ function SignupPageContent() {
                   </FormField>
                 </div>
 
-                {/* Row 2: Email and Pin Code */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <FormField
-                    id="email"
-                    label="Email"
-                    required
-                    error={errors.email}
-                    touched={touched.email}
-                    showSuccess={!isCheckingEmail}
-                    disabled={isLoading}
-                  >
-                    <div className="relative">
-                      <Input
-                        name="email"
-                        type="email"
-                        placeholder="you@example.com"
-                        value={formData.email as string}
-                        onChange={handleChange}
-                        onBlur={handleFieldBlur("email")}
-                        autoComplete="email"
-                        disabled={isLoading}
-                      />
-                      {isCheckingEmail && (
-                        <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                          <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                        </div>
-                      )}
-                    </div>
-                  </FormField>
-
-                  <FormField
-                    id="pinCode"
-                    label="Pin Code"
-                    required
-                    error={errors.pinCode}
-                    touched={touched.pinCode}
-                    showSuccess
-                    disabled={isLoading}
-                  >
+                <FormField
+                  id="email"
+                  label="Email"
+                  required
+                  error={errors.email}
+                  touched={touched.email}
+                  showSuccess={!isCheckingEmail}
+                  disabled={isLoading}
+                >
+                  <div className="relative">
                     <Input
-                      name="pinCode"
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="123456"
-                      value={formData.pinCode as string}
+                      name="email"
+                      type="email"
+                      placeholder="you@example.com"
+                      value={formData.email as string}
                       onChange={handleChange}
-                      onBlur={handleFieldBlur("pinCode")}
-                      autoComplete="postal-code"
+                      onBlur={handleFieldBlur("email")}
+                      autoComplete="email"
                       disabled={isLoading}
                     />
-                  </FormField>
-                </div>
+                    {isCheckingEmail && (
+                      <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                      </div>
+                    )}
+                  </div>
+                </FormField>
               </fieldset>
 
-              {/* Contact Details Section (Optional) */}
-              <fieldset className="space-y-4">
-                <legend className="text-sm font-medium text-muted-foreground mb-2">
-                  Location Details <span className="text-xs font-normal">(Optional)</span>
-                </legend>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <FormField
-                    id="city"
-                    label="City"
-                    error={errors.city}
-                    touched={touched.city}
-                    disabled={isLoading}
-                  >
-                    <Input
-                      name="city"
-                      type="text"
-                      placeholder="Mumbai"
-                      value={formData.city as string}
-                      onChange={handleChange}
-                      onBlur={handleFieldBlur("city")}
-                      autoComplete="address-level2"
-                      disabled={isLoading}
-                    />
-                  </FormField>
-
-                  <FormField
-                    id="state"
-                    label="State"
-                    error={errors.state}
-                    touched={touched.state}
-                    disabled={isLoading}
-                  >
-                    <Input
-                      name="state"
-                      type="text"
-                      placeholder="Maharashtra"
-                      value={formData.state as string}
-                      onChange={handleChange}
-                      onBlur={handleFieldBlur("state")}
-                      autoComplete="address-level1"
-                      disabled={isLoading}
-                    />
-                  </FormField>
-
-                  <FormField
-                    id="country"
-                    label="Country"
-                    error={errors.country}
-                    touched={touched.country}
-                    disabled={isLoading}
-                  >
-                    <Input
-                      name="country"
-                      type="text"
-                      placeholder="India"
-                      value={formData.country as string}
-                      onChange={handleChange}
-                      onBlur={handleFieldBlur("country")}
-                      autoComplete="country-name"
-                      disabled={isLoading}
-                    />
-                  </FormField>
-                </div>
-              </fieldset>
+              <OptionalFormSection
+                title="Location details"
+                description="PIN required · city & state auto-fill for India"
+                open={locationOpen}
+                onOpenChange={setLocationOpen}
+              >
+                <LocationFields
+                  values={{
+                    country: (formData.country as string) || DEFAULT_COUNTRY,
+                    state: formData.state as string,
+                    city: formData.city as string,
+                  }}
+                  pinCode={formData.pinCode as string}
+                  pinCodeRequired
+                  onPinCodeLookup={applyPinLookup}
+                  onPinLookupError={handlePinLookupError}
+                  onChange={(field, value) =>
+                    setValue(field as keyof SignupFormData, value)
+                  }
+                  onBlur={(field) => handleBlur(field as keyof SignupFormData)}
+                  errors={{
+                    country: errors.country,
+                    state: errors.state,
+                    city: errors.city,
+                    pinCode: errors.pinCode,
+                  }}
+                  touched={{
+                    country: touched.country,
+                    state: touched.state,
+                    city: touched.city,
+                    pinCode: touched.pinCode,
+                  }}
+                  disabled={isLoading}
+                />
+              </OptionalFormSection>
 
               {/* Security Section */}
               <fieldset className="space-y-4">
@@ -652,7 +635,7 @@ function SignupPageContent() {
 function SignupPageFallback() {
   return (
     <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
-      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 p-8 text-white">
+      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-200 p-8 text-white md:bg-gradient-to-r md:from-indigo-950 md:via-indigo-700 md:via-45% md:to-violet-100">
         <div className="max-w-md space-y-4">
           <div className="flex items-center gap-3">
             <div className="h-8 w-8 rounded bg-white/20 animate-pulse" />

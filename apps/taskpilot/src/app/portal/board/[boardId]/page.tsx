@@ -91,7 +91,7 @@ export default async function PortalBoardPage(context: PageContext) {
   }));
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+    <div className="flex flex-col flex-1 min-h-0 overflow-hidden" data-tour="portal-board-view">
       <BoardClient
         boardName={boardRow.name}
         boardId={boardId}
@@ -99,6 +99,7 @@ export default async function PortalBoardPage(context: PageContext) {
         boardWorkspaceId={boardRow.workspaceId ?? ""}
         columns={cols}
         tasks={tasksForCustomer}
+        currentUserId={user.id}
         readOnly
       />
     </div>

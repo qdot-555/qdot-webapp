@@ -19,39 +19,36 @@ export function AuthOAuthButtons({
   oauthLoading?: OAuthProvider | null;
 }) {
   const isDisabled = disabled || oauthLoading !== null;
+
   return (
-    <div className="mb-6 flex gap-3 justify-center">
+    <div className="mb-6 flex flex-col gap-2">
       <Button
         type="button"
         variant="outline"
-        size="icon"
         onClick={onGoogleClick}
         disabled={isDisabled}
-        aria-label="Sign in with Google"
-        title="Sign in with Google"
-        className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
+        className="h-11 w-full justify-start gap-3 font-normal"
       >
         {oauthLoading === "google" ? (
-          <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
+          <Loader2 className="h-5 w-5 shrink-0 animate-spin text-muted-foreground" />
         ) : (
-          <FcGoogle className="h-5 w-5" />
+          <FcGoogle className="h-5 w-5 shrink-0" aria-hidden />
         )}
+        Continue with Google
       </Button>
       <Button
         type="button"
         variant="outline"
-        size="icon"
         onClick={onMicrosoftClick}
         disabled={isDisabled}
-        aria-label="Sign in with Microsoft"
-        title="Sign in with Microsoft"
-        className="h-11 w-11 rounded-full hover:bg-gray-100 disabled:opacity-50"
+        className="h-11 w-full justify-start gap-3 font-normal"
       >
         {oauthLoading === "microsoft" ? (
-          <Loader2 className="h-5 w-5 animate-spin text-[#00A4EF]" />
+          <Loader2 className="h-5 w-5 shrink-0 animate-spin text-[#00A4EF]" />
         ) : (
-          <BsMicrosoft className="h-5 w-5 text-[#00A4EF]" />
+          <BsMicrosoft className="h-5 w-5 shrink-0 text-[#00A4EF]" aria-hidden />
         )}
+        Continue with Microsoft
       </Button>
     </div>
   );

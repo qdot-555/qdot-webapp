@@ -135,7 +135,7 @@ export default function ProfileModal({ open, onOpenChange }: ProfileModalProps) 
                   <AvatarImage src={avatarPreview} alt="Profile avatar" />
                 ) : null}
                 <AvatarFallback className="text-lg">
-                  {watch("displayName") ? getInitials(watch("displayName")) : <User className="h-6 w-6" />}
+                  {watch("displayName") ? getInitials(watch("displayName") ?? "") : <User className="h-6 w-6" />}
                 </AvatarFallback>
               </Avatar>
               <div className="flex-1 space-y-1">

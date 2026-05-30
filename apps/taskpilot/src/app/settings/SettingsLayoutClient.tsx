@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Menu } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { ChevronRight, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -10,6 +12,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import HeaderActions from "@/components/HeaderActions";
+import { getSettingsPageMeta } from "@/lib/settings-page-meta";
+import { cn } from "@/lib/utils";
 import SettingsSidebar from "./SettingsSidebar";
 
 interface SettingsLayoutClientProps {
@@ -23,49 +27,106 @@ export default function SettingsLayoutClient({
   userName,
   userEmail,
 }: SettingsLayoutClientProps) {
+  const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const pageMeta = getSettingsPageMeta(pathname);
+  const isOverview = pathname === "/settings";
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-screen overflow-hidden bg-muted/30">
       {/* Desktop Sidebar */}
-      <div className="hidden md:flex md:w-64 md:flex-col md:border-r border-sidebar-border">
+      <div className="hidden md:flex md:w-72 md:flex-col md:border-r md:border-sidebar-border md:bg-sidebar">
         <SettingsSidebar />
       </div>
 
-      {/* Mobile Sidebar (Sheet) */}
+      {/* Mobile Sidebar */}
       <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-        <SheetContent side="left" className="w-64 p-0">
+        <SheetContent side="left" className="w-72 p-0">
           <SheetHeader className="sr-only">
-            <SheetTitle>Navigation Menu</SheetTitle>
+            <SheetTitle>Settings navigation</SheetTitle>
           </SheetHeader>
           <SettingsSidebar onNavigate={() => setMobileMenuOpen(false)} />
         </SheetContent>
       </Sheet>
 
-      {/* Main Content Area */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {/* Top Header */}
-        <header className="flex h-14 items-center justify-between border-b px-4 lg:px-6">
-          <div className="flex items-center gap-3">
-            {/* Mobile Menu Button */}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="md:hidden"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-            >
-              <Menu className="h-5 w-5" />
-            </Button>
-            <h1 className="text-lg font-semibold">Settings</h1>
+      {/* Main Content */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="border-b border-border/80 bg-background/90 px-4 backdrop-blur-md lg:px-8">
+          <div className="flex h-12 items-center justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="md:hidden"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open settings navigation"
+              >
+                <Menu className="h-5 w-5" />
+              </Button>
+
+              {!isOverview ? (
+                <nav
+                  aria-label="Breadcrumb"
+                  className="hidden min-w-0 items-center gap-1 text-xs text-muted-foreground sm:flex"
+                >
+                  {pageMeta.breadcrumbs.map((crumb, index) => {
+                    const isLast = index === pageMeta.breadcrumbs.length - 1;
+                    return (
+                      <span key={`${crumb.label}-${index}`} className="flex items-center gap-1">
+                        {index > 0 ? (
+                          <ChevronRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
+                        ) : null}
+                        {crumb.href && !isLast ? (
+                          <Link
+                            href={crumb.href}
+                            className="truncate transition-colors hover:text-foreground"
+                          >
+                            {crumb.label}
+                          </Link>
+                        ) : (
+                          <span
+                            className={cn(
+                              "truncate",
+                              isLast ? "font-medium text-foreground" : ""
+                            )}
+                          >
+                            {crumb.label}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </nav>
+              ) : (
+                <h1 className="text-base font-semibold">Settings</h1>
+              )}
+            </div>
+
+            <HeaderActions userName={userName} userEmail={userEmail} showWelcome={false} />
           </div>
-          <HeaderActions userName={userName} userEmail={userEmail} />
+
+          {!isOverview ? (
+            <div className="border-t border-border/60 pb-4 pt-3">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+                <h1 className="text-lg font-semibold tracking-tight">
+                  {pageMeta.title}
+                </h1>
+                {pageMeta.description ? (
+                  <p className="text-sm text-muted-foreground sm:max-w-lg sm:text-right">
+                    {pageMeta.description}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
         </header>
 
-        {/* Page Content */}
-        <main className="flex-1 overflow-y-auto p-4 lg:p-6">{children}</main>
+        <main className="flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-6xl px-4 py-5 lg:px-8 lg:py-6">
+            {children}
+          </div>
+        </main>
       </div>
     </div>
   );
 }
-

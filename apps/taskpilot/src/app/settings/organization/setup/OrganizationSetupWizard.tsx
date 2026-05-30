@@ -631,10 +631,10 @@ export default function OrganizationSetupWizard() {
   const router = useRouter();
   const { data, isLoading } = useWorkspaces();
 
-  // Get step from URL or default to "welcome"
+  // Single source of truth: URL ?step= — no duplicate React state synced via effects.
   const stepFromUrl = searchParams.get("step") as WizardStep | null;
-  const initialStep = stepFromUrl && VALID_STEPS.includes(stepFromUrl) ? stepFromUrl : "welcome";
-  const [currentStep, setCurrentStep] = useState<WizardStep>(initialStep);
+  const currentStep: WizardStep =
+    stepFromUrl && VALID_STEPS.includes(stepFromUrl) ? stepFromUrl : "welcome";
 
   const workspaces = data?.workspaces || [];
   const activeWorkspace = workspaces.find((w) => w.id === data?.activeWorkspaceId);
@@ -642,18 +642,14 @@ export default function OrganizationSetupWizard() {
   const orgId = activeWorkspace?.orgId;
 
   // Update URL when step changes (for bookmarking and returning from external pages)
-  const updateStepInUrl = useCallback((step: WizardStep) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("step", step);
-    router.replace(`/settings/organization/setup?${params.toString()}`, { scroll: false });
-  }, [router, searchParams]);
-
-  // Sync step from URL on mount and when URL changes
-  useEffect(() => {
-    if (stepFromUrl && VALID_STEPS.includes(stepFromUrl) && stepFromUrl !== currentStep) {
-      setCurrentStep(stepFromUrl);
-    }
-  }, [stepFromUrl, currentStep]);
+  const updateStepInUrl = useCallback(
+    (step: WizardStep) => {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("step", step);
+      router.replace(`/settings/organization/setup?${params.toString()}`, { scroll: false });
+    },
+    [router, searchParams]
+  );
 
   // Redirect if not in organization workspace
   useEffect(() => {
@@ -674,7 +670,6 @@ export default function OrganizationSetupWizard() {
     const currentIndex = STEPS.findIndex((s) => s.id === currentStep);
     if (currentIndex < STEPS.length - 1) {
       const nextStep = STEPS[currentIndex + 1].id;
-      setCurrentStep(nextStep);
       updateStepInUrl(nextStep);
     }
   };
@@ -683,7 +678,6 @@ export default function OrganizationSetupWizard() {
     const currentIndex = STEPS.findIndex((s) => s.id === currentStep);
     if (currentIndex > 0) {
       const prevStep = STEPS[currentIndex - 1].id;
-      setCurrentStep(prevStep);
       updateStepInUrl(prevStep);
     }
   };

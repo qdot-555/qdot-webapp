@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
+import { ProductTourProvider } from "@/components/tour/ProductTourProvider";
 
 function makeQueryClient() {
   return new QueryClient({
@@ -42,7 +43,7 @@ export default function Providers({ children }: { readonly children: React.React
 
   return (
     <QueryClientProvider client={queryClient}>
-      {children}
+      <ProductTourProvider>{children}</ProductTourProvider>
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>
   );

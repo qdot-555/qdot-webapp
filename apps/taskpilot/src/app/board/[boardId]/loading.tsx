@@ -2,19 +2,26 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Loading() {
   return (
-    <main className="p-4 sm:p-6 space-y-4">
-      <Skeleton className="h-6 w-40" />
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 lg:gap-4">
-        {Array.from({ length: 3 }).map((_, i) => (
-          <div key={i} className="min-w-72 rounded-md border p-3 space-y-2">
-            <Skeleton className="h-5 w-32" />
-            {Array.from({ length: 3 }).map((__, j) => (
-              <Skeleton key={j} className="h-8 w-full" />
-            ))}
+    <div className="flex h-[calc(100vh-3.5rem)] flex-col bg-muted/30">
+      <div className="border-b bg-background p-4 sm:p-6 pb-3">
+        <Skeleton className="h-7 w-48" />
+        <Skeleton className="mt-3 h-9 w-full max-w-md" />
+      </div>
+      <div className="flex min-h-0 flex-1 gap-4 overflow-x-auto p-4 sm:gap-5 sm:p-6">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div
+            key={i}
+            className="flex h-full min-h-[320px] w-72 min-w-72 shrink-0 flex-col rounded-xl border-2 border-muted p-3 lg:w-80 lg:min-w-80"
+          >
+            <Skeleton className="h-5 w-28" />
+            <div className="mt-3 flex flex-1 flex-col gap-2">
+              {Array.from({ length: 3 }).map((__, j) => (
+                <Skeleton key={j} className="h-20 w-full rounded-lg" />
+              ))}
+            </div>
           </div>
         ))}
       </div>
-    </main>
+    </div>
   );
 }
-

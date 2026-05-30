@@ -57,7 +57,7 @@ export function DroppableColumn({
         {children}
         {footer != null ? (
           <div
-            className={`-mx-3 mt-2 border-t border-dashed border-border/60 px-3 pt-2 pb-1 ${footerClassName ?? "bg-background/95 dark:bg-slate-900/95 supports-[backdrop-filter]:backdrop-blur-sm"}`}
+            className={`-mx-3 mt-2 border-t border-dashed border-border/60 px-3 pt-2 pb-1 ${footerClassName ?? "bg-background/95 supports-[backdrop-filter]:backdrop-blur-sm"}`}
           >
             {footer}
           </div>

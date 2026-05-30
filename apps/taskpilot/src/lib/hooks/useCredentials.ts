@@ -25,6 +25,7 @@ export interface CredentialType {
   name: string;
   slug: string;
   position: number;
+  siteUrl: string | null;
   columns: CredentialTypeColumn[];
 }
 
@@ -128,6 +129,33 @@ export const credentialKeys = {
 // ============================================================================
 // Credential Hooks
 // ============================================================================
+
+/**
+ * Update fields on an existing credential type. Used today to set the type-level
+ * default site URL (shared across all credentials of that type).
+ */
+export function useUpdateCredentialType() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { typeId: string; siteUrl?: string | null }) => {
+      const { typeId, ...body } = input;
+      const res = await fetch(`/api/credentials/types/${typeId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const error = await res.json();
+        throw new Error(error.error || "Failed to update credential type");
+      }
+      return (await res.json()).type as CredentialType;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: credentialKeys.types() });
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+}
 
 /**
  * Create a new credential type with columns

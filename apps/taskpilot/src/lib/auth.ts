@@ -1,7 +1,13 @@
 import { createSupabaseServer } from "./supabase/server";
 import { db } from "@/data/store";
 import { profiles, workspaces, memberships, organizations } from "@/db/schema";
-import { eq, and, or } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
+import { readAuthSessionCookie } from "./auth/cookies";
+import { verifySession } from "./auth/session";
+import { canAccessOrgReports, type OrgMembershipRole } from "./auth/roles";
+
+export { canAccessOrgReports };
+export type { OrgMembershipRole };
 
 /**
  * Basic user info from Supabase auth
@@ -46,12 +52,74 @@ export type WorkspaceContext = {
 };
 
 /**
- * Returns the current authenticated user from Supabase session.
+ * Resolved organization context for org-scoped features (e.g. Reports).
+ */
+export type OrgContext = {
+  readonly orgId: string;
+  readonly organizationName: string;
+  readonly role: OrgMembershipRole;
+};
+
+/**
+ * Returns the user's active membership in the given organization, if any.
+ */
+export async function getOrgMembership(userId: string, orgId: string): Promise<OrgContext | null> {
+  const rows = await db
+    .select({
+      orgId: memberships.orgId,
+      role: memberships.role,
+      organizationName: organizations.name,
+    })
+    .from(memberships)
+    .innerJoin(organizations, eq(organizations.id, memberships.orgId))
+    .where(
+      and(eq(memberships.userId, userId), eq(memberships.orgId, orgId), eq(memberships.status, "active"))
+    )
+    .limit(1);
+
+  const row = rows[0];
+  if (!row) return null;
+
+  return {
+    orgId: row.orgId,
+    organizationName: row.organizationName,
+    role: row.role as OrgMembershipRole,
+  };
+}
+
+/**
+ * Validates that the user is an active org member with owner or admin role.
+ * Use for `/reports` and `/api/org/[orgId]/reports/*`.
+ */
+export async function validateOrgAdminAccess(userId: string, orgId: string): Promise<OrgContext | null> {
+  const ctx = await getOrgMembership(userId, orgId);
+  if (!ctx || !canAccessOrgReports(ctx.role)) return null;
+  return ctx;
+}
+
+/**
+ * Org context for the user's active organization workspace (any membership role).
+ * Use with `canAccessOrgReports` for Reports UI gating.
+ */
+export async function getOrgContext(): Promise<OrgContext | null> {
+  const full = await getUserContext();
+  if (!full?.activeWorkspace?.orgId) return null;
+  return getOrgMembership(full.id, full.activeWorkspace.orgId);
+}
+
+/**
+ * Returns the current authenticated user.
  *
- * This function should be called at the start of EVERY API route to verify authentication.
- * It extracts the user from the Supabase JWT token stored in cookies.
+ * Resolution order:
+ *   1. First-party MSG91/custom session cookie (signed token).
+ *   2. Supabase session cookie (legacy email-password / OAuth flows).
  *
- * @returns User object with id and email, or null if not authenticated
+ * Checking the custom session first lets the MSG91 flow fully bypass Supabase
+ * while keeping all existing OAuth/password guards working unchanged. This
+ * function should be called at the start of EVERY API route to verify
+ * authentication.
+ *
+ * @returns User object with id and email, or null if not authenticated.
  *
  * @example
  * ```typescript
@@ -67,6 +135,16 @@ export type WorkspaceContext = {
  * @see getUserContext for getting full user context with workspace info
  */
 export async function getServerUser(): Promise<AppUser | null> {
+  // 1. Prefer first-party signed session (issued after MSG91 OTP verify).
+  const sessionToken = await readAuthSessionCookie();
+  if (sessionToken) {
+    const payload = await verifySession(sessionToken);
+    if (payload) {
+      return { id: payload.userId, email: payload.email };
+    }
+  }
+
+  // 2. Fall back to Supabase session for legacy OAuth / password flows.
   const supabase = await createSupabaseServer();
   const {
     data: { user },

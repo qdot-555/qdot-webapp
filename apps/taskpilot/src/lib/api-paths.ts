@@ -4,7 +4,10 @@
 
 export const API = {
   PROFILE: "/api/profile",
+  PROFILE_IDENTITY_VERIFICATION_START: "/api/profile/identity-verification/start",
   COMPANY_PROFILE: "/api/company-profile",
+  COMPANY_PROFILE_IDENTITY_VERIFICATION_START:
+    "/api/company-profile/identity-verification/start",
   BOARDS: "/api/boards",
   BOARD: (id: string) => `/api/boards/${id}`,
   BOARD_CLONE: (boardId: string) => `/api/boards/${boardId}/clone`,
@@ -20,6 +23,15 @@ export const API = {
   TASK_DESCRIPTION_UPLOAD: (taskId: string) => `/api/tasks/${taskId}/description-upload`,
   TASK_DESCRIPTION_ATTACHMENT: (taskId: string, attachmentId: string) =>
     `/api/tasks/${taskId}/description-attachments/${attachmentId}`,
+  TASK_WORKLOGS: (taskId: string) => `/api/tasks/${taskId}/worklogs`,
+  TASK_WORKLOG: (taskId: string, worklogId: string) => `/api/tasks/${taskId}/worklogs/${worklogId}`,
+  TASK_COMMENTS: (taskId: string) => `/api/tasks/${taskId}/comments`,
+  TASK_COMMENT: (taskId: string, commentId: string) =>
+    `/api/tasks/${taskId}/comments/${commentId}`,
+  TASK_COMMENT_HISTORY: (taskId: string, commentId?: string) =>
+    commentId
+      ? `/api/tasks/${taskId}/comment-history?commentId=${commentId}`
+      : `/api/tasks/${taskId}/comment-history`,
   WORKSPACES: "/api/workspaces",
   WORKSPACE_SWITCH: (workspaceId: string) => `/api/workspaces/${workspaceId}/switch`,
   WORKSPACE_MEMBERS: (workspaceId: string) => `/api/workspaces/${workspaceId}/members`,
@@ -38,6 +50,12 @@ export const API = {
   ORG_INVITATIONS: (orgId: string) => `/api/organizations/${orgId}/invitations`,
   ORG_INVITATION: (orgId: string, invitationId: string) =>
     `/api/organizations/${orgId}/invitations/${invitationId}`,
+  ORG_REPORT_TASKS: (orgId: string) => `/api/org/${orgId}/reports/tasks`,
+  ORG_REPORT_WORKLOG: (orgId: string) => `/api/org/${orgId}/reports/worklog`,
+  ORG_REPORT_PRODUCTIVITY: (orgId: string) => `/api/org/${orgId}/reports/productivity`,
+  ORG_REPORT_AUDIT: (orgId: string) => `/api/org/${orgId}/reports/audit`,
+  ORG_REPORT_CUSTOMERS: (orgId: string) => `/api/org/${orgId}/reports/customers`,
+  ORG_REPORT_MEMBERS: (orgId: string) => `/api/org/${orgId}/reports/members`,
   INVITATIONS: "/api/invitations",
   INVITATION: (token: string) => `/api/invitations/${token}`,
   INVITATION_ACCEPT: (token: string) => `/api/invitations/${token}/accept`,
@@ -52,6 +70,13 @@ export const API = {
     `/api/boards/${boardId}/columns/${columnId}/clone`,
   CUSTOMERS: "/api/customers",
   CUSTOMER: (customerId: string) => `/api/customers/${customerId}`,
+  MENTION_SEARCH: (params: { taskId: string; q?: string; types?: string; limit?: number }) => {
+    const sp = new URLSearchParams({ taskId: params.taskId });
+    if (params.q) sp.set("q", params.q);
+    if (params.types) sp.set("types", params.types);
+    if (params.limit != null) sp.set("limit", String(params.limit));
+    return `/api/mentions/search?${sp.toString()}`;
+  },
   CHECK_EMAIL: "/api/auth/check-email",
   NOTIFICATIONS: "/api/notifications",
   NOTIFICATIONS_MARK_READ: "/api/notifications/mark-read",

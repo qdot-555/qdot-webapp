@@ -4,6 +4,18 @@
  */
 
 import { z } from "zod";
+import {
+  CompanyIdentityVerificationDetails,
+  CompanyIdentityVerificationSummary,
+  IdentityVerificationDetails,
+  IdentityVerificationSummary,
+} from "@/lib/identity/types";
+
+/**
+ * GSTIN validation regex - 15-character Indian GSTIN format
+ * Example: 27AAICB3918J1CT
+ */
+const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][A-Z][0-9A-Z]$/;
 
 // ============================================================================
 // Personal Profile Schema & Types
@@ -34,7 +46,11 @@ export type AccountHolderType = (typeof accountHolderTypeOptions)[number];
  * Zod schema for personal profile form validation
  */
 export const profileSchema = z.object({
-  displayName: z.string().min(1, "Name is required").max(100, "Name must be 100 characters or less"),
+  displayName: z
+    .string()
+    .max(100, "Name must be 100 characters or less")
+    .optional()
+    .nullable(),
   jobTitle: z.string().max(100, "Job title must be 100 characters or less").optional().nullable(),
   department: z.string().max(100, "Department must be 100 characters or less").optional().nullable(),
   phoneNumber: z.string().max(20, "Phone number must be 20 characters or less").optional().nullable(),
@@ -113,6 +129,10 @@ export type ProfileData = {
   ifscCode: string | null;
   accountType: AccountType | null;
   accountHolderType: AccountHolderType | null;
+  identityVerification: IdentityVerificationSummary;
+  identityVerificationDetails: IdentityVerificationDetails;
+  createdAt?: string;
+  updatedAt?: string;
 };
 
 /** Default values for profile form */
@@ -158,11 +178,28 @@ export const subsidiarySchema = z.object({
  * Zod schema for company profile form validation
  */
 export const companyProfileSchema = z.object({
-  companyName: z.string().min(1, "Company name is required").max(200, "Company name must be 200 characters or less"),
+  // companyName / tradeName / address / gstNumber become server-managed once
+  // GST verification succeeds.  They're optional here so the form can submit
+  // without re-sending locked values; the server preserves the verified copy.
+  companyName: z
+    .string()
+    .max(200, "Company name must be 200 characters or less")
+    .optional()
+    .nullable(),
   logoUrl: z.string().url("Please enter a valid URL").max(500).optional().nullable().or(z.literal("")),
   tagline: z.string().max(500, "Tagline must be 500 characters or less").optional().nullable(),
   tradeName: z.string().max(200, "Trade name must be 200 characters or less").optional().nullable(),
-  gstNumber: z.string().max(50, "GST number must be 50 characters or less").optional().nullable(),
+  gstNumber: z
+    .string()
+    .max(15, "GSTIN must be 15 characters")
+    .refine(
+      (val) => !val || val === "" || gstinRegex.test(val.toUpperCase()),
+      {
+        message: "Invalid GSTIN format (e.g., 27AAICB3918J1CT)",
+      }
+    )
+    .optional()
+    .nullable(),
   panNumber: z.string().max(20, "PAN number must be 20 characters or less").optional().nullable(),
   address: z.string().max(500, "Address must be 500 characters or less").optional().nullable(),
   companyEmail: z.string().email("Please enter a valid email").max(100).optional().nullable().or(z.literal("")),
@@ -200,6 +237,8 @@ export type CompanyProfileData = {
   shippingAddress: string | null;
   subsidiaryInfo: SubsidiaryInfo[] | null;
   isDefault: string | null;
+  identityVerification: CompanyIdentityVerificationSummary;
+  identityVerificationDetails: CompanyIdentityVerificationDetails;
 };
 
 /** Default values for company profile form */
