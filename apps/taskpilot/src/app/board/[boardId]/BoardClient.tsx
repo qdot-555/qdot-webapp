@@ -477,7 +477,7 @@ export default function BoardClient({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             boardId,
-            orgId: boardOrgId,
+            ...(boardOrgId ? { orgId: boardOrgId } : {}),
             workspaceId: boardWorkspaceId,
             columnId,
             title,

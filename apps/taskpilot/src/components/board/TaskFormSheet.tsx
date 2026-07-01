@@ -1170,7 +1170,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
                         boardId: props.boardId,
-                        orgId: props.boardOrgId,
+                        ...(props.boardOrgId ? { orgId: props.boardOrgId } : {}),
                         workspaceId: props.boardWorkspaceId,
                         columnId: values.columnId,
                         title: values.title,
