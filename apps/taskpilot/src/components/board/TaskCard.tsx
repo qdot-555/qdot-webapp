@@ -276,8 +276,6 @@ export function TaskCard({
         <div
           role={onClick ? "button" : undefined}
           tabIndex={onClick ? 0 : undefined}
-          onMouseDown={dragEnabled ? listeners?.onMouseDown : undefined}
-          onTouchStart={dragEnabled ? listeners?.onTouchStart : undefined}
           onClick={openTask}
           onKeyDown={(e) => {
             if (!onClick) return;
