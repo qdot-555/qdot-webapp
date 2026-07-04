@@ -85,17 +85,20 @@ const roleInfo = {
 function SuccessState({
   email,
   inviteUrl,
+  role,
   selectedBranches,
   onClose,
   onInviteAnother,
 }: {
   email: string;
   inviteUrl: string;
+  role: InviteFormData["role"];
   selectedBranches: SelectedBranch[];
   onClose: () => void;
   onInviteAnother: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const roleLabel = roleInfo[role].label;
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(inviteUrl);
@@ -134,6 +137,8 @@ function SuccessState({
           <h3 className="text-lg font-semibold tracking-tight">Invitation sent</h3>
           <p className="text-sm text-muted-foreground">
             We emailed <span className="font-medium text-foreground">{email}</span>
+            {" "}as <span className="font-medium text-foreground">{roleLabel}</span>.
+            If they already have an account, they&apos;ll also see it in the app.
           </p>
           {selectedBranches.length > 0 ? (
             <div className="flex flex-wrap justify-center gap-1.5 pt-1">
@@ -150,7 +155,12 @@ function SuccessState({
         </motion.div>
       </div>
       <div className="space-y-4 px-6 pb-6">
-        <CopyLinkField value={inviteUrl} onCopy={handleCopy} copied={copied} copyLabel="Copy link" />
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-muted-foreground">
+            Share this link if the email is delayed
+          </p>
+          <CopyLinkField value={inviteUrl} onCopy={handleCopy} copied={copied} copyLabel="Copy link" />
+        </div>
         <div className="flex gap-2">
           <Button variant="outline" className="flex-1" onClick={onInviteAnother}>
             Invite another
@@ -178,7 +188,11 @@ export default function InviteMemberDialog({
   onSuccess,
 }: InviteMemberDialogProps) {
   const [step, setStep] = useState<Step>("form");
-  const [inviteResult, setInviteResult] = useState<{ email: string; url: string } | null>(null);
+  const [inviteResult, setInviteResult] = useState<{
+    email: string;
+    url: string;
+    role: InviteFormData["role"];
+  } | null>(null);
   const [selectedBranches, setSelectedBranches] = useState<SelectedBranch[]>([]);
   const [branchError, setBranchError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -292,11 +306,17 @@ export default function InviteMemberDialog({
       }));
 
       const result = await createInvitation.mutateAsync({ ...data, branches: branchAssignments });
+      const token = result.invitation?.token as string | undefined;
+      const inviteUrl = token
+        ? `${window.location.origin}/invite/${token}`
+        : (result.invitation?.invitationUrl as string | undefined);
+      if (!inviteUrl) {
+        throw new Error("Invitation created but invite link is unavailable");
+      }
       setInviteResult({
         email: data.email,
-        url:
-          result.invitation?.invitationUrl ||
-          `${window.location.origin}/invite/${result.invitation?.token}`,
+        url: inviteUrl,
+        role: data.role,
       });
       setStep("success");
       onSuccess?.();
@@ -591,6 +611,7 @@ export default function InviteMemberDialog({
               <SuccessState
                 email={inviteResult?.email || ""}
                 inviteUrl={inviteResult?.url || ""}
+                role={inviteResult?.role || "member"}
                 selectedBranches={selectedBranches}
                 onClose={handleClose}
                 onInviteAnother={() => {

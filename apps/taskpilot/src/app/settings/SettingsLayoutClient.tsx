@@ -12,6 +12,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import HeaderActions from "@/components/HeaderActions";
+import GlobalSearch from "@/components/search/GlobalSearch";
 import { getSettingsPageMeta } from "@/lib/settings-page-meta";
 import { cn } from "@/lib/utils";
 import SettingsSidebar from "./SettingsSidebar";
@@ -100,6 +101,10 @@ export default function SettingsLayoutClient({
               ) : (
                 <h1 className="text-base font-semibold">Settings</h1>
               )}
+            </div>
+
+            <div className="min-w-0 flex-1 px-2 md:max-w-sm">
+              <GlobalSearch />
             </div>
 
             <HeaderActions userName={userName} userEmail={userEmail} showWelcome={false} />

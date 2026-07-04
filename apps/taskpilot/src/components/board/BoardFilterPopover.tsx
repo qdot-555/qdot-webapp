@@ -16,12 +16,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { Member } from "@/components/board/board-types";
+import { CustomerPicker } from "@/components/customers/CustomerPicker";
+import type { CustomerLite } from "@/lib/customer-lite";
 import {
   BOARD_DUE_FILTER_LABELS,
   type BoardDueFilter,
 } from "@/lib/board-filters";
-
-type CustomerLite = { id: string; customerName: string };
 
 export function BoardFilterPopover({
   filterAssignee,
@@ -107,22 +107,14 @@ export function BoardFilterPopover({
         {customers.length > 0 ? (
           <div className="space-y-1.5">
             <Label className="text-xs">Customer</Label>
-            <Select
-              value={filterCustomerId ?? "all"}
-              onValueChange={(v) => onFilterCustomerIdChange(v === "all" ? null : v)}
-            >
-              <SelectTrigger className="h-9">
-                <SelectValue placeholder="All customers" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All customers</SelectItem>
-                {customers.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.customerName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <CustomerPicker
+              value={filterCustomerId}
+              onChange={onFilterCustomerIdChange}
+              customers={customers}
+              allowClear
+              clearLabel="All customers"
+              placeholder="All customers"
+            />
           </div>
         ) : null}
         <div className="space-y-1.5">

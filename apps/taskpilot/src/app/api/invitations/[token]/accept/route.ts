@@ -74,7 +74,13 @@ export async function POST(
     // Verify email matches
     if (inv.email.toLowerCase() !== userEmail) {
       return NextResponse.json(
-        { ok: false, error: "This invitation was sent to a different email address" },
+        {
+          ok: false,
+          error: "This invitation was sent to a different email address",
+          code: "email_mismatch",
+          inviteEmail: inv.email,
+          userEmail,
+        },
         { status: 403 }
       );
     }
@@ -91,7 +97,7 @@ export async function POST(
 
     // Check if user is already a member
     const existingMembership = await db
-      .select({ id: memberships.id })
+      .select({ id: memberships.id, workspaceId: memberships.workspaceId })
       .from(memberships)
       .where(
         and(
@@ -103,9 +109,42 @@ export async function POST(
       .limit(1);
 
     if (existingMembership[0]) {
-      // User is already a member - DON'T mark invitation as accepted
+      const org = await db
+        .select({
+          id: organizations.id,
+          name: organizations.name,
+          slug: organizations.slug,
+          orgIdentifier: organizations.orgIdentifier,
+        })
+        .from(organizations)
+        .where(eq(organizations.id, inv.orgId))
+        .limit(1);
+
+      const orgWorkspace = await db
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(
+          and(eq(workspaces.orgId, inv.orgId), eq(workspaces.type, "organization"))
+        )
+        .limit(1);
+
       return NextResponse.json(
-        { ok: false, error: "You are already a member of this organization" },
+        {
+          ok: false,
+          error: "You are already a member of this organization",
+          code: "already_member",
+          membership: {
+            organization: org[0]
+              ? {
+                  id: org[0].id,
+                  name: org[0].name,
+                  slug: org[0].slug,
+                  orgIdentifier: org[0].orgIdentifier,
+                }
+              : null,
+            workspaceId: existingMembership[0].workspaceId ?? orgWorkspace[0]?.id ?? null,
+          },
+        },
         { status: 409 }
       );
     }
@@ -186,6 +225,7 @@ export async function POST(
         id: organizations.id,
         name: organizations.name,
         slug: organizations.slug,
+        orgIdentifier: organizations.orgIdentifier,
       })
       .from(organizations)
       .where(eq(organizations.id, inv.orgId))
@@ -197,11 +237,14 @@ export async function POST(
       membership: {
         id: newMembership.id,
         role: newMembership.role,
-        organization: org[0] ? {
-          id: org[0].id,
-          name: org[0].name,
-          slug: org[0].slug,
-        } : null,
+        organization: org[0]
+          ? {
+              id: org[0].id,
+              name: org[0].name,
+              slug: org[0].slug,
+              orgIdentifier: org[0].orgIdentifier,
+            }
+          : null,
         workspaceId: orgWorkspace[0]?.id,
         branches: assignedBranches,
       },

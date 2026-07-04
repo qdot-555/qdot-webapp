@@ -15,6 +15,9 @@ export const customers = pgTable(
     companyAddress: text("company_address"),
     companyPhone: text("company_phone"),
     gstin: text("gstin"),
+    phoneDigits: text("phone_digits"),
+    companyPhoneDigits: text("company_phone_digits"),
+    gstinNormalized: text("gstin_normalized"),
     openingBalance: text("opening_balance"),
     balanceType: balanceTypeEnum("balance_type"),
     isActive: boolean("is_active").notNull().default(true),
@@ -31,6 +34,9 @@ export const customers = pgTable(
     index("idx_customers_company").on(t.companyName),
     index("idx_customers_gstin").on(t.gstin),
     index("idx_customers_active").on(t.orgId, t.isActive),
+    index("idx_customers_workspace_active").on(t.workspaceId, t.isActive),
+    index("idx_customers_phone_digits").on(t.phoneDigits),
+    index("idx_customers_gstin_normalized").on(t.gstinNormalized),
     index("idx_customers_user").on(t.userId),
   ]
 );

@@ -63,6 +63,12 @@ export function BoardSwitcher({
     fetchBoards();
   }, [fetchBoards]);
 
+  useEffect(() => {
+    setBoards((prev) =>
+      prev.map((b) => (b.id === currentBoardId ? { ...b, name: currentBoardName } : b))
+    );
+  }, [currentBoardId, currentBoardName]);
+
   const handleSelect = (board: Board) => {
     if (board.id === currentBoardId) {
       setOpen(false);
@@ -104,7 +110,8 @@ export function BoardSwitcher({
             variant="ghost"
             role="combobox"
             aria-expanded={open}
-            aria-label="Switch board"
+            aria-label={`Switch board, current: ${currentBoardName}`}
+            title={currentBoardName}
             className={cn(
               "h-9 justify-between gap-2 px-3 font-medium",
               "hover:bg-accent/50 data-[state=open]:bg-accent",
@@ -160,6 +167,7 @@ export function BoardSwitcher({
                     <button
                       key={board.id}
                       onClick={() => handleSelect(board)}
+                      title={board.name}
                       className={cn(
                         "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm",
                         "transition-colors hover:bg-accent focus:bg-accent focus:outline-none",

@@ -77,7 +77,7 @@ Link password to customer table, allow them to update username and password
 
 
 bug//
-1. phone number linked to multiple accounts causes login issue
+1. phone number linked to multiple accounts causes log`in issue
 2. login functionality fails with otp change
 
 documentation
@@ -92,3 +92,9 @@ inline annotations
 annotation hangs in Test User account
 sync organization related activites based on PAN
 How to link owner to org? Aadhr might not work
+
+
+list tasks by assignee name
+search option in task board
+
+collaboration in taskboard, show all details related to task

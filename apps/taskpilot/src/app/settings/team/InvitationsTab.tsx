@@ -173,7 +173,13 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
       : null;
 
   const handleCopyLink = async (invitation: Invitation) => {
-    const url = `${window.location.origin}/invite/${(invitation as unknown as { token: string }).token}`;
+    const url = invitation.token
+      ? `${window.location.origin}/invite/${invitation.token}`
+      : invitation.invitationUrl;
+    if (!url) {
+      toast.error("Invite link is unavailable for this invitation");
+      return;
+    }
     await navigator.clipboard.writeText(url);
     toast.success("Invite link copied!");
   };

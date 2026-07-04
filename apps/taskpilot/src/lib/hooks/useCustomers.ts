@@ -30,7 +30,7 @@ export const customerKeys = {
 /**
  * Fetch all customers for the current workspace
  */
-export function useCustomers(options?: { search?: string; isActive?: boolean }) {
+export function useCustomers(options?: { search?: string; isActive?: boolean; enabled?: boolean }) {
   return useQuery({
     queryKey: customerKeys.list("current", options),
     queryFn: async () => {
@@ -45,6 +45,7 @@ export function useCustomers(options?: { search?: string; isActive?: boolean }) 
       return data.customers;
     },
     staleTime: 1000 * 60 * 2, // 2 minutes
+    enabled: options?.enabled !== false,
   });
 }
 

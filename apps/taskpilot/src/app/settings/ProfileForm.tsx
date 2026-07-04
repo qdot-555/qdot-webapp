@@ -49,7 +49,9 @@ import {
   ChevronRight,
   AlertTriangle,
   Receipt,
+  KeyRound,
 } from "lucide-react";
+import { ChangePasswordCard } from "@/components/auth/ChangePasswordCard";
 import {
   profileSchema,
   profileFormDefaults,
@@ -89,6 +91,7 @@ const emptyIdentityDetails: IdentityVerificationDetails = {
 
 const PROFILE_TABS = [
   { value: "about", label: "About", icon: User },
+  { value: "security", label: "Security", icon: KeyRound },
   { value: "bank", label: "Bank", icon: CreditCard },
   { value: "other", label: "Statutory", icon: FileText },
   { value: "payroll", label: "Payroll", icon: Wallet },
@@ -425,29 +428,33 @@ export default function ProfileForm() {
       <form onSubmit={handleSubmit(onSubmit)} className="h-full">
         <StickyFormLayout
           maxHeight="calc(100vh - 220px)"
+          showActionsBorder={activeTab !== "security"}
+          actionsClassName={activeTab === "security" ? "hidden" : undefined}
           actions={
-            <FormActions
-              secondaryAction={
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleCancel}
-                  disabled={isSubmitting}
-                >
-                  Cancel
-                </Button>
-              }
-              primaryAction={
-                <Button
-                  type="submit"
-                  loading={isSubmitting}
-                  loadingText="Saving changes..."
-                  disabled={!canSave}
-                >
-                  Save Changes
-                </Button>
-              }
-            />
+            activeTab === "security" ? null : (
+              <FormActions
+                secondaryAction={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleCancel}
+                    disabled={isSubmitting}
+                  >
+                    Cancel
+                  </Button>
+                }
+                primaryAction={
+                  <Button
+                    type="submit"
+                    loading={isSubmitting}
+                    loadingText="Saving changes..."
+                    disabled={!canSave}
+                  >
+                    Save Changes
+                  </Button>
+                }
+              />
+            )
           }
         >
           <div className="space-y-5">
@@ -851,6 +858,21 @@ export default function ProfileForm() {
                     )}
                   </ProfileSection>
                 )}
+              </TabsContent>
+
+              <TabsContent value="security" className="pt-5 space-y-6">
+                <ProfileSection
+                  title="Password"
+                  description="Change your password while signed in. If you forgot it, use Reset by email from the form below."
+                >
+                  {email ? (
+                    <ChangePasswordCard email={email} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      Load your profile to manage password settings.
+                    </p>
+                  )}
+                </ProfileSection>
               </TabsContent>
 
               {/* Bank Details Tab */}

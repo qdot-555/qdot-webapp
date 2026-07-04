@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Crown,
@@ -69,6 +69,7 @@ import {
   teamDialogContentClass,
 } from "./team-ui";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { toast } from "sonner";
 
 // ============================================================================
 // Types & Constants
@@ -120,6 +121,7 @@ interface MemberRowProps {
   isSelected?: boolean;
   onSelect?: (memberId: string, selected: boolean) => void;
   selectionMode?: boolean;
+  highlighted?: boolean;
 }
 
 function MemberRow({
@@ -132,6 +134,7 @@ function MemberRow({
   isSelected = false,
   onSelect,
   selectionMode = false,
+  highlighted = false,
 }: MemberRowProps) {
   const [expanded, setExpanded] = useState(false);
   const config = roleConfig[member.role];
@@ -143,8 +146,14 @@ function MemberRow({
   const memberBranches = member.branches || [];
 
   return (
-    <motion.div variants={staggerItem}>
-      <TeamListRow className={cn("overflow-hidden", isSelected && "ring-2 ring-primary")}>
+    <motion.div variants={staggerItem} id={`member-${member.id}`}>
+      <TeamListRow
+        className={cn(
+          "overflow-hidden transition-shadow",
+          isSelected && "ring-2 ring-primary",
+          highlighted && "ring-2 ring-primary/70 bg-primary/5"
+        )}
+      >
       <div className="flex items-center justify-between gap-4 p-4 hover:bg-accent/30 transition-colors">
         <div className="flex items-center gap-3 min-w-0">
           {selectionMode && (
@@ -330,6 +339,8 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showBulkDialog, setShowBulkDialog] = useState(false);
   const [showInviteDialog, setShowInviteDialog] = useState(false);
+  const [highlightedMemberId, setHighlightedMemberId] = useState<string | null>(null);
+  const highlightHandledRef = useRef<string | null>(null);
 
   // Fetch members with branch data for filtering
   const { data, isLoading } = useOrganizationMembers(orgId, { includeBranches: true });
@@ -456,6 +467,37 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
     await removeMember.mutateAsync(memberToRemove.id);
     setMemberToRemove(null);
   };
+
+  useEffect(() => {
+    const highlightId = searchParams.get("highlight");
+    if (!highlightId || highlightHandledRef.current === highlightId || isLoading) return;
+
+    const member = members.find((m) => m.id === highlightId);
+    if (!member) {
+      if (members.length > 0) {
+        highlightHandledRef.current = highlightId;
+        toast.error("Team member not found in the current list");
+        router.replace(pathname);
+      }
+      return;
+    }
+
+    highlightHandledRef.current = highlightId;
+    setHighlightedMemberId(highlightId);
+    setSearch("");
+
+    requestAnimationFrame(() => {
+      document.getElementById(`member-${highlightId}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+
+    const clearHighlight = window.setTimeout(() => setHighlightedMemberId(null), 4000);
+    router.replace(pathname);
+
+    return () => window.clearTimeout(clearHighlight);
+  }, [searchParams, members, isLoading, router, pathname]);
 
   if (isLoading) {
     return <MembersSkeleton />;
@@ -644,6 +686,7 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
               onRemove={setMemberToRemove}
               onManageBranches={setMemberToManageBranches}
               isUpdating={updateRole.isPending}
+              highlighted={highlightedMemberId === member.id}
             />
           ))}
         </motion.div>

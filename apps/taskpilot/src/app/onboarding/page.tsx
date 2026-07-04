@@ -387,7 +387,7 @@ export default function OnboardingPage() {
 
   if (step === "loading") {
     return (
-      <AuthLayout contentClassName="max-w-lg">
+      <AuthLayout embedded contentClassName="max-w-lg">
         <Card className={ONBOARDING_CARD_CLASS}>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <LoadingOverlay
@@ -403,9 +403,10 @@ export default function OnboardingPage() {
 
   return (
     <AuthLayout
+      embedded
       className={
         step === "profile"
-          ? "min-h-0 justify-center py-4 sm:py-6 md:h-screen md:max-h-screen md:overflow-hidden"
+          ? "min-h-0 justify-center py-4 sm:py-6 md:h-full md:max-h-full md:overflow-hidden"
           : undefined
       }
       contentClassName={

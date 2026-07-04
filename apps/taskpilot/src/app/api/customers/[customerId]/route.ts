@@ -4,6 +4,7 @@ import { db } from "@/data/store";
 import { customers } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { updateCustomerSchema } from "@/lib/validations";
+import { customerSearchFields } from "@/lib/search/search-fields";
 
 type RouteContext = { params: Promise<{ customerId: string }> };
 
@@ -119,6 +120,15 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     if (data.openingBalance !== undefined) updateData.openingBalance = data.openingBalance || null;
     if (data.balanceType !== undefined) updateData.balanceType = data.balanceType || null;
     if (data.isActive !== undefined) updateData.isActive = data.isActive;
+
+    Object.assign(
+      updateData,
+      customerSearchFields({
+        phoneNumber: data.phoneNumber,
+        companyPhone: data.companyPhone,
+        gstin: data.gstin !== undefined ? (data.gstin ? data.gstin.toUpperCase() : null) : undefined,
+      })
+    );
 
     const updated = await db
       .update(customers)

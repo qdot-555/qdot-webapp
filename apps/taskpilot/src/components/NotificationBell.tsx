@@ -230,17 +230,28 @@ export default function NotificationBell() {
   };
 
   const getLink = (n: Notification) => {
-    const meta = n.meta as { boardId?: string; taskId?: string; tab?: string } | null;
+    const meta = n.meta as {
+      boardId?: string;
+      taskId?: string;
+      tab?: string;
+      href?: string;
+      token?: string;
+    } | null;
+
+    if (n.type === "invitation" || n.entityType === "invitation") {
+      if (meta?.href) return meta.href;
+      if (meta?.token) return `/invite/${meta.token}`;
+    }
+
     if (meta?.boardId && meta?.taskId) {
       const tab =
-        meta.tab === "comments" ||
-        meta.tab === "activity" ||
-        meta.tab === "time" ||
-        meta.tab === "details"
+        meta.tab === "comments" || meta.tab === "activity" || meta.tab === "time"
           ? `&tab=${meta.tab}`
-          : n.type === "task_comment" || n.type === "mention_comment"
-            ? "&tab=comments"
-            : "";
+          : meta.tab === "details" || meta.tab === "overview"
+            ? "&tab=overview"
+            : n.type === "task_comment" || n.type === "mention_comment"
+              ? "&tab=comments"
+              : "";
       return `/board/${meta.boardId}?task=${meta.taskId}${tab}`;
     }
     if (meta?.boardId) return `/board/${meta.boardId}`;

@@ -2,17 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { setupUserProfile } from "@/lib/user-setup";
 import { setWorkspaceCookie } from "@/lib/workspace-middleware";
+import {
+  buildResetPasswordPath,
+  isPasswordResetPath,
+  safeInternalPath,
+} from "@/lib/auth/safe-redirect";
 
 /**
  * Email confirmation callback handler for Supabase Auth.
  *
- * This route handles the email verification link that users receive after signup.
- * It verifies the token, creates the user profile from stored metadata,
- * and redirects to onboarding.
+ * Handles the email verification link users receive after signup, and password
+ * recovery links that use the token_hash delivery mode.
  *
  * Query params:
  * - token_hash: The verification token hash from Supabase
- * - type: The type of verification (e.g., "signup", "recovery", "email_change")
+ * - type: "signup" | "recovery" | "email_change" | "magiclink"
+ * - next: Optional safe internal path (recovery defaults to /reset-password)
+ *
+ * Supabase dashboard — Reset password email template (token-hash mode):
+ *   {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery
+ *
+ * Add `{APP_URL}/auth/confirm` to Auth redirect allow list.
  */
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
@@ -23,9 +33,9 @@ export async function GET(request: NextRequest) {
     | "email_change"
     | "magiclink"
     | null;
+  const nextParam = requestUrl.searchParams.get("next");
   const origin = requestUrl.origin;
 
-  // Handle missing parameters
   if (!tokenHash || !type) {
     console.error("Email confirmation: Missing token_hash or type");
     return NextResponse.redirect(
@@ -35,7 +45,6 @@ export async function GET(request: NextRequest) {
 
   const supabase = await createSupabaseServer();
 
-  // Verify the OTP token
   const { data, error } = await supabase.auth.verifyOtp({
     token_hash: tokenHash,
     type,
@@ -43,19 +52,23 @@ export async function GET(request: NextRequest) {
 
   if (error) {
     console.error("Email confirmation error:", error);
-    return NextResponse.redirect(
-      `${origin}/login?error=${encodeURIComponent(error.message)}`
-    );
+    const message =
+      type === "recovery"
+        ? "This password reset link is invalid or has expired. Please request a new one."
+        : error.message;
+    const dest =
+      type === "recovery"
+        ? `${origin}/forgot-password?error=${encodeURIComponent(message)}`
+        : `${origin}/login?error=${encodeURIComponent(message)}`;
+    return NextResponse.redirect(dest);
   }
 
-  // For signup confirmations, create the user profile
   if (type === "signup" && data.user) {
     const user = data.user;
     const userEmail = user.email;
 
     if (userEmail && user.id) {
       try {
-        // Extract profile data from user metadata (stored during signup)
         const metadata = user.user_metadata || {};
 
         const displayName =
@@ -64,7 +77,6 @@ export async function GET(request: NextRequest) {
           metadata.name ||
           userEmail.split("@")[0];
 
-        // Create profile using the stored metadata
         const result = await setupUserProfile({
           userId: user.id,
           email: userEmail,
@@ -78,34 +90,32 @@ export async function GET(request: NextRequest) {
           signupSource: "direct",
         });
 
-        // Set workspace cookie for the new user
         if (result.workspace) {
           await setWorkspaceCookie(result.workspace.id);
         }
 
-        // Redirect to onboarding for new users
         return NextResponse.redirect(`${origin}/onboarding`);
       } catch (dbError) {
         console.error("Database error during email confirmation:", dbError);
-        // Even if profile creation fails, user is authenticated
-        // Redirect to onboarding which will handle incomplete profile
         return NextResponse.redirect(`${origin}/onboarding`);
       }
     }
   }
 
-  // For other confirmation types (recovery, email_change), redirect to appropriate pages
   if (type === "recovery") {
-    // Password recovery - redirect to reset password page
-    return NextResponse.redirect(`${origin}/reset-password`);
+    const next = safeInternalPath(nextParam, "");
+    const resetPath =
+      next && isPasswordResetPath(next)
+        ? next
+        : next
+          ? buildResetPasswordPath(next)
+          : buildResetPasswordPath(null);
+    return NextResponse.redirect(`${origin}${resetPath}`);
   }
 
   if (type === "email_change") {
-    // Email change - redirect to settings or dashboard
     return NextResponse.redirect(`${origin}/settings`);
   }
 
-  // Default: redirect to dashboard
   return NextResponse.redirect(`${origin}/dashboard`);
 }
-

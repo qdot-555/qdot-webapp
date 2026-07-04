@@ -27,7 +27,7 @@ import {
   DragOverEvent,
   DragOverlay,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
   TouchSensor,
   closestCorners,
   useSensor,
@@ -61,6 +61,13 @@ import {
   writeStoredColumnSorts,
   type BoardSortKind,
 } from "@/lib/board-task-sort";
+import {
+  CARD_DENSITY_DEFAULT,
+  isTaskCardExpanded,
+  parseStoredCardDensity,
+  writeStoredCardDensity,
+  type CardDensity,
+} from "@/lib/board-card-density";
 import { parseDurationInputToMinutes } from "@/lib/worklog/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
@@ -101,8 +108,15 @@ import {
   type BoardDueFilter,
 } from "@/lib/board-filters";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { useQueryClient } from "@tanstack/react-query";
 import type { TaskFormValues } from "@/lib/task-form-schema";
 import type { TaskAddMode } from "@/lib/board-task-add-mode";
+import { customerKeys, useCustomers } from "@/lib/hooks/useCustomers";
+import {
+  sortCustomersByName,
+  toCustomerLite,
+} from "@/lib/customer-lite";
+import type { CustomerData } from "@/lib/validations";
 
 export type { ColumnDTO, TaskDTO };
 
@@ -133,6 +147,7 @@ export default function BoardClient({
 }) {
   const [cols, setCols] = useState(columns);
   const [items, setItems] = useState(tasks);
+  const [localBoardName, setLocalBoardName] = useState(boardName);
   const [localTaskAddMode, setLocalTaskAddMode] = useState(taskAddMode);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -146,8 +161,21 @@ export default function BoardClient({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [columnSortKinds, setColumnSortKinds] = useState<Record<string, BoardSortKind>>({});
+  const [cardDensity, setCardDensity] = useState<CardDensity>(CARD_DENSITY_DEFAULT);
+  /** Task ids that flip the board default density for that card. */
+  const [cardDensityOverrides, setCardDensityOverrides] = useState<Set<string>>(
+    () => new Set()
+  );
   const [members, setMembers] = useState<Member[]>([]);
-  const [customerList, setCustomerList] = useState<{ id: string; customerName: string; email: string }[]>([]);
+  const queryClient = useQueryClient();
+  const { data: customersFromApi = [] } = useCustomers({
+    isActive: true,
+    enabled: !readOnly,
+  });
+  const customerList = useMemo(
+    () => sortCustomersByName(customersFromApi.map(toCustomerLite)),
+    [customersFromApi]
+  );
   const [openCreate, setOpenCreate] = useState(false);
   const [createSheetColumnId, setCreateSheetColumnId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
@@ -157,6 +185,9 @@ export default function BoardClient({
   const [isAddingColumn, setIsAddingColumn] = useState(false);
   const [renamingColumnId, setRenamingColumnId] = useState<string | null>(null);
   const [renameColumnName, setRenameColumnName] = useState("");
+  const [renameBoardOpen, setRenameBoardOpen] = useState(false);
+  const [renameBoardName, setRenameBoardName] = useState("");
+  const [renamingBoard, setRenamingBoard] = useState(false);
   const [deletingColumnId, setDeletingColumnId] = useState<string | null>(null);
   const [duplicateBoardOpen, setDuplicateBoardOpen] = useState(false);
   const [duplicateColumnRequest, setDuplicateColumnRequest] = useState<{
@@ -234,11 +265,70 @@ export default function BoardClient({
     setColumnSortKinds(parseStoredColumnSorts(boardId, cols.map((c) => c.id)));
   }, [boardId, columnIdsKey]);
 
+  useLayoutEffect(() => {
+    setCardDensity(parseStoredCardDensity(boardId));
+    setCardDensityOverrides(new Set());
+  }, [boardId]);
+
+  const isTaskExpanded = useCallback(
+    (taskId: string) => isTaskCardExpanded(taskId, cardDensity, cardDensityOverrides),
+    [cardDensity, cardDensityOverrides]
+  );
+
+  const toggleTaskExpanded = useCallback((taskId: string) => {
+    setCardDensityOverrides((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  }, []);
+
+  const setBoardCardDensity = useCallback(
+    (density: CardDensity) => {
+      setCardDensity(density);
+      writeStoredCardDensity(boardId, density);
+      setCardDensityOverrides(new Set());
+    },
+    [boardId]
+  );
+
   // Sync items when server data changes (e.g. after router.refresh() from create/delete)
   const taskIdsKey = tasks.map((t) => t.id).join(",");
   useEffect(() => {
     setItems(tasks);
   }, [taskIdsKey, tasks]);
+
+  useEffect(() => {
+    setLocalBoardName(boardName);
+  }, [boardName]);
+
+  const handleRenameBoard = useCallback(async () => {
+    const name = renameBoardName.trim();
+    if (!name) return;
+    if (name === localBoardName) {
+      setRenameBoardOpen(false);
+      return;
+    }
+    try {
+      setRenamingBoard(true);
+      const res = await fetch(`/api/boards/${boardId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to rename board");
+      setLocalBoardName(data.board?.name ?? name);
+      setRenameBoardOpen(false);
+      toast.success("Board renamed");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to rename board");
+    } finally {
+      setRenamingBoard(false);
+    }
+  }, [boardId, localBoardName, renameBoardName, router]);
 
   useEffect(() => {
     if (!pendingScrollTaskId) return;
@@ -291,29 +381,20 @@ export default function BoardClient({
     fetchMembers();
   }, [boardWorkspaceId, readOnly]);
 
-  useEffect(() => {
-    if (readOnly) return;
-    async function fetchCustomers() {
-      try {
-        const res = await fetch("/api/customers?isActive=true");
-        const data = await res.json();
-        if (res.ok && data.ok && Array.isArray(data.customers)) {
-          setCustomerList(
-            data.customers.map((c: { id: string; customerName: string; email: string }) => ({
-              id: c.id,
-              customerName: c.customerName,
-              email: c.email,
-            }))
+  const handleCustomerCreated = useCallback(
+    (customer: CustomerData) => {
+      queryClient.setQueryData<CustomerData[]>(
+        customerKeys.list("current", { isActive: true }),
+        (existing) => {
+          const next = existing ? [...existing, customer] : [customer];
+          return next.sort((a, b) =>
+            a.customerName.localeCompare(b.customerName, undefined, { sensitivity: "base" })
           );
-        } else {
-          setCustomerList([]);
         }
-      } catch {
-        setCustomerList([]);
-      }
-    }
-    fetchCustomers();
-  }, [readOnly]);
+      );
+    },
+    [queryClient]
+  );
 
   useEffect(() => {
     if (readOnly) return;
@@ -381,6 +462,9 @@ export default function BoardClient({
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update task");
 
       const assignee = values.assigneeUserId ? members.find((m) => m.userId === values.assigneeUserId) : null;
+      const customer = values.customerId
+        ? customerList.find((c) => c.id === values.customerId)
+        : null;
       setItems((prev) =>
         prev.map((t) =>
           t.id === task.id
@@ -397,12 +481,13 @@ export default function BoardClient({
                 remainingEstimateMinutes,
                 assigneeDisplayName: assignee?.displayName ?? null,
                 assigneeAvatarUrl: assignee?.avatarUrl ?? null,
+                customerName: customer?.customerName ?? null,
               }
             : t
         )
       );
     },
-    [boardId, members]
+    [boardId, members, customerList]
   );
 
   const handleUnassignAssignee = useCallback(
@@ -614,15 +699,11 @@ export default function BoardClient({
   const boardIsEmpty = items.length === 0;
 
   const parseTaskTabFromUrl = useCallback((raw: string | null): TaskSheetTab | undefined => {
-    if (
-      raw === "overview" ||
-      raw === "details" ||
-      raw === "time" ||
-      raw === "activity" ||
-      raw === "comments"
-    ) {
+    if (raw === "overview" || raw === "time" || raw === "activity" || raw === "comments") {
       return raw;
     }
+    // Legacy ?tab=details maps to overview (Details tab removed).
+    if (raw === "details") return "overview";
     return undefined;
   }, []);
 
@@ -654,6 +735,30 @@ export default function BoardClient({
     setEditingTask(null);
     setTaskQueryParam(null);
   }, [setTaskQueryParam]);
+
+  const handleStatusChange = useCallback(
+    async (task: TaskDTO, columnId: string) => {
+      const res = await fetch(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ columnId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update status");
+
+      const nextColumnId = (data.columnId as string | undefined) ?? columnId;
+      const columnName = cols.find((c) => c.id === nextColumnId)?.name ?? "status";
+
+      setItems((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, columnId: nextColumnId } : t))
+      );
+      setEditingTask((cur) =>
+        cur?.id === task.id ? { ...cur, columnId: nextColumnId } : cur
+      );
+      toast.success(`Moved to ${columnName}`);
+    },
+    [cols]
+  );
 
   const taskIdFromUrl = searchParams.get("task");
   const taskTabFromUrl = parseTaskTabFromUrl(searchParams.get("tab"));
@@ -726,8 +831,14 @@ export default function BoardClient({
   }, [cols, filteredItems, columnSortKinds]);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: readOnly ? 999999 : 5 } }),
-    useSensor(TouchSensor),
+    // Mouse: whole card is draggable; a <5px movement stays a click (opens the task).
+    useSensor(MouseSensor, { activationConstraint: { distance: readOnly ? 999999 : 5 } }),
+    // Touch: long-press to drag so quick swipes still scroll the column.
+    useSensor(TouchSensor, {
+      activationConstraint: readOnly
+        ? { delay: 100000, tolerance: 0 }
+        : { delay: 220, tolerance: 8 },
+    }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
@@ -948,7 +1059,7 @@ export default function BoardClient({
     <div className="flex flex-col h-[calc(100vh-3.5rem)] bg-muted/30">
       <BoardToolbar
         boardId={boardId}
-        boardName={boardName}
+        boardName={localBoardName}
         readOnly={readOnly}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
@@ -972,6 +1083,10 @@ export default function BoardClient({
         onOpenBoardSettings={() => {
           setBoardSettingsDefaultTab("task-creation");
           setBoardSettingsOpen(true);
+        }}
+        onRenameBoard={() => {
+          setRenameBoardName(localBoardName);
+          setRenameBoardOpen(true);
         }}
         onDuplicateBoard={() => setDuplicateBoardOpen(true)}
         onAddTask={() => {
@@ -999,6 +1114,8 @@ export default function BoardClient({
           }
         }}
         showKeyboardHints={!readOnly}
+        cardDensity={cardDensity}
+        onCardDensityChange={setBoardCardDensity}
       />
 
       {/* Columns */}
@@ -1088,6 +1205,8 @@ export default function BoardClient({
                 canMoveTo={canMoveTo}
                 persistingMoveTaskId={persistingMoveTaskId}
                 onOpenTask={openTaskSheet}
+                isTaskExpanded={isTaskExpanded}
+                onToggleTaskExpanded={toggleTaskExpanded}
                 onSortChange={(k) => {
                   setColumnSortKinds((prev) => {
                     const next = { ...prev, [c.id]: k };
@@ -1142,7 +1261,7 @@ export default function BoardClient({
           {activeId ? (
             <div
               className={`
-                flex gap-1 rounded-lg border-2 p-3 text-sm
+                flex items-stretch gap-2 overflow-hidden rounded-lg border-2 p-3 pl-0 text-sm
                 bg-card
                 shadow-2xl
                 rotate-[2deg] scale-105
@@ -1150,7 +1269,7 @@ export default function BoardClient({
               `}
               style={{ minWidth: 220, maxWidth: 340 }}
             >
-              <div className="mt-0.5 flex h-7 w-6 shrink-0 items-center justify-center text-muted-foreground/50">
+              <div className="-my-3 flex w-6 shrink-0 items-center justify-center border-r border-border/50 bg-muted/60 text-primary">
                 <GripVertical className="h-4 w-4" aria-hidden />
               </div>
               <span className="min-w-0 flex-1 font-medium leading-snug">
@@ -1181,6 +1300,8 @@ export default function BoardClient({
           columns={cols}
           members={members}
           customerList={customerList}
+          canCreateCustomer={Boolean(boardOrgId)}
+          onCustomerCreated={handleCustomerCreated}
           submitting={submitting}
           setSubmitting={setSubmitting}
           initialColumnId={createSheetColumnId ?? sessionCreateColumnId ?? undefined}
@@ -1207,13 +1328,17 @@ export default function BoardClient({
           task={editingTask}
           readOnly={readOnly}
           boardId={boardId}
+          boardName={localBoardName}
           currentUserId={currentUserId}
           columns={cols}
           members={members}
           customerList={customerList}
+          canCreateCustomer={Boolean(boardOrgId)}
+          onCustomerCreated={handleCustomerCreated}
           submitting={submitting}
           setSubmitting={setSubmitting}
           executeEditTaskPatch={executeEditTaskPatch}
+          onStatusChange={handleStatusChange}
           onUnassignAssignee={handleUnassignAssignee}
           onTaskDeleted={(id) => setItems((prev) => prev.filter((t) => t.id !== id))}
           onAfterMutate={() => router.refresh()}
@@ -1256,6 +1381,59 @@ export default function BoardClient({
                 disabled={!addColumnName.trim() || isAddingColumn}
               >
                 Add
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Board Dialog */}
+      <Dialog
+        open={renameBoardOpen}
+        onOpenChange={(v) => {
+          if (!v && !renamingBoard) setRenameBoardOpen(false);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Rename board</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label htmlFor="rename-board-name" className="text-sm font-medium">
+                Board name
+              </label>
+              <Input
+                id="rename-board-name"
+                value={renameBoardName}
+                onChange={(e) => setRenameBoardName(e.target.value)}
+                placeholder="Board name"
+                maxLength={100}
+                autoFocus
+                disabled={renamingBoard}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && renameBoardName.trim() && !renamingBoard) {
+                    e.preventDefault();
+                    void handleRenameBoard();
+                  }
+                }}
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => setRenameBoardOpen(false)}
+                disabled={renamingBoard}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={() => void handleRenameBoard()}
+                loading={renamingBoard}
+                loadingText="Saving..."
+                disabled={!renameBoardName.trim() || renamingBoard}
+              >
+                Save
               </Button>
             </DialogFooter>
           </div>
@@ -1376,7 +1554,7 @@ export default function BoardClient({
             open={duplicateBoardOpen}
             onOpenChange={setDuplicateBoardOpen}
             boardId={boardId}
-            boardName={boardName}
+            boardName={localBoardName}
             taskCount={items.length}
           />
           {duplicateColumnRequest ? (
@@ -1407,11 +1585,15 @@ export default function BoardClient({
           open={boardSettingsOpen}
           onOpenChange={setBoardSettingsOpen}
           boardId={boardId}
-          boardName={boardName}
+          boardName={localBoardName}
           initialTaskAddMode={localTaskAddMode}
           defaultTab={boardSettingsDefaultTab}
           onDuplicateBoard={() => setDuplicateBoardOpen(true)}
           onClose={() => router.refresh()}
+          onBoardNameChange={(name) => {
+            setLocalBoardName(name);
+            router.refresh();
+          }}
           onSave={(result: BoardSettingsSaveResult) => {
             setLocalTaskAddMode(result.taskAddMode);
             setCols((prev) =>

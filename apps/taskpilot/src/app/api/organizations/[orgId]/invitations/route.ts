@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { organizations, memberships, invitations, profiles, branches, invitationBranches } from "@/db/schema";
+import { organizations, memberships, invitations, profiles, branches, invitationBranches, notifications } from "@/db/schema";
 import { eq, and, or, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import {
@@ -87,6 +87,7 @@ export async function GET(
         email: invitations.email,
         role: invitations.role,
         status: invitations.status,
+        token: invitations.token,
         expiresAt: invitations.expiresAt,
         createdAt: invitations.createdAt,
         invitedByUserId: invitations.invitedByUserId,
@@ -162,6 +163,8 @@ export async function GET(
         email: inv.email,
         role: inv.role,
         status: inv.status,
+        token: inv.token,
+        invitationUrl: generateInvitationUrl(inv.token),
         expiresAt: inv.expiresAt?.toISOString(),
         createdAt: inv.createdAt?.toISOString(),
         invitedBy: inviterMap.get(inv.invitedByUserId) || null,
@@ -415,11 +418,14 @@ export async function POST(
 
     const inviterName = inviterProfile[0]?.displayName || inviterProfile[0]?.email || "A team member";
 
+    const organizationName = org[0]?.name || "Organization";
+    const invitationUrl = generateInvitationUrl(token);
+
     // Send invitation email (non-blocking)
     sendInvitationEmail({
       recipientEmail: email,
       inviterName,
-      organizationName: org[0]?.name || "Organization",
+      organizationName,
       role,
       token,
       expiresAt,
@@ -428,7 +434,33 @@ export async function POST(
       console.error("Failed to send invitation email:", err);
     });
 
-    const invitationUrl = generateInvitationUrl(token);
+    // In-app notification when invitee already has an account
+    const inviteeProfile = await db
+      .select({ userId: profiles.userId })
+      .from(profiles)
+      .where(eq(profiles.email, email))
+      .limit(1);
+
+    if (inviteeProfile[0]?.userId) {
+      try {
+        await db.insert(notifications).values({
+          recipientUserId: inviteeProfile[0].userId,
+          type: "invitation",
+          title: `You've been invited to join ${organizationName}`,
+          body: `${inviterName} invited you as ${role}`,
+          meta: {
+            invitationId: invitation.id,
+            token,
+            orgId,
+            href: `/invite/${token}`,
+          },
+          entityType: "invitation",
+          entityId: invitation.id,
+        });
+      } catch (err) {
+        console.error("Failed to create invitation notification:", err);
+      }
+    }
 
     return NextResponse.json({
       ok: true,
@@ -437,6 +469,7 @@ export async function POST(
         email: invitation.email,
         role: invitation.role,
         status: invitation.status,
+        token,
         expiresAt: invitation.expiresAt?.toISOString(),
         createdAt: invitation.createdAt?.toISOString(),
         invitationUrl,

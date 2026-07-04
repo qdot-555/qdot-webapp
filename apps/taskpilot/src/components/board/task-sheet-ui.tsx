@@ -12,6 +12,15 @@ export function TaskSheetSectionLabel({ children }: { children: ReactNode }) {
   );
 }
 
+/** Compact section heading for the task sheet property rail. */
+export function RailSectionHeading({ children }: { children: ReactNode }) {
+  return (
+    <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      {children}
+    </h4>
+  );
+}
+
 export function PropertyRow({
   label,
   children,

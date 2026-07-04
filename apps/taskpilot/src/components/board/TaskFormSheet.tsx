@@ -1,22 +1,30 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
-import { ChevronDown, Copy, Link2, Paperclip, Repeat, X } from "lucide-react";
+import { ChevronDown, Copy, Link2, MoreHorizontal, Paperclip, Repeat, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import {
   PriorityChip,
   PropertyRow,
+  RailSectionHeading,
   StatusChip,
   TaskSheetSectionLabel,
   propertyFieldClass,
   taskSheetTabTriggerClass,
   taskSheetTabsListClass,
 } from "@/components/board/task-sheet-ui";
+import { TaskStatusPicker } from "@/components/board/TaskStatusPicker";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Collapsible,
@@ -50,12 +58,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { API } from "@/lib/api-paths";
 import { DelegateTaskConfirmDialog } from "@/components/board/DelegateTaskConfirmDialog";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
@@ -75,7 +77,12 @@ import { MENTIONS_ENABLED } from "@/lib/mentions/feature";
 import { RICHTEXT_ENABLED } from "@/lib/richtext/feature";
 import type { Member, TaskDTO, TaskSheetTab, TaskTimeSummary } from "@/components/board/board-types";
 import { TaskFormSchema, type TaskFormValues } from "@/lib/task-form-schema";
+import type { CustomerLite } from "@/lib/customer-lite";
+import type { CustomerData } from "@/lib/validations";
 import { cn } from "@/lib/utils";
+import { CustomerOptionLabel } from "@/components/customers/CustomerOptionLabel";
+import { CustomerPicker } from "@/components/customers/CustomerPicker";
+import CustomerFormDialog from "@/app/settings/customers/CustomerFormDialog";
 import {
   formatDurationShort,
   minutesToDurationInput,
@@ -83,8 +90,6 @@ import {
 } from "@/lib/worklog/utils";
 
 type ColumnLite = { id: string; name: string };
-
-type CustomerLite = { id: string; customerName: string; email: string };
 
 function emptyCreateValues(columnId: string): TaskFormValues {
   return {
@@ -358,6 +363,8 @@ export type TaskFormSheetProps =
       columns: ColumnLite[];
       members: Member[];
       customerList: CustomerLite[];
+      canCreateCustomer?: boolean;
+      onCustomerCreated?: (customer: CustomerData) => void;
       submitting: boolean;
       setSubmitting: (v: boolean) => void;
       initialColumnId?: string | null;
@@ -372,10 +379,13 @@ export type TaskFormSheetProps =
       task: TaskDTO;
       readOnly: boolean;
       boardId: string;
+      boardName: string;
       currentUserId?: string;
       columns: ColumnLite[];
       members: Member[];
       customerList: CustomerLite[];
+      canCreateCustomer?: boolean;
+      onCustomerCreated?: (customer: CustomerData) => void;
       submitting: boolean;
       setSubmitting: (v: boolean) => void;
       executeEditTaskPatch: (
@@ -384,6 +394,8 @@ export type TaskFormSheetProps =
         delegation?: { reason: string; attachments: DelegationUploadedFile[] },
         descriptionAttachments?: DelegationUploadedFile[]
       ) => Promise<void>;
+      /** Applies status (column) change immediately — not part of form Save. */
+      onStatusChange: (task: TaskDTO, columnId: string) => Promise<void>;
       onUnassignAssignee: (task: TaskDTO) => Promise<void>;
       onTaskDeleted?: (taskId: string) => void;
       /** Called after a successful duplicate (new task id). */
@@ -418,6 +430,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const [delegateConfirmOpen, setDelegateConfirmOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
+  const [statusChanging, setStatusChanging] = useState(false);
   const [dupTitle, setDupTitle] = useState("");
   const [dupColumnId, setDupColumnId] = useState("");
   const [dupSubmitting, setDupSubmitting] = useState(false);
@@ -426,11 +439,16 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     null
   );
   const [descriptionDraftFiles, setDescriptionDraftFiles] = useState<File[]>([]);
+  const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
   const descriptionFileInputRef = useRef<HTMLInputElement>(null);
   const isCreate = props.mode === "create";
   const isEdit = props.mode === "edit";
   const editTask = isEdit ? props.task : null;
   const readOnly = isEdit && props.readOnly;
+  const canCreateCustomer =
+    !readOnly &&
+    (props.canCreateCustomer ??
+      (isCreate ? Boolean(props.boardOrgId) : false));
   const [activeTab, setActiveTab] = useState<TaskSheetTab>("overview");
 
   // Mention suggestions: server-backed once a task exists, otherwise filter the
@@ -505,12 +523,31 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     if (!next) {
       setDeleteDialogOpen(false);
       setDuplicateDialogOpen(false);
+      setStatusChanging(false);
       if (isCreate) {
         form.reset(emptyCreateValues(props.columns[0]?.id ?? ""));
         setDescriptionDraftFiles([]);
       }
     }
     props.onOpenChange(next);
+  };
+
+  const handleStatusPick = async (columnId: string) => {
+    if (readOnly) return;
+    if (isCreate) {
+      form.setValue("columnId", columnId, { shouldDirty: true, shouldValidate: true });
+      return;
+    }
+    if (!isEdit || !editTask || columnId === editTask.columnId) return;
+    try {
+      setStatusChanging(true);
+      await props.onStatusChange(editTask, columnId);
+      form.setValue("columnId", columnId);
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Failed to update status");
+    } finally {
+      setStatusChanging(false);
+    }
   };
 
   const handleEditAssigneeChange = (v: string) => {
@@ -696,59 +733,96 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     </section>
   );
 
-  const detailsRail = (
-    <div>
-      <PropertyRow label="Status">
-        {readOnly ? (
-          <StatusChip label={currentColumnName} />
-        ) : (
-          <>
-            <Select value={form.watch("columnId")} onValueChange={(v) => form.setValue("columnId", v)}>
-              <SelectTrigger id={columnFieldId} className={propertyFieldClass}>
-                <SelectValue placeholder="Select column" />
+  const boardDisplayName = isEdit ? props.boardName : undefined;
+  const statusColumnId = isEdit
+    ? (editTask?.columnId ?? form.watch("columnId"))
+    : form.watch("columnId");
+  const formColumnName =
+    props.columns.find((c) => c.id === statusColumnId)?.name ?? currentColumnName;
+
+  const statusPicker = !readOnly ? (
+    <div className="space-y-1.5">
+      <TaskStatusPicker
+        id={columnFieldId}
+        columns={props.columns}
+        value={statusColumnId}
+        disabled={props.submitting}
+        busy={statusChanging}
+        onChange={(columnId) => void handleStatusPick(columnId)}
+      />
+      {isEdit ? (
+        <p className="text-[10px] text-muted-foreground">
+          Click a status to move the task immediately.
+        </p>
+      ) : null}
+      {form.formState.errors.columnId && (
+        <p className="text-xs text-red-500">{form.formState.errors.columnId.message}</p>
+      )}
+    </div>
+  ) : (
+    <StatusChip label={formColumnName} />
+  );
+
+  const overviewRail = (
+    <div className="space-y-5">
+      {/* Create mode: status lives in the rail. Edit mode: picker is in the header. */}
+      {isCreate ? (
+        <section>
+          <RailSectionHeading>Status</RailSectionHeading>
+          {statusPicker}
+        </section>
+      ) : null}
+
+      <section>
+        <RailSectionHeading>Properties</RailSectionHeading>
+        <PropertyRow label="Priority">
+          {readOnly ? (
+            <PriorityChip priority={editTask?.priority} />
+          ) : (
+            <Select
+              value={form.watch("priority") ?? "medium"}
+              onValueChange={(v) => form.setValue("priority", v as TaskFormValues["priority"])}
+            >
+              <SelectTrigger id={priorityId} className={propertyFieldClass}>
+                <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {props.columns.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name}
-                  </SelectItem>
-                ))}
+                <SelectItem value="low">Low</SelectItem>
+                <SelectItem value="medium">Medium</SelectItem>
+                <SelectItem value="high">High</SelectItem>
+                <SelectItem value="urgent">Urgent</SelectItem>
               </SelectContent>
             </Select>
-            {form.formState.errors.columnId && (
-              <p className="mt-1 text-xs text-red-500">{form.formState.errors.columnId.message}</p>
-            )}
-          </>
-        )}
-      </PropertyRow>
+          )}
+        </PropertyRow>
 
-      <PropertyRow label="Priority">
-        {readOnly ? (
-          <PriorityChip priority={editTask?.priority} />
-        ) : (
-          <Select
-            value={form.watch("priority") ?? "medium"}
-            onValueChange={(v) => form.setValue("priority", v as TaskFormValues["priority"])}
-          >
-            <SelectTrigger id={priorityId} className={propertyFieldClass}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="low">Low</SelectItem>
-              <SelectItem value="medium">Medium</SelectItem>
-              <SelectItem value="high">High</SelectItem>
-              <SelectItem value="urgent">Urgent</SelectItem>
-            </SelectContent>
-          </Select>
-        )}
-      </PropertyRow>
-
-      <PropertyRow label="Assignee">
-        {readOnly ? (
-          <p className="pt-1.5 text-sm font-medium">{editTask?.assigneeDisplayName ?? "Unassigned"}</p>
-        ) : isEdit ? (
-          <div className="space-y-1">
-            <Select value={form.watch("assigneeUserId") ?? "none"} onValueChange={handleEditAssigneeChange}>
+        <PropertyRow label="Assignee">
+          {readOnly ? (
+            <p className="pt-1.5 text-sm font-medium">{editTask?.assigneeDisplayName ?? "Unassigned"}</p>
+          ) : isEdit ? (
+            <div className="space-y-1">
+              <Select value={form.watch("assigneeUserId") ?? "none"} onValueChange={handleEditAssigneeChange}>
+                <SelectTrigger id={assigneeId} className={propertyFieldClass}>
+                  <SelectValue placeholder="Unassigned" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Unassigned</SelectItem>
+                  {props.members.map((m) => (
+                    <SelectItem key={m.userId} value={m.userId}>
+                      {m.displayName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[10px] text-muted-foreground">
+                Changing assignee asks for a short handoff note.
+              </p>
+            </div>
+          ) : (
+            <Select
+              value={form.watch("assigneeUserId") ?? "none"}
+              onValueChange={(v) => form.setValue("assigneeUserId", v === "none" ? null : v)}
+            >
               <SelectTrigger id={assigneeId} className={propertyFieldClass}>
                 <SelectValue placeholder="Unassigned" />
               </SelectTrigger>
@@ -761,78 +835,50 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-[10px] text-muted-foreground">Reassigning opens delegation flow.</p>
-          </div>
-        ) : (
-          <Select
-            value={form.watch("assigneeUserId") ?? "none"}
-            onValueChange={(v) => form.setValue("assigneeUserId", v === "none" ? null : v)}
-          >
-            <SelectTrigger id={assigneeId} className={propertyFieldClass}>
-              <SelectValue placeholder="Unassigned" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Unassigned</SelectItem>
-              {props.members.map((m) => (
-                <SelectItem key={m.userId} value={m.userId}>
-                  {m.displayName}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </PropertyRow>
+          )}
+        </PropertyRow>
 
-      <PropertyRow label="Due date">
-        {readOnly ? (
-          <p className="pt-1.5 text-sm font-medium">
-            {editTask?.dueDate ? new Date(editTask.dueDate).toLocaleDateString() : "—"}
-          </p>
-        ) : (
-          <Input
-            id={dueId}
-            type="date"
-            {...form.register("dueDate")}
-            className={propertyFieldClass}
-          />
-        )}
-      </PropertyRow>
+        <PropertyRow label="Due date">
+          {readOnly ? (
+            <p className="pt-1.5 text-sm font-medium">
+              {editTask?.dueDate ? new Date(editTask.dueDate).toLocaleDateString() : "—"}
+            </p>
+          ) : (
+            <Input
+              id={dueId}
+              type="date"
+              {...form.register("dueDate")}
+              className={propertyFieldClass}
+            />
+          )}
+        </PropertyRow>
 
-      <PropertyRow label="Customer">
-        {readOnly ? (
-          <p className="pt-1.5 text-sm font-medium">
-            {props.customerList.find((c) => c.id === editTask?.customerId)?.customerName ?? "—"}
-          </p>
-        ) : (
-          <div className="space-y-1">
-            <Select
-              value={form.watch("customerId") ?? "none"}
-              onValueChange={(v) => form.setValue("customerId", v === "none" ? null : v)}
-            >
-              <SelectTrigger id={customerFieldId} className={propertyFieldClass}>
-                <SelectValue placeholder="No customer" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">No customer</SelectItem>
-                {props.customerList.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.customerName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {props.customerList.length === 0 && (
-              <p className="text-[10px] text-muted-foreground">
-                <Link href="/settings/customers" className="underline">
-                  Add customers
-                </Link>
-              </p>
-            )}
-          </div>
-        )}
-      </PropertyRow>
+        <PropertyRow label="Customer">
+          {readOnly ? (
+            (() => {
+              const selectedCustomer = props.customerList.find((c) => c.id === editTask?.customerId);
+              return selectedCustomer ? (
+                <CustomerOptionLabel customer={selectedCustomer} className="pt-1" />
+              ) : (
+                <p className="pt-1.5 text-sm font-medium">—</p>
+              );
+            })()
+          ) : (
+            <CustomerPicker
+              id={customerFieldId}
+              className={propertyFieldClass}
+              value={form.watch("customerId") ?? null}
+              onChange={(customerId) => form.setValue("customerId", customerId)}
+              customers={props.customerList}
+              onAddCustomer={canCreateCustomer ? () => setCustomerDialogOpen(true) : undefined}
+              placeholder="No customer"
+            />
+          )}
+        </PropertyRow>
+      </section>
 
-      <div className="mt-4 border-t border-border/50 pt-2">
+      <section>
+        <RailSectionHeading>Estimates</RailSectionHeading>
         <PropertyRow label="Original">
           {readOnly ? (
             <p className="pt-1.5 text-sm font-medium">
@@ -875,18 +921,18 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             </div>
           )}
         </PropertyRow>
-      </div>
-    </div>
-  );
-
-  const overviewRail = (
-    <div className="space-y-4">
-      {detailsRail}
-      {isEdit && editTask && !readOnly ? (
-        <Button type="button" variant="secondary" size="sm" className="w-full" onClick={() => setActiveTab("time")}>
-          Log time
-        </Button>
-      ) : null}
+        {isEdit && editTask && !readOnly ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="mt-2 w-full"
+            onClick={() => setActiveTab("time")}
+          >
+            Log time
+          </Button>
+        ) : null}
+      </section>
     </div>
   );
 
@@ -973,15 +1019,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     </div>
   );
 
-  const detailsTabLayout = (
-    <div className="max-w-lg px-5 py-5">
-      <p className="mb-4 text-sm text-muted-foreground">
-        All fields are also available in the Overview sidebar.
-      </p>
-      {detailsRail}
-    </div>
-  );
-
   const timeTabLayout =
     isEdit && editTask ? (
       <div className="px-4 py-4">
@@ -1016,9 +1053,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       <TabsList className={taskSheetTabsListClass}>
         <TabsTrigger value="overview" className={taskSheetTabTriggerClass}>
           Overview
-        </TabsTrigger>
-        <TabsTrigger value="details" className={taskSheetTabTriggerClass}>
-          Details
         </TabsTrigger>
         <TabsTrigger value="time" className={taskSheetTabTriggerClass}>
           Time
@@ -1071,12 +1105,33 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   </>
                 )}
                 {isEdit && editTask ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusChip label={currentColumnName} />
-                    <PriorityChip priority={currentPriority} />
-                    <span className="text-[10px] tabular-nums text-muted-foreground">
-                      {editTask.id.slice(0, 8).toUpperCase()}
-                    </span>
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground/80">{boardDisplayName}</span>
+                      <span className="mx-1.5 text-muted-foreground/70" aria-hidden>
+                        ›
+                      </span>
+                      <span>{formColumnName}</span>
+                    </p>
+                    {!readOnly ? (
+                      statusPicker
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusChip label={formColumnName} />
+                        <PriorityChip priority={currentPriority} />
+                        <span className="text-[10px] tabular-nums text-muted-foreground">
+                          {editTask.id.slice(0, 8).toUpperCase()}
+                        </span>
+                      </div>
+                    )}
+                    {!readOnly ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <PriorityChip priority={currentPriority} />
+                        <span className="text-[10px] tabular-nums text-muted-foreground">
+                          {editTask.id.slice(0, 8).toUpperCase()}
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
                 {!readOnly && form.formState.errors.title && !isCreate && (
@@ -1111,12 +1166,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden lg:flex lg:flex-col lg:overflow-hidden"
                 >
                   {overviewLayout}
-                </TabsContent>
-                <TabsContent
-                  value="details"
-                  className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
-                >
-                  {detailsTabLayout}
                 </TabsContent>
                 <TabsContent
                   value="time"
@@ -1288,12 +1337,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     {overviewLayout}
                   </TabsContent>
                   <TabsContent
-                    value="details"
-                    className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
-                  >
-                    {detailsTabLayout}
-                  </TabsContent>
-                  <TabsContent
                     value="time"
                     className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
                   >
@@ -1320,39 +1363,38 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               <SheetFooter className="mt-0 shrink-0 flex-col gap-3 border-t bg-background/80 sm:flex-row sm:items-center sm:justify-between">
                 {isEdit && editTask ? (
                   <>
-                    <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="border-destructive/40 text-destructive hover:bg-destructive/10"
-                        disabled={props.submitting}
-                        onClick={() => setDeleteDialogOpen(true)}
-                      >
-                        Delete
-                      </Button>
-                      <TooltipProvider delayDuration={300}>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              className="inline-flex items-center gap-2"
-                              disabled={props.submitting}
-                              onClick={() => setDuplicateDialogOpen(true)}
-                            >
-                              <Copy className="h-4 w-4" />
-                              Duplicate
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent side="top" className="max-w-xs">
-                            <p className="text-xs">
-                              Choose title and column for the copy. Comments and labels are included;
-                              delegation and description history are not.
-                            </p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    </div>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="h-9 w-9 shrink-0"
+                          disabled={props.submitting}
+                          aria-label="More actions"
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-52">
+                        <DropdownMenuItem
+                          disabled={props.submitting}
+                          onClick={() => setDuplicateDialogOpen(true)}
+                        >
+                          <Copy className="h-4 w-4" />
+                          Duplicate
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          disabled={props.submitting}
+                          onClick={() => setDeleteDialogOpen(true)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     <div className="flex w-full gap-2 sm:w-auto sm:justify-end">
                       <Button
                         type="button"
@@ -1565,6 +1607,16 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           </DialogContent>
         </Dialog>
       )}
+
+      <CustomerFormDialog
+        open={customerDialogOpen}
+        onOpenChange={setCustomerDialogOpen}
+        customer={null}
+        onCreated={(customer) => {
+          props.onCustomerCreated?.(customer);
+          form.setValue("customerId", customer.id);
+        }}
+      />
 
     </>
   );

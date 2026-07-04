@@ -18,6 +18,8 @@ export const profiles = pgTable(
     country: text("country"),
     address: text("address"),
     pan: text("pan"),
+    phoneDigits: text("phone_digits"),
+    panNormalized: text("pan_normalized"),
     consentGiven: text("consent_given").default("false"),
     bio: text("bio"),
     avatarUrl: text("avatar_url"),
@@ -44,6 +46,8 @@ export const profiles = pgTable(
     index("profiles_email_idx").on(t.email),
     uniqueIndex("idx_profiles_user_id").on(t.userId),
     index("idx_profiles_active_workspace").on(t.activeWorkspaceId),
+    index("idx_profiles_phone_digits").on(t.phoneDigits),
+    index("idx_profiles_pan_normalized").on(t.panNormalized),
   ]
 );
 

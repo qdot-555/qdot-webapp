@@ -52,6 +52,8 @@ type BoardColumnProps = {
   canMoveTo: (from: string, to: string) => boolean;
   persistingMoveTaskId: string | null;
   onOpenTask: (task: TaskDTO) => void;
+  isTaskExpanded: (taskId: string) => boolean;
+  onToggleTaskExpanded: (taskId: string) => void;
   onSortChange: (kind: BoardSortKind) => void;
   onRename: () => void;
   onDuplicate: () => void;
@@ -85,6 +87,8 @@ export function BoardColumn({
   canMoveTo,
   persistingMoveTaskId,
   onOpenTask,
+  isTaskExpanded,
+  onToggleTaskExpanded,
   onSortChange,
   onRename,
   onDuplicate,
@@ -314,13 +318,16 @@ export function BoardColumn({
               </div>
             )
           ) : (
-            list.map((t) => (
+            list.map((t, taskIndex) => (
               <TaskCard
                 key={t.id}
                 task={t}
                 onClick={() => onOpenTask(t)}
                 dragDisabled={readOnly || sortBlocksDrag}
                 isMoveSaving={persistingMoveTaskId === t.id}
+                expanded={isTaskExpanded(t.id)}
+                onToggleExpanded={() => onToggleTaskExpanded(t.id)}
+                dragTourAnchor={tourAnchor && taskIndex === 0 && !sortBlocksDrag && !readOnly}
               />
             ))
           )}

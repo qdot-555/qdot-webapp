@@ -4,6 +4,7 @@ import { db } from "@/data/store";
 import { customers } from "@/db/schema";
 import { eq, and, or, ilike } from "drizzle-orm";
 import { createCustomerSchema } from "@/lib/validations";
+import { customerSearchFields } from "@/lib/search/search-fields";
 
 /**
  * GET /api/customers
@@ -113,6 +114,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const now = new Date();
+    const gstinValue = data.gstin ? data.gstin.toUpperCase() : null;
     const inserted = await db
       .insert(customers)
       .values({
@@ -124,7 +126,12 @@ export async function POST(req: NextRequest) {
         companyName: data.companyName || null,
         companyAddress: data.companyAddress || null,
         companyPhone: data.companyPhone || null,
-        gstin: data.gstin ? data.gstin.toUpperCase() : null,
+        gstin: gstinValue,
+        ...customerSearchFields({
+          phoneNumber: data.phoneNumber,
+          companyPhone: data.companyPhone || null,
+          gstin: gstinValue,
+        }),
         openingBalance: data.openingBalance || null,
         balanceType: data.balanceType || null,
         isActive: true,

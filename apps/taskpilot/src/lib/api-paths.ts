@@ -70,6 +70,12 @@ export const API = {
     `/api/boards/${boardId}/columns/${columnId}/clone`,
   CUSTOMERS: "/api/customers",
   CUSTOMER: (customerId: string) => `/api/customers/${customerId}`,
+  SEARCH: (params: { q: string; types?: string; limit?: number }) => {
+    const sp = new URLSearchParams({ q: params.q });
+    if (params.types) sp.set("types", params.types);
+    if (params.limit != null) sp.set("limit", String(params.limit));
+    return `/api/search?${sp.toString()}`;
+  },
   MENTION_SEARCH: (params: { taskId: string; q?: string; types?: string; limit?: number }) => {
     const sp = new URLSearchParams({ taskId: params.taskId });
     if (params.q) sp.set("q", params.q);
@@ -78,6 +84,7 @@ export const API = {
     return `/api/mentions/search?${sp.toString()}`;
   },
   CHECK_EMAIL: "/api/auth/check-email",
+  FORGOT_PASSWORD: "/api/auth/forgot-password",
   NOTIFICATIONS: "/api/notifications",
   NOTIFICATIONS_MARK_READ: "/api/notifications/mark-read",
   NOTIFICATIONS_UNARCHIVE: "/api/notifications/unarchive",

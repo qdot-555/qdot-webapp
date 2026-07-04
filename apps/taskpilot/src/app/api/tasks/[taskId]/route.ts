@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { boards, columns, tasks } from "@/db/schema";
-import { asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, ne } from "drizzle-orm";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
 import { insertDelegationHistoryWithAttachments } from "@/lib/delegation";
@@ -111,9 +111,20 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     const toColumnId = columnId ?? fromColumnId;
 
     const [fromColumn, toColumn] = await Promise.all([
-      db.select({ columnKind: columns.columnKind }).from(columns).where(eq(columns.id, fromColumnId)).limit(1),
-      db.select({ columnKind: columns.columnKind }).from(columns).where(eq(columns.id, toColumnId)).limit(1),
+      db.select({ columnKind: columns.columnKind, boardId: columns.boardId }).from(columns).where(eq(columns.id, fromColumnId)).limit(1),
+      db.select({ columnKind: columns.columnKind, boardId: columns.boardId }).from(columns).where(eq(columns.id, toColumnId)).limit(1),
     ]);
+
+    if (!toColumn[0]) {
+      return NextResponse.json({ ok: false, error: "Target column not found" }, { status: 400 });
+    }
+    if (toColumn[0].boardId !== boardId) {
+      return NextResponse.json(
+        { ok: false, error: "Column does not belong to this board" },
+        { status: 400 }
+      );
+    }
+
     const fromColumnKind = fromColumn[0]?.columnKind ?? "active";
     const toColumnKind = toColumn[0]?.columnKind ?? "active";
 
@@ -305,10 +316,11 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     }
 
     if (toColumnId !== fromColumnId) {
+      // Place at end of target column (exclude self so count is correct after update).
       const [{ c }] = await db
         .select({ c: count() })
         .from(tasks)
-        .where(eq(tasks.columnId, toColumnId));
+        .where(and(eq(tasks.columnId, toColumnId), ne(tasks.id, taskId)));
       await db.update(tasks).set({ position: Number(c) }).where(eq(tasks.id, taskId));
 
       const src = await db
@@ -321,7 +333,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       }
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, columnId: toColumnId });
   } catch (e) {
     return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
   }

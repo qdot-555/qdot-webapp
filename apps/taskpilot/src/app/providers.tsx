@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
+import { Toaster } from "sonner";
 import { ProductTourProvider } from "@/components/tour/ProductTourProvider";
 
 function makeQueryClient() {
@@ -44,6 +44,7 @@ export default function Providers({ children }: { readonly children: React.React
   return (
     <QueryClientProvider client={queryClient}>
       <ProductTourProvider>{children}</ProductTourProvider>
+      <Toaster richColors position="top-center" closeButton />
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>
   );

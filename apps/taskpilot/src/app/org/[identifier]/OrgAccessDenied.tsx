@@ -15,7 +15,7 @@ interface OrgAccessDeniedProps {
  */
 export default function OrgAccessDenied({ reason, organizationName }: OrgAccessDeniedProps) {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/5 via-background to-muted/20 p-4">
+    <div className="flex min-h-full flex-1 items-center justify-center bg-gradient-to-br from-primary/5 via-background to-muted/20 p-4">
       <Card className="w-full max-w-md">
         <CardHeader className="text-center space-y-4">
           <div className="mx-auto w-16 h-16 rounded-full bg-destructive/10 flex items-center justify-center">

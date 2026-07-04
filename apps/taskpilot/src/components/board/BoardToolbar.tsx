@@ -4,13 +4,21 @@ import { useRef } from "react";
 import Link from "next/link";
 import {
   Copy,
+  LayoutList,
   MoreHorizontal,
+  Pencil,
   Plus,
   Repeat,
+  Rows3,
   Search,
   Settings,
   X,
 } from "lucide-react";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -24,9 +32,10 @@ import {
 import BoardSwitcher from "@/components/board/BoardSwitcher";
 import { BoardFilterPopover } from "@/components/board/BoardFilterPopover";
 import type { Member } from "@/components/board/board-types";
+import type { CustomerLite } from "@/lib/customer-lite";
 import type { BoardDueFilter } from "@/lib/board-filters";
-
-type CustomerLite = { id: string; customerName: string };
+import type { CardDensity } from "@/lib/board-card-density";
+import { cn } from "@/lib/utils";
 
 export type BoardFilterChip = {
   id: string;
@@ -58,6 +67,7 @@ export function BoardToolbar({
   onClearAllFilters,
   canManageWorkflow,
   onOpenBoardSettings,
+  onRenameBoard,
   onDuplicateBoard,
   onAddTask,
   onAddColumn,
@@ -65,6 +75,8 @@ export function BoardToolbar({
   showDevRecurring,
   onRunDevRecurring,
   showKeyboardHints = false,
+  cardDensity,
+  onCardDensityChange,
 }: {
   readonly boardId: string;
   readonly boardName: string;
@@ -89,6 +101,7 @@ export function BoardToolbar({
   readonly onClearAllFilters: () => void;
   readonly canManageWorkflow: boolean;
   readonly onOpenBoardSettings: () => void;
+  readonly onRenameBoard?: () => void;
   readonly onDuplicateBoard: () => void;
   readonly onAddTask: () => void;
   readonly onAddColumn: () => void;
@@ -96,6 +109,8 @@ export function BoardToolbar({
   readonly showDevRecurring: boolean;
   readonly onRunDevRecurring: () => void;
   readonly showKeyboardHints?: boolean;
+  readonly cardDensity?: CardDensity;
+  readonly onCardDensityChange?: (density: CardDensity) => void;
 }) {
   const internalSearchRef = useRef<HTMLInputElement>(null);
   const searchRef = searchInputRef ?? internalSearchRef;
@@ -107,6 +122,7 @@ export function BoardToolbar({
           {readOnly ? (
             <Link
               href="/portal"
+              title={boardName}
               className="flex items-center gap-2 text-xl font-bold hover:underline"
             >
               <span className="text-muted-foreground">←</span>
@@ -172,6 +188,54 @@ export function BoardToolbar({
             showAssigneeFilter={!readOnly}
             activeFilterCount={activeFilterCount}
           />
+          {cardDensity && onCardDensityChange ? (
+            <div
+              role="group"
+              aria-label="Card density"
+              className="inline-flex h-9 shrink-0 items-center rounded-lg border bg-muted/40 p-0.5 shadow-sm"
+            >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-pressed={cardDensity === "compact"}
+                    aria-label="Compact cards"
+                    onClick={() => onCardDensityChange("compact")}
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all",
+                      cardDensity === "compact"
+                        ? "bg-background text-foreground shadow-sm ring-1 ring-border/60"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Rows3 className="h-3.5 w-3.5" aria-hidden />
+                    <span className="hidden sm:inline">Compact</span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Compact cards — scan more tasks</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-pressed={cardDensity === "expanded"}
+                    aria-label="Comfortable cards"
+                    onClick={() => onCardDensityChange("expanded")}
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all",
+                      cardDensity === "expanded"
+                        ? "bg-background text-foreground shadow-sm ring-1 ring-border/60"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <LayoutList className="h-3.5 w-3.5" aria-hidden />
+                    <span className="hidden sm:inline">Comfortable</span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Comfortable cards — show details</TooltipContent>
+              </Tooltip>
+            </div>
+          ) : null}
           {!readOnly ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -180,6 +244,12 @@ export function BoardToolbar({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {canManageWorkflow && onRenameBoard ? (
+                  <DropdownMenuItem onClick={onRenameBoard}>
+                    <Pencil className="h-4 w-4" />
+                    Rename board
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem onClick={onDuplicateBoard}>
                   <Copy className="h-4 w-4" />
                   Duplicate board
