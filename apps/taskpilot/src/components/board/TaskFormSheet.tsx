@@ -440,6 +440,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
   const [statusChanging, setStatusChanging] = useState(false);
+  const statusChangingRef = useRef(false);
   const [dupTitle, setDupTitle] = useState("");
   const [dupColumnId, setDupColumnId] = useState("");
   const [dupSubmitting, setDupSubmitting] = useState(false);
@@ -548,6 +549,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       return;
     }
     if (!isEdit || !editTask || columnId === editTask.columnId) return;
+    if (statusChangingRef.current) return;
 
     const edges =
       "workflowTransitions" in props
@@ -565,12 +567,14 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     }
 
     try {
+      statusChangingRef.current = true;
       setStatusChanging(true);
       await props.onStatusChange(editTask, columnId);
       form.setValue("columnId", columnId);
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Failed to update status");
     } finally {
+      statusChangingRef.current = false;
       setStatusChanging(false);
     }
   };

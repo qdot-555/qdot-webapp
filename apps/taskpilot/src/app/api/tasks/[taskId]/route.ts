@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { boards, columns, tasks } from "@/db/schema";
-import { and, asc, count, eq, ne } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
 import { insertDelegationHistoryWithAttachments } from "@/lib/delegation";
@@ -18,6 +18,7 @@ import {
 } from "@/lib/mentions/server";
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
+import { formatDbError, reindexAfterColumnChange } from "@/lib/tasks/move";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
@@ -316,26 +317,17 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     }
 
     if (toColumnId !== fromColumnId) {
-      // Place at end of target column (exclude self so count is correct after update).
-      const [{ c }] = await db
-        .select({ c: count() })
-        .from(tasks)
-        .where(and(eq(tasks.columnId, toColumnId), ne(tasks.id, taskId)));
-      await db.update(tasks).set({ position: Number(c) }).where(eq(tasks.id, taskId));
-
-      const src = await db
-        .select({ id: tasks.id })
-        .from(tasks)
-        .where(eq(tasks.columnId, fromColumnId))
-        .orderBy(asc(tasks.position));
-      for (let i = 0; i < src.length; i++) {
-        await db.update(tasks).set({ position: i }).where(eq(tasks.id, src[i].id));
-      }
+      await reindexAfterColumnChange({
+        boardId,
+        taskId,
+        fromColumnId,
+        toColumnId,
+      });
     }
 
     return NextResponse.json({ ok: true, columnId: toColumnId });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
   }
 }
 
@@ -364,6 +356,6 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ tas
 
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
   }
 }

@@ -1,0 +1,183 @@
+import { db } from "@/data/store";
+import { tasks } from "@/db/schema";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+function isRetryableDbError(e: unknown): boolean {
+  const cause =
+    e instanceof Error && e.cause instanceof Error
+      ? e.cause.message
+      : e instanceof Error && e.cause != null
+        ? String(e.cause)
+        : "";
+  const full = `${e instanceof Error ? e.message : String(e)} ${cause}`.toLowerCase();
+  return (
+    full.includes("deadlock") ||
+    full.includes("could not serialize") ||
+    full.includes("40001") ||
+    full.includes("40p01")
+  );
+}
+
+/** Include nested postgres cause — Drizzle's message alone hides deadlock/timeout detail. */
+export function formatDbError(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  const cause =
+    e.cause instanceof Error ? e.cause.message : e.cause != null ? String(e.cause) : null;
+  return cause ? `${e.message} (${cause})` : e.message;
+}
+
+async function applyPositions(tx: Tx, orderedIds: string[]) {
+  if (orderedIds.length === 0) return;
+  const values = sql.join(
+    orderedIds.map((id, i) => sql`(${id}::uuid, ${i})`),
+    sql`, `
+  );
+  await tx.execute(sql`
+    UPDATE tasks AS t
+    SET position = v.pos::int
+    FROM (VALUES ${values}) AS v(id, pos)
+    WHERE t.id = v.id
+  `);
+}
+
+async function lockBoard(tx: Tx, boardId: string) {
+  // Serialize position updates per board to avoid deadlocks from concurrent reindexes.
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${boardId}::text))`);
+}
+
+/**
+ * Move a task to a column index and compact positions.
+ * Safe under concurrent rapid moves (advisory lock + deadlock retry).
+ */
+export async function moveTaskToColumn(params: {
+  boardId: string;
+  taskId: string;
+  toColumnId: string;
+  newIndex: number;
+}): Promise<void> {
+  const { boardId, taskId, toColumnId, newIndex } = params;
+  const maxAttempts = 3;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      await db.transaction(async (tx) => {
+        await lockBoard(tx, boardId);
+
+        const [current] = await tx
+          .select({ columnId: tasks.columnId, boardId: tasks.boardId })
+          .from(tasks)
+          .where(eq(tasks.id, taskId))
+          .limit(1);
+
+        if (!current) {
+          throw new Error("Task not found");
+        }
+        if (current.boardId !== boardId) {
+          throw new Error("Task does not belong to this board");
+        }
+
+        const fromColumnId = current.columnId;
+
+        if (fromColumnId === toColumnId) {
+          const siblings = await tx
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(eq(tasks.columnId, fromColumnId))
+            .orderBy(asc(tasks.position));
+
+          const ids = siblings.map((s) => s.id).filter((id) => id !== taskId);
+          const insertAt = Math.min(Math.max(newIndex, 0), ids.length);
+          ids.splice(insertAt, 0, taskId);
+          await applyPositions(tx, ids);
+          return;
+        }
+
+        await tx
+          .update(tasks)
+          .set({ columnId: toColumnId, updatedAt: new Date() })
+          .where(eq(tasks.id, taskId));
+
+        const src = await tx
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(eq(tasks.columnId, fromColumnId))
+          .orderBy(asc(tasks.position));
+        await applyPositions(
+          tx,
+          src.map((s) => s.id)
+        );
+
+        const dest = await tx
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(and(eq(tasks.columnId, toColumnId), ne(tasks.id, taskId)))
+          .orderBy(asc(tasks.position));
+
+        const ids = dest.map((d) => d.id);
+        const insertAt = Math.min(Math.max(newIndex, 0), ids.length);
+        ids.splice(insertAt, 0, taskId);
+        await applyPositions(tx, ids);
+      });
+      return;
+    } catch (e) {
+      lastError = e;
+      if (!isRetryableDbError(e) || attempt === maxAttempts - 1) throw e;
+      await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+    }
+  }
+
+  throw lastError;
+}
+
+/**
+ * After a column change (e.g. PATCH), place the task at the end of the target
+ * column and compact the source column. Call only when columns differ.
+ */
+export async function reindexAfterColumnChange(params: {
+  boardId: string;
+  taskId: string;
+  fromColumnId: string;
+  toColumnId: string;
+}): Promise<void> {
+  const { boardId, taskId, fromColumnId, toColumnId } = params;
+  if (fromColumnId === toColumnId) return;
+
+  const maxAttempts = 3;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      await db.transaction(async (tx) => {
+        await lockBoard(tx, boardId);
+
+        const dest = await tx
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(and(eq(tasks.columnId, toColumnId), ne(tasks.id, taskId)))
+          .orderBy(asc(tasks.position));
+
+        await applyPositions(tx, [...dest.map((d) => d.id), taskId]);
+
+        const src = await tx
+          .select({ id: tasks.id })
+          .from(tasks)
+          .where(eq(tasks.columnId, fromColumnId))
+          .orderBy(asc(tasks.position));
+        await applyPositions(
+          tx,
+          src.map((s) => s.id)
+        );
+      });
+      return;
+    } catch (e) {
+      lastError = e;
+      if (!isRetryableDbError(e) || attempt === maxAttempts - 1) throw e;
+      await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+    }
+  }
+
+  throw lastError;
+}

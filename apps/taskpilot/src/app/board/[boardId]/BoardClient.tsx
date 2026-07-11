@@ -212,6 +212,14 @@ export default function BoardClient({
   const [quickAddBusyColumnId, setQuickAddBusyColumnId] = useState<string | null>(null);
   const quickAddInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [persistingMoveTaskId, setPersistingMoveTaskId] = useState<string | null>(null);
+  /** Sync lock so rapid drops cannot fire overlapping /api/tasks/move calls before React re-renders. */
+  const moveFlushInFlightRef = useRef(false);
+  const pendingMovesRef = useRef<
+    Map<
+      string,
+      { toColumnId: string; newIndex: number; previousItems: TaskDTO[]; fromColumnId: string }
+    >
+  >(new Map());
   const [boardSettingsOpen, setBoardSettingsOpen] = useState(
     () => Boolean(autoOpenSettingsTab && !readOnly)
   );
@@ -813,30 +821,58 @@ export default function BoardClient({
     previousItems: TaskDTO[],
     fromColumnId: string
   ): Promise<boolean> {
+    pendingMovesRef.current.set(taskId, { toColumnId, newIndex, previousItems, fromColumnId });
     setPersistingMoveTaskId(taskId);
-    try {
-      const res = await fetch("/api/tasks/move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ boardId, taskId, toColumnId, newIndex }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (res.status === 400) {
-          setItems(previousItems);
-          toast.error(data.error ?? "Workflow does not allow this move");
-        }
-        return false;
-      }
-      if (fromColumnId !== toColumnId) {
-        toast.success("Task moved", { duration: 2000 });
-      }
+
+    if (moveFlushInFlightRef.current) {
       return true;
-    } catch (e) {
-      setItems(previousItems);
-      toast.error("Failed to save move");
-      return false;
+    }
+
+    moveFlushInFlightRef.current = true;
+    let allOk = true;
+    try {
+      while (pendingMovesRef.current.size > 0) {
+        const batch = [...pendingMovesRef.current.entries()];
+        pendingMovesRef.current.clear();
+
+        for (const [id, move] of batch) {
+          setPersistingMoveTaskId(id);
+          try {
+            const res = await fetch("/api/tasks/move", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                boardId,
+                taskId: id,
+                toColumnId: move.toColumnId,
+                newIndex: move.newIndex,
+              }),
+            });
+            if (!res.ok) {
+              const data = await res.json().catch(() => ({}));
+              allOk = false;
+              if (res.status === 400) {
+                setItems(move.previousItems);
+                toast.error(data.error ?? "Workflow does not allow this move");
+              } else {
+                setItems(move.previousItems);
+                toast.error(data.error ?? "Failed to save move");
+              }
+              continue;
+            }
+            if (move.fromColumnId !== move.toColumnId) {
+              toast.success("Task moved", { duration: 2000 });
+            }
+          } catch {
+            allOk = false;
+            setItems(move.previousItems);
+            toast.error("Failed to save move");
+          }
+        }
+      }
+      return allOk;
     } finally {
+      moveFlushInFlightRef.current = false;
       setPersistingMoveTaskId(null);
     }
   }
