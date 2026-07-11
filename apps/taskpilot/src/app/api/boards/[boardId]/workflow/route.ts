@@ -37,21 +37,14 @@ async function validateBoardAccess(boardId: string) {
 
 /**
  * GET /api/boards/[boardId]/workflow
- * Fetch workflow configuration (columns + transitions)
+ * Fetch workflow configuration (columns + transitions).
+ * Readable by any workspace member with board access so the UI can enforce transitions.
  */
 export async function GET(_req: NextRequest, context: RouteContext) {
   const { boardId } = await context.params;
   const result = await validateBoardAccess(boardId);
   if ("error" in result) {
     return NextResponse.json({ ok: false, error: result.error }, { status: result.status });
-  }
-
-  const workspace = result.ctx.activeWorkspace;
-  if (!workspace || !canManageWorkspace(workspace.role)) {
-    return NextResponse.json(
-      { ok: false, error: "Only admins and owners can manage workflow" },
-      { status: 403 }
-    );
   }
 
   try {

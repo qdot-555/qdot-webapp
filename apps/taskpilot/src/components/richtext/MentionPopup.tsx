@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useImperativeHandle, useMemo, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useState } from "react";
 import { MentionSuggestList } from "@/components/mentions/MentionSuggestList";
 import type { MentionSuggestion } from "@/components/mentions/types";
 
@@ -30,7 +30,12 @@ export const MentionPopup = forwardRef<MentionPopupHandle, MentionPopupProps>(
       return { members: m, customers: c };
     }, [items]);
 
-    const activeId = items[activeIndex]?.id ?? null;
+    useEffect(() => {
+      setActiveIndex(0);
+    }, [items]);
+
+    const safeIndex = items.length === 0 ? 0 : Math.min(activeIndex, items.length - 1);
+    const activeId = items[safeIndex]?.id ?? null;
 
     useImperativeHandle(ref, () => ({
       onKeyDown: (event: KeyboardEvent) => {
@@ -44,7 +49,7 @@ export const MentionPopup = forwardRef<MentionPopupHandle, MentionPopupProps>(
           return true;
         }
         if (event.key === "Enter" || event.key === "Tab") {
-          const item = items[activeIndex];
+          const item = items[safeIndex];
           if (item) {
             command(item);
             return true;
@@ -55,7 +60,7 @@ export const MentionPopup = forwardRef<MentionPopupHandle, MentionPopupProps>(
     }));
 
     return (
-      <div className="rounded-md border bg-popover text-popover-foreground shadow-md">
+      <div className="pointer-events-auto overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg ring-1 ring-black/5 animate-in fade-in-0 zoom-in-95 duration-150">
         <MentionSuggestList
           members={members}
           customers={customers}

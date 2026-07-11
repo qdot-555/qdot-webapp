@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Archive, ArchiveRestore, Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { HeaderIconButton } from "@/components/layout/HeaderToolbar";
 import {
   DropdownMenu,
@@ -436,9 +437,7 @@ export default function NotificationBell() {
           </TabsList>
           <TabsContent value="active" className="mt-0 p-0">
             {loading ? (
-              <div className="p-4 text-center text-sm text-muted-foreground">
-                Loading...
-              </div>
+              <LoadingOverlay message="Loading notifications…" size="sm" className="py-6" />
             ) : activeNotifications.length === 0 ? (
               <div className="p-4 text-center text-sm text-muted-foreground space-y-2">
                 <p>No notifications</p>
@@ -454,9 +453,7 @@ export default function NotificationBell() {
           </TabsContent>
           <TabsContent value="archived" className="mt-0 p-0">
             {loading ? (
-              <div className="p-4 text-center text-sm text-muted-foreground">
-                Loading...
-              </div>
+              <LoadingOverlay message="Loading notifications…" size="sm" className="py-6" />
             ) : archivedNotifications.length === 0 ? (
               <div className="p-4 text-center text-sm text-muted-foreground">
                 No archived notifications

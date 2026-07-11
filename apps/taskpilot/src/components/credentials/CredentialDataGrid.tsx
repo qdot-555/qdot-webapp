@@ -324,6 +324,9 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
       toast.error("Failed to export credentials");
     } finally {
       setIsExporting(false);
+      setShowExportDialog(false);
+      setExportAllMode(false);
+      setSelectedExportTypeIds([]);
     }
   };
 
@@ -365,6 +368,9 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
       toast.error("Failed to export credentials");
     } finally {
       setIsExporting(false);
+      setShowExportDialog(false);
+      setExportAllMode(false);
+      setSelectedExportTypeIds([]);
     }
   };
 

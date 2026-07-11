@@ -1,8 +1,8 @@
 "use client";
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import ReportsFilterBar from "@/components/reports/ReportsFilterBar";
 import ReportsKpiCards from "@/components/reports/ReportsKpiCards";
+import { ReportsQueryShell } from "@/components/reports/ReportsQueryShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { REPORTS_DEFAULT_FILTERS } from "@/lib/reports/dashboard";
@@ -11,32 +11,23 @@ import { useMembersReport } from "@/lib/hooks";
 export default function MembersReportClient({ orgId }: { orgId: string }) {
   const [filters, setFilters] = useState(REPORTS_DEFAULT_FILTERS);
   const query = useMemo(() => new URLSearchParams({ ...(filters.workspaceId ? { workspaceId: filters.workspaceId } : {}), ...(filters.assigneeUserId ? { assigneeUserId: filters.assigneeUserId } : {}), rangePreset: filters.rangePreset }), [filters]);
-  const { data, isLoading, error } = useMembersReport({ orgId, query });
+  const { data, isLoading, isFetching, error } = useMembersReport({ orgId, query });
   const report = data?.data;
   const rows = report?.rows ?? [];
 
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-muted-foreground">Loading members report...</p>
-      </div>
-    );
-  }
-  if (error || !report) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Could not load members report."}
-        </p>
-      </div>
-    );
-  }
-
   return (
+    <ReportsQueryShell
+      filters={filters}
+      onChange={setFilters}
+      isLoading={isLoading}
+      isFetching={isFetching}
+      isError={!!error}
+      error={error}
+      hasData={!!report}
+      errorMessage="Could not load members report."
+    >
+      {report ? (
     <div className="space-y-4" data-tour="reports-members-content">
-      <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards items={[{ label: "Members", value: rows.length }, { label: "Open assigned", value: rows.reduce((a, r) => a + r.openTasksAssigned, 0) }, { label: "Completed assigned", value: rows.reduce((a, r) => a + r.completedTasksAssigned, 0) }]} />
 
       <Card>
@@ -86,5 +77,7 @@ export default function MembersReportClient({ orgId }: { orgId: string }) {
         </CardContent>
       </Card>
     </div>
+      ) : null}
+    </ReportsQueryShell>
   );
 }

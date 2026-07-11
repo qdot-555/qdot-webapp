@@ -15,8 +15,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import ReportsFilterBar from "@/components/reports/ReportsFilterBar";
 import ReportsKpiCards from "@/components/reports/ReportsKpiCards";
+import { ReportsQueryShell } from "@/components/reports/ReportsQueryShell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -36,33 +36,23 @@ const DUE_COLORS = ["#ef4444", "#f59e0b", "#64748b"];
 export default function TasksReportClient({ orgId }: { orgId: string }) {
   const [filters, setFilters] = useState(REPORTS_DEFAULT_FILTERS);
   const query = useMemo(() => new URLSearchParams({ ...(filters.workspaceId ? { workspaceId: filters.workspaceId } : {}), ...(filters.boardId ? { boardId: filters.boardId } : {}), ...(filters.assigneeUserId ? { assigneeUserId: filters.assigneeUserId } : {}), ...(filters.customerId ? { customerId: filters.customerId } : {}), rangePreset: filters.rangePreset, granularity: filters.granularity }), [filters]);
-  const { data, isLoading, error } = useTasksReport({ orgId, query });
+  const { data, isLoading, isFetching, error } = useTasksReport({ orgId, query });
   const report = data?.data;
   const kpis = report?.kpis;
 
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-muted-foreground">Loading tasks report...</p>
-      </div>
-    );
-  }
-
-  if (error || !report || !kpis) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Could not load tasks report."}
-        </p>
-      </div>
-    );
-  }
-
   return (
+    <ReportsQueryShell
+      filters={filters}
+      onChange={setFilters}
+      isLoading={isLoading}
+      isFetching={isFetching}
+      isError={!!error}
+      error={error}
+      hasData={!!report && !!kpis}
+      errorMessage="Could not load tasks report."
+    >
+      {report && kpis ? (
     <div className="space-y-4" data-tour="reports-tasks-content">
-      <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards
         items={[
           { label: "Open", value: kpis.totalOpen },
@@ -165,5 +155,7 @@ export default function TasksReportClient({ orgId }: { orgId: string }) {
         </CardContent>
       </Card>
     </div>
+      ) : null}
+    </ReportsQueryShell>
   );
 }

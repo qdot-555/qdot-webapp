@@ -69,6 +69,7 @@ import {
   type CardDensity,
 } from "@/lib/board-card-density";
 import { parseDurationInputToMinutes } from "@/lib/worklog/utils";
+import { evaluateColumnTransition } from "@/lib/workflow-rules";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -209,8 +210,6 @@ export default function BoardClient({
   const [quickAddByColumn, setQuickAddByColumn] = useState<Record<string, string>>({});
   /** Column currently creating via quick-add (for per-column loading UI). */
   const [quickAddBusyColumnId, setQuickAddBusyColumnId] = useState<string | null>(null);
-  /** Last column used for full-form create (session + header default). */
-  const [sessionCreateColumnId, setSessionCreateColumnId] = useState<string | null>(null);
   const quickAddInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [persistingMoveTaskId, setPersistingMoveTaskId] = useState<string | null>(null);
   const [boardSettingsOpen, setBoardSettingsOpen] = useState(
@@ -229,37 +228,6 @@ export default function BoardClient({
   const [creatingBoard, setCreatingBoard] = useState(false);
 
   const columnIdsKey = cols.map((c) => c.id).join(",");
-
-  const persistCreateColumnSession = useCallback(
-    (columnId: string) => {
-      setSessionCreateColumnId(columnId);
-      try {
-        sessionStorage.setItem(`taskpilot:createTaskColumn:${boardId}`, columnId);
-      } catch {
-        /* ignore */
-      }
-    },
-    [boardId]
-  );
-
-  useEffect(() => {
-    try {
-      const v = sessionStorage.getItem(`taskpilot:createTaskColumn:${boardId}`);
-      if (!v) return;
-      const ids = columnIdsKey ? columnIdsKey.split(",") : [];
-      if (ids.includes(v)) {
-        setSessionCreateColumnId(v);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, [boardId, columnIdsKey]);
-
-  useEffect(() => {
-    if (sessionCreateColumnId && !cols.some((c) => c.id === sessionCreateColumnId)) {
-      setSessionCreateColumnId(null);
-    }
-  }, [cols, sessionCreateColumnId]);
 
   useLayoutEffect(() => {
     setColumnSortKinds(parseStoredColumnSorts(boardId, cols.map((c) => c.id)));
@@ -413,11 +381,8 @@ export default function BoardClient({
   }, [boardId, readOnly]);
 
   function canMoveTo(fromColumnId: string, toColumnId: string): boolean {
-    if (fromColumnId === toColumnId) return true;
-    if (workflowTransitions.length === 0) return true;
-    return workflowTransitions.some(
-      (t) => t.fromColumnId === fromColumnId && t.toColumnId === toColumnId
-    );
+    return evaluateColumnTransition(fromColumnId, toColumnId, workflowTransitions)
+      .allowed;
   }
 
   const executeEditTaskPatch = useCallback(
@@ -607,7 +572,6 @@ export default function BoardClient({
           recurrenceTemplateId: raw.recurrenceTemplateId ?? null,
         };
         setItems((prev) => [...prev, task]);
-        persistCreateColumnSession(columnId);
         toast.success("Task created");
         setQuickAddByColumn((prev) => ({ ...prev, [columnId]: "" }));
         router.refresh();
@@ -620,7 +584,7 @@ export default function BoardClient({
         setQuickAddBusyColumnId(null);
       }
     },
-    [boardId, boardOrgId, boardWorkspaceId, members, persistCreateColumnSession, router]
+    [boardId, boardOrgId, boardWorkspaceId, members, router]
   );
 
   const filteredItems = useMemo(
@@ -1231,7 +1195,6 @@ export default function BoardClient({
                 }
                 onQuickAddSubmit={() => void submitQuickAdd(c.id, quickAddByColumn[c.id] ?? "")}
                 onOpenFullForm={() => {
-                  persistCreateColumnSession(c.id);
                   setCreateSheetColumnId(c.id);
                   setOpenCreate(true);
                 }}
@@ -1304,10 +1267,9 @@ export default function BoardClient({
           onCustomerCreated={handleCustomerCreated}
           submitting={submitting}
           setSubmitting={setSubmitting}
-          initialColumnId={createSheetColumnId ?? sessionCreateColumnId ?? undefined}
+          initialColumnId={createSheetColumnId ?? cols[0]?.id}
           currentUserId={currentUserId}
           onTaskCreated={(task) => {
-            persistCreateColumnSession(task.columnId);
             setItems((prev) => [...prev, task]);
             setOpenCreate(false);
             setCreateSheetColumnId(null);
@@ -1348,6 +1310,7 @@ export default function BoardClient({
           onTaskTabChange={handleTaskTabChange}
           canManageWorkspace={canManageWorkflow}
           onCommentCountChange={handleCommentCountChange}
+          workflowTransitions={workflowTransitions}
         />
       )}
 

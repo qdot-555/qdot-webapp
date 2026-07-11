@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useCallback, useEffect, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { AlertCircle, ArrowRight, CheckCircle2, Loader2, Mail, Phone } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, Mail, Phone } from "lucide-react";
 import { AuthOAuthButtons } from "@/components/auth/AuthOAuthButtons";
 import { AuthLayout, AuthLayoutFallback } from "@/components/auth/AuthLayout";
 import { PhoneInput } from "@/components/auth/PhoneInput";
@@ -904,17 +904,12 @@ function LoginPageContent() {
                   <Button
                     type="button"
                     className="w-full"
-                    disabled={isLoading || isOAuthLoading !== null}
+                    disabled={isOAuthLoading !== null}
+                    loading={isLoading}
+                    loadingText="Sending code…"
                     onClick={handleSendOtp}
                   >
-                    {isLoading ? (
-                      <span className="flex items-center gap-2">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Sending code...
-                      </span>
-                    ) : (
-                      "Send verification code"
-                    )}
+                    Send verification code
                   </Button>
                   <p className="text-center text-xs text-muted-foreground">
                     <button
@@ -980,18 +975,15 @@ function LoginPageContent() {
                 <Button
                   type="submit"
                   className="w-full"
-                  disabled={isLoading || isOAuthLoading !== null}
+                  disabled={isOAuthLoading !== null}
+                  loading={isLoading}
+                  loadingText={
+                    tab === "mobile" && mobileLoginMode === "otp" ? "Verifying…" : "Signing in…"
+                  }
                 >
-                  {isLoading ? (
-                    <span className="flex items-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      {tab === "mobile" && mobileLoginMode === "otp" ? "Verifying..." : "Signing in..."}
-                    </span>
-                  ) : tab === "mobile" && mobileLoginMode === "otp" && otpStep === "otp" ? (
-                    "Verify & Sign In"
-                  ) : (
-                    "Sign In"
-                  )}
+                  {tab === "mobile" && mobileLoginMode === "otp" && otpStep === "otp"
+                    ? "Verify & Sign In"
+                    : "Sign In"}
                 </Button>
               )}
             </form>

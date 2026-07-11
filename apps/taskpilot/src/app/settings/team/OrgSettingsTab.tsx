@@ -20,7 +20,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { staggerContainer, staggerItem } from "@/lib/animations";
 import { ORGANIZATION_CODE_MAX_LENGTH } from "@/lib/organization-code";
 import { useOrganization } from "@/lib/hooks/useWorkspaces";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useAppMutation } from "@/lib/hooks";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -103,7 +104,7 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
     }
   }
 
-  const updateOrg = useMutation({
+  const updateOrg = useAppMutation({
     mutationFn: async (data: OrgSettingsFormData) => {
       const res = await fetch(`/api/organizations/${orgId}`, {
         method: "PATCH",

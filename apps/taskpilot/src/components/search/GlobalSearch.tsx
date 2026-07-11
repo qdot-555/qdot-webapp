@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, Loader2, Search, Users } from "lucide-react";
+import { Building2, Search, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   Popover,
   PopoverAnchor,
@@ -111,7 +112,7 @@ export default function GlobalSearch({ className }: GlobalSearchProps) {
           </div>
         ) : isSearching && results.length === 0 ? (
           <div className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            <LoadingSpinner size="sm" className="h-4 w-4" aria-hidden />
             Searching…
           </div>
         ) : results.length === 0 ? (
@@ -192,8 +193,7 @@ export default function GlobalSearch({ className }: GlobalSearchProps) {
         <span className="text-xs">⌘</span>K
       </kbd>
       {isSearching ? (
-        <Loader2
-          className="absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground sm:right-12"
+        <LoadingSpinner size="sm" className="absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground sm:right-12"
           aria-hidden
         />
       ) : null}

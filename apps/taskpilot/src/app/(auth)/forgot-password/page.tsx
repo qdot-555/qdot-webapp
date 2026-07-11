@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   KeyRound,
-  Loader2,
   Mail,
   Phone,
 } from "lucide-react";
@@ -413,15 +412,8 @@ function ForgotPasswordContent() {
                 </div>
               )}
 
-              <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Sending link…
-                  </>
-                ) : (
-                  "Email me a reset link"
-                )}
+              <Button type="submit" className="w-full" loading={isLoading} loadingText="Sending link…">
+                Email me a reset link
               </Button>
 
               <div className="text-center text-sm">

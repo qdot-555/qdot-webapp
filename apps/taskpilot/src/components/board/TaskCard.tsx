@@ -1,14 +1,14 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { RichTextContent } from "@/components/richtext/RichTextContent";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  ArrowUpRight,
   Building2,
   CalendarDays,
-  GripVertical,
+  ChevronDown,
   MessageSquare,
   Repeat,
 } from "lucide-react";
@@ -179,7 +179,6 @@ export function TaskCard({
     attributes,
     listeners,
     setNodeRef,
-    setActivatorNodeRef,
     transform,
     transition,
     isDragging,
@@ -188,6 +187,13 @@ export function TaskCard({
     disabled: dragDisabled || isMoveSaving,
   });
   const dragEnabled = !dragDisabled && !isMoveSaving;
+  const suppressOpenAfterDragRef = useRef(false);
+  useEffect(() => {
+    if (isDragging) suppressOpenAfterDragRef.current = true;
+  }, [isDragging]);
+
+  const { onKeyDown: dragKeyDown, ...dragListenersRest } = listeners ?? {};
+
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -205,7 +211,13 @@ export function TaskCard({
     ? "from-red-500 to-red-500/30"
     : PRIORITY_ACCENT[pKey] ?? PRIORITY_ACCENT.medium;
 
-  const openTask = () => onClick?.();
+  const openTask = () => {
+    if (suppressOpenAfterDragRef.current) {
+      suppressOpenAfterDragRef.current = false;
+      return;
+    }
+    onClick?.();
+  };
 
   const handleToggleExpanded = (e: React.MouseEvent | React.KeyboardEvent) => {
     e.stopPropagation();
@@ -213,20 +225,58 @@ export function TaskCard({
     onToggleExpanded?.();
   };
 
+  const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (dragEnabled && dragKeyDown) {
+      dragKeyDown(e);
+      if (e.defaultPrevented) return;
+    }
+    if (!onClick) return;
+    // Enter opens; Space is reserved for dnd-kit when drag is enabled.
+    if (e.key === "Enter" || (e.key === " " && !dragEnabled)) {
+      e.preventDefault();
+      openTask();
+    }
+  };
+
+  const hasCompactMeta =
+    Boolean(priority) ||
+    Boolean(customerName) ||
+    commentCountValue > 0 ||
+    Boolean(dueDisplay);
+
   return (
     <div
       ref={setNodeRef}
       data-task-id={id}
       data-expanded={expanded ? "true" : "false"}
+      {...(dragTourAnchor ? { "data-tour": "task-drag-handle" } : {})}
+      {...(dragEnabled ? { ...attributes, ...dragListenersRest } : {})}
+      role={onClick || dragEnabled ? "button" : undefined}
+      tabIndex={onClick || dragEnabled ? 0 : undefined}
+      aria-label={
+        dragEnabled
+          ? `Task: ${title}. Drag to move, press Enter to open.`
+          : onClick
+            ? `Task: ${title}`
+            : undefined
+      }
+      onClick={onClick ? openTask : undefined}
+      onKeyDown={handleCardKeyDown}
       style={style}
       className={cn(
-        "group/card relative mb-2.5 overflow-hidden rounded-xl border text-sm",
+        "group/card relative mb-1.5 overflow-hidden rounded-lg border text-sm text-left",
         "bg-card/95 shadow-sm backdrop-blur-[2px]",
         "transition-[box-shadow,border-color,transform] duration-200 ease-out",
         "hover:border-primary/25 hover:shadow-md",
         isOverdue && !expanded && "border-l-[3px] border-l-red-500/80",
         isDragging && "z-10 shadow-lg ring-2 ring-primary/20",
         isMoveSaving && "pointer-events-none",
+        dragEnabled && "cursor-grab touch-none select-none active:cursor-grabbing",
+        onClick &&
+          !dragEnabled &&
+          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        dragEnabled &&
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         expanded &&
           "border-primary/25 shadow-md ring-1 ring-primary/10 bg-gradient-to-b from-card to-muted/20"
       )}
@@ -247,72 +297,62 @@ export function TaskCard({
         </div>
       )}
 
-      <div className="flex items-stretch gap-2 p-2.5 pl-0">
-        {!dragDisabled ? (
-          <button
-            type="button"
-            ref={setActivatorNodeRef}
-            {...attributes}
-            {...listeners}
-            {...(dragTourAnchor ? { "data-tour": "task-drag-handle" } : {})}
-            className={cn(
-              "-my-2.5 flex w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-l-xl",
-              "border-r border-border/50 bg-muted/40 text-muted-foreground/70",
-              "transition-colors duration-150",
-              "group-hover/card:bg-muted/70 group-hover/card:text-foreground",
-              "hover:!bg-primary/10 hover:!text-primary",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              "active:cursor-grabbing active:!bg-primary/15 active:!text-primary"
-            )}
-            aria-label="Drag to reorder"
-            title="Drag to move this task"
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            <GripVertical className="h-4 w-4" aria-hidden />
-          </button>
-        ) : null}
-
-        <div
-          role={onClick ? "button" : undefined}
-          tabIndex={onClick ? 0 : undefined}
-          onClick={openTask}
-          onKeyDown={(e) => {
-            if (!onClick) return;
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              openTask();
-            }
-          }}
-          className={cn(
-            "min-w-0 flex-1 space-y-1.5 rounded-md py-0.5",
-            dragEnabled && "select-none",
-            onClick &&
-              "cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-          )}
-        >
-          <div className="flex items-start gap-2">
+      <div className="p-2">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-start gap-1">
             <span
               className={cn(
-                "min-w-0 flex-1 text-sm font-medium leading-snug tracking-tight text-foreground",
+                "min-w-0 flex-1 text-sm font-medium leading-tight tracking-tight text-foreground",
                 expanded ? "line-clamp-4" : "line-clamp-2"
               )}
             >
               {title}
             </span>
-            {isRecurringTemplate ? (
-              <span
-                className="inline-flex shrink-0 rounded-md border border-border/60 bg-muted/50 p-1 text-muted-foreground"
-                title="Recurring task"
-              >
-                <Repeat className="h-3 w-3" aria-hidden />
-                <span className="sr-only">Recurring task</span>
-              </span>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-0.5">
+              {isRecurringTemplate ? (
+                <span
+                  className="inline-flex rounded-md border border-border/60 bg-muted/50 p-1 text-muted-foreground"
+                  title="Recurring task"
+                >
+                  <Repeat className="h-3 w-3" aria-hidden />
+                  <span className="sr-only">Recurring task</span>
+                </span>
+              ) : null}
+              {onToggleExpanded ? (
+                <button
+                  type="button"
+                  className={cn(
+                    "inline-flex h-5 w-5 items-center justify-center rounded-md text-muted-foreground",
+                    "opacity-0 transition-[opacity,background-color,color,transform] duration-150",
+                    "group-hover/card:opacity-100 hover:bg-muted hover:text-foreground",
+                    "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    expanded && "opacity-100 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
+                  )}
+                  aria-expanded={expanded}
+                  aria-label={expanded ? "Show less" : "Show more"}
+                  onClick={handleToggleExpanded}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      handleToggleExpanded(e);
+                    } else {
+                      e.stopPropagation();
+                    }
+                  }}
+                >
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 transition-transform duration-200 ease-out motion-reduce:transition-none",
+                      expanded && "rotate-180"
+                    )}
+                    aria-hidden
+                  />
+                </button>
+              ) : null}
+            </div>
           </div>
 
           {/* Compact meta — icon row */}
-          {!expanded ? (
+          {!expanded && hasCompactMeta ? (
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
               {priority ? (
                 <span
@@ -358,11 +398,11 @@ export function TaskCard({
             </div>
           ) : null}
 
-          {/* Expanded preview panel (Linear / Height style) */}
+          {/* Expanded preview panel */}
           {expanded ? (
             <div
               className={cn(
-                "space-y-2.5 pt-0.5",
+                "space-y-2 pt-0.5",
                 "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200"
               )}
             >
@@ -413,32 +453,19 @@ export function TaskCard({
                 ) : null}
               </div>
 
-              <div className="relative overflow-hidden rounded-lg bg-muted/40 ring-1 ring-inset ring-border/40">
-                {hasDescription ? (
-                  <>
-                    <div className="line-clamp-5 max-h-[7.5rem] overflow-hidden px-2.5 py-2 text-xs leading-relaxed text-muted-foreground [&_.rich-text-content]:text-xs [&_.rich-text-content]:leading-relaxed [&_p]:mb-1 [&_p:last-child]:mb-0">
-                      <RichTextContent
-                        value={description}
-                        className="text-xs text-muted-foreground"
-                      />
-                    </div>
-                    <div
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-muted/90 to-transparent"
-                      aria-hidden
+              {hasDescription ? (
+                <div className="relative overflow-hidden rounded-lg bg-muted/40 ring-1 ring-inset ring-border/40">
+                  <div className="line-clamp-5 max-h-[7.5rem] overflow-hidden px-2.5 py-2 text-xs leading-relaxed text-muted-foreground [&_.rich-text-content]:text-xs [&_.rich-text-content]:leading-relaxed [&_p]:mb-1 [&_p:last-child]:mb-0">
+                    <RichTextContent
+                      value={description}
+                      className="text-xs text-muted-foreground"
                     />
-                  </>
-                ) : (
-                  <p className="px-2.5 py-2 text-xs italic text-muted-foreground/70">
-                    No description yet
-                  </p>
-                )}
-              </div>
-
-              {onClick ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary/90 transition-colors group-hover/card:text-primary">
-                  Open task
-                  <ArrowUpRight className="h-3 w-3" aria-hidden />
-                </span>
+                  </div>
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-muted/90 to-transparent"
+                    aria-hidden
+                  />
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -451,76 +478,19 @@ export function TaskCard({
             />
           ) : null}
 
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              {assigneeDisplayName ? (
-                <>
-                  <Avatar className="h-5 w-5 shrink-0 ring-1 ring-border/60">
-                    <AvatarImage src={assigneeAvatarUrl ?? undefined} />
-                    <AvatarFallback className="text-[10px]">
-                      {assigneeDisplayName.slice(0, 2).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <span className="truncate">{assigneeDisplayName}</span>
-                </>
-              ) : (
-                <span className="truncate italic text-muted-foreground/90">Unassigned</span>
-              )}
+          {assigneeDisplayName ? (
+            <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <Avatar className="h-5 w-5 shrink-0 ring-1 ring-border/60">
+                <AvatarImage src={assigneeAvatarUrl ?? undefined} />
+                <AvatarFallback className="text-[10px]">
+                  {assigneeDisplayName.slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+              <span className="truncate">{assigneeDisplayName}</span>
             </div>
-          </div>
+          ) : null}
         </div>
       </div>
-
-      {/* Expand / collapse affordance — full-width footer strip */}
-      {onToggleExpanded ? (
-        <button
-          type="button"
-          className={cn(
-            "flex w-full items-center justify-center gap-1.5 border-t border-border/50",
-            "bg-muted/20 px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground",
-            "transition-colors hover:bg-muted/45 hover:text-foreground",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            expanded && "bg-primary/5 text-primary/90 hover:bg-primary/10 hover:text-primary"
-          )}
-          aria-expanded={expanded}
-          aria-label={expanded ? "Show less" : "Show more"}
-          onClick={handleToggleExpanded}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              handleToggleExpanded(e);
-            } else {
-              e.stopPropagation();
-            }
-          }}
-        >
-          <span
-            className={cn(
-              "flex h-4 w-4 items-center justify-center rounded-full",
-              "bg-background/80 ring-1 ring-border/60",
-              expanded && "bg-primary/10 ring-primary/20"
-            )}
-            aria-hidden
-          >
-            <svg
-              viewBox="0 0 12 12"
-              className={cn(
-                "h-2.5 w-2.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-                expanded && "rotate-180"
-              )}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M2.5 4.5 6 8l3.5-3.5" />
-            </svg>
-          </span>
-          <span className="uppercase tracking-[0.06em]">
-            {expanded ? "Less" : "More"}
-          </span>
-        </button>
-      ) : null}
     </div>
   );
 }

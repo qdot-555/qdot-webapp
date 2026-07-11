@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { AuthLayout, AuthLayoutFallback } from "@/components/auth/AuthLayout";
 import { Button } from "@/components/ui/button";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import {
   Card,
   CardHeader,
@@ -189,10 +190,7 @@ function ResetPasswordContent() {
         </CardHeader>
         <CardContent>
           {pageState === "loading" && (
-            <div className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
-              <Loader2 className="h-5 w-5 animate-spin" />
-              <span>Verifying reset link…</span>
-            </div>
+            <LoadingOverlay message="Verifying reset link…" size="md" className="py-10" />
           )}
 
           {pageState === "wrong_flow" && (
@@ -307,15 +305,8 @@ function ResetPasswordContent() {
                 </div>
               )}
 
-              <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Setting password…
-                  </>
-                ) : (
-                  "Set new password"
-                )}
+              <Button type="submit" className="w-full" loading={isLoading} loadingText="Setting password…">
+                Set new password
               </Button>
             </form>
           )}

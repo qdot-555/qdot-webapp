@@ -211,7 +211,7 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, MentionTextareaPr
         {open && triggerActive && (
           <div
             className={cn(
-              "absolute left-0 z-50 mt-1 rounded-md border bg-popover text-popover-foreground shadow-md"
+              "absolute left-0 z-50 mt-1 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg ring-1 ring-black/5 animate-in fade-in-0 zoom-in-95 duration-150"
             )}
           >
             <MentionSuggestList

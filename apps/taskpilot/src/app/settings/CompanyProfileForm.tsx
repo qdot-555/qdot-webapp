@@ -4,7 +4,8 @@ import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/button"
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,7 +38,6 @@ import {
   ShieldCheck,
   ShieldAlert,
   Clock3,
-  Loader2,
   Lock,
   Contact,
   Network,
@@ -970,8 +970,7 @@ export default function CompanyProfileForm() {
                     {(isStartingVerification ||
                       identityVerification.status === "pending") && (
                       <div className="flex items-center gap-2 text-sm">
-                        <Loader2
-                          className="h-4 w-4 animate-spin text-muted-foreground"
+                        <LoadingSpinner size="sm" className="h-4 w-4 text-muted-foreground"
                           aria-hidden="true"
                         />
                         <span className="text-muted-foreground">

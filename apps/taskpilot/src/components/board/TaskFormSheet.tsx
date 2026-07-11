@@ -17,7 +17,12 @@ import {
   taskSheetTabTriggerClass,
   taskSheetTabsListClass,
 } from "@/components/board/task-sheet-ui";
-import { TaskStatusPicker } from "@/components/board/TaskStatusPicker";
+import { TaskStatusPicker, type StatusOption } from "@/components/board/TaskStatusPicker";
+import {
+  evaluateColumnTransition,
+  formatTransitionDenial,
+  type TransitionEdge,
+} from "@/lib/workflow-rules";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -90,6 +95,8 @@ import {
 } from "@/lib/worklog/utils";
 
 type ColumnLite = { id: string; name: string };
+
+const EMPTY_WORKFLOW_TRANSITIONS: TransitionEdge[] = [];
 
 function emptyCreateValues(columnId: string): TaskFormValues {
   return {
@@ -406,6 +413,8 @@ export type TaskFormSheetProps =
       onTaskTabChange?: (tab: TaskSheetTab) => void;
       canManageWorkspace?: boolean;
       onCommentCountChange?: (taskId: string, count: number) => void;
+      /** Board workflow edges; empty means unrestricted. */
+      workflowTransitions?: TransitionEdge[];
     };
 
 export function TaskFormSheet(props: TaskFormSheetProps) {
@@ -539,6 +548,22 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       return;
     }
     if (!isEdit || !editTask || columnId === editTask.columnId) return;
+
+    const edges =
+      "workflowTransitions" in props
+        ? (props.workflowTransitions ?? EMPTY_WORKFLOW_TRANSITIONS)
+        : EMPTY_WORKFLOW_TRANSITIONS;
+    const evaluation = evaluateColumnTransition(
+      editTask.columnId,
+      columnId,
+      edges
+    );
+    if (!evaluation.allowed) {
+      const columnNameById = new Map(props.columns.map((c) => [c.id, c.name]));
+      toast.error(formatTransitionDenial(evaluation.denial, columnNameById));
+      return;
+    }
+
     try {
       setStatusChanging(true);
       await props.onStatusChange(editTask, columnId);
@@ -673,7 +698,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             form={form}
             id={descId}
             search={descriptionMentionSearch}
-            className="min-h-[4.5rem] rounded-lg border-0 bg-muted/40 px-3 py-2.5 shadow-none focus-visible:ring-1"
+            className="min-h-[3rem] rounded-lg border-0 bg-muted/40 px-3 py-2.5 shadow-none focus-visible:ring-1"
           />
           <div className="space-y-2">
               <input
@@ -740,11 +765,50 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const formColumnName =
     props.columns.find((c) => c.id === statusColumnId)?.name ?? currentColumnName;
 
+  const workflowTransitions: TransitionEdge[] =
+    isEdit && "workflowTransitions" in props
+      ? (props.workflowTransitions ?? EMPTY_WORKFLOW_TRANSITIONS)
+      : EMPTY_WORKFLOW_TRANSITIONS;
+
+  const statusOptions: StatusOption[] = useMemo(() => {
+    const columnNameById = new Map(props.columns.map((c) => [c.id, c.name]));
+    const fromColumnId = statusColumnId;
+
+    return props.columns.map((column) => {
+      if (!isEdit || !fromColumnId) {
+        return { id: column.id, name: column.name, selectable: true };
+      }
+
+      if (column.id === fromColumnId) {
+        return { id: column.id, name: column.name, selectable: false };
+      }
+
+      const result = evaluateColumnTransition(
+        fromColumnId,
+        column.id,
+        workflowTransitions
+      );
+
+      if (result.allowed) {
+        return { id: column.id, name: column.name, selectable: true };
+      }
+
+      return {
+        id: column.id,
+        name: column.name,
+        selectable: false,
+        blockedReason: formatTransitionDenial(result.denial, columnNameById),
+      };
+    });
+  }, [isEdit, props.columns, statusColumnId, workflowTransitions]);
+
+  const hasBlockedStatuses = statusOptions.some((o) => Boolean(o.blockedReason));
+
   const statusPicker = !readOnly ? (
     <div className="space-y-1.5">
       <TaskStatusPicker
         id={columnFieldId}
-        columns={props.columns}
+        options={statusOptions}
         value={statusColumnId}
         disabled={props.submitting}
         busy={statusChanging}
@@ -752,7 +816,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       />
       {isEdit ? (
         <p className="text-[10px] text-muted-foreground">
-          Click a status to move the task immediately.
+          {hasBlockedStatuses
+            ? "Only allowed next statuses can be selected."
+            : "Click a status to move the task immediately."}
         </p>
       ) : null}
       {form.formState.errors.columnId && (
@@ -765,13 +831,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const overviewRail = (
     <div className="space-y-5">
-      {/* Create mode: status lives in the rail. Edit mode: picker is in the header. */}
-      {isCreate ? (
-        <section>
-          <RailSectionHeading>Status</RailSectionHeading>
-          {statusPicker}
-        </section>
-      ) : null}
+      <section>
+        <RailSectionHeading>Status</RailSectionHeading>
+        {statusPicker}
+      </section>
 
       <section>
         <RailSectionHeading>Properties</RailSectionHeading>
@@ -1010,10 +1073,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const overviewLayout = (
     <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
-      <div className="space-y-8 px-5 py-5 lg:flex-1 lg:min-w-0 lg:overflow-y-auto">
+      <div className="space-y-4 px-5 py-4 lg:flex-1 lg:min-w-0 lg:overflow-y-auto">
         {overviewMainColumn}
       </div>
-      <aside className="border-t px-4 py-5 lg:w-[300px] lg:shrink-0 lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5 lg:overflow-y-auto">
+      <aside className="border-t px-4 py-4 lg:w-[300px] lg:shrink-0 lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5 lg:overflow-y-auto">
         {overviewRail}
       </aside>
     </div>
@@ -1078,9 +1141,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             "[&>button]:top-3.5"
           )}
         >
-          <SheetHeader className="shrink-0 space-y-3 border-b bg-muted/15 px-5 py-4 text-left">
+          <SheetHeader className="shrink-0 space-y-2 border-b bg-muted/15 px-5 py-3 text-left">
             <div className="flex flex-wrap items-start justify-between gap-3 pr-8">
-              <div className="min-w-0 flex-1 space-y-2">
+              <div className="min-w-0 flex-1 space-y-1.5">
                 {isCreate || readOnly ? (
                   <SheetTitle className="text-left text-xl font-semibold leading-snug tracking-tight">
                     {headerTitle}
@@ -1105,7 +1168,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   </>
                 )}
                 {isEdit && editTask ? (
-                  <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <p className="text-xs text-muted-foreground">
                       <span className="font-medium text-foreground/80">{boardDisplayName}</span>
                       <span className="mx-1.5 text-muted-foreground/70" aria-hidden>
@@ -1113,25 +1176,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       </span>
                       <span>{formColumnName}</span>
                     </p>
-                    {!readOnly ? (
-                      statusPicker
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <StatusChip label={formColumnName} />
-                        <PriorityChip priority={currentPriority} />
-                        <span className="text-[10px] tabular-nums text-muted-foreground">
-                          {editTask.id.slice(0, 8).toUpperCase()}
-                        </span>
-                      </div>
-                    )}
-                    {!readOnly ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <PriorityChip priority={currentPriority} />
-                        <span className="text-[10px] tabular-nums text-muted-foreground">
-                          {editTask.id.slice(0, 8).toUpperCase()}
-                        </span>
-                      </div>
-                    ) : null}
+                    <PriorityChip priority={currentPriority} />
+                    <span className="text-[10px] tabular-nums text-muted-foreground">
+                      {editTask.id.slice(0, 8).toUpperCase()}
+                    </span>
                   </div>
                 ) : null}
                 {!readOnly && form.formState.errors.title && !isCreate && (

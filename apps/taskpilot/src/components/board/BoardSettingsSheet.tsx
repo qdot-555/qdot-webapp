@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/button"
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -19,7 +20,7 @@ import {
   type TaskAddMode,
 } from "@/lib/board-task-add-mode";
 import { cn } from "@/lib/utils";
-import { GitBranch, Loader2, Copy } from "lucide-react";
+import { GitBranch, Copy } from "lucide-react";
 import { toast } from "sonner";
 
 type SheetColumn = { id: string; name: string; position: number; quickAddEnabled: boolean };
@@ -368,7 +369,7 @@ export default function BoardSettingsSheet({
         <div className="flex min-h-0 flex-1 flex-col px-4 py-3">
           {loading ? (
             <div className="flex flex-1 items-center justify-center py-12">
-              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+              <LoadingSpinner size="lg" className="h-8 w-8 text-muted-foreground" />
             </div>
           ) : (
             <Tabs
@@ -553,16 +554,11 @@ export default function BoardSettingsSheet({
             <Button
               type="button"
               onClick={() => void handleSave()}
-              disabled={saving || !isDirty}
+              disabled={!isDirty}
+              loading={saving}
+              loadingText="Saving…"
             >
-              {saving ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Saving…
-                </>
-              ) : (
-                "Save settings"
-              )}
+              Save settings
             </Button>
           </div>
         )}

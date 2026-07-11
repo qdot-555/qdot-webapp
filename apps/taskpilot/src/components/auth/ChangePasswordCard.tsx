@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { KeyRound, Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { KeyRound } from "lucide-react";
+import { Button } from "@/components/ui/button"
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { FormField } from "@/components/ui/form-field";
 import { PasswordInput } from "@/components/ui/password-input";
 import { PasswordStrengthMeter } from "@/components/ui/password-strength-meter";
@@ -195,7 +196,7 @@ export function ChangePasswordCard({ email }: ChangePasswordCardProps) {
   if (mode === "loading") {
     return (
       <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground flex items-center gap-2">
-        <Loader2 className="h-4 w-4 animate-spin" />
+        <LoadingSpinner size="sm" />
         Loading…
       </div>
     );
@@ -305,17 +306,13 @@ export function ChangePasswordCard({ email }: ChangePasswordCardProps) {
           </div>
         )}
 
-        <Button type="button" disabled={isLoading} onClick={() => void onSubmit()}>
-          {isLoading ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Saving…
-            </>
-          ) : isChange ? (
-            "Change password"
-          ) : (
-            "Set password"
-          )}
+        <Button
+          type="button"
+          loading={isLoading}
+          loadingText="Saving…"
+          onClick={() => void onSubmit()}
+        >
+          {isChange ? "Change password" : "Set password"}
         </Button>
 
         {isChange && (
