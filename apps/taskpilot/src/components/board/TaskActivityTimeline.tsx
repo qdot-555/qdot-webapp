@@ -7,6 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChevronDown, ChevronRight, History, MessageSquare } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
+import { richTextToPlain } from "@/lib/richtext/serialize";
 import type { TaskCommentItem } from "@/lib/comments/server";
 import type { DelegationEntry, DescriptionHistoryEntry } from "./board-types";
 import { DelegationHistoryRow } from "./DelegationHistoryRows";
@@ -57,6 +58,8 @@ function sortByCreatedAtDesc<T extends { createdAt: string }>(items: T[]): T[] {
   );
 }
 
+const COMMENT_PREVIEW_LEN = 120;
+
 function CommentActivityRow({
   comment,
   isLast,
@@ -64,8 +67,12 @@ function CommentActivityRow({
   readonly comment: TaskCommentItem;
   readonly isLast: boolean;
 }) {
+  const plain = richTextToPlain(comment.body);
   const preview =
-    comment.body.length > 120 ? `${comment.body.slice(0, 117)}…` : comment.body;
+    plain.length > COMMENT_PREVIEW_LEN
+      ? `${plain.slice(0, COMMENT_PREVIEW_LEN - 3)}…`
+      : plain;
+
   return (
     <div
       className={`relative flex gap-2 pb-4 pl-6 ${isLast ? "" : "border-l border-border/60 ml-2"}`}
@@ -81,7 +88,7 @@ function CommentActivityRow({
           commented
           {comment.updatedAt ? " (edited later)" : ""}
         </p>
-        <p className="whitespace-pre-wrap text-sm text-foreground/90">{preview}</p>
+        <p className="whitespace-pre-wrap text-sm text-foreground/90">{preview || "—"}</p>
       </div>
     </div>
   );

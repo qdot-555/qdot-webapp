@@ -33,6 +33,13 @@ interface CustomerPickerProps {
   disabled?: boolean;
   id?: string;
   className?: string;
+  /**
+   * `full` — multi-line customer label in the trigger (default).
+   * `name` — selected customer name only (use when detail is shown elsewhere).
+   */
+  triggerMode?: "full" | "name";
+  /** Wider popover for name-mode / summary-card actions. */
+  popoverClassName?: string;
 }
 
 export function CustomerPicker({
@@ -46,6 +53,8 @@ export function CustomerPicker({
   disabled = false,
   id,
   className,
+  triggerMode = "full",
+  popoverClassName,
 }: CustomerPickerProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -66,6 +75,13 @@ export function CustomerPicker({
     setSearch("");
   };
 
+  const triggerLabel =
+    selected == null
+      ? placeholder
+      : triggerMode === "name"
+        ? selected.customerName
+        : null;
+
   return (
     <Popover
       open={open}
@@ -83,13 +99,16 @@ export function CustomerPicker({
           aria-expanded={open}
           disabled={disabled}
           className={cn(
-            "h-auto min-h-9 w-full justify-between px-3 py-2 font-normal",
+            "h-auto min-h-9 justify-between px-3 py-2 font-normal",
+            triggerMode === "full" ? "w-full" : "w-auto max-w-full",
             !selected && "text-muted-foreground",
             className
           )}
         >
-          <span className="min-w-0 flex-1 text-left">
-            {selected ? (
+          <span className="min-w-0 flex-1 truncate text-left text-sm">
+            {triggerLabel !== null ? (
+              triggerLabel
+            ) : selected ? (
               <CustomerOptionLabel customer={selected} compact />
             ) : (
               placeholder
@@ -98,7 +117,14 @@ export function CustomerPicker({
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+      <PopoverContent
+        className={cn(
+          "w-[var(--radix-popover-trigger-width)] p-0",
+          triggerMode === "name" && "min-w-[20rem]",
+          popoverClassName
+        )}
+        align={triggerMode === "name" ? "end" : "start"}
+      >
         <Command shouldFilter={false}>
           <CommandInput
             placeholder="Search name, company, GSTIN..."

@@ -85,8 +85,8 @@ import { TaskFormSchema, type TaskFormValues } from "@/lib/task-form-schema";
 import type { CustomerLite } from "@/lib/customer-lite";
 import type { CustomerData } from "@/lib/validations";
 import { cn } from "@/lib/utils";
-import { CustomerOptionLabel } from "@/components/customers/CustomerOptionLabel";
 import { CustomerPicker } from "@/components/customers/CustomerPicker";
+import { CustomerSummaryCard } from "@/components/customers/CustomerSummaryCard";
 import CustomerFormDialog from "@/app/settings/customers/CustomerFormDialog";
 import {
   formatDurationShort,
@@ -915,29 +915,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             />
           )}
         </PropertyRow>
-
-        <PropertyRow label="Customer">
-          {readOnly ? (
-            (() => {
-              const selectedCustomer = props.customerList.find((c) => c.id === editTask?.customerId);
-              return selectedCustomer ? (
-                <CustomerOptionLabel customer={selectedCustomer} className="pt-1" />
-              ) : (
-                <p className="pt-1.5 text-sm font-medium">—</p>
-              );
-            })()
-          ) : (
-            <CustomerPicker
-              id={customerFieldId}
-              className={propertyFieldClass}
-              value={form.watch("customerId") ?? null}
-              onChange={(customerId) => form.setValue("customerId", customerId)}
-              customers={props.customerList}
-              onAddCustomer={canCreateCustomer ? () => setCustomerDialogOpen(true) : undefined}
-              placeholder="No customer"
-            />
-          )}
-        </PropertyRow>
       </section>
 
       <section>
@@ -1062,10 +1039,37 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       </div>
     ) : null;
 
+  const selectedCustomerId = form.watch("customerId") ?? editTask?.customerId ?? null;
+  const selectedCustomer =
+    props.customerList.find((c) => c.id === selectedCustomerId) ?? null;
+
+  const customerSection = (
+    <CustomerSummaryCard
+      customer={selectedCustomer}
+      actions={
+        readOnly ? undefined : (
+          <CustomerPicker
+            id={customerFieldId}
+            triggerMode="name"
+            value={selectedCustomerId}
+            onChange={(customerId) => form.setValue("customerId", customerId)}
+            customers={props.customerList}
+            onAddCustomer={canCreateCustomer ? () => setCustomerDialogOpen(true) : undefined}
+            placeholder="Select customer"
+            clearLabel="No customer"
+            className="h-8 border-0 bg-background/80 px-2.5 shadow-none"
+            popoverClassName="w-80"
+          />
+        )
+      }
+    />
+  );
+
   const overviewMainColumn = (
     <>
       {createTitleBlock}
       {descriptionSection}
+      {customerSection}
       {recurrenceCreateBlock}
       {editRecurrenceNotice}
     </>
@@ -1073,10 +1077,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const overviewLayout = (
     <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
-      <div className="space-y-4 px-5 py-4 lg:flex-1 lg:min-w-0 lg:overflow-y-auto">
+      <div className="space-y-5 px-5 py-4 lg:flex-1 lg:min-w-0 lg:overflow-y-auto">
         {overviewMainColumn}
       </div>
-      <aside className="border-t px-4 py-4 lg:w-[300px] lg:shrink-0 lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5 lg:overflow-y-auto">
+      <aside className="border-t px-4 py-4 lg:w-[340px] lg:shrink-0 lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5 lg:overflow-y-auto">
         {overviewRail}
       </aside>
     </div>
