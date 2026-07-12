@@ -19,7 +19,8 @@ Every authenticated user has a profile containing their personal information.
 |-------|------|-------------|
 | `display_name` | String | Name shown in UI |
 | `email` | String | Email address (from auth) |
-| `avatar_url` | String | Profile picture URL |
+| `avatar_url` | String | Profile picture URL (OAuth or uploaded) |
+| `banner_url` | String | Cover/banner image URL (uploaded) |
 | `job_title` | String | Role/position |
 | `department` | String | Team/department |
 | `phone_number` | String | Contact phone |
@@ -122,6 +123,7 @@ GET /api/profile
     "displayName": "John Doe",
     "jobTitle": "Software Engineer",
     "avatarUrl": "https://...",
+    "bannerUrl": "https://...",
     "createdAt": "2025-01-01T00:00:00Z"
   }
 }
@@ -137,6 +139,27 @@ Content-Type: application/json
   "displayName": "Jane Doe",
   "jobTitle": "Senior Engineer"
 }
+```
+
+### Upload Profile Media
+
+```http
+POST /api/profile/media
+Content-Type: multipart/form-data
+
+kind=avatar|banner
+file=<image>
+```
+
+Returns `{ ok: true, kind, avatarUrl }` or `{ ok: true, kind, bannerUrl }`. Updates the profile row immediately.
+
+### Remove Profile Media
+
+```http
+DELETE /api/profile/media
+Content-Type: application/json
+
+{ "kind": "avatar" }
 ```
 
 ### Get Company Profile
@@ -179,6 +202,7 @@ CREATE TABLE profiles (
     address         TEXT,
     bio             TEXT,
     avatar_url      TEXT,
+    banner_url      TEXT,
     active_workspace_id UUID REFERENCES workspaces(id),
     created_at      TIMESTAMPTZ DEFAULT NOW(),
     updated_at      TIMESTAMPTZ DEFAULT NOW()
@@ -231,12 +255,18 @@ const CompanyProfileSchema = z.object({
 });
 ```
 
-## Avatar Management
+## Avatar & Banner Management
 
-User avatars can be:
-1. **OAuth Avatar** - Automatically set from Google/Microsoft
-2. **Custom Upload** - Upload custom image (future feature)
-3. **Gravatar** - Fallback to gravatar based on email
+Profile media is stored in the public Supabase Storage bucket `profile-media`.
+
+1. **OAuth Avatar** — Automatically set from Google/Microsoft on signup
+2. **Custom Upload** — Crop and upload avatar (1:1) or banner (3:1) via `POST /api/profile/media`
+3. **Remove** — `DELETE /api/profile/media` with `{ kind: "avatar" | "banner" }`
+4. **Fallback** — Initials when no photo is set
+
+Uploads update the profile immediately (independent of the Save Changes form). Max sizes: avatar 2 MB, banner 5 MB. Allowed types: JPEG, PNG, WebP.
+
+Create the bucket in Supabase Dashboard → Storage as a **public** bucket named `profile-media` if it does not already exist.
 
 ## Settings Navigation
 

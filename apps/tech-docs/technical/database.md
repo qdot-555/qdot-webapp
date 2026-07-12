@@ -234,6 +234,7 @@ CREATE TABLE profiles (
     consent_given       TEXT DEFAULT 'false',
     bio                 TEXT,
     avatar_url          TEXT,
+    banner_url          TEXT,
 
     -- Bank details
     bank_account_number TEXT,

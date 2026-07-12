@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 interface DashboardHeaderProps {
   userName: string;
   userEmail: string;
+  avatarUrl?: string | null;
 }
 
 /**
@@ -18,6 +19,7 @@ interface DashboardHeaderProps {
 export default function DashboardHeader({
   userName,
   userEmail,
+  avatarUrl,
 }: DashboardHeaderProps) {
   const appName = process.env.NEXT_PUBLIC_APP_NAME || "TaskPilot";
 
@@ -66,6 +68,7 @@ export default function DashboardHeader({
         <HeaderActions
           userName={userName}
           userEmail={userEmail}
+          avatarUrl={avatarUrl}
           showWelcome={false}
         />
       </div>

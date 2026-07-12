@@ -16,7 +16,7 @@ export default async function BoardLayout({
   // Fetch user profile for header
   const normalizedEmail = user.email.toLowerCase().trim();
   const profileRow = await db
-    .select({ displayName: profiles.displayName })
+    .select({ displayName: profiles.displayName, avatarUrl: profiles.avatarUrl })
     .from(profiles)
     .where(eq(profiles.email, normalizedEmail))
     .limit(1)
@@ -27,7 +27,11 @@ export default async function BoardLayout({
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-gradient-to-b from-primary/[0.04] to-background">
       {/* Top Navigation Bar */}
-      <DashboardHeader userName={displayName} userEmail={user.email} />
+      <DashboardHeader
+        userName={displayName}
+        userEmail={user.email}
+        avatarUrl={profileRow?.avatarUrl}
+      />
 
       {/* Page Content — flex column + min-h-0 so nested routes (e.g. workflow) can scroll with flex-1 overflow-y-auto */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>

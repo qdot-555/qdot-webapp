@@ -37,7 +37,8 @@ const PatchSchema = z.object({
     .nullable(),
   consentGiven: z.enum(["true", "false"]).optional(),
   bio: z.string().max(500).optional().nullable(),
-  avatarUrl: z.string().url().max(500).optional().nullable().or(z.literal("")),
+  avatarUrl: z.string().url().max(2048).optional().nullable().or(z.literal("")),
+  bannerUrl: z.string().url().max(2048).optional().nullable().or(z.literal("")),
   // Bank Details
   bankAccountNumber: z.string().max(20).optional().nullable().or(z.literal("")),
   ifscCode: z.string()
@@ -69,6 +70,7 @@ const profileSelectFields = {
   consentGiven: profiles.consentGiven,
   bio: profiles.bio,
   avatarUrl: profiles.avatarUrl,
+  bannerUrl: profiles.bannerUrl,
   bankAccountNumber: profiles.bankAccountNumber,
   ifscCode: profiles.ifscCode,
   accountType: profiles.accountType,
@@ -182,6 +184,7 @@ function buildProfileResponse(
       (row?.consentGiven as string | null | undefined) ?? "false",
     bio: (row?.bio as string | null | undefined) ?? "",
     avatarUrl: (row?.avatarUrl as string | null | undefined) ?? "",
+    bannerUrl: (row?.bannerUrl as string | null | undefined) ?? "",
     bankAccountNumber:
       (row?.bankAccountNumber as string | null | undefined) ?? "",
     ifscCode: (row?.ifscCode as string | null | undefined) ?? "",
@@ -235,7 +238,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   const {
-    displayName, jobTitle, department, phoneNumber, address, city, state, country, pinCode, pan, consentGiven, bio, avatarUrl,
+    displayName, jobTitle, department, phoneNumber, address, city, state, country, pinCode, pan, consentGiven, bio, avatarUrl, bannerUrl,
     bankAccountNumber, ifscCode, accountType, accountHolderType
   } = parse.data;
 
@@ -271,7 +274,15 @@ export async function PATCH(req: NextRequest) {
       pan: normalizedPan,
       consentGiven: consentGiven ?? "false",
       bio: bio ?? null,
-      avatarUrl: avatarUrl ?? null,
+      // Media URLs are managed by /api/profile/media; preserve when omitted from PATCH.
+      avatarUrl:
+        avatarUrl !== undefined
+          ? avatarUrl || null
+          : ((existing?.avatarUrl as string | null | undefined) ?? null),
+      bannerUrl:
+        bannerUrl !== undefined
+          ? bannerUrl || null
+          : ((existing?.bannerUrl as string | null | undefined) ?? null),
       bankAccountNumber: bankAccountNumber ?? null,
       ifscCode: ifscCode ? ifscCode.toUpperCase() : null,
       accountType: accountType ?? null,

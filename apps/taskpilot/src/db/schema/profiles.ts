@@ -23,6 +23,7 @@ export const profiles = pgTable(
     consentGiven: text("consent_given").default("false"),
     bio: text("bio"),
     avatarUrl: text("avatar_url"),
+    bannerUrl: text("banner_url"),
     bankAccountNumber: text("bank_account_number"),
     ifscCode: text("ifsc_code"),
     accountType: text("account_type"),

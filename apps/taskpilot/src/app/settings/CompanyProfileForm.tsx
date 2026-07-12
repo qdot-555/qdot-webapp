@@ -653,9 +653,8 @@ export default function CompanyProfileForm() {
         />
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="h-full">
+      <form onSubmit={handleSubmit(onSubmit)}>
         <StickyFormLayout
-          maxHeight="calc(100vh - 280px)"
           actions={
             <FormActions
               secondaryAction={

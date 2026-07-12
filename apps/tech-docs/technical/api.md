@@ -442,10 +442,30 @@ GET /api/profile
     "state": "CA",
     "country": "USA",
     "avatarUrl": "https://...",
+    "bannerUrl": "https://...",
     "createdAt": "2025-01-01T00:00:00Z"
   }
 }
 ```
+
+#### Upload / Remove Profile Media
+
+```http
+POST /api/profile/media
+Content-Type: multipart/form-data
+
+kind=avatar|banner
+file=<image>
+```
+
+```http
+DELETE /api/profile/media
+Content-Type: application/json
+
+{ "kind": "avatar" }
+```
+
+Media uploads update `avatar_url` / `banner_url` immediately (independent of PATCH).
 
 #### Update Profile
 

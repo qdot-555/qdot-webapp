@@ -4,6 +4,7 @@
 
 export const API = {
   PROFILE: "/api/profile",
+  PROFILE_MEDIA: "/api/profile/media",
   PROFILE_IDENTITY_VERIFICATION_START: "/api/profile/identity-verification/start",
   COMPANY_PROFILE: "/api/company-profile",
   COMPANY_PROFILE_IDENTITY_VERIFICATION_START:

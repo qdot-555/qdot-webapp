@@ -8,18 +8,25 @@ export default async function StandaloneProfilePage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="container mx-auto flex min-h-0 max-w-4xl flex-1 flex-col px-4 py-8">
-        <div className="mb-6 flex-shrink-0 rounded-lg border border-primary/15 bg-primary/5 px-4 py-3" data-tour="profile-standalone-header">
-          <h1 className="text-2xl font-semibold text-primary">Personal Profile</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Manage your personal information, avatar, and contact details
+      <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-4 py-6">
+        <header
+          className="mb-4 shrink-0"
+          data-tour="profile-standalone-header"
+        >
+          <h1 className="text-2xl font-semibold tracking-tight text-primary">
+            Personal Profile
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Photo, contact, identity, and payment details
           </p>
-        </div>
-        <div className="bg-card rounded-lg border border-primary/15 p-6 flex-1 min-h-0 shadow-sm" data-tour="profile-standalone-form">
-          <ProfileForm />
+        </header>
+        <div
+          className="flex min-h-0 flex-1 flex-col"
+          data-tour="profile-standalone-form"
+        >
+          <ProfileForm fillParent />
         </div>
       </div>
     </div>
   );
 }
-

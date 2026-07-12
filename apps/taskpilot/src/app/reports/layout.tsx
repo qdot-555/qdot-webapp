@@ -14,7 +14,7 @@ export default async function ReportsLayout({ children }: { children: React.Reac
 
   const normalizedEmail = user.email.toLowerCase().trim();
   const profileRow = await db
-    .select({ displayName: profiles.displayName })
+    .select({ displayName: profiles.displayName, avatarUrl: profiles.avatarUrl })
     .from(profiles)
     .where(eq(profiles.email, normalizedEmail))
     .limit(1)
@@ -25,7 +25,11 @@ export default async function ReportsLayout({ children }: { children: React.Reac
 
   return (
     <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background">
-      <DashboardHeader userName={displayName} userEmail={user.email} />
+      <DashboardHeader
+        userName={displayName}
+        userEmail={user.email}
+        avatarUrl={profileRow?.avatarUrl}
+      />
       <ReportsHeader orgName={hub.orgName} />
       <div className="flex flex-1 flex-col md:flex-row">
         <ReportsSidebar role={hub.role} />

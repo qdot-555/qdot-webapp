@@ -13,7 +13,11 @@ export interface StickyFormLayoutProps {
    * only the form body scrolls. Parent must use flex column + min-h-0 + height cap.
    */
   fillParent?: boolean;
-  /** Maximum height for the scrollable area. Defaults to "calc(100vh - 200px)" */
+  /**
+   * Optional max-height for an independently scrollable body when not using
+   * `fillParent`. Prefer omitting this inside page shells that already scroll
+   * (e.g. settings `main`) to avoid nested scrollbars — use sticky actions instead.
+   */
   maxHeight?: string;
   /** Additional className for the container */
   className?: string;
@@ -47,12 +51,17 @@ export function StickyFormLayout({
   children,
   actions,
   fillParent = false,
-  maxHeight = "calc(100vh - 200px)",
+  maxHeight,
   className,
   contentClassName,
   actionsClassName,
   showActionsBorder = true,
 }: StickyFormLayoutProps) {
+  // Only create an inner scroll region when filling a capped parent, or when
+  // an explicit maxHeight is requested. Otherwise the page shell scrolls once
+  // and actions stay visible via CSS sticky.
+  const scrollBody = fillParent || Boolean(maxHeight);
+
   return (
     <div
       className={cn(
@@ -61,14 +70,19 @@ export function StickyFormLayout({
         className
       )}
     >
-      {/* Scrollable Content Area — inner padding keeps focus rings from clipping at edges */}
+      {/* Content — inner padding keeps focus rings from clipping at edges.
+          `relative` makes this the containing block for visually-hidden
+          absolutely-positioned descendants (e.g. Radix Select's native
+          <select>), so the scroll region clips them instead of letting them
+          anchor to <html> and inflate document height. */}
       <div
         className={cn(
-          "flex-1 overflow-y-auto overscroll-contain px-1.5 py-1 -mx-1.5",
+          "relative flex-1 px-1.5 py-1 -mx-1.5",
+          scrollBody && "overflow-y-auto overscroll-contain",
           fillParent && "min-h-0",
           contentClassName
         )}
-        style={fillParent ? undefined : { maxHeight }}
+        style={!fillParent && maxHeight ? { maxHeight } : undefined}
       >
         {children}
       </div>

@@ -7,7 +7,7 @@ export default function ProfileSettingsPage() {
     <SettingsPageLayout
       icon={User}
       title="Personal Profile"
-      description="Manage your personal information, avatar, and contact details"
+      description="Photo, contact, identity, and payment details"
       maxWidth="lg"
       variant="plain"
     >

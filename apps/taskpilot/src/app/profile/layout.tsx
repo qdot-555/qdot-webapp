@@ -5,5 +5,12 @@ export default function ProfileLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <AuthenticatedAppShell>{children}</AuthenticatedAppShell>;
+  return (
+    <AuthenticatedAppShell
+      className="h-dvh overflow-hidden"
+      mainClassName="min-h-0 overflow-hidden"
+    >
+      {children}
+    </AuthenticatedAppShell>
+  );
 }

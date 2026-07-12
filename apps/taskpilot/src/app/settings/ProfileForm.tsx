@@ -9,13 +9,16 @@ import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Progress } from "@/components/ui/progress";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -33,20 +36,18 @@ import {
 } from "@/components/ui/select";
 import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
 import { LocationFields } from "@/components/location/LocationFields";
+import { ProfileHero } from "@/components/profile/ProfileHero";
 import { DEFAULT_COUNTRY } from "@/lib/location/countries";
 import { toast } from "sonner";
 import {
   User,
   Eye,
   EyeOff,
-  ShieldCheck,
   ShieldAlert,
-  Clock3,
-  Lock,
   CreditCard,
   FileText,
   Wallet,
-  ChevronRight,
+  ChevronDown,
   AlertTriangle,
   Receipt,
   KeyRound,
@@ -55,7 +56,6 @@ import { ChangePasswordCard } from "@/components/auth/ChangePasswordCard";
 import {
   profileSchema,
   profileFormDefaults,
-  getInitials,
   accountTypeOptions,
   accountHolderTypeOptions,
   type ProfileFormValues,
@@ -117,34 +117,6 @@ function formatVerificationDate(value: string | null): string | null {
   return parsed.toLocaleDateString();
 }
 
-function getVerificationBadgeVariant(
-  status: IdentityVerificationSummary["status"]
-) {
-  switch (status) {
-    case "verified":
-      return "default";
-    case "failed":
-      return "destructive";
-    case "pending":
-      return "secondary";
-    default:
-      return "outline";
-  }
-}
-
-function getVerificationLabel(status: IdentityVerificationSummary["status"]) {
-  switch (status) {
-    case "verified":
-      return "Verified";
-    case "pending":
-      return "Verifying";
-    case "failed":
-      return "Verification failed";
-    default:
-      return "Not verified";
-  }
-}
-
 type VerifyPanResponse = {
   ok: boolean;
   error?: string;
@@ -163,6 +135,8 @@ function computeCompleteness(
   isVerified: boolean
 ): number {
   const fields: Array<string | null | undefined> = [
+    values.jobTitle,
+    values.department,
     values.phoneNumber,
     values.address,
     values.city,
@@ -171,6 +145,7 @@ function computeCompleteness(
     values.pinCode,
     values.bio,
     values.avatarUrl,
+    values.bannerUrl,
     values.bankAccountNumber,
     values.ifscCode,
     values.accountType,
@@ -184,13 +159,20 @@ function computeCompleteness(
   return Math.round(((filled + verificationWeight) / total) * 100);
 }
 
-export default function ProfileForm() {
+interface ProfileFormProps {
+  /**
+   * When true, fills a flex parent so actions stay pinned while only the form
+   * body scrolls. Parent must use flex column + min-h-0 + a height cap.
+   */
+  fillParent?: boolean;
+}
+
+export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
   const [email, setEmail] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
-  const [avatarPreview, setAvatarPreview] = useState<string>("");
   const [showAccountNumber, setShowAccountNumber] = useState<boolean>(false);
   const [showConfirmAccountNumber, setShowConfirmAccountNumber] =
     useState<boolean>(false);
@@ -219,8 +201,10 @@ export default function ProfileForm() {
     defaultValues: profileFormDefaults,
   });
 
-  const watchedAvatarUrl = watch("avatarUrl");
   const watchedPan = watch("pan");
+  const watchedBio = watch("bio") || "";
+  const watchedAvatarUrl = watch("avatarUrl") || "";
+  const watchedBannerUrl = watch("bannerUrl") || "";
   const consentGiven = watch("consentGiven");
   const watchedValues = watch();
 
@@ -229,7 +213,6 @@ export default function ProfileForm() {
   );
   const isVerified = identityVerification.status === "verified";
   const showIdentityInput = !isVerified || isReVerifying;
-  const headerName = verifiedName || "Unverified user";
   const completeness = useMemo(
     () => computeCompleteness(watchedValues, isVerified),
     [watchedValues, isVerified]
@@ -256,21 +239,12 @@ export default function ProfileForm() {
     [router, searchParams]
   );
 
-  useEffect(() => {
-    if (watchedAvatarUrl && /^https?:\/\/.+/.test(watchedAvatarUrl)) {
-      setAvatarPreview(watchedAvatarUrl);
-    } else {
-      setAvatarPreview("");
-    }
-  }, [watchedAvatarUrl]);
-
   const applyProfile = (profile: ProfileData) => {
     setIdentityVerification(profile.identityVerification);
     setIdentityVerificationDetails(
       profile.identityVerificationDetails ?? emptyIdentityDetails
     );
     setEmail(profile.email);
-    setAvatarPreview(profile.avatarUrl || "");
     setVerifiedName(
       profile.identityVerification.status === "verified"
         ? profile.displayName || profile.identityVerification.verifiedName || ""
@@ -293,6 +267,7 @@ export default function ProfileForm() {
         | "false",
       bio: profile.bio || "",
       avatarUrl: profile.avatarUrl || "",
+      bannerUrl: profile.bannerUrl || "",
       bankAccountNumber: profile.bankAccountNumber || "",
       confirmBankAccountNumber: profile.bankAccountNumber || "",
       ifscCode: profile.ifscCode || "",
@@ -324,11 +299,19 @@ export default function ProfileForm() {
 
   const onSubmit = async (values: ProfileFormValues) => {
     try {
-      // Display name is derived from PAN verification on the server.
-      // Strip it from the payload so stale client values never overwrite it.
-      const { displayName: _ignored, confirmBankAccountNumber: _ignored2, ...rest } = values;
+      // Display name is derived from PAN verification; media URLs are managed
+      // by /api/profile/media. Strip both so Save never overwrites them.
+      const {
+        displayName: _ignored,
+        confirmBankAccountNumber: _ignored2,
+        avatarUrl: _ignored3,
+        bannerUrl: _ignored4,
+        ...rest
+      } = values;
       void _ignored;
       void _ignored2;
+      void _ignored3;
+      void _ignored4;
       const data = await apiClient.patch<{ ok: boolean; profile: ProfileData }>(
         API.PROFILE,
         rest,
@@ -425,108 +408,72 @@ export default function ProfileForm() {
 
   return (
     <>
-      <form onSubmit={handleSubmit(onSubmit)} className="h-full">
-        <StickyFormLayout
-          maxHeight="calc(100vh - 220px)"
-          showActionsBorder={activeTab !== "security"}
-          actionsClassName={activeTab === "security" ? "hidden" : undefined}
-          actions={
-            activeTab === "security" ? null : (
-              <FormActions
-                secondaryAction={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleCancel}
-                    disabled={isSubmitting}
-                  >
-                    Cancel
-                  </Button>
-                }
-                primaryAction={
-                  <Button
-                    type="submit"
-                    loading={isSubmitting}
-                    loadingText="Saving changes..."
-                    disabled={!canSave}
-                  >
-                    Save Changes
-                  </Button>
-                }
-              />
-            )
+      <div
+        className={
+          fillParent
+            ? "flex h-full min-h-0 flex-col gap-5"
+            : "flex flex-col gap-5"
+        }
+      >
+        <ProfileHero
+          email={email}
+          verifiedName={verifiedName}
+          identityStatus={identityVerification.status}
+          completeness={completeness}
+          avatarUrl={watchedAvatarUrl}
+          bannerUrl={watchedBannerUrl}
+          disabled={isSubmitting}
+          onAvatarChange={(url) =>
+            setValue("avatarUrl", url, { shouldDirty: false })
           }
-        >
-          <div className="space-y-5">
-            {/* Compact profile summary */}
-            <div className="flex items-center gap-4 rounded-xl border border-border/80 bg-card/60 px-4 py-3">
-              <Avatar className="h-14 w-14 shrink-0 border">
-                {avatarPreview ? (
-                  <AvatarImage src={avatarPreview} alt="Avatar" />
-                ) : null}
-                <AvatarFallback className="text-lg">
-                  {verifiedName ? (
-                    getInitials(verifiedName)
-                  ) : (
-                    <User className="h-6 w-6" aria-hidden="true" />
-                  )}
-                </AvatarFallback>
-              </Avatar>
-              <div className="flex-1 min-w-0 space-y-2">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3
-                    className={`font-semibold truncate ${
-                      verifiedName ? "" : "text-muted-foreground font-normal"
-                    }`}
-                  >
-                    {headerName}
-                  </h3>
-                  <Badge
-                    variant={getVerificationBadgeVariant(
-                      identityVerification.status
-                    )}
-                    className="gap-1"
-                  >
-                    {identityVerification.status === "verified" ? (
-                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                    ) : identityVerification.status === "pending" ? (
-                      <Clock3 className="h-3 w-3" aria-hidden="true" />
-                    ) : identityVerification.status === "failed" ? (
-                      <ShieldAlert className="h-3 w-3" aria-hidden="true" />
-                    ) : (
-                      <Lock className="h-3 w-3" aria-hidden="true" />
-                    )}
-                    {getVerificationLabel(identityVerification.status)}
-                  </Badge>
-                </div>
-                <p className="text-sm text-muted-foreground truncate">
-                  {email || "—"}
-                  {verificationDate && isVerified ? (
-                    <span className="ml-2 text-xs">
-                      · Verified on {verificationDate}
-                    </span>
-                  ) : null}
-                </p>
-                <div className="flex items-center gap-3 pt-1">
-                  <Progress
-                    value={completeness}
-                    className="h-1.5 flex-1 max-w-[260px]"
-                    aria-label="Profile completeness"
-                  />
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {completeness}% complete
-                  </span>
-                </div>
-              </div>
-            </div>
+          onBannerChange={(url) =>
+            setValue("bannerUrl", url, { shouldDirty: false })
+          }
+        />
 
-            {/* Tabbed Interface */}
-            <Tabs
-              value={activeTab}
-              onValueChange={handleTabChange}
-              className="w-full"
-            >
-              <div className="border-b overflow-x-auto">
+        <form
+          onSubmit={handleSubmit(onSubmit)}
+          className={fillParent ? "flex min-h-0 flex-1 flex-col" : undefined}
+        >
+          <StickyFormLayout
+            fillParent={fillParent}
+            showActionsBorder={activeTab !== "security"}
+            actionsClassName={activeTab === "security" ? "hidden" : undefined}
+            actions={
+              activeTab === "security" ? null : (
+                <FormActions
+                  secondaryAction={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleCancel}
+                      disabled={isSubmitting}
+                    >
+                      Cancel
+                    </Button>
+                  }
+                  primaryAction={
+                    <Button
+                      type="submit"
+                      loading={isSubmitting}
+                      loadingText="Saving changes..."
+                      disabled={!canSave}
+                    >
+                      Save Changes
+                    </Button>
+                  }
+                />
+              )
+            }
+          >
+            <div className="space-y-5">
+              {/* Tabbed Interface */}
+              <Tabs
+                value={activeTab}
+                onValueChange={handleTabChange}
+                className="w-full"
+              >
+              <div className="overflow-x-auto border-b [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
                 <TabsList className="w-max justify-start rounded-none h-auto p-0 bg-transparent">
                   {PROFILE_TABS.map(({ value, label, icon: Icon }) => (
                     <TabsTrigger
@@ -541,11 +488,79 @@ export default function ProfileForm() {
                 </TabsList>
               </div>
 
-              {/* About Tab: contact first, then identity */}
+              {/* About Tab: Role → Bio → Contact → Location → Identity */}
               <TabsContent value="about" className="pt-5 space-y-6">
                 <ProfileSection
-                  title="Contact & location"
-                  description="Phone, address, and PIN code. Enter your PIN to auto-fill city and state."
+                  title="Role"
+                  description="How you appear to teammates across boards and mentions."
+                >
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="jobTitle">Job title</Label>
+                      <Input
+                        id="jobTitle"
+                        placeholder="e.g. Product Manager"
+                        {...register("jobTitle")}
+                        disabled={isSubmitting}
+                      />
+                      {errors.jobTitle && (
+                        <p className="text-xs text-destructive">
+                          {errors.jobTitle.message}
+                        </p>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="department">Department</Label>
+                      <Input
+                        id="department"
+                        placeholder="e.g. Engineering"
+                        {...register("department")}
+                        disabled={isSubmitting}
+                      />
+                      {errors.department && (
+                        <p className="text-xs text-destructive">
+                          {errors.department.message}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </ProfileSection>
+
+                <ProfileSection
+                  title="Bio"
+                  description="A short introduction shown with your profile."
+                >
+                  <div className="space-y-1.5">
+                    <Label htmlFor="bio">About you</Label>
+                    <Textarea
+                      id="bio"
+                      placeholder="A few sentences about your role or focus…"
+                      rows={3}
+                      maxLength={500}
+                      {...register("bio")}
+                      disabled={isSubmitting}
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      {errors.bio ? (
+                        <p className="text-xs text-destructive">
+                          {errors.bio.message}
+                        </p>
+                      ) : (
+                        <span />
+                      )}
+                      <p
+                        className="text-xs text-muted-foreground tabular-nums"
+                        aria-live="polite"
+                      >
+                        {watchedBio.length}/500
+                      </p>
+                    </div>
+                  </div>
+                </ProfileSection>
+
+                <ProfileSection
+                  title="Contact"
+                  description="How we and your organization can reach you."
                 >
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
@@ -553,7 +568,8 @@ export default function ProfileForm() {
                       <Input
                         id="phoneNumber"
                         type="tel"
-                        placeholder="9999999999"
+                        inputMode="tel"
+                        placeholder="98765 43210"
                         {...register("phoneNumber")}
                         disabled={isSubmitting}
                       />
@@ -573,9 +589,17 @@ export default function ProfileForm() {
                         disabled
                         className="bg-muted"
                       />
+                      <p className="text-xs text-muted-foreground">
+                        Sign-in email — contact support to change
+                      </p>
                     </div>
                   </div>
+                </ProfileSection>
 
+                <ProfileSection
+                  title="Location"
+                  description="Address and PIN. Enter your PIN to auto-fill city and state."
+                >
                   <div className="space-y-1.5">
                     <Label htmlFor="address">Address</Label>
                     <Textarea
@@ -637,37 +661,6 @@ export default function ProfileForm() {
                     }}
                     disabled={isSubmitting}
                   />
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="avatarUrl">Avatar URL</Label>
-                    <Input
-                      id="avatarUrl"
-                      placeholder="https://..."
-                      {...register("avatarUrl")}
-                      disabled={isSubmitting}
-                    />
-                    {errors.avatarUrl && (
-                      <p className="text-xs text-destructive">
-                        {errors.avatarUrl.message}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="bio">Bio</Label>
-                    <Textarea
-                      id="bio"
-                      placeholder="Short bio"
-                      rows={3}
-                      {...register("bio")}
-                      disabled={isSubmitting}
-                    />
-                    {errors.bio && (
-                      <p className="text-xs text-destructive">
-                        {errors.bio.message}
-                      </p>
-                    )}
-                  </div>
                 </ProfileSection>
 
                 {isVerified && !isReVerifying && (
@@ -699,47 +692,64 @@ export default function ProfileForm() {
                         value={identityVerification.verifiedName}
                       />
                       <DetailRow label="PAN" value={watchedPan || null} />
-                      <DetailRow
-                        label="First name"
-                        value={identityVerificationDetails.firstName}
-                      />
-                      <DetailRow
-                        label="Middle name"
-                        value={identityVerificationDetails.middleName}
-                      />
-                      <DetailRow
-                        label="Last name"
-                        value={identityVerificationDetails.lastName}
-                      />
                     </DetailGroup>
 
-                    {/* Tax metadata */}
-                    <DetailGroup title="Tax metadata">
-                      <DetailRow
-                        label="Category"
-                        value={identityVerificationDetails.category}
-                      />
-                      <DetailRow
-                        label="Aadhaar seeding"
-                        value={identityVerificationDetails.aadhaarSeedingStatus}
-                      />
-                      <DetailRow
-                        label="Document type"
-                        value={
-                          identityVerification.verifiedDocumentType || "PAN"
-                        }
-                      />
-                    </DetailGroup>
-
-                    <DetailGroup title="Audit">
-                      <div className="md:col-span-2">
-                        <DetailRow
-                          label="Verification reference"
-                          value={identityVerification.reference}
-                          breakAll
-                        />
-                      </div>
-                    </DetailGroup>
+                    <Collapsible className="pt-2">
+                      <CollapsibleTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="gap-1.5 px-0 text-muted-foreground hover:text-foreground"
+                        >
+                          Verification details
+                          <ChevronDown className="h-4 w-4" aria-hidden />
+                        </Button>
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="pt-4 space-y-5">
+                        <DetailGroup title="Name parts">
+                          <DetailRow
+                            label="First name"
+                            value={identityVerificationDetails.firstName}
+                          />
+                          <DetailRow
+                            label="Middle name"
+                            value={identityVerificationDetails.middleName}
+                          />
+                          <DetailRow
+                            label="Last name"
+                            value={identityVerificationDetails.lastName}
+                          />
+                        </DetailGroup>
+                        <DetailGroup title="Tax metadata">
+                          <DetailRow
+                            label="Category"
+                            value={identityVerificationDetails.category}
+                          />
+                          <DetailRow
+                            label="Aadhaar seeding"
+                            value={
+                              identityVerificationDetails.aadhaarSeedingStatus
+                            }
+                          />
+                          <DetailRow
+                            label="Document type"
+                            value={
+                              identityVerification.verifiedDocumentType || "PAN"
+                            }
+                          />
+                        </DetailGroup>
+                        <DetailGroup title="Audit">
+                          <div className="md:col-span-2">
+                            <DetailRow
+                              label="Verification reference"
+                              value={identityVerification.reference}
+                              breakAll
+                            />
+                          </div>
+                        </DetailGroup>
+                      </CollapsibleContent>
+                    </Collapsible>
                   </ProfileSection>
                 )}
 
@@ -831,7 +841,6 @@ export default function ProfileForm() {
                       </Label>
                     </div>
 
-                    {/* Verification error surfaced inline (status already in header badge) */}
                     {identityVerification.status === "failed" && !isStartingVerification && (
                       <div className="flex items-center gap-2 text-sm">
                         <ShieldAlert
@@ -883,8 +892,7 @@ export default function ProfileForm() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <Label htmlFor="bankAccountNumber">
-                      Bank account number{" "}
-                      <span className="text-destructive">*</span>
+                      Bank account number
                     </Label>
                     <div className="relative">
                       <Input
@@ -922,8 +930,7 @@ export default function ProfileForm() {
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="confirmBankAccountNumber">
-                      Confirm account number{" "}
-                      <span className="text-destructive">*</span>
+                      Confirm account number
                     </Label>
                     <div className="relative">
                       <Input
@@ -965,9 +972,7 @@ export default function ProfileForm() {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <Label htmlFor="accountType">
-                      Account type <span className="text-destructive">*</span>
-                    </Label>
+                    <Label htmlFor="accountType">Account type</Label>
                     <Select
                       value={watch("accountType") || ""}
                       onValueChange={(value) =>
@@ -997,10 +1002,7 @@ export default function ProfileForm() {
                     )}
                   </div>
                   <div className="space-y-1.5">
-                    <Label>
-                      Account holder type{" "}
-                      <span className="text-destructive">*</span>
-                    </Label>
+                    <Label>Account holder type</Label>
                     <RadioGroup
                       value={watch("accountHolderType") || ""}
                       onValueChange={(value) =>
@@ -1037,9 +1039,7 @@ export default function ProfileForm() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="ifscCode">
-                    IFSC code <span className="text-destructive">*</span>
-                  </Label>
+                  <Label htmlFor="ifscCode">IFSC code</Label>
                   <Input
                     id="ifscCode"
                     placeholder="Enter IFSC code"
@@ -1063,15 +1063,15 @@ export default function ProfileForm() {
               {/* Other Details Tab */}
               <TabsContent value="other" className="pt-6 space-y-3">
                 <p className="text-sm text-muted-foreground mb-4">
-                  Statutory compliance and tax details. These sections are
-                  under development and will be available soon.
+                  Statutory compliance sections are coming soon. You&apos;ll
+                  manage PF, ESI, and related details here.
                 </p>
 
                 {STATUTORY_ITEMS.map((item) => (
                   <Card
                     key={item.title}
                     aria-disabled="true"
-                    className="p-0 py-0 gap-0 opacity-70"
+                    className="p-0 py-0 gap-0 opacity-70 cursor-default"
                   >
                     <div className="flex items-center justify-between p-4">
                       <div className="min-w-0">
@@ -1087,25 +1087,9 @@ export default function ProfileForm() {
                           {item.description}
                         </p>
                       </div>
-                      <ChevronRight
-                        className="h-5 w-5 text-muted-foreground shrink-0"
-                        aria-hidden="true"
-                      />
                     </div>
                   </Card>
                 ))}
-
-                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/20 p-4 mt-6">
-                  <AlertTriangle
-                    className="h-4 w-4 text-amber-700 dark:text-amber-200 mt-0.5 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <p className="text-sm text-amber-800 dark:text-amber-200">
-                    <span className="font-medium">Note:</span> These details
-                    are used for statutory compliance and payroll processing.
-                    Please ensure all information is accurate and up to date.
-                  </p>
-                </div>
               </TabsContent>
 
               {/* Payroll Details Tab */}
@@ -1121,15 +1105,16 @@ export default function ProfileForm() {
                     Payroll details
                   </h3>
                   <p className="text-sm text-muted-foreground max-w-sm">
-                    Payroll information management is coming soon. You&apos;ll
-                    be able to view and manage your payroll details here.
+                    Payroll information will live here soon — slips, tax
+                    summaries, and related details in one place.
                   </p>
                 </div>
               </TabsContent>
             </Tabs>
           </div>
         </StickyFormLayout>
-      </form>
+        </form>
+      </div>
 
       {/* Unsaved changes confirmation */}
       <Dialog

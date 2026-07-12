@@ -68,7 +68,8 @@ export const profileSchema = z.object({
     .nullable(),
   consentGiven: z.enum(["true", "false"]).optional(),
   bio: z.string().max(500, "Bio must be 500 characters or less").optional().nullable(),
-  avatarUrl: z.string().url("Please enter a valid URL").max(500).optional().nullable().or(z.literal("")),
+  avatarUrl: z.string().url("Please enter a valid URL").max(2048).optional().nullable().or(z.literal("")),
+  bannerUrl: z.string().url("Please enter a valid URL").max(2048).optional().nullable().or(z.literal("")),
   // Bank Details
   bankAccountNumber: z.string()
     .max(20, "Account number must be 20 characters or less")
@@ -124,6 +125,7 @@ export type ProfileData = {
   consentGiven: string | null;
   bio: string | null;
   avatarUrl: string | null;
+  bannerUrl: string | null;
   // Bank Details
   bankAccountNumber: string | null;
   ifscCode: string | null;
@@ -150,6 +152,7 @@ export const profileFormDefaults: ProfileFormValues = {
   consentGiven: "false",
   bio: "",
   avatarUrl: "",
+  bannerUrl: "",
   // Bank Details
   bankAccountNumber: "",
   confirmBankAccountNumber: "",

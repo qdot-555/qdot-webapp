@@ -16,7 +16,7 @@ export default async function SettingsLayout({
   // Fetch user profile for header
   const normalizedEmail = user.email.toLowerCase().trim();
   const profileRow = await db
-    .select({ displayName: profiles.displayName })
+    .select({ displayName: profiles.displayName, avatarUrl: profiles.avatarUrl })
     .from(profiles)
     .where(eq(profiles.email, normalizedEmail))
     .limit(1)
@@ -25,7 +25,11 @@ export default async function SettingsLayout({
   const displayName = profileRow?.displayName || user.email;
 
   return (
-    <SettingsLayoutClient userName={displayName} userEmail={user.email}>
+    <SettingsLayoutClient
+      userName={displayName}
+      userEmail={user.email}
+      avatarUrl={profileRow?.avatarUrl}
+    >
       {children}
     </SettingsLayoutClient>
   );

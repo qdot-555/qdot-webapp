@@ -25,7 +25,7 @@ export default async function AuthenticatedAppShell({
   if (!user) redirect("/login");
 
   const profileRow = await db
-    .select({ displayName: profiles.displayName })
+    .select({ displayName: profiles.displayName, avatarUrl: profiles.avatarUrl })
     .from(profiles)
     .where(eq(profiles.userId, user.id))
     .limit(1)
@@ -40,7 +40,11 @@ export default async function AuthenticatedAppShell({
         className
       )}
     >
-      <DashboardHeader userName={displayName} userEmail={user.email} />
+      <DashboardHeader
+        userName={displayName}
+        userEmail={user.email}
+        avatarUrl={profileRow?.avatarUrl}
+      />
       <main className={cn("flex min-h-0 flex-1 flex-col", mainClassName)}>{children}</main>
     </div>
   );
