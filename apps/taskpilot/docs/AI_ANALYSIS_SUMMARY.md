@@ -162,9 +162,9 @@ When working on TaskPilot, AI agents should:
    - Review `src/db/schema.ts` for table structure
 
 4. **Test Before Submitting:**
-   - `npm run typecheck` - No TypeScript errors
-   - `npm test` - All tests pass
-   - `npm run lint` - No linting errors
+   - `yarn typecheck` - No TypeScript errors
+   - `yarn test` - All tests pass
+   - `yarn lint` - No linting errors
 
 ---
 

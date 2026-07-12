@@ -7,7 +7,7 @@ This guide covers the complete development workflow for TaskPilot, including loc
 | Tool | Version | Purpose |
 |------|---------|---------|
 | **Node.js** | 20+ | Runtime |
-| **pnpm** | 9+ | Package manager |
+| **Yarn** | 4.x | Package manager |
 | **Git** | 2.40+ | Version control |
 | **Docker** | 24+ | Local Supabase (optional) |
 
@@ -19,22 +19,22 @@ git clone https://gitlab.com/your-org/task-management.git
 cd task-management
 
 # Install dependencies
-pnpm install
+yarn install
 
 # Set up environment variables
 cp apps/taskpilot/.env.example apps/taskpilot/.env.local
 # Edit .env.local with your Supabase credentials
 
 # Run database migrations
-pnpm --filter taskpilot drizzle:push
+yarn workspace taskpilot drizzle:push
 
 # Start development server
-pnpm --filter taskpilot dev
+yarn workspace taskpilot dev
 ```
 
 ## Monorepo Structure
 
-TaskPilot uses a pnpm workspace monorepo:
+TaskPilot uses a Yarn workspaces monorepo:
 
 ```
 task-management/
@@ -42,26 +42,26 @@ task-management/
 │   ├── taskpilot/          # Main Next.js application
 │   └── docs/               # VitePress documentation
 ├── packages/               # Shared packages (future)
-├── pnpm-workspace.yaml     # Workspace configuration
-├── package.json            # Root package.json
-└── turbo.json              # Turborepo configuration
+├── .yarnrc.yml             # Yarn Berry config (node-modules linker)
+├── yarn.lock               # Yarn Berry lockfile
+└── package.json            # Root package.json
 ```
 
 ### Running Commands
 
 ```bash
 # Run command in specific app
-pnpm --filter taskpilot <command>
-pnpm --filter docs <command>
+yarn workspace taskpilot <command>
+yarn workspace docs <command>
 
 # Run command in all apps
-pnpm -r <command>
+yarn workspaces foreach -A run <command>
 
 # Common shortcuts (defined in root package.json)
-pnpm dev          # Start all dev servers
-pnpm build        # Build all apps
-pnpm test         # Run all tests
-pnpm lint         # Lint all apps
+yarn dev          # Start all dev servers
+yarn build        # Build all apps
+yarn test         # Run all tests
+yarn lint         # Lint all apps
 ```
 
 ## Environment Configuration
@@ -100,28 +100,28 @@ NEXT_PUBLIC_POSTHOG_HOST=...
 
 ```bash
 # Generate migration from schema changes
-pnpm --filter taskpilot drizzle:generate
+yarn workspace taskpilot drizzle:generate
 
 # Push schema to database (development)
-pnpm --filter taskpilot drizzle:push
+yarn workspace taskpilot drizzle:push
 
 # Open Drizzle Studio (database GUI)
-pnpm --filter taskpilot drizzle:studio
+yarn workspace taskpilot drizzle:studio
 
 # Apply RLS policies
-pnpm --filter taskpilot db:rls
+yarn workspace taskpilot db:rls
 
 # Seed sample data
-pnpm --filter taskpilot db:seed
+yarn workspace taskpilot db:seed
 ```
 
 ### Migration Workflow
 
 1. **Modify schema** in `src/db/schema.ts`
-2. **Generate migration**: `pnpm drizzle:generate`
+2. **Generate migration**: `yarn workspace taskpilot drizzle:generate`
 3. **Review migration** in `drizzle/` folder
-4. **Apply migration**: `pnpm drizzle:push`
-5. **Update RLS** if needed: `pnpm db:rls`
+4. **Apply migration**: `yarn workspace taskpilot drizzle:push`
+5. **Update RLS** if needed: `yarn workspace taskpilot db:rls`
 
 ## Testing
 
@@ -137,16 +137,16 @@ pnpm --filter taskpilot db:seed
 
 ```bash
 # Run all tests
-pnpm --filter taskpilot test
+yarn workspace taskpilot test
 
 # Run tests in watch mode
-pnpm --filter taskpilot test:watch
+yarn workspace taskpilot test:watch
 
 # Run tests with coverage
-pnpm --filter taskpilot test:coverage
+yarn workspace taskpilot test:coverage
 
 # Run specific test file
-pnpm --filter taskpilot test src/tests/api/tasks.test.ts
+yarn workspace taskpilot test src/tests/api/tasks.test.ts
 ```
 
 ### Test Structure
@@ -223,10 +223,10 @@ ESLint 9 with flat config:
 
 ```bash
 # Run linter
-pnpm --filter taskpilot lint
+yarn workspace taskpilot lint
 
 # Fix auto-fixable issues
-pnpm --filter taskpilot lint:fix
+yarn workspace taskpilot lint:fix
 ```
 
 ### Formatting
@@ -235,10 +235,10 @@ Prettier for consistent formatting:
 
 ```bash
 # Check formatting
-pnpm --filter taskpilot format:check
+yarn workspace taskpilot format:check
 
 # Fix formatting
-pnpm --filter taskpilot format
+yarn workspace taskpilot format
 ```
 
 ### TypeScript
@@ -247,7 +247,7 @@ Strict TypeScript configuration:
 
 ```bash
 # Type check
-pnpm --filter taskpilot typecheck
+yarn workspace taskpilot typecheck
 ```
 
 ### Pre-commit Hooks
@@ -268,10 +268,10 @@ Husky runs checks before commits:
 
 ```bash
 # Start with Turbopack (faster)
-pnpm --filter taskpilot dev
+yarn workspace taskpilot dev
 
 # Start without Turbopack
-pnpm --filter taskpilot dev:webpack
+yarn workspace taskpilot dev:webpack
 ```
 
 ### Hot Reload
@@ -294,7 +294,7 @@ pnpm --filter taskpilot dev:webpack
       "name": "Next.js: debug server-side",
       "type": "node-terminal",
       "request": "launch",
-      "command": "pnpm --filter taskpilot dev"
+      "command": "yarn workspace taskpilot dev"
     },
     {
       "name": "Next.js: debug client-side",
@@ -346,7 +346,7 @@ test(tasks): add unit tests for task service
 
 1. Create feature branch from `main`
 2. Make changes with atomic commits
-3. Run tests locally: `pnpm test`
+3. Run tests locally: `yarn test`
 4. Push and create PR
 5. Wait for CI checks
 6. Request review
@@ -371,16 +371,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v2
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: pnpm
-      - run: pnpm install
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
+          cache: yarn
+      - run: yarn install
+      - run: yarn lint
+      - run: yarn typecheck
+      - run: yarn test
+      - run: yarn build
 ```
 
 ### Deployment
@@ -412,10 +411,10 @@ jobs:
 **Tests failing**
 ```bash
 # Clear test cache
-pnpm --filter taskpilot test --clearCache
+yarn workspace taskpilot test --clearCache
 
 # Run single test for debugging
-pnpm --filter taskpilot test --run tests/api/tasks.test.ts
+yarn workspace taskpilot test --run tests/api/tasks.test.ts
 ```
 
 **Build errors**
@@ -424,7 +423,7 @@ pnpm --filter taskpilot test --run tests/api/tasks.test.ts
 rm -rf apps/taskpilot/.next
 
 # Reinstall dependencies
-pnpm install --force
+yarn install --force
 ```
 
 ## Related Documentation

@@ -421,9 +421,9 @@ export async function DELETE(
  *    - [ ] Imported types from @/types
  *
  * ✅ Testing
- *    - [ ] npm run typecheck passes
- *    - [ ] npm run lint passes
- *    - [ ] npm test passes
+ *    - [ ] yarn typecheck passes
+ *    - [ ] yarn lint passes
+ *    - [ ] yarn test passes
  *
  * @see docs/AI_CODE_REVIEW_CHECKLIST.md for complete checklist
  */

@@ -455,14 +455,14 @@ create policy my_table_read on public.my_table
 ```bash
 # 1. Modify src/db/schema.ts
 # 2. Generate migration
-npm run drizzle:generate
+yarn workspace taskpilot drizzle:generate
 
 # 3. Review generated SQL in drizzle/ folder
 # 4. Apply migration
-npm run drizzle:push
+yarn workspace taskpilot drizzle:push
 
 # 5. Update RLS policies if needed
-npm run db:rls
+yarn workspace taskpilot db:rls
 ```
 
 ---
@@ -528,9 +528,9 @@ describe("POST /api/workspaces", () => {
 
 **Run tests:**
 ```bash
-npm test              # Run all tests
-npm run test:watch    # Watch mode
-npm run coverage      # Generate coverage report
+yarn test              # Run all tests
+yarn workspace taskpilot test:watch    # Watch mode
+yarn workspace taskpilot coverage      # Generate coverage report
 ```
 
 ### 4. What to Test
@@ -720,11 +720,11 @@ Before submitting code changes, verify:
 - [ ] Unit tests added for new business logic
 - [ ] API endpoint tests cover success and error cases
 - [ ] Edge cases tested (null, empty, invalid input)
-- [ ] Tests pass: `npm test`
+- [ ] Tests pass: `yarn test`
 
 ### Code Quality
-- [ ] TypeScript compiles: `npm run typecheck`
-- [ ] Linting passes: `npm run lint`
+- [ ] TypeScript compiles: `yarn typecheck`
+- [ ] Linting passes: `yarn lint`
 - [ ] Code follows existing patterns in similar files
 - [ ] Comments added for complex logic
 
@@ -739,24 +739,24 @@ Before submitting code changes, verify:
 
 ```bash
 # Development
-npm run dev              # Start dev server with Turbopack
-npm run build            # Production build
-npm run start            # Start production server
+yarn dev              # Start dev server with Turbopack
+yarn build            # Production build
+yarn start            # Start production server
 
 # Code Quality
-npm run lint             # Run ESLint
-npm run typecheck        # TypeScript type checking
+yarn lint             # Run ESLint
+yarn typecheck        # TypeScript type checking
 
 # Testing
-npm test                 # Run all tests
-npm run test:watch       # Watch mode
-npm run coverage         # Generate coverage report
+yarn test                 # Run all tests
+yarn workspace taskpilot test:watch       # Watch mode
+yarn workspace taskpilot coverage         # Generate coverage report
 
 # Database
-npm run drizzle:generate # Generate migration from schema changes
-npm run drizzle:push     # Apply migrations to database
-npm run db:rls           # Apply RLS policies
-npm run db:seed          # Seed database with sample data
+yarn workspace taskpilot drizzle:generate # Generate migration from schema changes
+yarn workspace taskpilot drizzle:push     # Apply migrations to database
+yarn workspace taskpilot db:rls           # Apply RLS policies
+yarn workspace taskpilot db:seed          # Seed database with sample data
 ```
 
 ---

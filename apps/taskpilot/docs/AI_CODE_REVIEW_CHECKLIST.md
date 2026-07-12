@@ -45,7 +45,7 @@ Use this checklist before submitting any code changes to TaskPilot.
 ### TypeScript
 - [ ] All functions have explicit return types
 - [ ] No use of `any` type (use `unknown` with type guards)
-- [ ] No TypeScript errors: `npm run typecheck` passes
+- [ ] No TypeScript errors: `yarn typecheck` passes
 - [ ] Proper null/undefined handling
 
 ### Type Imports
@@ -86,7 +86,7 @@ Use this checklist before submitting any code changes to TaskPilot.
 
 ### Schema Changes
 - [ ] Updated `src/db/schema.ts`
-- [ ] Migration generated: `npm run drizzle:generate`
+- [ ] Migration generated: `yarn workspace taskpilot drizzle:generate`
 - [ ] RLS policies updated if needed
 - [ ] Indexes added for foreign keys and common queries
 
@@ -101,7 +101,7 @@ Use this checklist before submitting any code changes to TaskPilot.
 - [ ] Edge cases tested (null, empty, invalid input)
 
 ### Test Execution
-- [ ] All tests pass: `npm test`
+- [ ] All tests pass: `yarn test`
 - [ ] No test warnings or errors
 - [ ] Coverage meets minimum requirements (80%+)
 
@@ -110,7 +110,7 @@ Use this checklist before submitting any code changes to TaskPilot.
 ## 📚 Code Quality
 
 ### Linting & Formatting
-- [ ] ESLint passes: `npm run lint`
+- [ ] ESLint passes: `yarn lint`
 - [ ] Code follows existing patterns
 - [ ] No console.log statements (use console.error for errors)
 
@@ -163,12 +163,12 @@ Use this checklist before submitting any code changes to TaskPilot.
 ## 📋 Pre-Submission Checklist
 
 ### Build & Compile
-- [ ] TypeScript compiles: `npm run typecheck`
-- [ ] Build succeeds: `npm run build`
+- [ ] TypeScript compiles: `yarn typecheck`
+- [ ] Build succeeds: `yarn build`
 - [ ] No build warnings
 
 ### Testing
-- [ ] All tests pass: `npm test`
+- [ ] All tests pass: `yarn test`
 - [ ] Manual testing completed
 - [ ] Edge cases verified
 
@@ -219,16 +219,16 @@ Before submitting, run these commands:
 
 ```bash
 # Type checking
-npm run typecheck
+yarn typecheck
 
 # Linting
-npm run lint
+yarn lint
 
 # Tests
-npm test
+yarn test
 
 # Build
-npm run build
+yarn build
 ```
 
 All should pass with no errors.
