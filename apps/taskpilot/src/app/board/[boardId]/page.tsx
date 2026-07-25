@@ -1,10 +1,11 @@
 import { redirect } from "next/navigation";
 import { getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks, profiles, customers, taskWorklogs, comments } from "@/db/schema";
+import { boards, columns, tasks, profiles, taskWorklogs, comments } from "@/db/schema";
 import { eq, asc, and, sql } from "drizzle-orm";
 import BoardClient from "./BoardClient";
 import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
+import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 
 export default async function BoardPage(context: {
   readonly params: Promise<{ readonly boardId: string }>;
@@ -81,7 +82,6 @@ export default async function BoardPage(context: {
       position: tasks.position,
       priority: tasks.priority,
       assigneeUserId: tasks.assigneeUserId,
-      customerId: tasks.customerId,
       dueDate: tasks.dueDate,
       originalEstimateMinutes: tasks.originalEstimateMinutes,
       remainingEstimateMinutes: tasks.remainingEstimateMinutes,
@@ -92,18 +92,21 @@ export default async function BoardPage(context: {
       recurrenceTemplateId: tasks.recurrenceTemplateId,
       assigneeDisplayName: profiles.displayName,
       assigneeAvatarUrl: profiles.avatarUrl,
-      customerName: customers.customerName,
       loggedMinutes: taskWorklogSummary.loggedMinutes,
       worklogCount: taskWorklogSummary.worklogCount,
       commentCount: taskCommentSummary.commentCount,
     })
     .from(tasks)
     .leftJoin(profiles, eq(profiles.userId, tasks.assigneeUserId))
-    .leftJoin(customers, eq(tasks.customerId, customers.id))
     .leftJoin(taskWorklogSummary, eq(taskWorklogSummary.taskId, tasks.id))
     .leftJoin(taskCommentSummary, eq(taskCommentSummary.taskId, tasks.id))
     .where(eq(tasks.boardId, boardId))
     .orderBy(asc(tasks.position));
+
+  const customersByTaskId = await loadTaskCustomersByTaskIds(
+    db,
+    taskRows.map((t) => t.id)
+  );
 
   const tasksWithAssignee = taskRows.map((t) => ({
     id: t.id,
@@ -113,7 +116,7 @@ export default async function BoardPage(context: {
     position: t.position,
     priority: t.priority,
     assigneeUserId: t.assigneeUserId,
-    customerId: t.customerId ?? null,
+    customers: customersByTaskId.get(t.id) ?? [],
     dueDate: t.dueDate?.toISOString() ?? null,
     originalEstimateMinutes: t.originalEstimateMinutes ?? null,
     remainingEstimateMinutes: t.remainingEstimateMinutes ?? null,
@@ -124,7 +127,6 @@ export default async function BoardPage(context: {
     updatedAt: t.updatedAt?.toISOString() ?? null,
     assigneeDisplayName: t.assigneeDisplayName ?? null,
     assigneeAvatarUrl: t.assigneeAvatarUrl ?? null,
-    customerName: t.customerName ?? null,
     recurrenceType: t.recurrenceType ?? null,
     recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
     recurrenceTemplateId: t.recurrenceTemplateId ?? null,

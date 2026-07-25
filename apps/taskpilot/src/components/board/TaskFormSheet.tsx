@@ -85,8 +85,9 @@ import { TaskFormSchema, type TaskFormValues } from "@/lib/task-form-schema";
 import type { CustomerLite } from "@/lib/customer-lite";
 import type { CustomerData } from "@/lib/validations";
 import { cn } from "@/lib/utils";
-import { CustomerPicker } from "@/components/customers/CustomerPicker";
-import { CustomerSummaryCard } from "@/components/customers/CustomerSummaryCard";
+import { MultiCustomerPicker } from "@/components/customers/MultiCustomerPicker";
+import { TaskCustomersSection } from "@/components/customers/TaskCustomersSection";
+import { CustomerDetailDialog } from "@/components/customers/CustomerDetailDialog";
 import CustomerFormDialog from "@/app/settings/customers/CustomerFormDialog";
 import {
   formatDurationShort,
@@ -105,7 +106,7 @@ function emptyCreateValues(columnId: string): TaskFormValues {
     columnId,
     priority: "medium",
     assigneeUserId: null,
-    customerId: null,
+    customerIds: [],
     dueDate: "",
     originalEstimate: "",
     remainingEstimate: "",
@@ -450,6 +451,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   );
   const [descriptionDraftFiles, setDescriptionDraftFiles] = useState<File[]>([]);
   const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
+  const [viewCustomerId, setViewCustomerId] = useState<string | null>(null);
   const descriptionFileInputRef = useRef<HTMLInputElement>(null);
   const isCreate = props.mode === "create";
   const isEdit = props.mode === "edit";
@@ -472,7 +474,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   );
 
   useEffect(() => {
-    if (!props.open) return;
+    if (!props.open) {
+      setViewCustomerId(null);
+      return;
+    }
     if (isEdit && props.initialTab) {
       setActiveTab(props.initialTab);
     } else {
@@ -502,7 +507,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       columnId: editTask.columnId,
       priority: editTask.priority ?? "medium",
       assigneeUserId: editTask.assigneeUserId ?? null,
-      customerId: editTask.customerId ?? null,
+      customerIds: (editTask.customers ?? []).map((c) => c.id),
       dueDate: editTask.dueDate ? editTask.dueDate.slice(0, 10) : "",
       originalEstimate: minutesToDurationInput(editTask.originalEstimateMinutes),
       remainingEstimate: minutesToDurationInput(editTask.remainingEstimateMinutes),
@@ -1043,25 +1048,26 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       </div>
     ) : null;
 
-  const selectedCustomerId = form.watch("customerId") ?? editTask?.customerId ?? null;
-  const selectedCustomer =
-    props.customerList.find((c) => c.id === selectedCustomerId) ?? null;
+  const selectedCustomerIds =
+    form.watch("customerIds") ?? (editTask?.customers ?? []).map((c) => c.id);
+  const selectedCustomers = props.customerList.filter((c) =>
+    selectedCustomerIds.includes(c.id)
+  );
 
   const customerSection = (
-    <CustomerSummaryCard
-      customer={selectedCustomer}
-      actions={
+    <TaskCustomersSection
+      customers={selectedCustomers}
+      onViewCustomer={setViewCustomerId}
+      picker={
         readOnly ? undefined : (
-          <CustomerPicker
+          <MultiCustomerPicker
             id={customerFieldId}
-            triggerMode="name"
-            value={selectedCustomerId}
-            onChange={(customerId) => form.setValue("customerId", customerId)}
+            value={selectedCustomerIds}
+            onChange={(customerIds) => form.setValue("customerIds", customerIds)}
             customers={props.customerList}
             onAddCustomer={canCreateCustomer ? () => setCustomerDialogOpen(true) : undefined}
-            placeholder="Select customer"
-            clearLabel="No customer"
-            className="h-8 border-0 bg-background/80 px-2.5 shadow-none"
+            placeholder="Add customers"
+            showChips
             popoverClassName="w-80"
           />
         )
@@ -1072,19 +1078,19 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const overviewMainColumn = (
     <>
       {createTitleBlock}
-      {descriptionSection}
       {customerSection}
+      {descriptionSection}
       {recurrenceCreateBlock}
       {editRecurrenceNotice}
     </>
   );
 
   const overviewLayout = (
-    <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
-      <div className="space-y-5 px-5 py-4 lg:flex-1 lg:min-w-0 lg:overflow-y-auto">
+    <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4 lg:min-w-0">
         {overviewMainColumn}
       </div>
-      <aside className="border-t px-4 py-4 lg:w-[340px] lg:shrink-0 lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5 lg:overflow-y-auto">
+      <aside className="shrink-0 border-t px-4 py-4 lg:w-[340px] lg:overflow-y-auto lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5">
         {overviewRail}
       </aside>
     </div>
@@ -1282,7 +1288,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         description: values.description || null,
                         priority: values.priority ?? "medium",
                         assigneeUserId: values.assigneeUserId || null,
-                        customerId: values.customerId || null,
+                        customerIds: values.customerIds ?? [],
                         dueDate: values.dueDate || null,
                         originalEstimateMinutes: estimatePayload.originalEstimateMinutes,
                         remainingEstimateMinutes: estimatePayload.remainingEstimateMinutes,
@@ -1299,7 +1305,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       position?: number;
                       priority?: string;
                       assigneeUserId?: string | null;
-                      customerId?: string | null;
                       dueDate?: string | null;
                       originalEstimateMinutes?: number | null;
                       remainingEstimateMinutes?: number | null;
@@ -1310,10 +1315,17 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     const assignee = raw.assigneeUserId
                       ? props.members.find((m) => m.userId === raw.assigneeUserId)
                       : null;
+                    const linkedCustomers = props.customerList.filter((c) =>
+                      (values.customerIds ?? []).includes(c.id)
+                    );
                     const task: TaskDTO = {
                       ...raw,
                       priority: (raw.priority as TaskDTO["priority"]) ?? "medium",
-                      customerId: raw.customerId ?? null,
+                      customers: linkedCustomers.map((c) => ({
+                        id: c.id,
+                        customerName: c.customerName,
+                        phoneNumber: c.phoneNumber,
+                      })),
                       assigneeDisplayName: assignee?.displayName ?? null,
                       assigneeAvatarUrl: assignee?.avatarUrl ?? null,
                       originalEstimateMinutes: raw.originalEstimateMinutes ?? null,
@@ -1670,8 +1682,20 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         customer={null}
         onCreated={(customer) => {
           props.onCustomerCreated?.(customer);
-          form.setValue("customerId", customer.id);
+          const current = form.getValues("customerIds") ?? [];
+          if (!current.includes(customer.id)) {
+            form.setValue("customerIds", [...current, customer.id]);
+          }
         }}
+      />
+
+      <CustomerDetailDialog
+        customerId={viewCustomerId}
+        open={Boolean(viewCustomerId)}
+        onOpenChange={(next) => {
+          if (!next) setViewCustomerId(null);
+        }}
+        currentTaskId={editTask?.id}
       />
 
     </>

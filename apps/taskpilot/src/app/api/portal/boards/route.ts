@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { tasks, boards, customers, workspaces } from "@/db/schema";
+import { tasks, boards, customers, workspaces, taskCustomers } from "@/db/schema";
 import { eq, inArray } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 
@@ -34,7 +34,8 @@ export async function GET() {
     const boardIdsRows = await db
       .selectDistinct({ boardId: tasks.boardId })
       .from(tasks)
-      .where(inArray(tasks.customerId, customerIds));
+      .innerJoin(taskCustomers, eq(taskCustomers.taskId, tasks.id))
+      .where(inArray(taskCustomers.customerId, customerIds));
 
     const distinctBoardIds = [...new Set(boardIdsRows.map((b) => b.boardId))];
 

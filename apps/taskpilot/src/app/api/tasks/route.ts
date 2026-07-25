@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { tasks, boards, columns, customers, profiles, notifications } from "@/db/schema";
-import { and, asc, count, eq } from "drizzle-orm";
+import { tasks, boards, columns, profiles, notifications } from "@/db/schema";
+import { and, count, eq } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { sendTaskCreatedEmail } from "@/lib/email";
 import { recordDelegation } from "@/lib/delegation";
@@ -14,6 +14,11 @@ import {
 } from "@/lib/mentions/server";
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
+import {
+  loadCustomersForNotify,
+  syncTaskCustomers,
+  validateTaskCustomerIds,
+} from "@/lib/tasks/customers";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
@@ -43,7 +48,7 @@ const CreateBody = z.object({
   description: z.string().max(RICHTEXT_MAX_HTML).optional().nullable(),
   priority: prioritySchema.optional(),
   assigneeUserId: z.string().uuid().optional().nullable(),
-  customerId: z.string().uuid().optional().nullable(),
+  customerIds: z.array(z.string().uuid()).max(50).optional().default([]),
   dueDate: z.string().optional().nullable(),
   originalEstimateMinutes: estimateMinutesSchema.optional().nullable(),
   remainingEstimateMinutes: estimateMinutesSchema.optional().nullable(),
@@ -69,7 +74,7 @@ export async function POST(req: NextRequest) {
       description,
       priority,
       assigneeUserId,
-      customerId,
+      customerIds,
       dueDate,
       originalEstimateMinutes,
       remainingEstimateMinutes,
@@ -118,18 +123,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "Column not found" }, { status: 404 });
     }
 
-    if (customerId) {
-      const [cust] = await db
-        .select({ id: customers.id, workspaceId: customers.workspaceId })
-        .from(customers)
-        .where(eq(customers.id, customerId))
-        .limit(1);
-      if (!cust || cust.workspaceId !== boardWorkspaceId) {
-        return NextResponse.json(
-          { ok: false, error: "Customer not found or does not belong to this board's workspace" },
-          { status: 400 }
-        );
-      }
+    const customerError = await validateTaskCustomerIds(db, customerIds, boardWorkspaceId);
+    if (customerError) {
+      return NextResponse.json({ ok: false, error: customerError }, { status: 400 });
     }
 
     // position = end of the column
@@ -157,7 +153,6 @@ export async function POST(req: NextRequest) {
         description: descriptionHtml,
         priority: priority ?? "medium",
         assigneeUserId: assigneeUserId ?? null,
-        customerId: customerId ?? null,
         dueDate: dueDate ? new Date(dueDate) : null,
         originalEstimateMinutes: normalizedOriginalEstimateMinutes,
         remainingEstimateMinutes: normalizedRemainingEstimateMinutes,
@@ -176,7 +171,6 @@ export async function POST(req: NextRequest) {
         position: tasks.position,
         priority: tasks.priority,
         assigneeUserId: tasks.assigneeUserId,
-        customerId: tasks.customerId,
         dueDate: tasks.dueDate,
         originalEstimateMinutes: tasks.originalEstimateMinutes,
         remainingEstimateMinutes: tasks.remainingEstimateMinutes,
@@ -187,6 +181,10 @@ export async function POST(req: NextRequest) {
 
     const task = inserted[0];
 
+    if (task && customerIds.length > 0) {
+      await syncTaskCustomers(db, task.id, customerIds);
+    }
+
     // For "minute" recurrence (testing): create first instance immediately so user sees 2 tasks
     if (hasRecurrence && recurrenceType === "minute" && task) {
       const [{ c: colCount }] = await db
@@ -194,26 +192,31 @@ export async function POST(req: NextRequest) {
         .from(tasks)
         .where(and(eq(tasks.boardId, boardId), eq(tasks.columnId, columnId)));
       const firstInstanceDue = new Date(now.getTime() + 60000); // 1 minute from now
-      await db.insert(tasks).values({
-        boardId,
-        orgId: effectiveOrgId,
-        workspaceId: effectiveWorkspaceId,
-        columnId,
-        title,
-        description: descriptionHtml,
-        priority: priority ?? "medium",
-        assigneeUserId: assigneeUserId ?? null,
-        customerId: customerId ?? null,
-        dueDate: firstInstanceDue,
-        originalEstimateMinutes: normalizedOriginalEstimateMinutes,
-        remainingEstimateMinutes: normalizedRemainingEstimateMinutes,
-        completedAt: null,
-        position: Number(colCount),
-        recurrenceType: null,
-        recurrenceConfig: null,
-        recurrenceTemplateId: task.id,
-        recurrenceLastGeneratedAt: null,
-      });
+      const [instance] = await db
+        .insert(tasks)
+        .values({
+          boardId,
+          orgId: effectiveOrgId,
+          workspaceId: effectiveWorkspaceId,
+          columnId,
+          title,
+          description: descriptionHtml,
+          priority: priority ?? "medium",
+          assigneeUserId: assigneeUserId ?? null,
+          dueDate: firstInstanceDue,
+          originalEstimateMinutes: normalizedOriginalEstimateMinutes,
+          remainingEstimateMinutes: normalizedRemainingEstimateMinutes,
+          completedAt: null,
+          position: Number(colCount),
+          recurrenceType: null,
+          recurrenceConfig: null,
+          recurrenceTemplateId: task.id,
+          recurrenceLastGeneratedAt: null,
+        })
+        .returning({ id: tasks.id });
+      if (instance && customerIds.length > 0) {
+        await syncTaskCustomers(db, instance.id, customerIds);
+      }
       await db
         .update(tasks)
         .set({ recurrenceLastGeneratedAt: firstInstanceDue })
@@ -227,41 +230,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Send email to customer when task is created (fire-and-forget, do not block)
-    if (customerId && task) {
-      const [cust] = await db
-        .select({ email: customers.email, customerName: customers.customerName })
-        .from(customers)
-        .where(eq(customers.id, customerId))
-        .limit(1);
-      const [boardRow] = await db
-        .select({ name: boards.name })
-        .from(boards)
-        .where(eq(boards.id, boardId))
-        .limit(1);
-      const [creatorProfile] = await db
-        .select({ displayName: profiles.displayName })
-        .from(profiles)
-        .where(eq(profiles.userId, user.id))
-        .limit(1);
-      if (cust?.email) {
-        sendTaskCreatedEmail({
-          recipientEmail: cust.email,
-          customerName: cust.customerName,
-          taskTitle: title,
-          creatorName: creatorProfile?.displayName ?? "Someone",
-          boardName: boardRow?.name,
-        }).catch((err) => console.error("[Tasks] Failed to send task-created email:", err));
-      }
-    }
-
     // Create in-app notifications (fire-and-forget, do not block)
-    const createNotification = async (recipientUserId: string, title: string) => {
+    const createNotification = async (recipientUserId: string, notifTitle: string) => {
       try {
         await db.insert(notifications).values({
           recipientUserId,
           type: "task_created",
-          title,
+          title: notifTitle,
           body: null,
           meta: { taskId: task.id, boardId },
           entityType: "task",
@@ -274,14 +249,36 @@ export async function POST(req: NextRequest) {
     if (assigneeUserId) {
       await createNotification(assigneeUserId, `Task created: ${title}`);
     }
-    if (customerId) {
-      const [cust] = await db
-        .select({ userId: customers.userId })
-        .from(customers)
-        .where(eq(customers.id, customerId))
+
+    // Fan-out email + notify all linked customers
+    if (customerIds.length > 0 && task) {
+      const custRows = await loadCustomersForNotify(db, customerIds);
+      const [boardNameRow] = await db
+        .select({ name: boards.name })
+        .from(boards)
+        .where(eq(boards.id, boardId))
         .limit(1);
-      if (cust?.userId) {
-        await createNotification(cust.userId, `Task created: ${title}`);
+      const [creatorProfile] = await db
+        .select({ displayName: profiles.displayName })
+        .from(profiles)
+        .where(eq(profiles.userId, user.id))
+        .limit(1);
+      const creatorName = creatorProfile?.displayName ?? "Someone";
+      const notifiedUserIds = new Set<string>();
+      for (const cust of custRows) {
+        if (cust.email) {
+          sendTaskCreatedEmail({
+            recipientEmail: cust.email,
+            customerName: cust.customerName,
+            taskTitle: title,
+            creatorName,
+            boardName: boardNameRow?.name,
+          }).catch((err) => console.error("[Tasks] Failed to send task-created email:", err));
+        }
+        if (cust.userId && !notifiedUserIds.has(cust.userId)) {
+          notifiedUserIds.add(cust.userId);
+          await createNotification(cust.userId, `Task created: ${title}`);
+        }
       }
     }
 
@@ -327,4 +324,3 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
   }
 }
-

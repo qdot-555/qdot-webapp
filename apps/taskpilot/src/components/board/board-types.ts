@@ -18,7 +18,7 @@ export type TaskDTO = {
   position?: number;
   priority?: "low" | "medium" | "high" | "urgent";
   assigneeUserId?: string | null;
-  customerId?: string | null;
+  customers?: { id: string; customerName: string; phoneNumber?: string | null }[];
   dueDate?: string | null;
   assigneeDisplayName?: string | null;
   assigneeAvatarUrl?: string | null;
@@ -28,7 +28,6 @@ export type TaskDTO = {
   /** ISO timestamps for board sorting */
   createdAt?: string | null;
   updatedAt?: string | null;
-  customerName?: string | null;
   originalEstimateMinutes?: number | null;
   remainingEstimateMinutes?: number | null;
   loggedMinutes?: number;

@@ -75,7 +75,9 @@ export function applyBoardFilters(items: TaskDTO[], filters: BoardFilters): Task
   }
 
   if (filters.customerId) {
-    result = result.filter((t) => t.customerId === filters.customerId);
+    result = result.filter((t) =>
+      (t.customers ?? []).some((c) => c.id === filters.customerId)
+    );
   }
 
   if (filters.due === "overdue") {

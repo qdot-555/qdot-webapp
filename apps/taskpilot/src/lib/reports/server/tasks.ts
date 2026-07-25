@@ -45,7 +45,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
       ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
-      ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
       ${statusFilter}
   `);
@@ -62,7 +62,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
           ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
           ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
-          ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+          ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
           ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
           AND t.created_at >= gs.bucket_start
           AND t.created_at < gs.bucket_start + ${sql.raw(intervalSql)}::interval
@@ -75,7 +75,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
           ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
           ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
-          ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+          ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
           ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
           AND t.completed_at IS NOT NULL
           AND t.completed_at >= gs.bucket_start
@@ -102,7 +102,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
       ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
-      ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
       ${statusFilter}
     GROUP BY b.id, b.name
@@ -122,8 +122,19 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
       t.priority::text AS priority,
       t.assignee_user_id::text AS assignee_user_id,
       p.display_name AS assignee_display_name,
-      t.customer_id::text AS customer_id,
-      cu.customer_name AS customer_name,
+      (
+        SELECT tc2.customer_id::text
+        FROM task_customers tc2
+        WHERE tc2.task_id = t.id
+        ORDER BY tc2.created_at ASC
+        LIMIT 1
+      ) AS customer_id,
+      (
+        SELECT string_agg(cu2.customer_name, ', ' ORDER BY cu2.customer_name)
+        FROM task_customers tc2
+        INNER JOIN customers cu2 ON cu2.id = tc2.customer_id
+        WHERE tc2.task_id = t.id
+      ) AS customer_name,
       t.due_date::text AS due_date,
       t.completed_at::text AS completed_at,
       t.created_at::text AS created_at
@@ -132,12 +143,11 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
     INNER JOIN columns c ON c.id = t.column_id
     INNER JOIN workspaces w ON w.id = b.workspace_id
     LEFT JOIN profiles p ON p.user_id = t.assignee_user_id
-    LEFT JOIN customers cu ON cu.id = t.customer_id
     WHERE w.org_id = ${orgId}::uuid
       ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
-      ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
       ${statusFilter}
     ORDER BY t.updated_at DESC

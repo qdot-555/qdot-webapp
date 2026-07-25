@@ -25,7 +25,7 @@ export const TaskFormSchema = z.object({
   columnId: z.string().uuid(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   assigneeUserId: z.string().uuid().optional().nullable(),
-  customerId: z.string().uuid().optional().nullable(),
+  customerIds: z.array(z.string().uuid()).max(50).optional(),
   dueDate: z.string().optional().nullable(),
   originalEstimate: z.string().optional(),
   remainingEstimate: z.string().optional(),

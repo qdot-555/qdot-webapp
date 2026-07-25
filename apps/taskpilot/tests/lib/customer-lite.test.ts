@@ -40,6 +40,7 @@ describe("toCustomerLite", () => {
       id: "c-1",
       customerName: "Acme",
       email: "acme@example.com",
+      phoneNumber: "9999999999",
       companyName: "Acme Pvt Ltd",
       gstin: "29ABCDE1234F1Z5",
     });

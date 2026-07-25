@@ -71,6 +71,7 @@ export const API = {
     `/api/boards/${boardId}/columns/${columnId}/clone`,
   CUSTOMERS: "/api/customers",
   CUSTOMER: (customerId: string) => `/api/customers/${customerId}`,
+  CUSTOMER_TASKS: (customerId: string) => `/api/customers/${customerId}/tasks`,
   SEARCH: (params: { q: string; types?: string; limit?: number }) => {
     const sp = new URLSearchParams({ q: params.q });
     if (params.types) sp.set("types", params.types);

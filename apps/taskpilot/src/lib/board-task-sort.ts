@@ -180,9 +180,14 @@ function compareAssigneeZA(a: TaskDTO, b: TaskDTO): number {
   return tieTitle(a, b);
 }
 
+function customerSortKey(task: TaskDTO): string {
+  const names = (task.customers ?? []).map((c) => c.customerName.trim()).filter(Boolean);
+  return names.sort((x, y) => x.localeCompare(y, undefined, { sensitivity: "base" })).join(", ").toLowerCase();
+}
+
 function compareCustomerAZ(a: TaskDTO, b: TaskDTO): number {
-  const ka = (a.customerName ?? "").trim().toLowerCase();
-  const kb = (b.customerName ?? "").trim().toLowerCase();
+  const ka = customerSortKey(a);
+  const kb = customerSortKey(b);
   const emptyA = !ka;
   const emptyB = !kb;
   if (emptyA && emptyB) return tieTitle(a, b);
@@ -194,8 +199,8 @@ function compareCustomerAZ(a: TaskDTO, b: TaskDTO): number {
 }
 
 function compareCustomerZA(a: TaskDTO, b: TaskDTO): number {
-  const ka = (a.customerName ?? "").trim().toLowerCase();
-  const kb = (b.customerName ?? "").trim().toLowerCase();
+  const ka = customerSortKey(a);
+  const kb = customerSortKey(b);
   const emptyA = !ka;
   const emptyB = !kb;
   if (emptyA && emptyB) return tieTitle(a, b);

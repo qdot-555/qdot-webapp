@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
-import { tasks, boards, customers, workspaces } from "@/db/schema";
+import { tasks, boards, customers, workspaces, taskCustomers } from "@/db/schema";
 import { eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -41,7 +41,8 @@ export default async function PortalPage() {
   const boardIdsRows = await db
     .selectDistinct({ boardId: tasks.boardId })
     .from(tasks)
-    .where(inArray(tasks.customerId, customerIds));
+    .innerJoin(taskCustomers, eq(taskCustomers.taskId, tasks.id))
+    .where(inArray(taskCustomers.customerId, customerIds));
   const distinctBoardIds = [...new Set(boardIdsRows.map((b) => b.boardId))];
 
   let boardsList: { id: string; name: string; workspaceName?: string | null }[] = [];

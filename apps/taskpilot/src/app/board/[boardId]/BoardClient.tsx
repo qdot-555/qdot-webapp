@@ -414,7 +414,7 @@ export default function BoardClient({
         boardId,
         priority: values.priority ?? "medium",
         assigneeUserId: values.assigneeUserId ?? null,
-        customerId: values.customerId ?? null,
+        customerIds: values.customerIds ?? [],
         dueDate: values.dueDate || null,
         originalEstimateMinutes,
         remainingEstimateMinutes,
@@ -435,9 +435,9 @@ export default function BoardClient({
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update task");
 
       const assignee = values.assigneeUserId ? members.find((m) => m.userId === values.assigneeUserId) : null;
-      const customer = values.customerId
-        ? customerList.find((c) => c.id === values.customerId)
-        : null;
+      const linkedCustomers = customerList.filter((c) =>
+        (values.customerIds ?? []).includes(c.id)
+      );
       setItems((prev) =>
         prev.map((t) =>
           t.id === task.id
@@ -448,13 +448,16 @@ export default function BoardClient({
                 columnId: values.columnId,
                 priority: (values.priority ?? "medium") as TaskDTO["priority"],
                 assigneeUserId: values.assigneeUserId ?? null,
-                customerId: values.customerId ?? null,
+                customers: linkedCustomers.map((c) => ({
+                  id: c.id,
+                  customerName: c.customerName,
+                  phoneNumber: c.phoneNumber,
+                })),
                 dueDate: values.dueDate || null,
                 originalEstimateMinutes,
                 remainingEstimateMinutes,
                 assigneeDisplayName: assignee?.displayName ?? null,
                 assigneeAvatarUrl: assignee?.avatarUrl ?? null,
-                customerName: customer?.customerName ?? null,
               }
             : t
         )
@@ -542,7 +545,7 @@ export default function BoardClient({
             description: null,
             priority: "medium",
             assigneeUserId: null,
-            customerId: null,
+            customerIds: [],
             dueDate: null,
           }),
         });
@@ -556,7 +559,6 @@ export default function BoardClient({
           position?: number;
           priority?: string;
           assigneeUserId?: string | null;
-          customerId?: string | null;
           dueDate?: string | null;
           recurrenceType?: string | null;
           recurrenceConfig?: Record<string, unknown> | null;
@@ -568,7 +570,7 @@ export default function BoardClient({
         const task: TaskDTO = {
           ...raw,
           priority: (raw.priority as TaskDTO["priority"]) ?? "medium",
-          customerId: raw.customerId ?? null,
+          customers: [],
           assigneeDisplayName: assignee?.displayName ?? null,
           assigneeAvatarUrl: assignee?.avatarUrl ?? null,
           originalEstimateMinutes: raw.originalEstimateMinutes ?? null,

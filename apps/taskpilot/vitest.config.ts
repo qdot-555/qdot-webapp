@@ -1,7 +1,21 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
-import path from "path";
+
+function normalizeWinPath(p: string): string {
+  return process.platform === "win32" && /^[a-z]:/.test(p)
+    ? p[0].toUpperCase() + p.slice(1)
+    : p;
+}
+
+const configDir = normalizeWinPath(path.dirname(fileURLToPath(import.meta.url)));
+const cwd = normalizeWinPath(process.cwd());
+if (cwd !== process.cwd()) {
+  process.chdir(cwd);
+}
 
 export default defineConfig({
+  root: configDir,
   test: {
     environment: "node",
     globals: true,
@@ -15,8 +29,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.join(configDir, "src"),
     },
   },
 });
-

@@ -160,7 +160,7 @@ export function TaskCard({
     dueDate,
     recurrenceType,
     recurrenceTemplateId,
-    customerName,
+    customers,
     description,
     originalEstimateMinutes,
     loggedMinutes,
@@ -238,9 +238,22 @@ export function TaskCard({
     }
   };
 
+  const taskCustomers = customers ?? [];
+  const firstCustomerName = taskCustomers[0]?.customerName ?? null;
+  const extraCustomerCount = Math.max(0, taskCustomers.length - 1);
+  const customerDisplayLabel = firstCustomerName
+    ? extraCustomerCount > 0
+      ? `${firstCustomerName} +${extraCustomerCount}`
+      : firstCustomerName
+    : null;
+  const customerTitle =
+    taskCustomers.length > 0
+      ? taskCustomers.map((c) => c.customerName).join(", ")
+      : undefined;
+
   const hasCompactMeta =
     Boolean(priority) ||
-    Boolean(customerName) ||
+    Boolean(customerDisplayLabel) ||
     commentCountValue > 0 ||
     Boolean(dueDisplay);
 
@@ -366,9 +379,9 @@ export function TaskCard({
                   <span className="sr-only">{priorityLabelShort}</span>
                 </span>
               ) : null}
-              {customerName ? (
-                <span className="min-w-0 max-w-[120px] truncate" title={customerName}>
-                  {customerName}
+              {customerDisplayLabel ? (
+                <span className="min-w-0 max-w-[140px] truncate" title={customerTitle}>
+                  {customerDisplayLabel}
                 </span>
               ) : null}
               {commentCountValue > 0 ? (
@@ -419,10 +432,10 @@ export function TaskCard({
                     {priorityLabel}
                   </MetaChip>
                 ) : null}
-                {customerName ? (
-                  <MetaChip title={customerName} className="max-w-[160px]">
+                {customerDisplayLabel ? (
+                  <MetaChip title={customerTitle} className="max-w-[180px]">
                     <Building2 className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                    <span className="truncate">{customerName}</span>
+                    <span className="truncate">{customerDisplayLabel}</span>
                   </MetaChip>
                 ) : null}
                 {dueDisplay ? (

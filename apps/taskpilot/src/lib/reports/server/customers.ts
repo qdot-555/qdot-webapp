@@ -24,7 +24,8 @@ export async function fetchCustomersReport(params: {
       COALESCE(SUM(w.minutes_spent),0)::int AS logged_minutes,
       MAX(COALESCE(w.started_at, t.updated_at))::text AS last_activity_at
     FROM customers cu
-    LEFT JOIN tasks t ON t.customer_id = cu.id
+    LEFT JOIN task_customers tc ON tc.customer_id = cu.id
+    LEFT JOIN tasks t ON t.id = tc.task_id
     LEFT JOIN boards b ON b.id = t.board_id
     LEFT JOIN workspaces ws ON ws.id = b.workspace_id
     LEFT JOIN task_worklogs w ON w.task_id = t.id

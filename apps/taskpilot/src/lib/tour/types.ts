@@ -3,7 +3,7 @@ export interface TourStep {
   element: string;
   title: string;
   description: string;
-  side?: "top" | "right" | "bottom" | "left" | "over";
+  side?: "top" | "right" | "bottom" | "left";
 }
 
 export type TourRequirement = "orgAdmin" | "customer";

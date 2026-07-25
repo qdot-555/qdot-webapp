@@ -42,7 +42,7 @@ export async function fetchMembersReport(params: {
       ${filters.workspaceId ? sql`AND (ws.id = ${filters.workspaceId}::uuid OR ws.id IS NULL)` : sql``}
       ${filters.assigneeUserId ? sql`AND m.user_id = ${filters.assigneeUserId}::uuid` : sql``}
       ${filters.priority ? sql`AND (t.priority = ${filters.priority} OR t.id IS NULL)` : sql``}
-      ${filters.customerId ? sql`AND (t.customer_id = ${filters.customerId}::uuid OR t.id IS NULL)` : sql``}
+      ${filters.customerId ? sql`AND (t.id IS NULL OR EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid))` : sql``}
       ${filters.boardId ? sql`AND (b.id = ${filters.boardId}::uuid OR b.id IS NULL)` : sql``}
       AND m.status IN ('active','pending')
     GROUP BY m.user_id, m.id, p.display_name, p.email, m.role, m.status

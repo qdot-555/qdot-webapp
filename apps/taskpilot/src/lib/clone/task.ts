@@ -1,6 +1,6 @@
 import { and, count, eq } from "drizzle-orm";
-import { boards, columns, tasks, taskLabels, comments } from "@/db/schema";
-import { copyComments, copyTaskLabels } from "./helpers";
+import { boards, columns, tasks, taskLabels, comments, taskCustomers } from "@/db/schema";
+import { copyComments, copyTaskCustomers, copyTaskLabels } from "./helpers";
 import type { DbExecutor } from "./db-executor";
 
 export async function cloneTask(
@@ -55,7 +55,6 @@ export async function cloneTask(
       description: source.description,
       priority: source.priority,
       assigneeUserId: source.assigneeUserId,
-      customerId: source.customerId,
       dueDate: source.dueDate,
       position: Number(c),
       recurrenceType,
@@ -78,6 +77,16 @@ export async function cloneTask(
     taskMap,
     labelMap: null,
     links: labelLinks.map((r) => ({ taskId: r.taskId, labelId: r.labelId })),
+  });
+
+  const customerLinks = await tx
+    .select({ taskId: taskCustomers.taskId, customerId: taskCustomers.customerId })
+    .from(taskCustomers)
+    .where(eq(taskCustomers.taskId, sourceTaskId));
+
+  await copyTaskCustomers(tx, {
+    taskMap,
+    links: customerLinks.map((r) => ({ taskId: r.taskId, customerId: r.customerId })),
   });
 
   const commentRows = await tx

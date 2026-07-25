@@ -24,7 +24,7 @@ export async function fetchProductivityReport(params: {
           ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
           ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
-          ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+          ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
           ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
           AND t.created_at >= gs.bucket_start
           AND t.created_at < gs.bucket_start + ${sql.raw(intervalSql)}::interval
@@ -37,7 +37,7 @@ export async function fetchProductivityReport(params: {
           ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
           ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
-          ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+          ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
           ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
           AND t.completed_at IS NOT NULL
           AND t.completed_at >= gs.bucket_start
@@ -62,7 +62,7 @@ export async function fetchProductivityReport(params: {
       ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
-      ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
       AND t.assignee_user_id IS NOT NULL
     GROUP BY t.assignee_user_id, p.display_name
@@ -82,7 +82,7 @@ export async function fetchProductivityReport(params: {
       ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
-      ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
   `);
   const s = (Array.from(summaryRes)[0] as any) ?? {};

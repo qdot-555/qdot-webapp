@@ -1,6 +1,7 @@
 import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
 import { comments, taskLabels, tasks } from "@/db/schema";
 import type { DbExecutor } from "./db-executor";
+import { copyTaskCustomers } from "@/lib/tasks/customers";
 
 export type TaskRow = InferSelectModel<typeof tasks>;
 export type TaskInsert = InferInsertModel<typeof tasks>;
@@ -47,7 +48,6 @@ export async function insertClonedTasks(
     description: t.description,
     priority: t.priority,
     assigneeUserId: t.assigneeUserId,
-    customerId: t.customerId,
     dueDate: t.dueDate,
     position: t.position,
     recurrenceType: t.recurrenceType,
@@ -110,6 +110,8 @@ export async function copyTaskLabels(
     });
   }
 }
+
+export { copyTaskCustomers };
 
 export async function copyComments(
   tx: DbExecutor,

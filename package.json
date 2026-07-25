@@ -29,10 +29,21 @@
   },
   "devDependencies": {
     "husky": "^9.1.7",
-    "lint-staged": "^16.2.1"
+    "lint-staged": "^17.0.8"
   },
   "resolutions": {
-    "es-abstract": "1.24.2"
+    "es-abstract": "1.24.2",
+    "typescript-eslint": "^8.63.0",
+    "@typescript-eslint/eslint-plugin": "^8.63.0",
+    "@typescript-eslint/parser": "^8.63.0",
+    "@typescript-eslint/utils": "^8.63.0",
+    "@typescript-eslint/typescript-estree": "^8.63.0",
+    "@typescript-eslint/type-utils": "^8.63.0",
+    "@typescript-eslint/project-service": "^8.63.0",
+    "@typescript-eslint/tsconfig-utils": "^8.63.0",
+    "@typescript-eslint/scope-manager": "^8.63.0",
+    "@typescript-eslint/visitor-keys": "^8.63.0",
+    "@typescript-eslint/types": "^8.63.0"
   },
   "lint-staged": {
     "apps/taskpilot/**/*.{ts,tsx,js,jsx}": [
@@ -41,6 +52,6 @@
   },
   "packageManager": "yarn@4.17.1",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.22.1"
   }
 }

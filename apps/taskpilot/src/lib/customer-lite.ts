@@ -4,18 +4,20 @@ export type CustomerLite = {
   id: string;
   customerName: string;
   email: string;
+  phoneNumber: string;
   companyName: string | null;
   gstin: string | null;
 };
 
 export function toCustomerLite(customer: Pick<
   CustomerData,
-  "id" | "customerName" | "email" | "companyName" | "gstin"
+  "id" | "customerName" | "email" | "phoneNumber" | "companyName" | "gstin"
 >): CustomerLite {
   return {
     id: customer.id,
     customerName: customer.customerName,
     email: customer.email,
+    phoneNumber: customer.phoneNumber,
     companyName: customer.companyName ?? null,
     gstin: customer.gstin ?? null,
   };
@@ -35,6 +37,7 @@ export function filterCustomers(customers: CustomerLite[], query: string): Custo
     const fields = [
       customer.customerName,
       customer.email,
+      customer.phoneNumber,
       customer.companyName,
       customer.gstin,
     ];

@@ -19,6 +19,7 @@ import {
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 import { formatDbError, reindexAfterColumnChange } from "@/lib/tasks/move";
+import { syncTaskCustomers, validateTaskCustomerIds } from "@/lib/tasks/customers";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
@@ -39,7 +40,7 @@ const UpdateBody = z.object({
   boardId: z.string().uuid().optional(),
   priority: prioritySchema.optional(),
   assigneeUserId: z.string().uuid().nullable().optional(),
-  customerId: z.string().uuid().nullable().optional(),
+  customerIds: z.array(z.string().uuid()).max(50).optional(),
   dueDate: z.string().nullable().optional(),
   originalEstimateMinutes: estimateMinutesSchema.nullable().optional(),
   remainingEstimateMinutes: estimateMinutesSchema.nullable().optional(),
@@ -59,7 +60,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       columnId,
       priority,
       assigneeUserId,
-      customerId,
+      customerIds,
       dueDate,
       originalEstimateMinutes,
       remainingEstimateMinutes,
@@ -195,6 +196,17 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       }
     }
 
+    if (customerIds !== undefined) {
+      const customerError = await validateTaskCustomerIds(
+        db,
+        customerIds,
+        effectiveWorkspaceId
+      );
+      if (customerError) {
+        return NextResponse.json({ ok: false, error: customerError }, { status: 400 });
+      }
+    }
+
     const updateData: {
       columnId: string;
       updatedAt: Date;
@@ -202,7 +214,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       description?: string | null;
       priority?: "low" | "medium" | "high" | "urgent";
       assigneeUserId?: string | null;
-      customerId?: string | null;
       dueDate?: Date | null;
       originalEstimateMinutes?: number | null;
       remainingEstimateMinutes?: number | null;
@@ -215,7 +226,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     if (description !== undefined) updateData.description = sanitizedDescription ?? null;
     if (priority !== undefined) updateData.priority = priority;
     if (assigneeUserId !== undefined) updateData.assigneeUserId = assigneeUserId ?? null;
-    if (customerId !== undefined) updateData.customerId = customerId ?? null;
     if (dueDate !== undefined) updateData.dueDate = dueDate ? new Date(dueDate) : null;
     if (originalEstimateMinutes !== undefined) {
       updateData.originalEstimateMinutes = originalEstimateMinutes ?? null;
@@ -252,11 +262,15 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       : [];
     let newDescriptionMentionKeys = new Set<string>();
 
-    const needsWriteTx = assigneeChanged || shouldRecordDescriptionHistory;
+    const needsWriteTx =
+      assigneeChanged || shouldRecordDescriptionHistory || customerIds !== undefined;
 
     if (needsWriteTx) {
       await db.transaction(async (tx) => {
         await tx.update(tasks).set(updateData).where(eq(tasks.id, taskId));
+        if (customerIds !== undefined) {
+          await syncTaskCustomers(tx, taskId, customerIds);
+        }
         if (assigneeChanged) {
           await insertDelegationHistoryWithAttachments(tx, {
             taskId,

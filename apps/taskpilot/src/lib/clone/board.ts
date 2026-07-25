@@ -7,9 +7,10 @@ import {
   labels,
   tasks,
   taskLabels,
+  taskCustomers,
   comments,
 } from "@/db/schema";
-import { copyComments, copyTaskLabels, insertClonedTasks, type TaskRow } from "./helpers";
+import { copyComments, copyTaskCustomers, copyTaskLabels, insertClonedTasks, type TaskRow } from "./helpers";
 import type { DbExecutor } from "./db-executor";
 
 export async function cloneBoard(
@@ -124,6 +125,16 @@ export async function cloneBoard(
         taskMap,
         labelMap,
         links: labelLinks.map((r) => ({ taskId: r.taskId, labelId: r.labelId })),
+      });
+
+      const customerLinks = await tx
+        .select({ taskId: taskCustomers.taskId, customerId: taskCustomers.customerId })
+        .from(taskCustomers)
+        .where(inArray(taskCustomers.taskId, oldTaskIds));
+
+      await copyTaskCustomers(tx, {
+        taskMap,
+        links: customerLinks.map((r) => ({ taskId: r.taskId, customerId: r.customerId })),
       });
 
       const commentRows = await tx
