@@ -12,6 +12,9 @@ import { buildDelegationRelatedChanges, getTaskSnapshotForDelegation } from "@/l
 import { insertDescriptionHistoryWithAttachments } from "@/lib/description-history";
 import { isValidDelegationStagingPath } from "@/lib/delegation-storage";
 import { isValidDescriptionStagingPath } from "@/lib/description-storage";
+import { resolveAttachmentForCommit } from "@/lib/storage/commit";
+import type { ResolvedAttachmentRow } from "@/lib/storage/commit";
+import type { StorageScope } from "@/lib/storage/types";
 import {
   notifyNewMentions,
   resolveAndValidateMentions,
@@ -37,10 +40,13 @@ const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
 const IdParams = z.object({ taskId: z.string().uuid() });
 
 const delegationAttachmentSchema = z.object({
-  storagePath: z.string().min(1).max(1024),
+  stagingToken: z.string().min(1).max(4096).optional(),
+  storagePath: z.string().min(1).max(1024).optional(),
   fileName: z.string().min(1).max(512),
   sizeBytes: z.number().int().positive().max(10 * 1024 * 1024),
   contentType: z.string().max(200).optional().nullable(),
+}).refine((v) => Boolean(v.stagingToken || v.storagePath), {
+  message: "stagingToken or storagePath required",
 });
 
 const UpdateBody = z.object({
@@ -190,7 +196,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       }
       const atts = delegationAttachments ?? [];
       for (const att of atts) {
-        if (!isValidDelegationStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
+        if (att.stagingToken) continue;
+        if (!att.storagePath || !isValidDelegationStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
           return NextResponse.json({ ok: false, error: "Invalid delegation attachment path" }, { status: 400 });
         }
       }
@@ -221,12 +228,58 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
 
     if (shouldRecordDescriptionHistory) {
       for (const att of descriptionAttachments) {
-        if (!isValidDescriptionStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
+        if (att.stagingToken) continue;
+        if (!att.storagePath || !isValidDescriptionStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
           return NextResponse.json(
             { ok: false, error: "Invalid description attachment path" },
             { status: 400 }
           );
         }
+      }
+    }
+
+    const storageScope: StorageScope = {
+      orgId: taskOrgId,
+      workspaceId: effectiveWorkspaceId ?? "",
+      boardId,
+      taskId,
+      kind: "description",
+      uploaderUserId: user.id,
+    };
+
+    const resolvedDelegationAttachments: ResolvedAttachmentRow[] = [];
+    if (assigneesChanged) {
+      for (const att of delegationAttachments ?? []) {
+        const resolved = await resolveAttachmentForCommit({
+          att,
+          taskId,
+          userId: user.id,
+          kind: "delegation",
+          workspaceSegment,
+          scope: { ...storageScope, kind: "delegation" },
+        });
+        if (!resolved.ok) {
+          return NextResponse.json({ ok: false, error: resolved.error }, { status: 400 });
+        }
+        resolvedDelegationAttachments.push(resolved.row);
+      }
+    }
+
+    const resolvedDescriptionAttachments: ResolvedAttachmentRow[] = [];
+    if (shouldRecordDescriptionHistory) {
+      for (const att of descriptionAttachments) {
+        const resolved = await resolveAttachmentForCommit({
+          att,
+          taskId,
+          userId: user.id,
+          kind: "description",
+          workspaceSegment,
+          scope: { ...storageScope, kind: "description" },
+        });
+        if (!resolved.ok) {
+          return NextResponse.json({ ok: false, error: resolved.error }, { status: 400 });
+        }
+        resolvedDescriptionAttachments.push(resolved.row);
       }
     }
 
@@ -313,10 +366,15 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
             delegatedByUserId: user.id,
             reason: trimmedDelegationReason,
             relatedChanges,
-            attachments: (delegationAttachments ?? []).map((a) => ({
+            attachments: resolvedDelegationAttachments.map((a) => ({
               storagePath: a.storagePath,
+              storageProvider: a.storageProvider,
+              storageConnectionId: a.storageConnectionId,
+              externalFileId: a.externalFileId,
+              externalUrl: a.externalUrl,
+              checksum: a.checksum,
               fileName: a.fileName,
-              contentType: a.contentType ?? null,
+              contentType: a.contentType,
               sizeBytes: a.sizeBytes,
             })),
           });
@@ -327,10 +385,15 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
             editedByUserId: user.id,
             previousText: curDesc,
             nextText: nextDesc,
-            attachments: descriptionAttachments.map((a) => ({
+            attachments: resolvedDescriptionAttachments.map((a) => ({
               storagePath: a.storagePath,
+              storageProvider: a.storageProvider,
+              storageConnectionId: a.storageConnectionId,
+              externalFileId: a.externalFileId,
+              externalUrl: a.externalUrl,
+              checksum: a.checksum,
               fileName: a.fileName,
-              contentType: a.contentType ?? null,
+              contentType: a.contentType,
               sizeBytes: a.sizeBytes,
             })),
           });

@@ -119,7 +119,13 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       byAvatarUrl: r.by_avatar_url ?? null,
       reason: (r.reason != null ? String(r.reason) : null) as string | null,
       relatedChanges: parseRelatedChanges(r.related_changes),
-      attachments: [] as { id: string; fileName: string; downloadUrl: string }[],
+      attachments: [] as {
+        id: string;
+        fileName: string;
+        downloadUrl: string;
+        storageProvider?: string;
+        externalUrl?: string | null;
+      }[],
     }));
 
     const historyIds = history.map((h) => h.id as string).filter(Boolean);
@@ -129,6 +135,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
           id: taskDelegationAttachment.id,
           delegationHistoryId: taskDelegationAttachment.delegationHistoryId,
           fileName: taskDelegationAttachment.fileName,
+          storageProvider: taskDelegationAttachment.storageProvider,
+          externalUrl: taskDelegationAttachment.externalUrl,
         })
         .from(taskDelegationAttachment)
         .where(inArray(taskDelegationAttachment.delegationHistoryId, historyIds));
@@ -147,6 +155,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
           id: a.id as string,
           fileName: a.fileName,
           downloadUrl: `/api/tasks/${taskId}/delegation-attachments/${a.id}`,
+          storageProvider: a.storageProvider ?? "supabase",
+          externalUrl: a.externalUrl,
         }));
       }
     }

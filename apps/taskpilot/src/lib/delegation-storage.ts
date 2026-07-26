@@ -1,30 +1,26 @@
-import { nanoid } from "nanoid";
+/**
+ * @deprecated Prefer `@/lib/storage` — kept as thin re-exports for existing callers.
+ */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  ATTACHMENTS_BUCKET,
+  buildSupabaseStagingPath,
+  isValidSupabaseStagingPath,
+} from "@/lib/storage/adapters/supabase";
+import {
+  isAllowedAttachmentMimeType,
+  maxUploadBytes,
+} from "@/lib/storage/policy";
+import { createSupabaseAdmin } from "@/lib/supabase/admin";
 
-export const DELEGATION_ATTACHMENTS_BUCKET = "task-delegation-attachments";
-
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MiB
-
-/** Allowed upload MIME types (broad but excludes executables). */
-const ALLOWED_PREFIXES = [
-  "image/",
-  "application/pdf",
-  "text/plain",
-  "text/csv",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument",
-  "application/vnd.ms-excel",
-  "application/vnd.oasis.opendocument",
-];
+export const DELEGATION_ATTACHMENTS_BUCKET = ATTACHMENTS_BUCKET;
 
 export function isAllowedDelegationMimeType(contentType: string): boolean {
-  const ct = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-  if (!ct) return false;
-  return ALLOWED_PREFIXES.some((p) => (p.endsWith("/") ? ct.startsWith(p) : ct === p || ct.startsWith(p + ".")));
+  return isAllowedAttachmentMimeType(contentType);
 }
 
 export function maxDelegationUploadBytes(): number {
-  return MAX_UPLOAD_BYTES;
+  return maxUploadBytes();
 }
 
 /**
@@ -36,15 +32,7 @@ export function buildDelegationStagingPath(
   userId: string,
   originalFileName: string
 ): { storagePath: string; sessionId: string; safeFileName: string } {
-  const safeFileName = sanitizeFileName(originalFileName);
-  const sessionId = nanoid(12);
-  const storagePath = `${workspaceSegment}/${taskId}/staging/${userId}/${sessionId}/${safeFileName}`;
-  return { storagePath, sessionId, safeFileName };
-}
-
-function sanitizeFileName(name: string): string {
-  const base = name.replace(/^.*[/\\]/, "").replace(/\0/g, "") || "file";
-  return base.slice(0, 200);
+  return buildSupabaseStagingPath(workspaceSegment, taskId, userId, "delegation", originalFileName);
 }
 
 /**
@@ -56,11 +44,7 @@ export function isValidDelegationStagingPath(
   userId: string,
   storagePath: string
 ): boolean {
-  const parts = storagePath.split("/").filter(Boolean);
-  if (parts.length < 6) return false;
-  const [ws, tid, staging, uid] = parts;
-  if (ws !== workspaceSegment || tid !== taskId || staging !== "staging" || uid !== userId) return false;
-  return true;
+  return isValidSupabaseStagingPath(workspaceSegment, taskId, userId, "delegation", storagePath);
 }
 
 export async function uploadDelegationStagingObject(
@@ -86,4 +70,9 @@ export async function createDelegationAttachmentSignedUrl(
     .createSignedUrl(storagePath, expiresInSeconds);
   if (error) return { url: null, error: error.message };
   return { url: data?.signedUrl ?? null, error: null };
+}
+
+/** @internal helper used by tests / legacy paths */
+export function getAdminOrNull(): SupabaseClient | null {
+  return createSupabaseAdmin();
 }

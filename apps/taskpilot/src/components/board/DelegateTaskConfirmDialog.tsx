@@ -15,12 +15,16 @@ import { Label } from "@/components/ui/label";
 import { API } from "@/lib/api-paths";
 import { toast } from "sonner";
 import { Paperclip, X } from "lucide-react";
+import { StorageUploadHint } from "@/components/board/StorageUploadHint";
 
 export type DelegationUploadedFile = {
-  storagePath: string;
+  stagingToken?: string;
+  storagePath?: string | null;
   fileName: string;
   sizeBytes: number;
   contentType: string | null;
+  provider?: string;
+  fellBackToPlatform?: boolean;
 };
 
 type DelegateTaskConfirmDialogProps = {
@@ -86,20 +90,29 @@ export function DelegateTaskConfirmDialog({
           ok?: boolean;
           error?: string;
           file?: {
-            storagePath: string;
+            stagingToken?: string;
+            storagePath?: string | null;
             fileName: string;
             sizeBytes: number;
             contentType?: string | null;
+            provider?: string;
+            fellBackToPlatform?: boolean;
           };
         };
         if (!res.ok || !data.ok || !data.file) {
           throw new Error(data.error || "Upload failed");
         }
+        if (data.file.fellBackToPlatform) {
+          toast.message("Couldn't save to Google Drive — saved to TaskPilot Storage instead");
+        }
         attachments.push({
+          stagingToken: data.file.stagingToken,
           storagePath: data.file.storagePath,
           fileName: data.file.fileName,
           sizeBytes: data.file.sizeBytes,
           contentType: data.file.contentType ?? null,
+          provider: data.file.provider,
+          fellBackToPlatform: data.file.fellBackToPlatform,
         });
       }
       await onConfirm({ reason: reason.trim(), attachments });
@@ -142,6 +155,7 @@ export function DelegateTaskConfirmDialog({
           </div>
           <div className="space-y-1.5">
             <Label>Attachments</Label>
+            <StorageUploadHint />
             <input
               ref={inputRef}
               type="file"

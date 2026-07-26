@@ -68,6 +68,7 @@ import { API } from "@/lib/api-paths";
 import { DelegateTaskConfirmDialog } from "@/components/board/DelegateTaskConfirmDialog";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { DescriptionAttachmentsCumulative } from "@/components/board/DescriptionAttachmentsCumulative";
+import { StorageUploadHint } from "@/components/board/StorageUploadHint";
 import { TaskActivityTimeline } from "@/components/board/TaskActivityTimeline";
 import { TaskWorklogPanel } from "@/components/board/TaskWorklogPanel";
 import { TaskCommentsPanel } from "@/components/board/TaskCommentsPanel";
@@ -348,20 +349,29 @@ async function uploadDescriptionFiles(
       ok?: boolean;
       error?: string;
       file?: {
-        storagePath: string;
+        stagingToken?: string;
+        storagePath?: string | null;
         fileName: string;
         sizeBytes: number;
         contentType?: string | null;
+        provider?: string;
+        fellBackToPlatform?: boolean;
       };
     };
     if (!res.ok || !data.ok || !data.file) {
       throw new Error(data.error || "Upload failed");
     }
+    if (data.file.fellBackToPlatform) {
+      toast.message("Couldn't save to Google Drive — saved to TaskPilot Storage instead");
+    }
     out.push({
+      stagingToken: data.file.stagingToken,
       storagePath: data.file.storagePath,
       fileName: data.file.fileName,
       sizeBytes: data.file.sizeBytes,
       contentType: data.file.contentType ?? null,
+      provider: data.file.provider,
+      fellBackToPlatform: data.file.fellBackToPlatform,
     });
   }
   return out;
@@ -774,6 +784,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   </span>
                 ) : null}
               </div>
+              <StorageUploadHint />
               {descriptionDraftFiles.length > 0 ? (
                 <ul className="flex flex-col gap-1.5">
                   {descriptionDraftFiles.map((f, i) => (

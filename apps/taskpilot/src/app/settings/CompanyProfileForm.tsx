@@ -129,8 +129,8 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const COMPANY_TABS = [
   { value: "about", label: "About", icon: Building2 },
   { value: "contact", label: "Contact & Address", icon: Contact },
-  { value: "subsidiaries", label: "Subsidiaries", icon: Network },
   { value: "branches", label: "Branch Offices", icon: MapPin },
+  { value: "subsidiaries", label: "Subsidiaries", icon: Network },
 ] as const;
 type CompanyTab = (typeof COMPANY_TABS)[number]["value"];
 const COMPANY_TAB_VALUES = COMPANY_TABS.map((t) => t.value) as readonly CompanyTab[];

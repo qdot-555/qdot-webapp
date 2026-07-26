@@ -49,6 +49,8 @@ export type DelegationAttachmentEntry = {
   id: string;
   fileName: string;
   downloadUrl: string;
+  storageProvider?: string;
+  externalUrl?: string | null;
 };
 
 export type DelegationPerson = {
@@ -74,6 +76,8 @@ export type DescriptionHistoryAttachmentEntry = {
   id: string;
   fileName: string;
   downloadUrl: string;
+  storageProvider?: string;
+  externalUrl?: string | null;
 };
 
 export type DescriptionHistoryEntry = {

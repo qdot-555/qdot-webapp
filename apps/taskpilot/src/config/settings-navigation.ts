@@ -20,6 +20,7 @@ import {
   UserPlus,
   User,
   LayoutGrid,
+  Plug,
   type LucideIcon,
 } from "lucide-react";
 import { APP_ROUTES } from "@/lib/app-routes";
@@ -131,6 +132,13 @@ export const organizationItems: NavItem[] = [
     icon: UserPlus,
     description: "Customer profiles for portal access and collaboration",
     keywords: ["clients", "portal", "customers"],
+  },
+  {
+    title: "Integrations",
+    href: "/settings/integrations",
+    icon: Plug,
+    description: "Connect your own cloud storage and other services",
+    keywords: ["storage", "google drive", "byo", "connect", "oauth"],
   },
 ];
 

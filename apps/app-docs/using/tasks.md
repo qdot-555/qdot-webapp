@@ -76,7 +76,9 @@ Use **comments** to discuss the task without changing its main description. Comm
 
 ## Attachments
 
-Add **attachments** (files) to the task when you need supporting documents. Upload from the task detail area and remove files you no longer need if your role allows.
+Add **attachments** (files) when you need supporting documents on a task description or when changing assignees (delegation). Upload from the task detail area.
+
+By default, files are stored securely by TaskPilot. Your organization can optionally connect **Google Drive** under [File storage](/using/storage-integration) so new attachments go to your Drive instead. Existing files are not moved automatically.
 
 ## Worklog (time tracking)
 

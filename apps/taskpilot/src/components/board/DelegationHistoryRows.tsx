@@ -1,9 +1,10 @@
 "use client";
 
-import { Paperclip, UserMinus, UserPlus } from "lucide-react";
+import { UserMinus, UserPlus } from "lucide-react";
 import { formatRelativeTime } from "@/lib/format-relative-time";
 import { diffAssignees } from "@/lib/tasks/assignees";
 import type { DelegationEntry, DelegationPerson, DelegationRelatedChangeValue } from "./board-types";
+import { AttachmentLink } from "./AttachmentLink";
 
 const RELATED_LABELS: Record<string, string> = {
   title: "Title",
@@ -135,15 +136,12 @@ export function DelegationHistoryRow({
           <ul className="mt-1.5 space-y-1">
             {entry.attachments.map((att) => (
               <li key={att.id}>
-                <a
-                  href={att.downloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                >
-                  <Paperclip className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{att.fileName}</span>
-                </a>
+                <AttachmentLink
+                  fileName={att.fileName}
+                  downloadUrl={att.downloadUrl}
+                  storageProvider={att.storageProvider}
+                  externalUrl={att.externalUrl}
+                />
               </li>
             ))}
           </ul>

@@ -7,24 +7,40 @@
 -- SECTION 1: DROP EXISTING POLICIES (Clean slate)
 -- ============================================================================
 
--- Drop existing policies if they exist
-DROP POLICY IF EXISTS org_read ON public.organizations;
-DROP POLICY IF EXISTS org_write ON public.organizations;
-DROP POLICY IF EXISTS memberships_read ON public.memberships;
-DROP POLICY IF EXISTS memberships_write ON public.memberships;
-DROP POLICY IF EXISTS boards_read ON public.boards;
-DROP POLICY IF EXISTS boards_write ON public.boards;
-DROP POLICY IF EXISTS columns_read ON public.columns;
-DROP POLICY IF EXISTS columns_write ON public.columns;
-DROP POLICY IF EXISTS tasks_read ON public.tasks;
-DROP POLICY IF EXISTS tasks_write ON public.tasks;
-DROP POLICY IF EXISTS comments_read ON public.comments;
-DROP POLICY IF EXISTS comments_write ON public.comments;
-DROP POLICY IF EXISTS audit_read ON public.audit_log;
-DROP POLICY IF EXISTS audit_write ON public.audit_log;
-
--- Drop old helper function
-DROP FUNCTION IF EXISTS public.is_org_member(uuid);
+-- Drop all policies managed by this file so it can be applied repeatedly.
+DO $$
+DECLARE
+  policy_row RECORD;
+BEGIN
+  FOR policy_row IN
+    SELECT schemaname, tablename, policyname
+    FROM pg_policies
+    WHERE schemaname = 'public'
+      AND tablename IN (
+        'workspaces',
+        'organizations',
+        'memberships',
+        'invitations',
+        'boards',
+        'columns',
+        'tasks',
+        'comments',
+        'audit_log',
+        'profiles',
+        'company_profiles',
+        'storage_connections',
+        'storage_folder_map'
+      )
+  LOOP
+    EXECUTE format(
+      'DROP POLICY IF EXISTS %I ON %I.%I',
+      policy_row.policyname,
+      policy_row.schemaname,
+      policy_row.tablename
+    );
+  END LOOP;
+END
+$$;
 
 -- ============================================================================
 -- SECTION 2: HELPER FUNCTIONS
@@ -150,6 +166,37 @@ LANGUAGE sql
 STABLE
 AS $$
   SELECT public.get_workspace_role(workspace_uuid) = 'owner'
+$$;
+
+-- Function: Check if user is an org admin (owner or admin membership)
+CREATE OR REPLACE FUNCTION public.is_org_admin(org_uuid UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.memberships m
+    WHERE m.org_id = org_uuid
+      AND m.user_id = auth.uid()
+      AND m.status = 'active'
+      AND m.role IN ('owner', 'admin')
+  )
+$$;
+
+-- Function: Check if user is an active org member
+CREATE OR REPLACE FUNCTION public.is_org_member(org_uuid UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.memberships m
+    WHERE m.org_id = org_uuid
+      AND m.user_id = auth.uid()
+      AND m.status = 'active'
+  )
 $$;
 
 -- ============================================================================
@@ -573,4 +620,67 @@ CREATE POLICY company_profiles_update ON public.company_profiles
 CREATE POLICY company_profiles_delete ON public.company_profiles
   FOR DELETE
   USING (is_workspace_owner(workspace_id));
+
+-- ============================================================================
+-- SECTION 15: STORAGE CONNECTIONS (BYO Storage)
+-- Encrypted secrets must be unreachable from client Supabase sessions.
+-- App access uses DATABASE_URL (service-style). No SELECT policies on base tables.
+-- ============================================================================
+
+ALTER TABLE IF EXISTS public.storage_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.storage_folder_map ENABLE ROW LEVEL SECURITY;
+
+-- Deny all direct access to storage_connections for authenticated role
+DROP POLICY IF EXISTS storage_connections_deny_all ON public.storage_connections;
+CREATE POLICY storage_connections_deny_all ON public.storage_connections
+  FOR ALL
+  USING (false)
+  WITH CHECK (false);
+
+DROP POLICY IF EXISTS storage_folder_map_deny_all ON public.storage_folder_map;
+CREATE POLICY storage_folder_map_deny_all ON public.storage_folder_map
+  FOR ALL
+  USING (false)
+  WITH CHECK (false);
+
+-- Public view: org members can see non-secret connection status
+GRANT SELECT ON public.storage_connections_public TO authenticated;
+
+-- Prefer an explicit security definer function for public reads:
+
+CREATE OR REPLACE FUNCTION public.get_storage_connection_public(org_uuid UUID)
+RETURNS TABLE (
+  id uuid,
+  org_id uuid,
+  provider text,
+  status text,
+  enabled boolean,
+  account_email text,
+  root_folder_name text,
+  root_folder_url text,
+  last_health_check_at timestamptz,
+  last_error_code text,
+  connected_at timestamptz
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT
+    sc.id,
+    sc.org_id,
+    sc.provider,
+    sc.status,
+    sc.enabled,
+    sc.account_email,
+    sc.root_folder_name,
+    sc.root_folder_url,
+    sc.last_health_check_at,
+    sc.last_error_code,
+    sc.connected_at
+  FROM public.storage_connections sc
+  WHERE sc.org_id = org_uuid
+    AND sc.status <> 'disconnected'
+    AND public.is_org_member(org_uuid)
+$$;
 

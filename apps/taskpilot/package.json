@@ -20,6 +20,8 @@
     "db:apply-task-assignees": "tsx scripts/apply-migration-0041.ts",
     "db:apply-task-visibility": "tsx scripts/apply-migration-0042.ts",
     "db:apply-company-pan-verification": "tsx scripts/apply-migration-0043.ts",
+    "db:apply-storage-connections": "tsx scripts/apply-migration-0044.ts",
+    "db:apply-attachment-provider-metadata": "tsx scripts/apply-migration-0045.ts",
     "db:rls": "tsx scripts/apply-rls.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:seed:credentials": "tsx scripts/seed-credential-types.ts",

@@ -1,5 +1,12 @@
-import { nanoid } from "nanoid";
+/**
+ * @deprecated Prefer `@/lib/storage` — kept as thin re-exports for existing callers.
+ */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  ATTACHMENTS_BUCKET,
+  buildSupabaseStagingPath,
+  isValidSupabaseStagingPath,
+} from "@/lib/storage/adapters/supabase";
 import {
   createDelegationAttachmentSignedUrl,
   isAllowedDelegationMimeType,
@@ -7,26 +14,13 @@ import {
   uploadDelegationStagingObject,
 } from "./delegation-storage";
 
-const DESCRIPTION_STAGING = "description-staging";
-
-function sanitizeFileName(name: string): string {
-  const base = name.replace(/^.*[/\\]/, "").replace(/\0/g, "") || "file";
-  return base.slice(0, 200);
-}
-
-/**
- * Staging path: `{workspaceSegment}/{taskId}/description-staging/{userId}/{sessionId}/{safeFileName}`.
- */
 export function buildDescriptionStagingPath(
   workspaceSegment: string,
   taskId: string,
   userId: string,
   originalFileName: string
 ): { storagePath: string; sessionId: string; safeFileName: string } {
-  const safeFileName = sanitizeFileName(originalFileName);
-  const sessionId = nanoid(12);
-  const storagePath = `${workspaceSegment}/${taskId}/${DESCRIPTION_STAGING}/${userId}/${sessionId}/${safeFileName}`;
-  return { storagePath, sessionId, safeFileName };
+  return buildSupabaseStagingPath(workspaceSegment, taskId, userId, "description", originalFileName);
 }
 
 export function isValidDescriptionStagingPath(
@@ -35,15 +29,10 @@ export function isValidDescriptionStagingPath(
   userId: string,
   storagePath: string
 ): boolean {
-  const parts = storagePath.split("/").filter(Boolean);
-  if (parts.length < 6) return false;
-  const [ws, tid, descStaging, uid] = parts;
-  if (ws !== workspaceSegment || tid !== taskId || descStaging !== DESCRIPTION_STAGING || uid !== userId)
-    return false;
-  return true;
+  return isValidSupabaseStagingPath(workspaceSegment, taskId, userId, "description", storagePath);
 }
 
-export { DELEGATION_ATTACHMENTS_BUCKET as DESCRIPTION_ATTACHMENTS_BUCKET } from "./delegation-storage";
+export { ATTACHMENTS_BUCKET as DESCRIPTION_ATTACHMENTS_BUCKET };
 
 export function isAllowedDescriptionMimeType(contentType: string): boolean {
   return isAllowedDelegationMimeType(contentType);

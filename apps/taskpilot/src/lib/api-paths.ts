@@ -6,6 +6,11 @@ export const API = {
   PROFILE: "/api/profile",
   PROFILE_MEDIA: "/api/profile/media",
   PROFILE_IDENTITY_VERIFICATION_START: "/api/profile/identity-verification/start",
+  INTEGRATIONS_STORAGE: "/api/integrations/storage",
+  INTEGRATIONS_STORAGE_GOOGLE_AUTHORIZE: "/api/integrations/storage/google/authorize",
+  INTEGRATIONS_STORAGE_FOLDER: "/api/integrations/storage/folder",
+  INTEGRATIONS_STORAGE_TEST: "/api/integrations/storage/test",
+  INTEGRATIONS_STORAGE_DISCONNECT: "/api/integrations/storage/disconnect",
   COMPANY_PROFILE: "/api/company-profile",
   COMPANY_PROFILE_IDENTITY_VERIFICATION_START:
     "/api/company-profile/identity-verification/start",

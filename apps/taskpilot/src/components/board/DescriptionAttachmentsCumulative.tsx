@@ -1,12 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Paperclip } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import type { DescriptionHistoryEntry } from "./board-types";
+import { AttachmentLink } from "./AttachmentLink";
 
-type CumulativeItem = { id: string; fileName: string; downloadUrl: string };
+type CumulativeItem = {
+  id: string;
+  fileName: string;
+  downloadUrl: string;
+  storageProvider?: string;
+  externalUrl?: string | null;
+};
 
 export function DescriptionAttachmentsCumulative({ taskId }: { readonly taskId: string }) {
   const [items, setItems] = useState<CumulativeItem[]>([]);
@@ -27,7 +33,13 @@ export function DescriptionAttachmentsCumulative({ taskId }: { readonly taskId: 
           for (const a of h.attachments ?? []) {
             if (!seen.has(a.id)) {
               seen.add(a.id);
-              flat.push({ id: a.id, fileName: a.fileName, downloadUrl: a.downloadUrl });
+              flat.push({
+                id: a.id,
+                fileName: a.fileName,
+                downloadUrl: a.downloadUrl,
+                storageProvider: a.storageProvider,
+                externalUrl: a.externalUrl,
+              });
             }
           }
         }
@@ -50,16 +62,13 @@ export function DescriptionAttachmentsCumulative({ taskId }: { readonly taskId: 
       <p className="text-xs font-medium text-muted-foreground">Files on this task</p>
       <ul className="flex flex-wrap gap-2">
         {items.map((a) => (
-          <li key={a.id}>
-            <a
-              href={a.downloadUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 text-xs text-primary hover:bg-muted"
-            >
-              <Paperclip className="h-3 w-3 shrink-0" />
-              <span className="truncate">{a.fileName}</span>
-            </a>
+          <li key={a.id} className="rounded-md border bg-muted/40 px-2 py-1">
+            <AttachmentLink
+              fileName={a.fileName}
+              downloadUrl={a.downloadUrl}
+              storageProvider={a.storageProvider}
+              externalUrl={a.externalUrl}
+            />
           </li>
         ))}
       </ul>
