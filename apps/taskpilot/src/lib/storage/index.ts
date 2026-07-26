@@ -2,6 +2,7 @@ export type { StorageProviderId, StorageScope, StoredObjectRef, StagedObject, Do
 export { StorageWriteError } from "./types";
 export {
   isAllowedAttachmentMimeType,
+  resolveAttachmentContentType,
   maxUploadBytes,
   sanitizeFileName,
   isValidDriveId,

@@ -6,10 +6,6 @@
   "framework": "nextjs",
   "crons": [
     {
-      "path": "/api/cron/recurring-tasks",
-      "schedule": "0 0 * * *"
-    },
-    {
       "path": "/api/cron/storage-maintenance",
       "schedule": "0 */6 * * *"
     }

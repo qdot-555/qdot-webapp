@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import {
   isAllowedAttachmentMimeType,
+  resolveAttachmentContentType,
   maxUploadBytes,
   sanitizeFileName,
   isValidDriveId,
@@ -22,6 +23,19 @@ describe("storage policy", () => {
   it("rejects empty and executable types", () => {
     expect(isAllowedAttachmentMimeType("")).toBe(false);
     expect(isAllowedAttachmentMimeType("application/x-msdownload")).toBe(false);
+    expect(isAllowedAttachmentMimeType("application/octet-stream")).toBe(false);
+  });
+
+  it("infers MIME from extension when browser type is empty or octet-stream", () => {
+    expect(resolveAttachmentContentType("report.docx", "")).toBe(
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+    expect(resolveAttachmentContentType("sheet.xlsx", "application/octet-stream")).toBe(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    expect(resolveAttachmentContentType("notes.pdf", "")).toBe("application/pdf");
+    expect(resolveAttachmentContentType("photo.png", "image/png")).toBe("image/png");
+    expect(isAllowedAttachmentMimeType(resolveAttachmentContentType("a.docx", ""))).toBe(true);
   });
 
   it("exposes a positive max upload size", () => {

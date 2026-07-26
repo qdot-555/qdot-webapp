@@ -13,6 +13,7 @@ import { signStagingToken } from "./staging-token";
 import {
   isAllowedAttachmentMimeType,
   maxUploadBytes,
+  resolveAttachmentContentType,
 } from "./policy";
 import { StorageWriteError, type StorageAttachmentKind, type StorageScope } from "./types";
 import { logStorageEvent } from "./observability";
@@ -43,7 +44,7 @@ export async function uploadTaskAttachmentStaging(opts: {
       provider: "supabase",
     });
   }
-  const contentType = opts.file.type || "application/octet-stream";
+  const contentType = resolveAttachmentContentType(opts.file.name, opts.file.type);
   if (!isAllowedAttachmentMimeType(contentType)) {
     throw new StorageWriteError({
       message: "File type not allowed",

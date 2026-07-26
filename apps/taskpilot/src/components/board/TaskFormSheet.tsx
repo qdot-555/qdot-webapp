@@ -432,6 +432,9 @@ export type TaskFormSheetProps =
       onTaskTimeSummaryChange?: (taskId: string, summary: TaskTimeSummary) => void;
       initialTab?: TaskSheetTab;
       onTaskTabChange?: (tab: TaskSheetTab) => void;
+      /** When true (e.g. deep link from comment notification), scroll/focus comments in Overview. */
+      focusCommentsOnOpen?: boolean;
+      onFocusCommentsConsumed?: () => void;
       canManageWorkspace?: boolean;
       onCommentCountChange?: (taskId: string, count: number) => void;
       /** Board workflow edges; empty means unrestricted. */
@@ -480,6 +483,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     (props.canCreateCustomer ??
       (isCreate ? Boolean(props.boardOrgId) : false));
   const [activeTab, setActiveTab] = useState<TaskSheetTab>("overview");
+  const [pendingCommentFocus, setPendingCommentFocus] = useState(false);
 
   // Mention suggestions: server-backed once a task exists, otherwise filter the
   // member/customer lists already loaded for the sheet (create mode).
@@ -491,17 +495,25 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     [editTask, props.members, props.customerList]
   );
 
+  const editOpenKey = isEdit ? editTask?.id ?? "edit" : "create";
+  const initialTabProp = isEdit ? props.initialTab : undefined;
+  const focusCommentsOnOpenProp = isEdit ? props.focusCommentsOnOpen : undefined;
+
   useEffect(() => {
     if (!props.open) {
       setViewCustomerId(null);
+      setPendingCommentFocus(false);
       return;
     }
-    if (isEdit && props.initialTab) {
-      setActiveTab(props.initialTab);
+    if (isEdit && initialTabProp) {
+      setActiveTab(initialTabProp);
     } else {
       setActiveTab("overview");
     }
-  }, [props.open, isEdit ? editTask?.id : "create", isEdit ? props.initialTab : undefined]);
+    if (isEdit && focusCommentsOnOpenProp) {
+      setPendingCommentFocus(true);
+    }
+  }, [props.open, editOpenKey, initialTabProp, focusCommentsOnOpenProp, isEdit]);
 
   const handleTabChange = (tab: TaskSheetTab) => {
     setActiveTab(tab);
@@ -1121,6 +1133,25 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       {descriptionSection}
       {recurrenceCreateBlock}
       {editRecurrenceNotice}
+      {isEdit && editTask ? (
+        <div className="border-t border-border/60 pt-5">
+          <TaskCommentsPanel
+            taskId={editTask.id}
+            readOnly={readOnly}
+            currentUserId={props.currentUserId}
+            canManageWorkspace={Boolean(props.canManageWorkspace)}
+            showSectionLabel
+            autoFocusComposer={pendingCommentFocus}
+            onAutoFocusConsumed={() => {
+              setPendingCommentFocus(false);
+              if (isEdit) props.onFocusCommentsConsumed?.();
+            }}
+            onCommentCountChange={(count) => {
+              props.onCommentCountChange?.(editTask.id, count);
+            }}
+          />
+        </div>
+      ) : null}
     </>
   );
 
@@ -1146,22 +1177,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       </div>
     ) : null;
 
-  const commentsTabLayout =
-    isEdit && editTask ? (
-      <div className="px-5 py-5">
-        <TaskCommentsPanel
-          taskId={editTask.id}
-          readOnly={readOnly}
-          currentUserId={props.currentUserId}
-          canManageWorkspace={isEdit ? Boolean(props.canManageWorkspace) : false}
-          showSectionLabel={false}
-          onCommentCountChange={(count) => {
-            if (isEdit) props.onCommentCountChange?.(editTask.id, count);
-          }}
-        />
-      </div>
-    ) : null;
-
   const headerTitle = isCreate ? "Create task" : form.watch("title") || editTask?.title || "Task";
 
   const tabBar = (
@@ -1172,9 +1187,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </TabsTrigger>
         <TabsTrigger value="time" className={taskSheetTabTriggerClass}>
           Time
-        </TabsTrigger>
-        <TabsTrigger value="comments" className={taskSheetTabTriggerClass}>
-          Comments
         </TabsTrigger>
         <TabsTrigger value="activity" className={taskSheetTabTriggerClass}>
           Activity
@@ -1272,12 +1284,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
                 >
                   {timeTabLayout}
-                </TabsContent>
-                <TabsContent
-                  value="comments"
-                  className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
-                >
-                  {commentsTabLayout}
                 </TabsContent>
                 <TabsContent
                   value="activity"
@@ -1457,12 +1463,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
                   >
                     {timeTabLayout}
-                  </TabsContent>
-                  <TabsContent
-                    value="comments"
-                    className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
-                  >
-                    {commentsTabLayout}
                   </TabsContent>
                   <TabsContent
                     value="activity"

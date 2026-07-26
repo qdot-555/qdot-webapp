@@ -14,8 +14,36 @@ const ALLOWED_PREFIXES = [
   "application/msword",
   "application/vnd.openxmlformats-officedocument",
   "application/vnd.ms-excel",
+  "application/vnd.ms-powerpoint",
   "application/vnd.oasis.opendocument",
+  "application/rtf",
+  "application/json",
 ];
+
+/** Extension → MIME when the browser sends empty type or application/octet-stream (common on Windows). */
+const EXTENSION_MIME: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+  pdf: "application/pdf",
+  txt: "text/plain",
+  csv: "text/csv",
+  json: "application/json",
+  rtf: "application/rtf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odp: "application/vnd.oasis.opendocument.presentation",
+};
 
 export function isAllowedAttachmentMimeType(contentType: string): boolean {
   const ct = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -23,6 +51,29 @@ export function isAllowedAttachmentMimeType(contentType: string): boolean {
   return ALLOWED_PREFIXES.some((p) =>
     p.endsWith("/") ? ct.startsWith(p) : ct === p || ct.startsWith(p + ".")
   );
+}
+
+/**
+ * Resolve a usable content type for uploads. Browsers (especially Windows) often
+ * leave File.type empty for Office docs; fall back to extension mapping.
+ */
+export function resolveAttachmentContentType(
+  fileName: string,
+  browserType: string | null | undefined
+): string {
+  const raw = (browserType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (raw && raw !== "application/octet-stream" && isAllowedAttachmentMimeType(raw)) {
+    return raw;
+  }
+
+  const ext = fileName.includes(".")
+    ? fileName.split(".").pop()?.trim().toLowerCase() ?? ""
+    : "";
+  const fromExt = ext ? EXTENSION_MIME[ext] : undefined;
+  if (fromExt) return fromExt;
+
+  // Keep browser type if present but unknown (caller will reject), else octet-stream
+  return raw || "application/octet-stream";
 }
 
 export function maxUploadBytes(): number {

@@ -39,7 +39,7 @@ export type TaskDTO = {
   commentCount?: number;
 };
 
-export type TaskSheetTab = "overview" | "time" | "activity" | "comments";
+export type TaskSheetTab = "overview" | "time" | "activity";
 
 export type Member = { userId: string; displayName: string; avatarUrl: string | null };
 

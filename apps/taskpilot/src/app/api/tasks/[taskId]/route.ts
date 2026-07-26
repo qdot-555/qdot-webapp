@@ -41,7 +41,8 @@ const IdParams = z.object({ taskId: z.string().uuid() });
 
 const delegationAttachmentSchema = z.object({
   stagingToken: z.string().min(1).max(4096).optional(),
-  storagePath: z.string().min(1).max(1024).optional(),
+  // null when provider is Google Drive (client may send null explicitly)
+  storagePath: z.string().min(1).max(1024).nullish(),
   fileName: z.string().min(1).max(512),
   sizeBytes: z.number().int().positive().max(10 * 1024 * 1024),
   contentType: z.string().max(200).optional().nullable(),

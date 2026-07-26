@@ -51,6 +51,7 @@ import type {
   TaskSheetTab,
   TaskTimeSummary,
 } from "@/components/board/board-types";
+import { resolveTaskSheetNavigation } from "@/components/board/task-sheet-navigation";
 import {
   BOARD_SORT_DEFAULT,
   BOARD_SORT_KINDS,
@@ -683,15 +684,6 @@ export default function BoardClient({
     searchQuery.trim().length > 0 || activeFilterCount > 0;
   const boardIsEmpty = items.length === 0;
 
-  const parseTaskTabFromUrl = useCallback((raw: string | null): TaskSheetTab | undefined => {
-    if (raw === "overview" || raw === "time" || raw === "activity" || raw === "comments") {
-      return raw;
-    }
-    // Legacy ?tab=details maps to overview (Details tab removed).
-    if (raw === "details") return "overview";
-    return undefined;
-  }, []);
-
   const setTaskQueryParam = useCallback(
     (taskId: string | null, tab?: TaskSheetTab | null) => {
       const params = new URLSearchParams(searchParams.toString());
@@ -746,7 +738,22 @@ export default function BoardClient({
   );
 
   const taskIdFromUrl = searchParams.get("task");
-  const taskTabFromUrl = parseTaskTabFromUrl(searchParams.get("tab"));
+  const rawTaskTabFromUrl = searchParams.get("tab");
+  const taskSheetNavigation = resolveTaskSheetNavigation(rawTaskTabFromUrl);
+  const taskTabFromUrl = taskSheetNavigation.tab;
+  const [focusCommentsOnOpen, setFocusCommentsOnOpen] = useState(false);
+
+  // Latch focus intent before normalizing ?tab=comments → overview (avoids losing the signal).
+  useEffect(() => {
+    if (!taskIdFromUrl) {
+      setFocusCommentsOnOpen(false);
+      return;
+    }
+    if (rawTaskTabFromUrl === "comments") {
+      setFocusCommentsOnOpen(true);
+      setTaskQueryParam(taskIdFromUrl, "overview");
+    }
+  }, [taskIdFromUrl, rawTaskTabFromUrl, setTaskQueryParam]);
 
   const handleCommentCountChange = useCallback((taskId: string, count: number) => {
     setItems((prev) =>
@@ -1379,6 +1386,8 @@ export default function BoardClient({
           onTaskCloned={(newTaskId) => setPendingScrollTaskId(newTaskId)}
           onTaskTimeSummaryChange={handleTaskTimeSummaryChange}
           initialTab={taskTabFromUrl}
+          focusCommentsOnOpen={focusCommentsOnOpen}
+          onFocusCommentsConsumed={() => setFocusCommentsOnOpen(false)}
           onTaskTabChange={handleTaskTabChange}
           canManageWorkspace={canManageWorkflow}
           onCommentCountChange={handleCommentCountChange}
