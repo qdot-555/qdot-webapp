@@ -59,6 +59,7 @@ import ManageMemberBranchesDialog from "./ManageMemberBranchesDialog";
 import MemberFilters, { type FilterState } from "./MemberFilters";
 import BulkAssignDialog from "./BulkAssignDialog";
 import InviteMemberDialog from "./InviteMemberDialog";
+import { getMemberInitials, getMemberLabel } from "./member-display";
 import {
   TeamDialogFooter,
   TeamDialogHeader,
@@ -80,8 +81,8 @@ type Role = "owner" | "admin" | "member" | "viewer";
 interface Member {
   id: string;
   userId: string;
-  email: string;
-  displayName?: string;
+  email: string | null;
+  displayName?: string | null;
   role: Role;
   joinedAt: string;
   branches?: MemberBranchInfo[];
@@ -103,13 +104,6 @@ const defaultFilters: FilterState = {
 // ============================================================================
 // Sub-components
 // ============================================================================
-
-function getInitials(name: string, email: string): string {
-  if (name) {
-    return name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
-  }
-  return email.slice(0, 2).toUpperCase();
-}
 
 interface MemberRowProps {
   member: Member;
@@ -165,13 +159,13 @@ function MemberRow({
           )}
           <Avatar className="h-10 w-10 shrink-0">
             <AvatarFallback className="text-sm font-medium bg-primary/10 text-primary">
-              {getInitials(member.displayName || "", member.email)}
+              {getMemberInitials(member.displayName, member.email)}
             </AvatarFallback>
           </Avatar>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-medium truncate">
-                {member.displayName || member.email.split("@")[0]}
+                {getMemberLabel(member.displayName, member.email)}
               </span>
               <Badge variant="outline" className={cn("shrink-0 gap-1", config.color)}>
                 <RoleIcon className="h-3 w-3" />
@@ -184,7 +178,9 @@ function MemberRow({
                 </Badge>
               )}
             </div>
-            <p className="text-sm text-muted-foreground truncate">{member.email}</p>
+            <p className="text-sm text-muted-foreground truncate">
+              {member.email || "No email on file"}
+            </p>
           </div>
         </div>
 
@@ -224,7 +220,7 @@ function MemberRow({
                   variant="ghost"
                   size="icon"
                   className="h-8 w-8"
-                  aria-label={`Actions for ${member.displayName || member.email}`}
+                  aria-label={`Actions for ${getMemberLabel(member.displayName, member.email)}`}
                 >
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
@@ -392,7 +388,7 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
       if (search.trim()) {
         const query = search.toLowerCase();
         const matchesSearch =
-          m.email.toLowerCase().includes(query) ||
+          m.email?.toLowerCase().includes(query) ||
           m.displayName?.toLowerCase().includes(query);
         if (!matchesSearch) return false;
       }
@@ -708,7 +704,7 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
               <>
                 Are you sure you want to remove{" "}
                 <span className="font-medium text-foreground">
-                  {memberToRemove?.displayName || memberToRemove?.email}
+                  {getMemberLabel(memberToRemove?.displayName, memberToRemove?.email)}
                 </span>{" "}
                 from the team? They will lose access to all organization workspaces.
               </>

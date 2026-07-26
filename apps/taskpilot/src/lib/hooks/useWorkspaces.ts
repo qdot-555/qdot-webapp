@@ -71,8 +71,8 @@ export interface Organization {
 export interface OrganizationMember {
   id: string;
   userId: string;
-  email: string;
-  displayName?: string;
+  email: string | null;
+  displayName?: string | null;
   role: "owner" | "admin" | "member" | "viewer";
   joinedAt: string;
 }
