@@ -8,6 +8,7 @@ import { ChevronDown, Copy, Link2, MoreHorizontal, Paperclip, Repeat, Trash2, X 
 import { Button } from "@/components/ui/button";
 
 import {
+  EditableTaskTitle,
   PriorityChip,
   PropertyRow,
   RailSectionHeading,
@@ -86,6 +87,7 @@ import type { CustomerLite } from "@/lib/customer-lite";
 import type { CustomerData } from "@/lib/validations";
 import { cn } from "@/lib/utils";
 import { MultiCustomerPicker } from "@/components/customers/MultiCustomerPicker";
+import { MultiAssigneePicker } from "@/components/board/MultiAssigneePicker";
 import { TaskCustomersSection } from "@/components/customers/TaskCustomersSection";
 import { CustomerDetailDialog } from "@/components/customers/CustomerDetailDialog";
 import CustomerFormDialog from "@/app/settings/customers/CustomerFormDialog";
@@ -94,18 +96,23 @@ import {
   minutesToDurationInput,
   parseDurationInputToMinutes,
 } from "@/lib/worklog/utils";
+import { assigneeSetsEqual, diffAssignees } from "@/lib/tasks/assignees";
 
 type ColumnLite = { id: string; name: string };
 
 const EMPTY_WORKFLOW_TRANSITIONS: TransitionEdge[] = [];
 
-function emptyCreateValues(columnId: string): TaskFormValues {
+function emptyCreateValues(
+  columnId: string,
+  options?: { defaultAssigneeUserId?: string | null }
+): TaskFormValues {
+  const selfId = options?.defaultAssigneeUserId;
   return {
     title: "",
     description: "",
     columnId,
     priority: "medium",
-    assigneeUserId: null,
+    assigneeUserIds: selfId ? [selfId] : [],
     customerIds: [],
     dueDate: "",
     originalEstimate: "",
@@ -379,6 +386,8 @@ export type TaskFormSheetProps =
       onTaskCreated: (task: TaskDTO) => void;
       onAfterMutate?: () => void;
       currentUserId?: string;
+      /** When true, default-assign the creator and warn if they remove themselves. */
+      restrictedToAssigned?: boolean;
     }
   | {
       mode: "edit";
@@ -389,6 +398,8 @@ export type TaskFormSheetProps =
       boardId: string;
       boardName: string;
       currentUserId?: string;
+      /** When true, warn if the user removes themselves (task will disappear for them). */
+      restrictedToAssigned?: boolean;
       columns: ColumnLite[];
       members: Member[];
       customerList: CustomerLite[];
@@ -401,10 +412,9 @@ export type TaskFormSheetProps =
         values: TaskFormValues,
         delegation?: { reason: string; attachments: DelegationUploadedFile[] },
         descriptionAttachments?: DelegationUploadedFile[]
-      ) => Promise<void>;
+      ) => Promise<boolean | void>;
       /** Applies status (column) change immediately — not part of form Save. */
       onStatusChange: (task: TaskDTO, columnId: string) => Promise<void>;
-      onUnassignAssignee: (task: TaskDTO) => Promise<void>;
       onTaskDeleted?: (taskId: string) => void;
       /** Called after a successful duplicate (new task id). */
       onTaskCloned?: (newTaskId: string) => void;
@@ -436,7 +446,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const repeatCheckboxId = useId();
 
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const initialEditAssigneeRef = useRef<string | null>(null);
+  const initialEditAssigneeRef = useRef<string[]>([]);
+  const pendingAssigneeIdsRef = useRef<string[]>([]);
   const [delegateConfirmOpen, setDelegateConfirmOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
@@ -445,10 +456,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const [dupTitle, setDupTitle] = useState("");
   const [dupColumnId, setDupColumnId] = useState("");
   const [dupSubmitting, setDupSubmitting] = useState(false);
-  const [delegationTargetUserId, setDelegationTargetUserId] = useState<string | null>(null);
-  const [delegationTargetDisplayName, setDelegationTargetDisplayName] = useState<string | null>(
-    null
-  );
+  const [delegationAddedNames, setDelegationAddedNames] = useState<string[]>([]);
   const [descriptionDraftFiles, setDescriptionDraftFiles] = useState<File[]>([]);
   const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
   const [viewCustomerId, setViewCustomerId] = useState<string | null>(null);
@@ -490,14 +498,28 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     if (isEdit) props.onTaskTabChange?.(tab);
   };
 
+  const restrictedToAssigned =
+    "restrictedToAssigned" in props ? Boolean(props.restrictedToAssigned) : false;
+  const selfDefaultAssigneeId =
+    restrictedToAssigned && props.currentUserId ? props.currentUserId : null;
+
   useEffect(() => {
     if (!props.open) return;
     if (isCreate) {
       const col = props.initialColumnId ?? props.columns[0]?.id ?? "";
-      form.reset(emptyCreateValues(col));
+      form.reset(
+        emptyCreateValues(col, { defaultAssigneeUserId: selfDefaultAssigneeId })
+      );
       setDescriptionDraftFiles([]);
     }
-  }, [props.open, isCreate, isCreate ? props.initialColumnId : undefined, props.columns, form]);
+  }, [
+    props.open,
+    isCreate,
+    isCreate ? props.initialColumnId : undefined,
+    props.columns,
+    form,
+    selfDefaultAssigneeId,
+  ]);
 
   useEffect(() => {
     if (!props.open || !isEdit || !editTask) return;
@@ -506,7 +528,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       description: editTask.description ?? "",
       columnId: editTask.columnId,
       priority: editTask.priority ?? "medium",
-      assigneeUserId: editTask.assigneeUserId ?? null,
+      assigneeUserIds: (editTask.assignees ?? []).map((a) => a.userId),
       customerIds: (editTask.customers ?? []).map((c) => c.id),
       dueDate: editTask.dueDate ? editTask.dueDate.slice(0, 10) : "",
       originalEstimate: minutesToDurationInput(editTask.originalEstimateMinutes),
@@ -515,10 +537,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       recurrenceType: "daily",
       recurrenceConfig: { interval: 1 },
     });
-    initialEditAssigneeRef.current = editTask.assigneeUserId ?? null;
+    initialEditAssigneeRef.current = (editTask.assignees ?? []).map((a) => a.userId);
     setDelegateConfirmOpen(false);
-    setDelegationTargetUserId(null);
-    setDelegationTargetDisplayName(null);
+    setDelegationAddedNames([]);
+    pendingAssigneeIdsRef.current = [];
     setDescriptionDraftFiles([]);
   }, [props.open, isEdit, editTask?.id, form]);
 
@@ -528,11 +550,12 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     setDupColumnId(editTask.columnId);
   }, [duplicateDialogOpen, editTask?.id, editTask?.title, editTask?.columnId]);
 
+  // Autofocus title only when creating — edit mode keeps the idle pencil affordance visible.
   useEffect(() => {
-    if (!props.open || readOnly) return;
+    if (!props.open || readOnly || !isCreate) return;
     const t = requestAnimationFrame(() => titleInputRef.current?.focus());
     return () => cancelAnimationFrame(t);
-  }, [props.open, readOnly]);
+  }, [props.open, readOnly, isCreate]);
 
   const handleSheetOpenChange = (next: boolean) => {
     if (!next) {
@@ -540,7 +563,11 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       setDuplicateDialogOpen(false);
       setStatusChanging(false);
       if (isCreate) {
-        form.reset(emptyCreateValues(props.columns[0]?.id ?? ""));
+        form.reset(
+          emptyCreateValues(props.columns[0]?.id ?? "", {
+            defaultAssigneeUserId: selfDefaultAssigneeId,
+          })
+        );
         setDescriptionDraftFiles([]);
       }
     }
@@ -584,33 +611,46 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     }
   };
 
-  const handleEditAssigneeChange = (v: string) => {
-    if (!isEdit || !editTask || readOnly) return;
-    const next = v === "none" ? null : v;
-    if (next === null) {
-      if (initialEditAssigneeRef.current) {
-        void (async () => {
-          try {
-            await props.onUnassignAssignee(editTask);
-            form.setValue("assigneeUserId", null);
-            initialEditAssigneeRef.current = null;
-          } catch {
-            /* parent shows toast */
+  const handleAssigneesChange = (nextIds: string[]) => {
+    if (readOnly) return;
+    form.setValue("assigneeUserIds", nextIds, { shouldDirty: true });
+
+    if (!isEdit || !editTask) return;
+
+    const previous = initialEditAssigneeRef.current;
+    if (assigneeSetsEqual(previous, nextIds)) return;
+
+    const { added } = diffAssignees(previous, nextIds);
+    if (added.length === 0) {
+      // Removal-only or clear — apply immediately without reason
+      void (async () => {
+        try {
+          props.setSubmitting(true);
+          const values = { ...form.getValues(), assigneeUserIds: nextIds };
+          const stillVisible = await props.executeEditTaskPatch(editTask, values);
+          if (stillVisible === false) {
+            props.onAfterMutate?.();
+            return;
           }
-        })();
-      } else {
-        form.setValue("assigneeUserId", null);
-      }
+          initialEditAssigneeRef.current = nextIds;
+          toast.success(nextIds.length === 0 ? "Assignees cleared" : "Assignees updated");
+          props.onAfterMutate?.();
+        } catch (e: unknown) {
+          form.setValue("assigneeUserIds", previous);
+          toast.error(e instanceof Error ? e.message : "Failed to update assignees");
+        } finally {
+          props.setSubmitting(false);
+        }
+      })();
       return;
     }
-    if (next === initialEditAssigneeRef.current) {
-      form.setValue("assigneeUserId", next);
-      return;
-    }
-    const m = props.members.find((x) => x.userId === next);
-    setDelegationTargetUserId(next);
-    setDelegationTargetDisplayName(m?.displayName ?? "Unknown");
-    form.setValue("assigneeUserId", next);
+
+    pendingAssigneeIdsRef.current = nextIds;
+    setDelegationAddedNames(
+      added.map(
+        (id) => props.members.find((m) => m.userId === id)?.displayName ?? "Unknown"
+      )
+    );
     setDelegateConfirmOpen(true);
   };
 
@@ -656,22 +696,17 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const createTitleBlock =
     isCreate && !readOnly ? (
-      <div className="space-y-2">
-        <TaskSheetSectionLabel>Title</TaskSheetSectionLabel>
-        <Input
-          id={titleId}
-          {...titleField}
-          ref={(el) => {
-            titleInputRef.current = el;
-            titleRef(el);
-          }}
-          placeholder="What needs to be done?"
-          className="h-auto border-0 bg-muted/40 px-3 py-2.5 text-xl font-semibold shadow-none focus-visible:ring-1"
-        />
-        {form.formState.errors.title && (
-          <p className="text-xs text-red-500">{form.formState.errors.title.message}</p>
-        )}
-      </div>
+      <EditableTaskTitle
+        id={titleId}
+        showLabel
+        {...titleField}
+        ref={(el) => {
+          titleInputRef.current = el;
+          titleRef(el);
+        }}
+        placeholder="What needs to be done?"
+        errorMessage={form.formState.errors.title?.message}
+      />
     ) : null;
 
   const copyTaskLink = () => {
@@ -868,45 +903,38 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           )}
         </PropertyRow>
 
-        <PropertyRow label="Assignee">
+        <PropertyRow label="Assignees">
           {readOnly ? (
-            <p className="pt-1.5 text-sm font-medium">{editTask?.assigneeDisplayName ?? "Unassigned"}</p>
-          ) : isEdit ? (
-            <div className="space-y-1">
-              <Select value={form.watch("assigneeUserId") ?? "none"} onValueChange={handleEditAssigneeChange}>
-                <SelectTrigger id={assigneeId} className={propertyFieldClass}>
-                  <SelectValue placeholder="Unassigned" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Unassigned</SelectItem>
-                  {props.members.map((m) => (
-                    <SelectItem key={m.userId} value={m.userId}>
-                      {m.displayName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-[10px] text-muted-foreground">
-                Changing assignee asks for a short handoff note.
-              </p>
-            </div>
+            <p className="pt-1.5 text-sm font-medium">
+              {(editTask?.assignees ?? []).length > 0
+                ? (editTask?.assignees ?? [])
+                    .map((a) => a.displayName ?? "Unknown")
+                    .join(", ")
+                : "Unassigned"}
+            </p>
           ) : (
-            <Select
-              value={form.watch("assigneeUserId") ?? "none"}
-              onValueChange={(v) => form.setValue("assigneeUserId", v === "none" ? null : v)}
-            >
-              <SelectTrigger id={assigneeId} className={propertyFieldClass}>
-                <SelectValue placeholder="Unassigned" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Unassigned</SelectItem>
-                {props.members.map((m) => (
-                  <SelectItem key={m.userId} value={m.userId}>
-                    {m.displayName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="space-y-1">
+              <MultiAssigneePicker
+                id={assigneeId}
+                value={form.watch("assigneeUserIds") ?? []}
+                onChange={handleAssigneesChange}
+                members={props.members}
+                placeholder="Add assignees"
+                showChips
+              />
+              {isEdit ? (
+                <p className="text-[10px] text-muted-foreground">
+                  Adding assignees asks for a short handoff note.
+                </p>
+              ) : null}
+              {restrictedToAssigned &&
+              props.currentUserId &&
+              !(form.watch("assigneeUserIds") ?? []).includes(props.currentUserId) ? (
+                <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                  You won&apos;t see this task after saving because it won&apos;t be assigned to you.
+                </p>
+              ) : null}
+            </div>
           )}
         </PropertyRow>
 
@@ -1168,7 +1196,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     <SheetDescription className="sr-only">
                       Update title, status, assignee, due date, and other task details.
                     </SheetDescription>
-                    <Input
+                    <EditableTaskTitle
                       id={titleId}
                       {...titleField}
                       ref={(el) => {
@@ -1176,8 +1204,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         titleRef(el);
                       }}
                       placeholder="Task title"
-                      aria-label="Task title"
-                      className="h-auto border-0 bg-transparent px-0 text-xl font-semibold shadow-none focus-visible:ring-0"
+                      errorMessage={form.formState.errors.title?.message}
                     />
                   </>
                 )}
@@ -1287,7 +1314,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         title: values.title,
                         description: values.description || null,
                         priority: values.priority ?? "medium",
-                        assigneeUserId: values.assigneeUserId || null,
+                        assigneeUserIds: values.assigneeUserIds ?? [],
                         customerIds: values.customerIds ?? [],
                         dueDate: values.dueDate || null,
                         originalEstimateMinutes: estimatePayload.originalEstimateMinutes,
@@ -1304,7 +1331,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       columnId: string;
                       position?: number;
                       priority?: string;
-                      assigneeUserId?: string | null;
+                      assigneeUserIds?: string[];
                       dueDate?: string | null;
                       originalEstimateMinutes?: number | null;
                       remainingEstimateMinutes?: number | null;
@@ -1312,9 +1339,14 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       recurrenceConfig?: Record<string, unknown> | null;
                       recurrenceTemplateId?: string | null;
                     };
-                    const assignee = raw.assigneeUserId
-                      ? props.members.find((m) => m.userId === raw.assigneeUserId)
-                      : null;
+                    const assigneeIds = raw.assigneeUserIds ?? values.assigneeUserIds ?? [];
+                    const assignees = props.members
+                      .filter((m) => assigneeIds.includes(m.userId))
+                      .map((m) => ({
+                        userId: m.userId,
+                        displayName: m.displayName,
+                        avatarUrl: m.avatarUrl,
+                      }));
                     const linkedCustomers = props.customerList.filter((c) =>
                       (values.customerIds ?? []).includes(c.id)
                     );
@@ -1326,8 +1358,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         customerName: c.customerName,
                         phoneNumber: c.phoneNumber,
                       })),
-                      assigneeDisplayName: assignee?.displayName ?? null,
-                      assigneeAvatarUrl: assignee?.avatarUrl ?? null,
+                      assignees,
                       originalEstimateMinutes: raw.originalEstimateMinutes ?? null,
                       remainingEstimateMinutes: raw.remainingEstimateMinutes ?? null,
                       loggedMinutes: 0,
@@ -1354,7 +1385,11 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     props.onTaskCreated(task);
                     toast.success("Task created");
                     props.onOpenChange(false);
-                    form.reset(emptyCreateValues(props.columns[0]?.id ?? ""));
+                    form.reset(
+                      emptyCreateValues(props.columns[0]?.id ?? "", {
+                        defaultAssigneeUserId: selfDefaultAssigneeId,
+                      })
+                    );
                     props.onAfterMutate?.();
                   } catch (e: unknown) {
                     toast.error(e instanceof Error ? e.message : "Error creating task");
@@ -1371,7 +1406,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   if (descriptionDraftFiles.length > 0) {
                     descUploads = await uploadDescriptionFiles(editTask.id, descriptionDraftFiles);
                   }
-                  await props.executeEditTaskPatch(
+                  const stillVisible = await props.executeEditTaskPatch(
                     editTask,
                     {
                       ...values,
@@ -1382,7 +1417,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     descUploads
                   );
                   setDescriptionDraftFiles([]);
-                  toast.success("Task saved");
+                  if (stillVisible !== false) {
+                    toast.success("Task saved");
+                  }
                   props.onAfterMutate?.();
                 } catch (e: unknown) {
                   toast.error(e instanceof Error ? e.message : "Error updating task");
@@ -1503,33 +1540,42 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           open={delegateConfirmOpen}
           onOpenChange={(open) => {
             if (!open) {
-              form.setValue("assigneeUserId", initialEditAssigneeRef.current);
-              setDelegationTargetUserId(null);
-              setDelegationTargetDisplayName(null);
+              form.setValue("assigneeUserIds", initialEditAssigneeRef.current);
+              pendingAssigneeIdsRef.current = [];
+              setDelegationAddedNames([]);
             }
             setDelegateConfirmOpen(open);
           }}
           taskId={editTask.id}
-          delegateToDisplayName={delegationTargetDisplayName}
+          addedDisplayNames={delegationAddedNames}
           onConfirm={async (payload) => {
-            if (!delegationTargetUserId) return;
-            const targetUserId = delegationTargetUserId;
-            const values = form.getValues();
+            const nextIds = pendingAssigneeIdsRef.current;
+            const values = { ...form.getValues(), assigneeUserIds: nextIds };
             try {
               props.setSubmitting(true);
               let descUploads: DelegationUploadedFile[] | undefined;
               if (descriptionDraftFiles.length > 0) {
                 descUploads = await uploadDescriptionFiles(editTask.id, descriptionDraftFiles);
               }
-              await props.executeEditTaskPatch(editTask, values, payload, descUploads);
+              const stillVisible = await props.executeEditTaskPatch(
+                editTask,
+                values,
+                payload,
+                descUploads
+              );
               setDescriptionDraftFiles([]);
-              initialEditAssigneeRef.current = targetUserId;
-              setDelegationTargetUserId(null);
-              setDelegationTargetDisplayName(null);
-              toast.success("Task saved");
               setDelegateConfirmOpen(false);
+              if (stillVisible === false) {
+                props.onAfterMutate?.();
+                return;
+              }
+              initialEditAssigneeRef.current = nextIds;
+              pendingAssigneeIdsRef.current = [];
+              setDelegationAddedNames([]);
+              toast.success("Task saved");
               props.onAfterMutate?.();
             } catch (e: unknown) {
+              form.setValue("assigneeUserIds", initialEditAssigneeRef.current);
               toast.error(e instanceof Error ? e.message : "Error updating task");
             } finally {
               props.setSubmitting(false);
@@ -1586,13 +1632,20 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       )}
 
       {isEdit && editTask && !readOnly && (
-        <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
-          <DialogContent showCloseButton={!dupSubmitting}>
+        <Dialog
+          open={duplicateDialogOpen}
+          onOpenChange={(next) => !dupSubmitting && setDuplicateDialogOpen(next)}
+        >
+          <DialogContent
+            showCloseButton={!dupSubmitting}
+            onInteractOutside={(e) => dupSubmitting && e.preventDefault()}
+            onEscapeKeyDown={(e) => dupSubmitting && e.preventDefault()}
+          >
             <DialogHeader>
               <DialogTitle>Duplicate task</DialogTitle>
               <DialogDescription>
-                Comments and label links are copied. Delegation history and description attachment history
-                are not.
+                Copies the description, labels, assignees, customers, and estimate. The new task
+                starts fresh: comments, activity history, and worklogs are not copied.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 py-1">

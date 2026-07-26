@@ -150,7 +150,11 @@ function compareDue(a: TaskDTO, b: TaskDTO, direction: "asc" | "desc"): number {
 }
 
 function assigneeSortKey(t: TaskDTO): string {
-  return (t.assigneeDisplayName ?? "").trim().toLowerCase();
+  const names = (t.assignees ?? [])
+    .map((a) => (a.displayName ?? "").trim())
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  return (names[0] ?? "").toLowerCase();
 }
 
 function compareAssigneeAZ(a: TaskDTO, b: TaskDTO): number {

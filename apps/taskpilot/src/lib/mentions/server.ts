@@ -1,6 +1,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/data/store";
-import { customers, memberships, mentions, notifications, tasks } from "@/db/schema";
+import { customers, memberships, mentions, notifications, taskAssignees, tasks } from "@/db/schema";
+import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
 import { uniqueMentions, type MentionEntity } from "@/lib/mentions/token";
 import { parseMentionsFromHtml } from "@/lib/mentions/html";
 import { isLikelyHtml, richTextToPlain } from "@/lib/richtext/serialize";
@@ -18,12 +19,18 @@ export type MentionContext = {
   orgId: string;
   workspaceId: string | null;
   createdByUserId: string;
+  /** When set, member mentions are limited to people who can view this task. */
+  taskId?: string;
 };
 
 /**
  * Parse mention tokens from text and validate each one against the org /
  * workspace. Returns only mentions that resolve to a real, in-scope entity.
  * This prevents persisting or notifying foreign users/customers.
+ *
+ * When `taskId` is provided, member mentions are further restricted to
+ * owners/admins or current assignees (so notifications never deep-link to a
+ * task the recipient cannot open).
  */
 export async function resolveAndValidateMentions(
   text: string | null | undefined,
@@ -38,7 +45,7 @@ export async function resolveAndValidateMentions(
   const validMemberIds = new Set<string>();
   if (memberIds.length > 0) {
     const rows = await db
-      .select({ userId: memberships.userId })
+      .select({ userId: memberships.userId, role: memberships.role })
       .from(memberships)
       .where(
         and(
@@ -47,7 +54,26 @@ export async function resolveAndValidateMentions(
           inArray(memberships.userId, memberIds)
         )
       );
-    for (const r of rows) validMemberIds.add(r.userId);
+
+    let assigneeIds: Set<string> | null = null;
+    if (ctx.taskId) {
+      const assigneeRows = await db
+        .select({ userId: taskAssignees.userId })
+        .from(taskAssignees)
+        .where(eq(taskAssignees.taskId, ctx.taskId));
+      assigneeIds = new Set(assigneeRows.map((r) => r.userId));
+    }
+
+    for (const r of rows) {
+      if (!assigneeIds) {
+        validMemberIds.add(r.userId);
+        continue;
+      }
+      const role = r.role as OrgMembershipRole;
+      if (canViewAllTasks(role) || assigneeIds.has(r.userId)) {
+        validMemberIds.add(r.userId);
+      }
+    }
   }
 
   const validCustomers = new Map<string, string | null>();

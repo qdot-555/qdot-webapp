@@ -93,3 +93,25 @@ export type VerifiedCompanyIdentity = {
   documentType: string | null;
   metadata: Record<string, unknown> | null;
 };
+
+/**
+ * Summary of company PAN verification (separate from GST identity_verification_*).
+ */
+export type CompanyPanVerificationSummary = {
+  status: IdentityVerificationStatus;
+  provider: IdentityVerificationProvider | null;
+  reference: string | null;
+  verifiedAt: string | null;
+  verifiedName: string | null;
+};
+
+/**
+ * PAN-specific details derived from Setu (stored in pan_verified_metadata).
+ */
+export type CompanyPanVerificationDetails = {
+  firstName: string | null;
+  middleName: string | null;
+  lastName: string | null;
+  category: string | null;
+  aadhaarSeedingStatus: string | null;
+};

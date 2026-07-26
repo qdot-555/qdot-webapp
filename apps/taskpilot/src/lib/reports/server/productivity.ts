@@ -14,6 +14,13 @@ export async function fetchProductivityReport(params: {
   const rangeEndIso = range.rangeEnd.toISOString();
   const intervalSql = intervalSqlForGranularity(filters.granularity);
 
+  const assigneeExistsFilter = filters.assigneeUserId
+    ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)`
+    : sql``;
+  const assigneeJoinFilter = filters.assigneeUserId
+    ? sql`AND ta.user_id = ${filters.assigneeUserId}::uuid`
+    : sql``;
+
   const trendRes = await db.execute<any>(sql`
     SELECT gs.bucket_start::text AS bucket_start,
       (
@@ -23,7 +30,7 @@ export async function fetchProductivityReport(params: {
         WHERE ws.org_id = ${orgId}::uuid
           ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-          ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
+          ${assigneeExistsFilter}
           ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
           ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
           AND t.created_at >= gs.bucket_start
@@ -36,7 +43,7 @@ export async function fetchProductivityReport(params: {
         WHERE ws.org_id = ${orgId}::uuid
           ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-          ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
+          ${assigneeExistsFilter}
           ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
           ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
           AND t.completed_at IS NOT NULL
@@ -49,7 +56,7 @@ export async function fetchProductivityReport(params: {
 
   const assigneeRes = await db.execute<any>(sql`
     SELECT
-      t.assignee_user_id::text AS user_id,
+      ta.user_id::text AS user_id,
       p.display_name AS display_name,
       COUNT(*) FILTER (WHERE t.created_at >= ${rangeStartIso}::timestamptz AND t.created_at <= ${rangeEndIso}::timestamptz)::int AS created_in_range,
       COUNT(*) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz)::int AS completed_in_range,
@@ -57,15 +64,15 @@ export async function fetchProductivityReport(params: {
     FROM tasks t
     INNER JOIN boards b ON b.id = t.board_id
     INNER JOIN workspaces ws ON ws.id = b.workspace_id
-    LEFT JOIN profiles p ON p.user_id = t.assignee_user_id
+    INNER JOIN task_assignees ta ON ta.task_id = t.id
+    LEFT JOIN profiles p ON p.user_id = ta.user_id
     WHERE ws.org_id = ${orgId}::uuid
       ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-      ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
+      ${assigneeJoinFilter}
       ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
-      AND t.assignee_user_id IS NOT NULL
-    GROUP BY t.assignee_user_id, p.display_name
+    GROUP BY ta.user_id, p.display_name
     ORDER BY completed_in_range DESC, created_in_range DESC
     LIMIT 25
   `);
@@ -81,7 +88,7 @@ export async function fetchProductivityReport(params: {
     WHERE ws.org_id = ${orgId}::uuid
       ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-      ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
+      ${assigneeExistsFilter}
       ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
   `);

@@ -3,8 +3,10 @@ import { z } from "zod";
 import { db } from "@/data/store";
 import { tasks } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { formatDbError, moveTaskToColumn } from "@/lib/tasks/move";
+import { getTaskAccessContext } from "@/lib/worklog/server";
 
 const Body = z.object({
   boardId: z.string().uuid(),
@@ -15,8 +17,21 @@ const Body = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await getServerUser();
+    if (!user) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+
     const json = await req.json();
     const { boardId, taskId, toColumnId, newIndex } = Body.parse(json);
+
+    const access = await getTaskAccessContext(taskId, user.id);
+    if (!access) {
+      return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
+    }
+    if (!canWriteInWorkspace(access.workspace?.role ?? "viewer")) {
+      return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
 
     const current = await db
       .select({ columnId: tasks.columnId })

@@ -10,6 +10,10 @@ import {
   type RecurrenceType,
 } from "@/lib/recurrence";
 import { loadCustomersForNotify, syncTaskCustomers } from "@/lib/tasks/customers";
+import {
+  loadAssigneeUserIdsForTask,
+  syncTaskAssignees,
+} from "@/lib/tasks/assignees";
 
 const MINUTE_RECURRENCE_MAX_INSTANCES = 5;
 
@@ -73,7 +77,6 @@ export async function GET(req: NextRequest) {
         title: template.title,
         description: template.description,
         priority: template.priority,
-        assigneeUserId: template.assigneeUserId,
         dueDate: next,
         position: Number(c),
         recurrenceType: null,
@@ -92,6 +95,11 @@ export async function GET(req: NextRequest) {
     const templateCustomerIds = templateCustomerLinks.map((r) => r.customerId);
     if (templateCustomerIds.length > 0) {
       await syncTaskCustomers(db, inserted.id, templateCustomerIds);
+    }
+
+    const templateAssigneeIds = await loadAssigneeUserIdsForTask(db, template.id);
+    if (templateAssigneeIds.length > 0) {
+      await syncTaskAssignees(db, inserted.id, templateAssigneeIds);
     }
 
     await db
@@ -117,8 +125,8 @@ export async function GET(req: NextRequest) {
         console.error("[Cron] Failed to create notification:", err);
       }
     };
-    if (template.assigneeUserId) {
-      await createNotification(template.assigneeUserId, `Task created: ${template.title}`);
+    for (const assigneeId of templateAssigneeIds) {
+      await createNotification(assigneeId, `Task created: ${template.title}`);
     }
     if (templateCustomerIds.length > 0) {
       const custRows = await loadCustomersForNotify(db, templateCustomerIds);

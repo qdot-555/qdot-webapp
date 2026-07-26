@@ -89,7 +89,23 @@ Organization workspaces can have company profile information.
 1. Navigate to **Settings** → **Company Profile**
 2. Only available in organization workspaces
 3. Requires **Admin** or **Owner** role
-4. Edit and save changes
+4. Enter a valid **company PAN** (required to save)
+5. Optionally verify PAN and/or GSTIN via Setu
+6. Edit other fields and save changes
+
+### Dual identity verification tracks
+
+Company profiles keep **two independent** verification tracks:
+
+| Track | Columns | Purpose |
+|-------|---------|---------|
+| GSTIN | `identity_verification_*` | Optional; locks company name, trade name, address, GSTIN |
+| PAN | `pan_verification_*` | Optional verify; PAN field itself is **required** to save |
+
+APIs:
+
+- `POST /api/company-profile/identity-verification/start` — GSTIN
+- `POST /api/company-profile/pan-verification/start` — company PAN (reuses Setu PAN client)
 
 ### Company Profile Form Component
 

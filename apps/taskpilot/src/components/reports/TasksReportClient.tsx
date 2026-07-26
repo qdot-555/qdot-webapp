@@ -143,7 +143,7 @@ export default function TasksReportClient({ orgId }: { orgId: string }) {
                   <TableCell className="max-w-[320px] truncate">{task.title}</TableCell>
                   <TableCell>{task.boardName}</TableCell>
                   <TableCell className="capitalize">{task.priority}</TableCell>
-                  <TableCell>{task.assigneeDisplayName ?? "Unassigned"}</TableCell>
+                  <TableCell>{task.assigneeDisplayName?.trim() ? task.assigneeDisplayName : "Unassigned"}</TableCell>
                   <TableCell>{task.dueDate ? new Date(task.dueDate).toLocaleDateString() : "No due date"}</TableCell>
                   <TableCell>
                     {task.completedAt ? <Badge variant="secondary">Completed</Badge> : <Badge>Open</Badge>}

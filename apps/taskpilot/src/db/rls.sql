@@ -112,6 +112,37 @@ AS $$
   SELECT public.get_workspace_role(workspace_uuid) IN ('owner', 'admin')
 $$;
 
+-- Function: Check if user can view all tasks in a workspace (owner, admin)
+CREATE OR REPLACE FUNCTION public.can_view_all_tasks(workspace_uuid UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT public.get_workspace_role(workspace_uuid) IN ('owner', 'admin')
+$$;
+
+-- Function: Check if user can view a specific task (managers or assignees)
+CREATE OR REPLACE FUNCTION public.can_view_task(task_uuid UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.tasks t
+    WHERE t.id = task_uuid
+      AND public.has_workspace_access(t.workspace_id)
+      AND (
+        public.can_view_all_tasks(t.workspace_id)
+        OR EXISTS (
+          SELECT 1 FROM public.task_assignees ta
+          WHERE ta.task_id = t.id
+            AND ta.user_id = auth.uid()
+        )
+      )
+  )
+$$;
+
 -- Function: Check if user is workspace owner
 CREATE OR REPLACE FUNCTION public.is_workspace_owner(workspace_uuid UUID)
 RETURNS BOOLEAN
@@ -402,10 +433,20 @@ CREATE POLICY columns_delete ON public.columns
 -- SECTION 10: TASKS POLICIES
 -- ============================================================================
 
--- SELECT: Workspace members can view
+-- SELECT: Owners/admins see all; members/viewers see only assigned tasks
 CREATE POLICY tasks_select ON public.tasks
   FOR SELECT
-  USING (has_workspace_access(workspace_id));
+  USING (
+    has_workspace_access(workspace_id)
+    AND (
+      can_view_all_tasks(workspace_id)
+      OR EXISTS (
+        SELECT 1 FROM public.task_assignees ta
+        WHERE ta.task_id = tasks.id
+          AND ta.user_id = auth.uid()
+      )
+    )
+  );
 
 -- INSERT: Members with write access can create
 CREATE POLICY tasks_insert ON public.tasks
@@ -418,14 +459,18 @@ CREATE POLICY tasks_update ON public.tasks
   USING (can_write_workspace(workspace_id))
   WITH CHECK (can_write_workspace(workspace_id));
 
--- DELETE: Members with write access can delete their tasks, admins can delete any
+-- DELETE: Assignees with write access can delete their tasks, admins can delete any
 CREATE POLICY tasks_delete ON public.tasks
   FOR DELETE
   USING (
     can_write_workspace(workspace_id)
     AND (
-      assignee_user_id = auth.uid()  -- Can delete own tasks
-      OR can_manage_workspace(workspace_id)  -- Admins can delete any
+      EXISTS (
+        SELECT 1 FROM public.task_assignees ta
+        WHERE ta.task_id = tasks.id
+          AND ta.user_id = auth.uid()
+      )
+      OR can_manage_workspace(workspace_id)
     )
   );
 
@@ -433,16 +478,10 @@ CREATE POLICY tasks_delete ON public.tasks
 -- SECTION 11: COMMENTS POLICIES
 -- ============================================================================
 
--- SELECT: Via task access
+-- SELECT: Via assignee-scoped task visibility
 CREATE POLICY comments_select ON public.comments
   FOR SELECT
-  USING (
-    EXISTS(
-      SELECT 1 FROM public.tasks t
-      WHERE t.id = task_id
-      AND has_workspace_access(t.workspace_id)
-    )
-  );
+  USING (can_view_task(task_id));
 
 -- INSERT: Via task write access
 CREATE POLICY comments_insert ON public.comments

@@ -75,12 +75,15 @@ export function BoardToolbar({
   showDevRecurring,
   onRunDevRecurring,
   showKeyboardHints = false,
+  showAssigneeFilter = true,
   cardDensity,
   onCardDensityChange,
 }: {
   readonly boardId: string;
   readonly boardName: string;
   readonly readOnly: boolean;
+  /** When false, hide the assignee filter (e.g. members only see their own tasks). */
+  readonly showAssigneeFilter?: boolean;
   readonly searchQuery: string;
   readonly onSearchQueryChange: (q: string) => void;
   readonly searchInputRef?: React.RefObject<HTMLInputElement | null>;
@@ -185,7 +188,7 @@ export function BoardToolbar({
             onFilterDueChange={onFilterDueChange}
             members={members}
             customers={customers}
-            showAssigneeFilter={!readOnly}
+            showAssigneeFilter={showAssigneeFilter && !readOnly}
             activeFilterCount={activeFilterCount}
           />
           {cardDensity && onCardDensityChange ? (

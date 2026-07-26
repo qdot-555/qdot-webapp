@@ -1,6 +1,6 @@
 # Workload
 
-**Workload** helps you see how tasks are distributed across people in your workspace — who has too much on their plate, what is overdue, and what is still unassigned.
+**Workload** helps you see how tasks are distributed across people in your workspace — who has too much on their plate, what is overdue, and (for owners and admins) what is still unassigned.
 
 ## Open workload
 
@@ -11,12 +11,10 @@ You can also reach it from navigation if your organization pins it in the sideba
 
 ## What you will see
 
-Workload is aimed at **managers and team leads**, but anyone with access can use it to understand balance:
+What you see depends on your role:
 
-- **Per-person view** — Tasks assigned to each team member.
-- **Overdue and at-risk work** — Items past due or close to deadline.
-- **Unassigned tasks** — Work that still needs an owner.
-- **Drill-down** — Click a person or metric to see the underlying tasks (when available).
+- **Owners and admins** — Full **Workload Dashboard**: per-person load, overdue work, unassigned tasks, and team trends. A task with multiple assignees counts toward **each** of those people.
+- **Members and viewers** — **Your workload**: only tasks assigned to you (no peer load, no unassigned bucket).
 
 Exact charts and tables depend on your workspace configuration.
 
@@ -36,7 +34,7 @@ Exact charts and tables depend on your workspace configuration.
 
 ## Permissions
 
-All members who can view tasks in the workspace can usually open workload. Changing assignees requires permission to edit those tasks.
+Anyone with workspace access can open workload. Owners and admins see the full team; members and viewers see only their own assigned tasks. Changing assignees requires permission to edit those tasks.
 
 ## Related guides
 

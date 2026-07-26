@@ -1,15 +1,33 @@
 import { redirect } from "next/navigation";
-import { getUserContext, canManageWorkspace } from "@/lib/auth";
+import {
+  getUserContext,
+  canManageWorkspace,
+  canViewAllTasks,
+  validateWorkspaceAccess,
+} from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks, profiles, taskWorklogs, comments } from "@/db/schema";
-import { eq, asc, and, sql } from "drizzle-orm";
+import { boards, columns, tasks, taskWorklogs, comments } from "@/db/schema";
+import { eq, asc, sql } from "drizzle-orm";
 import BoardClient from "./BoardClient";
+import BoardAccessDenied from "@/components/access/BoardAccessDenied";
 import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
+import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
+import { restrictTasksWhere } from "@/lib/tasks/visibility";
+
+function firstSearchParam(
+  value: string | string[] | undefined
+): string | undefined {
+  if (Array.isArray(value)) return value[0];
+  return value;
+}
 
 export default async function BoardPage(context: {
   readonly params: Promise<{ readonly boardId: string }>;
-  readonly searchParams: Promise<{ readonly settings?: string | string[] }>;
+  readonly searchParams: Promise<{
+    readonly settings?: string | string[];
+    readonly task?: string | string[];
+  }>;
 }) {
   const ctx = await getUserContext();
   if (!ctx) redirect("/login");
@@ -20,13 +38,16 @@ export default async function BoardPage(context: {
 
   const { boardId } = await context.params;
   const sp = await context.searchParams;
-  const settingsRaw = sp.settings;
-  const settingsParam = Array.isArray(settingsRaw) ? settingsRaw[0] : settingsRaw;
+  const settingsParam = firstSearchParam(sp.settings);
+  const taskParam = firstSearchParam(sp.task);
+  const arrivedViaTaskLink = Boolean(taskParam);
   const autoOpenSettingsTab =
     settingsParam === "move-rules" || settingsParam === "task-creation"
       ? (settingsParam as "move-rules" | "task-creation")
       : undefined;
 
+  // Resolve board without active-workspace filter so we can distinguish
+  // "wrong workspace (switch)" vs "no membership" vs "missing board".
   const boardRow = (await db
     .select({
       id: boards.id,
@@ -36,11 +57,51 @@ export default async function BoardPage(context: {
       taskAddMode: boards.taskAddMode,
     })
     .from(boards)
-    .where(and(eq(boards.id, boardId), eq(boards.workspaceId, ctx.activeWorkspace.id)))
+    .where(eq(boards.id, boardId))
     .limit(1))[0];
 
   if (!boardRow) {
-    redirect("/board");
+    return (
+      <BoardAccessDenied
+        reason="not_found"
+        resource={arrivedViaTaskLink ? "task" : "board"}
+      />
+    );
+  }
+
+  if (!boardRow.workspaceId) {
+    return (
+      <BoardAccessDenied
+        reason="no_access"
+        resource={arrivedViaTaskLink ? "task" : "board"}
+        boardName={boardRow.name}
+      />
+    );
+  }
+
+  const boardWorkspace = await validateWorkspaceAccess(
+    ctx.id,
+    boardRow.workspaceId
+  );
+
+  if (!boardWorkspace) {
+    return (
+      <BoardAccessDenied
+        reason="no_access"
+        resource={arrivedViaTaskLink ? "task" : "board"}
+        boardName={boardRow.name}
+      />
+    );
+  }
+
+  // User has access but is in a different active workspace — switch then reload.
+  if (boardRow.workspaceId !== ctx.activeWorkspace.id) {
+    const returnPath = taskParam
+      ? `/board/${boardId}?task=${encodeURIComponent(taskParam)}`
+      : `/board/${boardId}`;
+    redirect(
+      `/api/workspaces/${boardRow.workspaceId}/switch?redirect=${encodeURIComponent(returnPath)}`
+    );
   }
 
   const cols = await db
@@ -73,6 +134,13 @@ export default async function BoardPage(context: {
     .groupBy(comments.taskId)
     .as("task_comment_summary");
 
+  const restrictedToAssigned = !canViewAllTasks(boardWorkspace.role);
+  const taskVisibilityWhere = restrictTasksWhere({
+    role: boardWorkspace.role,
+    userId: ctx.id,
+    base: eq(tasks.boardId, boardId),
+  });
+
   const taskRows = await db
     .select({
       id: tasks.id,
@@ -81,7 +149,6 @@ export default async function BoardPage(context: {
       columnId: tasks.columnId,
       position: tasks.position,
       priority: tasks.priority,
-      assigneeUserId: tasks.assigneeUserId,
       dueDate: tasks.dueDate,
       originalEstimateMinutes: tasks.originalEstimateMinutes,
       remainingEstimateMinutes: tasks.remainingEstimateMinutes,
@@ -90,23 +157,21 @@ export default async function BoardPage(context: {
       recurrenceType: tasks.recurrenceType,
       recurrenceConfig: tasks.recurrenceConfig,
       recurrenceTemplateId: tasks.recurrenceTemplateId,
-      assigneeDisplayName: profiles.displayName,
-      assigneeAvatarUrl: profiles.avatarUrl,
       loggedMinutes: taskWorklogSummary.loggedMinutes,
       worklogCount: taskWorklogSummary.worklogCount,
       commentCount: taskCommentSummary.commentCount,
     })
     .from(tasks)
-    .leftJoin(profiles, eq(profiles.userId, tasks.assigneeUserId))
     .leftJoin(taskWorklogSummary, eq(taskWorklogSummary.taskId, tasks.id))
     .leftJoin(taskCommentSummary, eq(taskCommentSummary.taskId, tasks.id))
-    .where(eq(tasks.boardId, boardId))
+    .where(taskVisibilityWhere)
     .orderBy(asc(tasks.position));
 
-  const customersByTaskId = await loadTaskCustomersByTaskIds(
-    db,
-    taskRows.map((t) => t.id)
-  );
+  const taskIds = taskRows.map((t) => t.id);
+  const [customersByTaskId, assigneesByTaskId] = await Promise.all([
+    loadTaskCustomersByTaskIds(db, taskIds),
+    loadTaskAssigneesByTaskIds(db, taskIds),
+  ]);
 
   const tasksWithAssignee = taskRows.map((t) => ({
     id: t.id,
@@ -115,7 +180,7 @@ export default async function BoardPage(context: {
     columnId: t.columnId,
     position: t.position,
     priority: t.priority,
-    assigneeUserId: t.assigneeUserId,
+    assignees: assigneesByTaskId.get(t.id) ?? [],
     customers: customersByTaskId.get(t.id) ?? [],
     dueDate: t.dueDate?.toISOString() ?? null,
     originalEstimateMinutes: t.originalEstimateMinutes ?? null,
@@ -125,8 +190,6 @@ export default async function BoardPage(context: {
     commentCount: Number(t.commentCount ?? 0),
     createdAt: t.createdAt?.toISOString() ?? null,
     updatedAt: t.updatedAt?.toISOString() ?? null,
-    assigneeDisplayName: t.assigneeDisplayName ?? null,
-    assigneeAvatarUrl: t.assigneeAvatarUrl ?? null,
     recurrenceType: t.recurrenceType ?? null,
     recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
     recurrenceTemplateId: t.recurrenceTemplateId ?? null,
@@ -142,6 +205,7 @@ export default async function BoardPage(context: {
       tasks={tasksWithAssignee}
       currentUserId={ctx.id}
       canManageWorkflow={canManageWorkspace(ctx.activeWorkspace.role)}
+      restrictedToAssigned={restrictedToAssigned}
       taskAddMode={normalizeTaskAddMode(boardRow.taskAddMode)}
       autoOpenSettingsTab={autoOpenSettingsTab}
     />

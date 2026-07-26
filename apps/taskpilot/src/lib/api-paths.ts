@@ -9,6 +9,8 @@ export const API = {
   COMPANY_PROFILE: "/api/company-profile",
   COMPANY_PROFILE_IDENTITY_VERIFICATION_START:
     "/api/company-profile/identity-verification/start",
+  COMPANY_PROFILE_PAN_VERIFICATION_START:
+    "/api/company-profile/pan-verification/start",
   BOARDS: "/api/boards",
   BOARD: (id: string) => `/api/boards/${id}`,
   BOARD_CLONE: (boardId: string) => `/api/boards/${boardId}/clone`,
@@ -67,8 +69,6 @@ export const API = {
   CREDENTIAL_COLUMN: (columnId: string) => `/api/credentials/columns/${columnId}`,
   COLUMNS: (boardId: string) => `/api/boards/${boardId}/columns`,
   COLUMN: (boardId: string, columnId: string) => `/api/boards/${boardId}/columns/${columnId}`,
-  COLUMN_CLONE: (boardId: string, columnId: string) =>
-    `/api/boards/${boardId}/columns/${columnId}/clone`,
   CUSTOMERS: "/api/customers",
   CUSTOMER: (customerId: string) => `/api/customers/${customerId}`,
   CUSTOMER_TASKS: (customerId: string) => `/api/customers/${customerId}/tasks`,

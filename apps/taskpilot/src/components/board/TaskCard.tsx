@@ -155,8 +155,7 @@ export function TaskCard({
     id,
     title,
     priority,
-    assigneeDisplayName,
-    assigneeAvatarUrl,
+    assignees,
     dueDate,
     recurrenceType,
     recurrenceTemplateId,
@@ -491,15 +490,34 @@ export function TaskCard({
             />
           ) : null}
 
-          {assigneeDisplayName ? (
-            <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              <Avatar className="h-5 w-5 shrink-0 ring-1 ring-border/60">
-                <AvatarImage src={assigneeAvatarUrl ?? undefined} />
-                <AvatarFallback className="text-[10px]">
-                  {assigneeDisplayName.slice(0, 2).toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-              <span className="truncate">{assigneeDisplayName}</span>
+          {assignees && assignees.length > 0 ? (
+            <div
+              className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+              title={assignees.map((a) => a.displayName ?? "Unknown").join(", ")}
+            >
+              <div className="flex shrink-0 -space-x-1.5">
+                {assignees.slice(0, 3).map((a) => (
+                  <Avatar
+                    key={a.userId}
+                    className="h-5 w-5 ring-1 ring-border/60 ring-offset-0"
+                  >
+                    <AvatarImage src={a.avatarUrl ?? undefined} />
+                    <AvatarFallback className="text-[9px]">
+                      {(a.displayName ?? "?").slice(0, 2).toUpperCase()}
+                    </AvatarFallback>
+                  </Avatar>
+                ))}
+                {assignees.length > 3 ? (
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-muted text-[9px] font-medium ring-1 ring-border/60">
+                    +{assignees.length - 3}
+                  </span>
+                ) : null}
+              </div>
+              <span className="truncate">
+                {assignees.length === 1
+                  ? (assignees[0].displayName ?? "Unknown")
+                  : `${assignees.length} assignees`}
+              </span>
             </div>
           ) : null}
         </div>

@@ -1,10 +1,11 @@
 import { redirect } from "next/navigation";
 import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
-import { tasks, boards, columns, customers, profiles, taskCustomers } from "@/db/schema";
+import { tasks, boards, columns, customers, taskCustomers } from "@/db/schema";
 import { eq, and, inArray, asc } from "drizzle-orm";
 import BoardClient from "@/app/board/[boardId]/BoardClient";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
+import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 
 type PageContext = { params: Promise<{ boardId: string }> };
 
@@ -67,22 +68,19 @@ export default async function PortalBoardPage(context: PageContext) {
             columnId: tasks.columnId,
             position: tasks.position,
             priority: tasks.priority,
-            assigneeUserId: tasks.assigneeUserId,
             dueDate: tasks.dueDate,
             createdAt: tasks.createdAt,
             updatedAt: tasks.updatedAt,
-            assigneeDisplayName: profiles.displayName,
-            assigneeAvatarUrl: profiles.avatarUrl,
           })
           .from(tasks)
-          .leftJoin(profiles, eq(profiles.userId, tasks.assigneeUserId))
           .where(inArray(tasks.id, taskIdList))
           .orderBy(asc(tasks.position));
 
-  const customersByTaskId = await loadTaskCustomersByTaskIds(
-    db,
-    taskRows.map((t) => t.id)
-  );
+  const taskIds = taskRows.map((t) => t.id);
+  const [customersByTaskId, assigneesByTaskId] = await Promise.all([
+    loadTaskCustomersByTaskIds(db, taskIds),
+    loadTaskAssigneesByTaskIds(db, taskIds),
+  ]);
 
   const tasksForCustomer = taskRows.map((t) => ({
     id: t.id,
@@ -91,13 +89,11 @@ export default async function PortalBoardPage(context: PageContext) {
     columnId: t.columnId,
     position: t.position,
     priority: t.priority,
-    assigneeUserId: t.assigneeUserId,
+    assignees: assigneesByTaskId.get(t.id) ?? [],
     customers: customersByTaskId.get(t.id) ?? [],
     dueDate: t.dueDate?.toISOString() ?? null,
     createdAt: t.createdAt?.toISOString() ?? null,
     updatedAt: t.updatedAt?.toISOString() ?? null,
-    assigneeDisplayName: t.assigneeDisplayName ?? null,
-    assigneeAvatarUrl: t.assigneeAvatarUrl ?? null,
   }));
 
   return (

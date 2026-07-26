@@ -71,7 +71,6 @@ export const tasks = pgTable(
     title: text("title").notNull(),
     description: text("description"),
     priority: priorityEnum("priority").notNull().default("medium"),
-    assigneeUserId: uuid("assignee_user_id"),
     dueDate: timestamp("due_date", { withTimezone: true }),
     originalEstimateMinutes: integer("original_estimate_minutes"),
     remainingEstimateMinutes: integer("remaining_estimate_minutes"),
@@ -89,8 +88,6 @@ export const tasks = pgTable(
     index("tasks_org_idx").on(t.orgId),
     index("idx_tasks_workspace").on(t.workspaceId),
     index("tasks_board_col_pos_idx").on(t.boardId, t.columnId, t.position),
-    index("tasks_assignee_idx").on(t.assigneeUserId),
-    index("idx_tasks_workspace_assignee").on(t.workspaceId, t.assigneeUserId),
     index("tasks_due_idx").on(t.dueDate),
     index("idx_tasks_completed_at").on(t.completedAt),
     index("idx_tasks_recurrence_template").on(t.recurrenceTemplateId),
@@ -163,6 +160,22 @@ export const taskCustomers = pgTable(
     index("idx_task_customers_task").on(t.taskId),
     index("idx_task_customers_customer").on(t.customerId),
     uniqueIndex("idx_task_customers_unique").on(t.taskId, t.customerId),
+  ]
+);
+
+/** Many-to-many: equal co-assignees on a task (app enforces max via TASK_ASSIGNEES). */
+export const taskAssignees = pgTable(
+  "task_assignees",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id").notNull(),
+    userId: uuid("user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_task_assignees_task").on(t.taskId),
+    index("idx_task_assignees_user").on(t.userId),
+    uniqueIndex("idx_task_assignees_unique").on(t.taskId, t.userId),
   ]
 );
 

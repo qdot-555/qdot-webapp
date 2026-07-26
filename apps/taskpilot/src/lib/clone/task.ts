@@ -1,6 +1,11 @@
 import { and, count, eq } from "drizzle-orm";
-import { boards, columns, tasks, taskLabels, comments, taskCustomers } from "@/db/schema";
-import { copyComments, copyTaskCustomers, copyTaskLabels } from "./helpers";
+import { boards, columns, tasks, taskLabels, taskCustomers, taskAssignees } from "@/db/schema";
+import {
+  completedAtForColumnKind,
+  copyTaskAssignees,
+  copyTaskCustomers,
+  copyTaskLabels,
+} from "./helpers";
 import type { DbExecutor } from "./db-executor";
 
 export async function cloneTask(
@@ -28,7 +33,7 @@ export async function cloneTask(
   if (!boardRow) throw new Error("cloneTask: board not found");
 
   const [col] = await tx
-    .select({ id: columns.id })
+    .select({ id: columns.id, columnKind: columns.columnKind })
     .from(columns)
     .where(and(eq(columns.id, targetColumnId), eq(columns.boardId, source.boardId)))
     .limit(1);
@@ -54,8 +59,10 @@ export async function cloneTask(
       title,
       description: source.description,
       priority: source.priority,
-      assigneeUserId: source.assigneeUserId,
       dueDate: source.dueDate,
+      originalEstimateMinutes: source.originalEstimateMinutes,
+      remainingEstimateMinutes: source.originalEstimateMinutes,
+      completedAt: completedAtForColumnKind(col.columnKind),
       position: Number(c),
       recurrenceType,
       recurrenceConfig,
@@ -89,22 +96,14 @@ export async function cloneTask(
     links: customerLinks.map((r) => ({ taskId: r.taskId, customerId: r.customerId })),
   });
 
-  const commentRows = await tx
-    .select({
-      taskId: comments.taskId,
-      authorUserId: comments.authorUserId,
-      body: comments.body,
-    })
-    .from(comments)
-    .where(eq(comments.taskId, sourceTaskId));
+  const assigneeLinks = await tx
+    .select({ taskId: taskAssignees.taskId, userId: taskAssignees.userId })
+    .from(taskAssignees)
+    .where(eq(taskAssignees.taskId, sourceTaskId));
 
-  await copyComments(tx, {
-    rows: commentRows.map((r) => ({
-      taskId: r.taskId,
-      authorUserId: r.authorUserId,
-      body: r.body,
-    })),
+  await copyTaskAssignees(tx, {
     taskMap,
+    links: assigneeLinks.map((r) => ({ taskId: r.taskId, userId: r.userId })),
   });
 
   return { newTaskId };

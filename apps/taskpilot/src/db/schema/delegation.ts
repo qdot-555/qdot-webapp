@@ -6,8 +6,10 @@ export const taskDelegationHistory = pgTable(
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     taskId: uuid("task_id").notNull(),
-    fromAssigneeUserId: uuid("from_assignee_user_id"),
-    toAssigneeUserId: uuid("to_assignee_user_id"),
+    /** Assignees before the change (empty = was unassigned). */
+    fromAssigneeUserIds: uuid("from_assignee_user_ids").array().notNull().default([]),
+    /** Assignees after the change (empty = cleared). */
+    toAssigneeUserIds: uuid("to_assignee_user_ids").array().notNull().default([]),
     delegatedByUserId: uuid("delegated_by_user_id").notNull(),
     reason: text("reason"),
     relatedChanges: jsonb("related_changes"),

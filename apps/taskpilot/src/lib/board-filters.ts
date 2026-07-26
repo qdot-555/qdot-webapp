@@ -64,9 +64,11 @@ export function applyBoardFilters(items: TaskDTO[], filters: BoardFilters): Task
 
   if (filters.assignee) {
     if (filters.assignee === "__unassigned__") {
-      result = result.filter((t) => !t.assigneeUserId);
+      result = result.filter((t) => !(t.assignees && t.assignees.length > 0));
     } else {
-      result = result.filter((t) => t.assigneeUserId === filters.assignee);
+      result = result.filter((t) =>
+        (t.assignees ?? []).some((a) => a.userId === filters.assignee)
+      );
     }
   }
 

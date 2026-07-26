@@ -41,7 +41,6 @@ import {
 import BoardSettingsSheet, { type BoardSettingsSaveResult } from "@/components/board/BoardSettingsSheet";
 import { BoardToolbar, type BoardFilterChip } from "@/components/board/BoardToolbar";
 import { DuplicateBoardDialog } from "@/components/board/DuplicateBoardDialog";
-import { DuplicateColumnDialog } from "@/components/board/DuplicateColumnDialog";
 import { BoardColumn } from "@/components/board/BoardColumn";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
@@ -130,6 +129,7 @@ export default function BoardClient({
   boardWorkspaceId,
   readOnly = false,
   canManageWorkflow = false,
+  restrictedToAssigned = false,
   taskAddMode = "inline_and_dialog",
   autoOpenSettingsTab,
   currentUserId,
@@ -143,6 +143,8 @@ export default function BoardClient({
   readonly currentUserId?: string;
   readonly readOnly?: boolean;
   readonly canManageWorkflow?: boolean;
+  /** When true, the server only returned tasks assigned to the current user. */
+  readonly restrictedToAssigned?: boolean;
   readonly taskAddMode?: TaskAddMode;
   readonly autoOpenSettingsTab?: "task-creation" | "move-rules";
 }) {
@@ -191,11 +193,6 @@ export default function BoardClient({
   const [renamingBoard, setRenamingBoard] = useState(false);
   const [deletingColumnId, setDeletingColumnId] = useState<string | null>(null);
   const [duplicateBoardOpen, setDuplicateBoardOpen] = useState(false);
-  const [duplicateColumnRequest, setDuplicateColumnRequest] = useState<{
-    columnId: string;
-    columnName: string;
-    taskCount: number;
-  } | null>(null);
   const [pendingScrollTaskId, setPendingScrollTaskId] = useState<string | null>(null);
   const [deleteColumnDialog, setDeleteColumnDialog] = useState<{
     columnId: string;
@@ -413,7 +410,7 @@ export default function BoardClient({
         columnId: values.columnId,
         boardId,
         priority: values.priority ?? "medium",
-        assigneeUserId: values.assigneeUserId ?? null,
+        assigneeUserIds: values.assigneeUserIds ?? [],
         customerIds: values.customerIds ?? [],
         dueDate: values.dueDate || null,
         originalEstimateMinutes,
@@ -434,70 +431,67 @@ export default function BoardClient({
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update task");
 
-      const assignee = values.assigneeUserId ? members.find((m) => m.userId === values.assigneeUserId) : null;
+      const assigneeIds = values.assigneeUserIds ?? [];
+      const assignees = members
+        .filter((m) => assigneeIds.includes(m.userId))
+        .map((m) => ({
+          userId: m.userId,
+          displayName: m.displayName,
+          avatarUrl: m.avatarUrl,
+        }));
       const linkedCustomers = customerList.filter((c) =>
         (values.customerIds ?? []).includes(c.id)
       );
-      setItems((prev) =>
-        prev.map((t) =>
-          t.id === task.id
-            ? {
-                ...t,
-                title: values.title,
-                description: values.description || null,
-                columnId: values.columnId,
-                priority: (values.priority ?? "medium") as TaskDTO["priority"],
-                assigneeUserId: values.assigneeUserId ?? null,
-                customers: linkedCustomers.map((c) => ({
-                  id: c.id,
-                  customerName: c.customerName,
-                  phoneNumber: c.phoneNumber,
-                })),
-                dueDate: values.dueDate || null,
-                originalEstimateMinutes,
-                remainingEstimateMinutes,
-                assigneeDisplayName: assignee?.displayName ?? null,
-                assigneeAvatarUrl: assignee?.avatarUrl ?? null,
-              }
-            : t
-        )
-      );
-    },
-    [boardId, members, customerList]
-  );
+      const patched = {
+        title: values.title,
+        description: values.description || null,
+        columnId: values.columnId,
+        priority: (values.priority ?? "medium") as TaskDTO["priority"],
+        assignees,
+        customers: linkedCustomers.map((c) => ({
+          id: c.id,
+          customerName: c.customerName,
+          phoneNumber: c.phoneNumber,
+        })),
+        dueDate: values.dueDate || null,
+        originalEstimateMinutes,
+        remainingEstimateMinutes,
+      };
+      const stillAssignedToSelf =
+        !restrictedToAssigned ||
+        !currentUserId ||
+        assigneeIds.includes(currentUserId);
 
-  const handleUnassignAssignee = useCallback(
-    async (task: TaskDTO) => {
-      try {
-        setSubmitting(true);
-        const res = await fetch(`/api/tasks/${task.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ boardId, assigneeUserId: null }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update assignee");
-        setItems((prev) =>
-          prev.map((x) =>
-            x.id === task.id
-              ? { ...x, assigneeUserId: null, assigneeDisplayName: null, assigneeAvatarUrl: null }
-              : x
-          )
-        );
-        setEditingTask((cur) =>
-          cur?.id === task.id
-            ? { ...cur, assigneeUserId: null, assigneeDisplayName: null, assigneeAvatarUrl: null }
-            : cur
-        );
-        toast.success("Assignee removed");
-      } catch (e: unknown) {
-        toast.error(e instanceof Error ? e.message : "Failed to remove assignee");
-        throw e;
-      } finally {
-        setSubmitting(false);
+      if (!stillAssignedToSelf) {
+        setItems((prev) => prev.filter((t) => t.id !== task.id));
+        setEditingTask(null);
+        const params = new URLSearchParams(searchParams.toString());
+        params.delete("task");
+        params.delete("tab");
+        const qs = params.toString();
+        router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+        toast.message("This task is no longer assigned to you.");
+        return false;
       }
+
+      setItems((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, ...patched } : t))
+      );
+      setEditingTask((cur) =>
+        cur?.id === task.id ? { ...cur, ...patched } : cur
+      );
+      return true;
     },
-    [boardId]
+    [
+      boardId,
+      members,
+      customerList,
+      restrictedToAssigned,
+      currentUserId,
+      searchParams,
+      pathname,
+      router,
+    ]
   );
 
   const handleTaskTimeSummaryChange = useCallback((taskId: string, summary: TaskTimeSummary) => {
@@ -544,7 +538,8 @@ export default function BoardClient({
             title,
             description: null,
             priority: "medium",
-            assigneeUserId: null,
+            assigneeUserIds:
+              restrictedToAssigned && currentUserId ? [currentUserId] : [],
             customerIds: [],
             dueDate: null,
           }),
@@ -558,7 +553,7 @@ export default function BoardClient({
           columnId: string;
           position?: number;
           priority?: string;
-          assigneeUserId?: string | null;
+          assigneeUserIds?: string[];
           dueDate?: string | null;
           recurrenceType?: string | null;
           recurrenceConfig?: Record<string, unknown> | null;
@@ -566,13 +561,21 @@ export default function BoardClient({
           originalEstimateMinutes?: number | null;
           remainingEstimateMinutes?: number | null;
         };
-        const assignee = raw.assigneeUserId ? members.find((m) => m.userId === raw.assigneeUserId) : null;
+        const assigneeIds = raw.assigneeUserIds ?? (
+          restrictedToAssigned && currentUserId ? [currentUserId] : []
+        );
+        const assignees = members
+          .filter((m) => assigneeIds.includes(m.userId))
+          .map((m) => ({
+            userId: m.userId,
+            displayName: m.displayName,
+            avatarUrl: m.avatarUrl,
+          }));
         const task: TaskDTO = {
           ...raw,
           priority: (raw.priority as TaskDTO["priority"]) ?? "medium",
           customers: [],
-          assigneeDisplayName: assignee?.displayName ?? null,
-          assigneeAvatarUrl: assignee?.avatarUrl ?? null,
+          assignees,
           originalEstimateMinutes: raw.originalEstimateMinutes ?? null,
           remainingEstimateMinutes: raw.remainingEstimateMinutes ?? null,
           loggedMinutes: 0,
@@ -594,7 +597,15 @@ export default function BoardClient({
         setQuickAddBusyColumnId(null);
       }
     },
-    [boardId, boardOrgId, boardWorkspaceId, members, router]
+    [
+      boardId,
+      boardOrgId,
+      boardWorkspaceId,
+      members,
+      router,
+      restrictedToAssigned,
+      currentUserId,
+    ]
   );
 
   const filteredItems = useMemo(
@@ -759,11 +770,28 @@ export default function BoardClient({
     [editingTask, setTaskQueryParam]
   );
 
+  const deepLinkToastShownRef = useRef<string | null>(null);
   useEffect(() => {
     if (!taskIdFromUrl) return;
     const task = items.find((t) => t.id === taskIdFromUrl);
-    if (task) setEditingTask(task);
-  }, [taskIdFromUrl, items]);
+    if (task) {
+      setEditingTask(task);
+      return;
+    }
+    // Task not in the loaded set (e.g. restricted user linked to someone else's task).
+    if (
+      restrictedToAssigned &&
+      deepLinkToastShownRef.current !== taskIdFromUrl
+    ) {
+      deepLinkToastShownRef.current = taskIdFromUrl;
+      toast.message("Task not available or not assigned to you");
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete("task");
+      params.delete("tab");
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    }
+  }, [taskIdFromUrl, items, restrictedToAssigned, pathname, router, searchParams]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1081,6 +1109,7 @@ export default function BoardClient({
         filteredCount={filteredItems.length}
         totalCount={items.length}
         onClearAllFilters={clearAllFilters}
+        showAssigneeFilter={!restrictedToAssigned}
         canManageWorkflow={canManageWorkflow}
         onOpenBoardSettings={() => {
           setBoardSettingsDefaultTab("task-creation");
@@ -1180,6 +1209,7 @@ export default function BoardClient({
                 key={c.id}
                 tourAnchor={index === 0}
                 boardIsEmpty={boardIsEmpty}
+                restrictedToAssigned={restrictedToAssigned}
                 isPrimaryColumn={index === 0}
                 onCreateFirstTask={
                   !readOnly && localTaskAddMode !== "none"
@@ -1220,13 +1250,6 @@ export default function BoardClient({
                   setRenamingColumnId(c.id);
                   setRenameColumnName(c.name);
                 }}
-                onDuplicate={() =>
-                  setDuplicateColumnRequest({
-                    columnId: c.id,
-                    columnName: c.name,
-                    taskCount: list.length,
-                  })
-                }
                 onDelete={() => openDeleteColumnDialog(c.id, c.name)}
                 onQuickAddChange={(value) =>
                   setQuickAddByColumn((prev) => ({ ...prev, [c.id]: value }))
@@ -1307,11 +1330,22 @@ export default function BoardClient({
           setSubmitting={setSubmitting}
           initialColumnId={createSheetColumnId ?? cols[0]?.id}
           currentUserId={currentUserId}
+          restrictedToAssigned={restrictedToAssigned}
           onTaskCreated={(task) => {
-            setItems((prev) => [...prev, task]);
             setOpenCreate(false);
             setCreateSheetColumnId(null);
-            openTaskSheet(task);
+            const assignedToSelf =
+              !restrictedToAssigned ||
+              !currentUserId ||
+              (task.assignees ?? []).some((a) => a.userId === currentUserId);
+            if (assignedToSelf) {
+              setItems((prev) => [...prev, task]);
+              openTaskSheet(task);
+            } else {
+              toast.message(
+                "Task created, but you won't see it because it isn't assigned to you."
+              );
+            }
           }}
           onAfterMutate={() => router.refresh()}
         />
@@ -1330,6 +1364,7 @@ export default function BoardClient({
           boardId={boardId}
           boardName={localBoardName}
           currentUserId={currentUserId}
+          restrictedToAssigned={restrictedToAssigned}
           columns={cols}
           members={members}
           customerList={customerList}
@@ -1339,7 +1374,6 @@ export default function BoardClient({
           setSubmitting={setSubmitting}
           executeEditTaskPatch={executeEditTaskPatch}
           onStatusChange={handleStatusChange}
-          onUnassignAssignee={handleUnassignAssignee}
           onTaskDeleted={(id) => setItems((prev) => prev.filter((t) => t.id !== id))}
           onAfterMutate={() => router.refresh()}
           onTaskCloned={(newTaskId) => setPendingScrollTaskId(newTaskId)}
@@ -1550,35 +1584,13 @@ export default function BoardClient({
       </Dialog>
 
       {!readOnly && (
-        <>
-          <DuplicateBoardDialog
-            open={duplicateBoardOpen}
-            onOpenChange={setDuplicateBoardOpen}
-            boardId={boardId}
-            boardName={localBoardName}
-            taskCount={items.length}
-          />
-          {duplicateColumnRequest ? (
-            <DuplicateColumnDialog
-              key={duplicateColumnRequest.columnId}
-              open
-              onOpenChange={(v) => {
-                if (!v) setDuplicateColumnRequest(null);
-              }}
-              boardId={boardId}
-              columnId={duplicateColumnRequest.columnId}
-              columnName={duplicateColumnRequest.columnName}
-              taskCountInColumn={duplicateColumnRequest.taskCount}
-              onSuccess={({ column }) => {
-                setCols((prev) =>
-                  [...prev, column].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-                );
-                setDuplicateColumnRequest(null);
-                router.refresh();
-              }}
-            />
-          ) : null}
-        </>
+        <DuplicateBoardDialog
+          open={duplicateBoardOpen}
+          onOpenChange={setDuplicateBoardOpen}
+          boardId={boardId}
+          boardName={localBoardName}
+          taskCount={items.length}
+        />
       )}
 
       {canManageWorkflow ? (

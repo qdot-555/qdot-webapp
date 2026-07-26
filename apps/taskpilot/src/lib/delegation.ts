@@ -1,5 +1,6 @@
 import { db } from "@/data/store";
 import { taskDelegationAttachment, taskDelegationHistory } from "@/db/schema";
+import { assigneeSetsEqual } from "@/lib/tasks/assignees";
 
 export type RecordDelegationExtras = {
   reason?: string | null;
@@ -17,20 +18,22 @@ export type DelegationAttachmentRowInput = {
 
 export async function recordDelegation(
   taskId: string,
-  fromAssigneeUserId: string | null,
-  toAssigneeUserId: string | null,
+  fromAssigneeUserIds: string[],
+  toAssigneeUserIds: string[],
   delegatedByUserId: string,
   extras?: RecordDelegationExtras | null
 ) {
-  if (fromAssigneeUserId === toAssigneeUserId) return;
+  if (assigneeSetsEqual(fromAssigneeUserIds, toAssigneeUserIds)) return;
 
   const reason =
-    extras?.reason != null && String(extras.reason).trim().length > 0 ? String(extras.reason).trim() : null;
+    extras?.reason != null && String(extras.reason).trim().length > 0
+      ? String(extras.reason).trim()
+      : null;
 
   await db.insert(taskDelegationHistory).values({
     taskId,
-    fromAssigneeUserId: fromAssigneeUserId ?? null,
-    toAssigneeUserId: toAssigneeUserId ?? null,
+    fromAssigneeUserIds,
+    toAssigneeUserIds,
     delegatedByUserId,
     reason,
     relatedChanges: extras?.relatedChanges ?? null,
@@ -44,16 +47,23 @@ export async function insertDelegationHistoryWithAttachments(
   tx: DbExecutor,
   params: {
     taskId: string;
-    fromAssigneeUserId: string | null;
-    toAssigneeUserId: string | null;
+    fromAssigneeUserIds: string[];
+    toAssigneeUserIds: string[];
     delegatedByUserId: string;
     reason: string | null;
     relatedChanges: Record<string, unknown> | null;
     attachments: DelegationAttachmentRowInput[];
   }
 ): Promise<string> {
-  const { taskId, fromAssigneeUserId, toAssigneeUserId, delegatedByUserId, reason, relatedChanges, attachments } =
-    params;
+  const {
+    taskId,
+    fromAssigneeUserIds,
+    toAssigneeUserIds,
+    delegatedByUserId,
+    reason,
+    relatedChanges,
+    attachments,
+  } = params;
 
   const reasonStored =
     reason != null && String(reason).trim().length > 0 ? String(reason).trim() : null;
@@ -62,8 +72,8 @@ export async function insertDelegationHistoryWithAttachments(
     .insert(taskDelegationHistory)
     .values({
       taskId,
-      fromAssigneeUserId: fromAssigneeUserId ?? null,
-      toAssigneeUserId: toAssigneeUserId ?? null,
+      fromAssigneeUserIds,
+      toAssigneeUserIds,
       delegatedByUserId,
       reason: reasonStored,
       relatedChanges,

@@ -19,6 +19,11 @@ import {
   syncTaskCustomers,
   validateTaskCustomerIds,
 } from "@/lib/tasks/customers";
+import {
+  syncTaskAssignees,
+  validateTaskAssigneeIds,
+} from "@/lib/tasks/assignees";
+import { TASK_ASSIGNEES } from "@/config/task-assignees";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
@@ -47,7 +52,11 @@ const CreateBody = z.object({
   title: z.string().min(1).max(200),
   description: z.string().max(RICHTEXT_MAX_HTML).optional().nullable(),
   priority: prioritySchema.optional(),
-  assigneeUserId: z.string().uuid().optional().nullable(),
+  assigneeUserIds: z
+    .array(z.string().uuid())
+    .max(TASK_ASSIGNEES.maxPerTask)
+    .optional()
+    .default([]),
   customerIds: z.array(z.string().uuid()).max(50).optional().default([]),
   dueDate: z.string().optional().nullable(),
   originalEstimateMinutes: estimateMinutesSchema.optional().nullable(),
@@ -73,7 +82,7 @@ export async function POST(req: NextRequest) {
       title,
       description,
       priority,
-      assigneeUserId,
+      assigneeUserIds,
       customerIds,
       dueDate,
       originalEstimateMinutes,
@@ -81,6 +90,8 @@ export async function POST(req: NextRequest) {
       recurrenceType,
       recurrenceConfig,
     } = parsed;
+
+    const uniqueAssigneeIds = [...new Set(assigneeUserIds)];
 
     const preparedDesc = prepareRichText(description, {
       maxPlain: RICHTEXT_MAX_PLAIN.description,
@@ -91,7 +102,6 @@ export async function POST(req: NextRequest) {
     }
     const descriptionHtml = preparedDesc.html || null;
 
-    // Validate board exists and get workspaceId for customer validation
     const [boardRow] = await db
       .select({
         workspaceId: boards.workspaceId,
@@ -128,14 +138,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: customerError }, { status: 400 });
     }
 
-    // position = end of the column
+    const assigneeError = await validateTaskAssigneeIds(db, uniqueAssigneeIds, {
+      orgId: effectiveOrgId,
+      workspaceId: effectiveWorkspaceId,
+    });
+    if (assigneeError) {
+      return NextResponse.json({ ok: false, error: assigneeError }, { status: 400 });
+    }
+
     const [{ c }] = await db
       .select({ c: count() })
       .from(tasks)
       .where(and(eq(tasks.boardId, boardId), eq(tasks.columnId, columnId)));
 
-    const hasRecurrence =
-      recurrenceType && recurrenceType !== "none";
+    const hasRecurrence = recurrenceType && recurrenceType !== "none";
     const normalizedOriginalEstimateMinutes = originalEstimateMinutes ?? null;
     const normalizedRemainingEstimateMinutes =
       remainingEstimateMinutes ?? normalizedOriginalEstimateMinutes;
@@ -152,7 +168,6 @@ export async function POST(req: NextRequest) {
         title,
         description: descriptionHtml,
         priority: priority ?? "medium",
-        assigneeUserId: assigneeUserId ?? null,
         dueDate: dueDate ? new Date(dueDate) : null,
         originalEstimateMinutes: normalizedOriginalEstimateMinutes,
         remainingEstimateMinutes: normalizedRemainingEstimateMinutes,
@@ -170,7 +185,6 @@ export async function POST(req: NextRequest) {
         columnId: tasks.columnId,
         position: tasks.position,
         priority: tasks.priority,
-        assigneeUserId: tasks.assigneeUserId,
         dueDate: tasks.dueDate,
         originalEstimateMinutes: tasks.originalEstimateMinutes,
         remainingEstimateMinutes: tasks.remainingEstimateMinutes,
@@ -185,13 +199,16 @@ export async function POST(req: NextRequest) {
       await syncTaskCustomers(db, task.id, customerIds);
     }
 
-    // For "minute" recurrence (testing): create first instance immediately so user sees 2 tasks
+    if (task && uniqueAssigneeIds.length > 0) {
+      await syncTaskAssignees(db, task.id, uniqueAssigneeIds);
+    }
+
     if (hasRecurrence && recurrenceType === "minute" && task) {
       const [{ c: colCount }] = await db
         .select({ c: count() })
         .from(tasks)
         .where(and(eq(tasks.boardId, boardId), eq(tasks.columnId, columnId)));
-      const firstInstanceDue = new Date(now.getTime() + 60000); // 1 minute from now
+      const firstInstanceDue = new Date(now.getTime() + 60000);
       const [instance] = await db
         .insert(tasks)
         .values({
@@ -202,7 +219,6 @@ export async function POST(req: NextRequest) {
           title,
           description: descriptionHtml,
           priority: priority ?? "medium",
-          assigneeUserId: assigneeUserId ?? null,
           dueDate: firstInstanceDue,
           originalEstimateMinutes: normalizedOriginalEstimateMinutes,
           remainingEstimateMinutes: normalizedRemainingEstimateMinutes,
@@ -217,20 +233,21 @@ export async function POST(req: NextRequest) {
       if (instance && customerIds.length > 0) {
         await syncTaskCustomers(db, instance.id, customerIds);
       }
+      if (instance && uniqueAssigneeIds.length > 0) {
+        await syncTaskAssignees(db, instance.id, uniqueAssigneeIds);
+      }
       await db
         .update(tasks)
         .set({ recurrenceLastGeneratedAt: firstInstanceDue })
         .where(eq(tasks.id, task.id));
     }
 
-    // Record delegation history if task was assigned on creation
-    if (assigneeUserId && task) {
-      recordDelegation(task.id, null, assigneeUserId, user.id).catch((err) =>
+    if (uniqueAssigneeIds.length > 0 && task) {
+      recordDelegation(task.id, [], uniqueAssigneeIds, user.id).catch((err) =>
         console.error("[Tasks] Failed to record delegation history:", err)
       );
     }
 
-    // Create in-app notifications (fire-and-forget, do not block)
     const createNotification = async (recipientUserId: string, notifTitle: string) => {
       try {
         await db.insert(notifications).values({
@@ -246,11 +263,10 @@ export async function POST(req: NextRequest) {
         console.error("[Tasks] Failed to create notification:", err);
       }
     };
-    if (assigneeUserId) {
-      await createNotification(assigneeUserId, `Task created: ${title}`);
+    for (const assigneeId of uniqueAssigneeIds) {
+      await createNotification(assigneeId, `Task created: ${title}`);
     }
 
-    // Fan-out email + notify all linked customers
     if (customerIds.length > 0 && task) {
       const custRows = await loadCustomersForNotify(db, customerIds);
       const [boardNameRow] = await db
@@ -282,13 +298,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Index + notify @mentions in the description (fire-and-forget)
     if (task && effectiveOrgId && descriptionHtml) {
       try {
         const resolved = await resolveAndValidateMentions(descriptionHtml, {
           orgId: effectiveOrgId,
           workspaceId: effectiveWorkspaceId,
           createdByUserId: user.id,
+          taskId: task.id,
         });
         if (resolved.length > 0) {
           const newKeys = await db.transaction((tx) =>
@@ -311,7 +327,7 @@ export async function POST(req: NextRequest) {
             taskId: task.id,
             boardId,
             actorUserId: user.id,
-            excludeUserIds: assigneeUserId ? [assigneeUserId] : [],
+            excludeUserIds: uniqueAssigneeIds,
           });
         }
       } catch (err) {
@@ -319,7 +335,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ ok: true, task });
+    return NextResponse.json({
+      ok: true,
+      task: task ? { ...task, assigneeUserIds: uniqueAssigneeIds } : task,
+    });
   } catch (e) {
     return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
   }

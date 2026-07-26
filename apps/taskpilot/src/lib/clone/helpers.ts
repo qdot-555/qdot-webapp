@@ -1,12 +1,13 @@
 import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
-import { comments, taskLabels, tasks } from "@/db/schema";
+import { taskLabels, tasks } from "@/db/schema";
 import type { DbExecutor } from "./db-executor";
 import { copyTaskCustomers } from "@/lib/tasks/customers";
+import { copyTaskAssignees } from "@/lib/tasks/assignees";
 
 export type TaskRow = InferSelectModel<typeof tasks>;
 export type TaskInsert = InferInsertModel<typeof tasks>;
 
-/** Map old column id -> new column id (same for board clone; column clone uses one entry). */
+/** Map old column id -> new column id (board clone remaps every task to its cloned column). */
 export function remapTaskToColumn(
   source: TaskRow,
   columnMap: Map<string, string>
@@ -16,9 +17,16 @@ export function remapTaskToColumn(
   return next;
 }
 
+/** Fresh completion state: a task is only "completed" if it lands in a done column. */
+export function completedAtForColumnKind(columnKind: string | undefined): Date | null {
+  return columnKind === "done" ? new Date() : null;
+}
+
 /**
  * Insert tasks in two passes: non-instances first, then instances with remapped recurrenceTemplateId.
- * When template id is missing in taskMap (column clone with instance pointing outside cloned set), strips recurrence.
+ * When template id is missing in taskMap, strips recurrence.
+ * Copies planning fields (estimates) but resets runtime state: remaining estimate is reset to the
+ * original estimate (no worklogs are copied) and completedAt is derived from the destination column kind.
  */
 export async function insertClonedTasks(
   tx: DbExecutor,
@@ -29,32 +37,39 @@ export async function insertClonedTasks(
     workspaceId: string | null;
     columnMap: Map<string, string>;
     labelMap: Map<string, string> | null;
-    /** When null, label ids are unchanged (column/task clone on same board). */
+    /** When null, label ids are unchanged. */
+    columnKindByNewColumnId: Map<string, string>;
   }
 ): Promise<Map<string, string>> {
-  const { sourceTasks, boardId, orgId, workspaceId, columnMap, labelMap } = args;
+  const { sourceTasks, boardId, orgId, workspaceId, columnMap, labelMap, columnKindByNewColumnId } =
+    args;
   const taskMap = new Map<string, string>();
 
   // Templates and normal tasks: no template pointer. Instances: recurrenceTemplateId set (truthy UUID).
   const pass1 = sourceTasks.filter((t) => !t.recurrenceTemplateId);
   const pass2 = sourceTasks.filter((t) => Boolean(t.recurrenceTemplateId));
 
-  const buildBase = (t: TaskRow): Omit<TaskInsert, "id"> => ({
-    boardId,
-    orgId,
-    workspaceId,
-    columnId: remapTaskToColumn(t, columnMap),
-    title: t.title,
-    description: t.description,
-    priority: t.priority,
-    assigneeUserId: t.assigneeUserId,
-    dueDate: t.dueDate,
-    position: t.position,
-    recurrenceType: t.recurrenceType,
-    recurrenceConfig: t.recurrenceConfig,
-    recurrenceTemplateId: null,
-    recurrenceLastGeneratedAt: t.recurrenceLastGeneratedAt,
-  });
+  const buildBase = (t: TaskRow): Omit<TaskInsert, "id"> => {
+    const newColumnId = remapTaskToColumn(t, columnMap);
+    return {
+      boardId,
+      orgId,
+      workspaceId,
+      columnId: newColumnId,
+      title: t.title,
+      description: t.description,
+      priority: t.priority,
+      dueDate: t.dueDate,
+      originalEstimateMinutes: t.originalEstimateMinutes,
+      remainingEstimateMinutes: t.originalEstimateMinutes,
+      completedAt: completedAtForColumnKind(columnKindByNewColumnId.get(newColumnId)),
+      position: t.position,
+      recurrenceType: t.recurrenceType,
+      recurrenceConfig: t.recurrenceConfig,
+      recurrenceTemplateId: null,
+      recurrenceLastGeneratedAt: t.recurrenceLastGeneratedAt,
+    };
+  };
 
   for (const t of pass1) {
     const [row] = await tx
@@ -111,23 +126,4 @@ export async function copyTaskLabels(
   }
 }
 
-export { copyTaskCustomers };
-
-export async function copyComments(
-  tx: DbExecutor,
-  args: {
-    rows: { taskId: string; authorUserId: string; body: string }[];
-    taskMap: Map<string, string>;
-  }
-): Promise<void> {
-  const { rows, taskMap } = args;
-  for (const c of rows) {
-    const newTaskId = taskMap.get(c.taskId);
-    if (!newTaskId) continue;
-    await tx.insert(comments).values({
-      taskId: newTaskId,
-      authorUserId: c.authorUserId,
-      body: c.body,
-    });
-  }
-}
+export { copyTaskCustomers, copyTaskAssignees };

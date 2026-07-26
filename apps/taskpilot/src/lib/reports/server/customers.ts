@@ -32,7 +32,7 @@ export async function fetchCustomersReport(params: {
     WHERE cu.org_id = ${orgId}::uuid
       ${filters.workspaceId ? sql`AND (ws.id = ${filters.workspaceId}::uuid OR ws.id IS NULL)` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-      ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
+      ${filters.assigneeUserId ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)` : sql``}
       ${filters.customerId ? sql`AND cu.id = ${filters.customerId}::uuid` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
       AND (t.id IS NULL OR (t.created_at >= ${rangeStartIso}::timestamptz OR t.updated_at >= ${rangeStartIso}::timestamptz))

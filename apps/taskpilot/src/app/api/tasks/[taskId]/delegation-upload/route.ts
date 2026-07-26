@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { getDelegationWorkspaceSegmentForTask } from "@/lib/delegation-task-access";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import {
@@ -10,6 +10,7 @@ import {
   maxDelegationUploadBytes,
   uploadDelegationStagingObject,
 } from "@/lib/delegation-storage";
+import { getTaskAccessContext } from "@/lib/worklog/server";
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -24,20 +25,17 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
     const { taskId } = IdParams.parse(await context.params);
 
+    const access = await getTaskAccessContext(taskId, user.id);
+    if (!access) {
+      return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
+    }
+    if (!canWriteInWorkspace(access.workspace?.role ?? "viewer")) {
+      return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
+
     const ctx = await getDelegationWorkspaceSegmentForTask(taskId);
     if (!ctx) {
       return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
-    }
-
-    const effectiveWorkspaceId = ctx.workspaceSegment !== "no-workspace" ? ctx.workspaceSegment : null;
-    if (effectiveWorkspaceId) {
-      const workspace = await validateWorkspaceAccess(user.id, effectiveWorkspaceId);
-      if (!workspace) {
-        return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
-      }
-      if (!canWriteInWorkspace(workspace.role)) {
-        return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
-      }
     }
 
     const admin = createSupabaseAdmin();

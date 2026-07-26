@@ -42,14 +42,33 @@ A **task** is a single piece of work on a board. Tasks hold the details your tea
 - **Drag** the card to another column on the board, or
 - Change the **column** field inside the task detail view.
 
+## Who can see which tasks
+
+Task visibility depends on your organization role:
+
+| Role | Board visibility |
+|------|------------------|
+| **Owner** / **Admin** | All tasks on boards they can access |
+| **Member** / **Viewer** | Only tasks where they are an **assignee** |
+
+Unassigned tasks and tasks assigned only to other people are hidden from members and viewers. Owners and admins use assignment (or create tasks and assign people) so work appears for the right teammates.
+
+If you open a link to a task that is not assigned to you, the board opens without that task and you see a short notice.
+
+## Assignees
+
+A task can have **up to five assignees** (equal co-owners). Add people from the task detail view. For owners and admins, filtering the board by a person shows every task where they are **one of** the assignees. Members and viewers already see only their own assigned tasks, so the assignee filter is hidden for them.
+
 ## Delegate with messages
 
-You can **delegate** work to someone else and leave a **message** explaining what you need:
+When you **add** someone as an assignee on an existing task, you leave a short **handoff reason** (and optional files). Removing someone or clearing all assignees does not require a reason.
 
 1. Open the task.
-2. Use the delegation option (wording may appear as **Delegate** or similar).
-3. Choose the person and enter your message.
-4. Send. A **message history** shows the conversation over time so handoffs stay clear.
+2. Add one or more assignees from the assignees picker.
+3. Enter your reason when prompted, then confirm.
+4. **Delegation history** on the activity tab shows who was added or removed over time.
+
+Removing assignees from the picker applies immediately without a handoff note.
 
 ## Comments
 

@@ -27,8 +27,8 @@ type DelegateTaskConfirmDialogProps = {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly taskId: string;
-  /** Shown in title/description so the user knows who they are delegating to. */
-  readonly delegateToDisplayName?: string | null;
+  /** Names of people being added (shown in title/description). */
+  readonly addedDisplayNames?: string[];
   readonly onConfirm: (payload: {
     reason: string;
     attachments: DelegationUploadedFile[];
@@ -39,7 +39,7 @@ export function DelegateTaskConfirmDialog({
   open,
   onOpenChange,
   taskId,
-  delegateToDisplayName,
+  addedDisplayNames,
   onConfirm,
 }: DelegateTaskConfirmDialogProps) {
   const [reason, setReason] = useState("");
@@ -47,6 +47,11 @@ export function DelegateTaskConfirmDialog({
   const [busy, setBusy] = useState(false);
   const [reasonError, setReasonError] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const addedLabel =
+    addedDisplayNames && addedDisplayNames.length > 0
+      ? addedDisplayNames.join(", ")
+      : null;
 
   useEffect(() => {
     if (open) {
@@ -111,14 +116,12 @@ export function DelegateTaskConfirmDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {delegateToDisplayName
-              ? `Delegate to ${delegateToDisplayName}`
-              : "Delegation"}
+            {addedLabel ? `Add assignee${addedDisplayNames!.length > 1 ? "s" : ""}: ${addedLabel}` : "Update assignees"}
           </DialogTitle>
           <DialogDescription>
-            {delegateToDisplayName
-              ? `Add a reason for assigning this task to ${delegateToDisplayName}. You can attach supporting files.`
-              : "Add a reason for assigning this task to the selected person. You can attach supporting files."}
+            {addedLabel
+              ? `Add a reason for assigning this task to ${addedLabel}. You can attach supporting files.`
+              : "Add a reason for the assignee change. You can attach supporting files."}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">

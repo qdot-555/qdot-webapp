@@ -83,6 +83,13 @@ export const companyProfiles = pgTable(
     identityVerifiedAddress: text("identity_verified_address"),
     identityVerifiedDocumentType: text("identity_verified_document_type"),
     identityVerifiedMetadata: jsonb("identity_verified_metadata"),
+    panVerificationStatus: text("pan_verification_status").default("unverified"),
+    panVerificationProvider: text("pan_verification_provider"),
+    panVerificationReference: text("pan_verification_reference"),
+    panVerifiedAt: timestamp("pan_verified_at", { withTimezone: true }),
+    panVerifiedName: text("pan_verified_name"),
+    panVerifiedMetadata: jsonb("pan_verified_metadata"),
+    panConsentGiven: text("pan_consent_given").default("false"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -93,5 +100,6 @@ export const companyProfiles = pgTable(
     index("idx_company_profiles_identity_verification_status").on(
       t.identityVerificationStatus
     ),
+    index("idx_company_profiles_pan_verification_status").on(t.panVerificationStatus),
   ]
 );

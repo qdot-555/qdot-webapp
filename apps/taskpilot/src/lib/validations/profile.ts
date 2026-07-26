@@ -7,6 +7,8 @@ import { z } from "zod";
 import {
   CompanyIdentityVerificationDetails,
   CompanyIdentityVerificationSummary,
+  CompanyPanVerificationDetails,
+  CompanyPanVerificationSummary,
   IdentityVerificationDetails,
   IdentityVerificationSummary,
 } from "@/lib/identity/types";
@@ -203,7 +205,14 @@ export const companyProfileSchema = z.object({
     )
     .optional()
     .nullable(),
-  panNumber: z.string().max(20, "PAN number must be 20 characters or less").optional().nullable(),
+  panNumber: z
+    .string()
+    .min(1, "PAN number is required")
+    .max(10, "PAN must be 10 characters")
+    .refine((val) => panRegex.test(val.trim().toUpperCase()), {
+      message: "Invalid PAN format (e.g., ABCDE1234F)",
+    }),
+  panConsentGiven: z.enum(["true", "false"]).optional(),
   address: z.string().max(500, "Address must be 500 characters or less").optional().nullable(),
   companyEmail: z.string().email("Please enter a valid email").max(100).optional().nullable().or(z.literal("")),
   companyPhone: z.string().max(20, "Phone must be 20 characters or less").optional().nullable(),
@@ -242,6 +251,9 @@ export type CompanyProfileData = {
   isDefault: string | null;
   identityVerification: CompanyIdentityVerificationSummary;
   identityVerificationDetails: CompanyIdentityVerificationDetails;
+  panVerification: CompanyPanVerificationSummary;
+  panVerificationDetails: CompanyPanVerificationDetails;
+  panConsentGiven: string | null;
 };
 
 /** Default values for company profile form */
@@ -252,6 +264,7 @@ export const companyProfileFormDefaults: CompanyProfileFormValues = {
   tradeName: "",
   gstNumber: "",
   panNumber: "",
+  panConsentGiven: "false",
   address: "",
   companyEmail: "",
   companyPhone: "",

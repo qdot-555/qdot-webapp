@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { boards, taskDelegationAttachment, taskDelegationHistory, tasks } from "@/db/schema";
+import { taskDelegationAttachment, taskDelegationHistory, tasks } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
-import { getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+import { getServerUser } from "@/lib/auth";
 import { createDelegationAttachmentSignedUrl } from "@/lib/delegation-storage";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
+import { getTaskAccessContext } from "@/lib/worklog/server";
 
 const Params = z.object({
   taskId: z.string().uuid(),
@@ -23,11 +24,14 @@ export async function GET(_req: NextRequest, context: RouteContext) {
 
     const { taskId, attachmentId } = Params.parse(await context.params);
 
+    const access = await getTaskAccessContext(taskId, user.id);
+    if (!access) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+
     const [row] = await db
       .select({
         storagePath: taskDelegationAttachment.storagePath,
-        taskWorkspaceId: tasks.workspaceId,
-        taskBoardId: tasks.boardId,
       })
       .from(taskDelegationAttachment)
       .innerJoin(
@@ -40,23 +44,6 @@ export async function GET(_req: NextRequest, context: RouteContext) {
 
     if (!row) {
       return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
-    }
-
-    let effectiveWorkspaceId = row.taskWorkspaceId as string | null;
-    if (!effectiveWorkspaceId) {
-      const [b] = await db
-        .select({ workspaceId: boards.workspaceId })
-        .from(boards)
-        .where(eq(boards.id, row.taskBoardId as string))
-        .limit(1);
-      effectiveWorkspaceId = b?.workspaceId ?? null;
-    }
-
-    if (effectiveWorkspaceId) {
-      const workspace = await validateWorkspaceAccess(user.id, effectiveWorkspaceId);
-      if (!workspace) {
-        return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
-      }
     }
 
     const admin = createSupabaseAdmin();

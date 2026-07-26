@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { tasks, boards, columns, customers, profiles, taskCustomers } from "@/db/schema";
+import { tasks, boards, columns, customers, taskCustomers } from "@/db/schema";
 import { eq, and, inArray, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
+import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 
 type RouteContext = { params: Promise<{ boardId: string }> };
 
@@ -69,20 +70,17 @@ export async function GET(_req: Request, context: RouteContext) {
               columnId: tasks.columnId,
               position: tasks.position,
               priority: tasks.priority,
-              assigneeUserId: tasks.assigneeUserId,
               dueDate: tasks.dueDate,
-              assigneeDisplayName: profiles.displayName,
-              assigneeAvatarUrl: profiles.avatarUrl,
             })
             .from(tasks)
-            .leftJoin(profiles, eq(profiles.userId, tasks.assigneeUserId))
             .where(inArray(tasks.id, taskIdList))
             .orderBy(asc(tasks.position));
 
-    const customersByTaskId = await loadTaskCustomersByTaskIds(
-      db,
-      taskRows.map((t) => t.id)
-    );
+    const taskIds = taskRows.map((t) => t.id);
+    const [customersByTaskId, assigneesByTaskId] = await Promise.all([
+      loadTaskCustomersByTaskIds(db, taskIds),
+      loadTaskAssigneesByTaskIds(db, taskIds),
+    ]);
 
     const tasksForCustomer = taskRows.map((t) => ({
       id: t.id,
@@ -91,11 +89,9 @@ export async function GET(_req: Request, context: RouteContext) {
       columnId: t.columnId,
       position: t.position,
       priority: t.priority,
-      assigneeUserId: t.assigneeUserId,
+      assignees: assigneesByTaskId.get(t.id) ?? [],
       customers: customersByTaskId.get(t.id) ?? [],
       dueDate: t.dueDate?.toISOString() ?? null,
-      assigneeDisplayName: t.assigneeDisplayName ?? null,
-      assigneeAvatarUrl: t.assigneeAvatarUrl ?? null,
     }));
 
     return NextResponse.json({
