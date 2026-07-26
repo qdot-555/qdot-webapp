@@ -14,7 +14,14 @@ type CumulativeItem = {
   externalUrl?: string | null;
 };
 
-export function DescriptionAttachmentsCumulative({ taskId }: { readonly taskId: string }) {
+export function DescriptionAttachmentsCumulative({
+  taskId,
+  refreshKey = 0,
+}: {
+  readonly taskId: string;
+  /** Bump after save so the list refetches without changing taskId. */
+  readonly refreshKey?: number | string;
+}) {
   const [items, setItems] = useState<CumulativeItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -53,7 +60,7 @@ export function DescriptionAttachmentsCumulative({ taskId }: { readonly taskId: 
     return () => {
       cancelled = true;
     };
-  }, [taskId]);
+  }, [taskId, refreshKey]);
 
   if (loading || items.length === 0) return null;
 

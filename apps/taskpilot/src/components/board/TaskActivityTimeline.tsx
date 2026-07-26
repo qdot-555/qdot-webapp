@@ -96,7 +96,14 @@ function CommentActivityRow({
 
 type ActivityTab = "all" | "delegation" | "description" | "comments";
 
-export function TaskActivityTimeline({ taskId }: { readonly taskId: string }) {
+export function TaskActivityTimeline({
+  taskId,
+  refreshKey = 0,
+}: {
+  readonly taskId: string;
+  /** Bump after save so an already-expanded timeline refetches. */
+  readonly refreshKey?: number | string;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [activityTab, setActivityTab] = useState<ActivityTab>("all");
   const [delegation, setDelegation] = useState<DelegationEntry[]>([]);
@@ -104,6 +111,7 @@ export function TaskActivityTimeline({ taskId }: { readonly taskId: string }) {
   const [comments, setComments] = useState<TaskCommentItem[]>([]);
   const [loading, setLoading] = useState(false);
   const prevTaskIdRef = useRef(taskId);
+  const prevRefreshKeyRef = useRef(refreshKey);
 
   const merged = useMemo(
     () => mergeAndSort(delegation, description, comments),
@@ -148,8 +156,15 @@ export function TaskActivityTimeline({ taskId }: { readonly taskId: string }) {
       setComments([]);
       setExpanded(false);
       setActivityTab("all");
+      prevRefreshKeyRef.current = refreshKey;
     }
-  }, [taskId]);
+  }, [taskId, refreshKey]);
+
+  useEffect(() => {
+    if (prevRefreshKeyRef.current === refreshKey) return;
+    prevRefreshKeyRef.current = refreshKey;
+    if (expanded) void fetchAll();
+  }, [refreshKey, expanded, fetchAll]);
 
   const handleToggle = () => {
     const next = !expanded;

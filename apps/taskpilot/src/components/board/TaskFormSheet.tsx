@@ -471,6 +471,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const [dupSubmitting, setDupSubmitting] = useState(false);
   const [delegationAddedNames, setDelegationAddedNames] = useState<string[]>([]);
   const [descriptionDraftFiles, setDescriptionDraftFiles] = useState<File[]>([]);
+  const [descriptionAttachmentsRefreshKey, setDescriptionAttachmentsRefreshKey] = useState(0);
   const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
   const [viewCustomerId, setViewCustomerId] = useState<string | null>(null);
   const descriptionFileInputRef = useRef<HTMLInputElement>(null);
@@ -564,6 +565,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     setDelegationAddedNames([]);
     pendingAssigneeIdsRef.current = [];
     setDescriptionDraftFiles([]);
+    setDescriptionAttachmentsRefreshKey(0);
   }, [props.open, isEdit, editTask?.id, form]);
 
   useEffect(() => {
@@ -756,7 +758,12 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               No description yet.
             </p>
           )}
-          {editTask ? <DescriptionAttachmentsCumulative taskId={editTask.id} /> : null}
+          {editTask ? (
+            <DescriptionAttachmentsCumulative
+              taskId={editTask.id}
+              refreshKey={descriptionAttachmentsRefreshKey}
+            />
+          ) : null}
         </>
       ) : (
         <>
@@ -818,6 +825,12 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     </li>
                   ))}
                 </ul>
+              ) : null}
+              {editTask ? (
+                <DescriptionAttachmentsCumulative
+                  taskId={editTask.id}
+                  refreshKey={descriptionAttachmentsRefreshKey}
+                />
               ) : null}
             </div>
           </>
@@ -1289,7 +1302,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   value="activity"
                   className="mt-0 min-h-0 flex-1 overflow-y-auto px-5 py-5 data-[state=inactive]:hidden"
                 >
-                  <TaskActivityTimeline taskId={editTask.id} />
+                  <TaskActivityTimeline
+                    taskId={editTask.id}
+                    refreshKey={descriptionAttachmentsRefreshKey}
+                  />
                 </TabsContent>
               </Tabs>
               <SheetFooter className="shrink-0 border-t bg-background/80">
@@ -1433,6 +1449,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     undefined,
                     descUploads
                   );
+                  if (descUploads && descUploads.length > 0) {
+                    setDescriptionAttachmentsRefreshKey((k) => k + 1);
+                  }
                   setDescriptionDraftFiles([]);
                   if (stillVisible !== false) {
                     toast.success("Task saved");
@@ -1468,7 +1487,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     value="activity"
                     className="mt-0 min-h-0 flex-1 overflow-y-auto px-5 py-5 data-[state=inactive]:hidden"
                   >
-                    <TaskActivityTimeline taskId={editTask.id} />
+                    <TaskActivityTimeline
+                    taskId={editTask.id}
+                    refreshKey={descriptionAttachmentsRefreshKey}
+                  />
                   </TabsContent>
                 </Tabs>
               ) : (
@@ -1574,6 +1596,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 payload,
                 descUploads
               );
+              if (descUploads && descUploads.length > 0) {
+                setDescriptionAttachmentsRefreshKey((k) => k + 1);
+              }
               setDescriptionDraftFiles([]);
               setDelegateConfirmOpen(false);
               if (stillVisible === false) {
