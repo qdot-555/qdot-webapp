@@ -3,12 +3,6 @@
   "buildCommand": "yarn workspace taskpilot build",
   "outputDirectory": "apps/taskpilot/.next",
   "installCommand": "yarn install",
-  "framework": "nextjs",
-  "crons": [
-    {
-      "path": "/api/cron/storage-maintenance",
-      "schedule": "0 */6 * * *"
-    }
-  ]
+  "framework": "nextjs"
 }
 
