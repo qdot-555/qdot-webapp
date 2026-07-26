@@ -12,6 +12,7 @@ import {
   refreshGoogleAccessToken,
 } from "./oauth";
 import { mapGoogleError } from "./errors";
+import { StorageWriteError } from "../../types";
 
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
 
@@ -19,13 +20,27 @@ export async function getFreshAccessToken(
   conn: DecryptedStorageConnection
 ): Promise<string> {
   const expiresAt = conn.accessTokenExpiresAt?.getTime() ?? 0;
-  if (conn.accessToken && expiresAt - Date.now() > REFRESH_SKEW_MS) {
+  const msLeft = expiresAt - Date.now();
+  if (conn.accessToken && msLeft > REFRESH_SKEW_MS) {
     return conn.accessToken;
   }
 
+  // Ciphertext present but plaintext missing ⇒ decrypt failed (wrong/missing STORAGE_ENCRYPTION_KEY)
   if (!conn.refreshToken) {
-    await markConnectionNeedsReauth(conn.id, "NO_REFRESH_TOKEN", "Missing refresh token");
-    throw mapGoogleError(401, "invalid_grant", "Missing refresh token");
+    const message = process.env.STORAGE_ENCRYPTION_KEY
+      ? "Could not decrypt the stored Google refresh token. Restart the server after setting STORAGE_ENCRYPTION_KEY, then reconnect Google Drive."
+      : "STORAGE_ENCRYPTION_KEY is not set in this process. Restart the Next.js server after adding it to .env.local.";
+    await markConnectionNeedsReauth(conn.id, "TOKEN_DECRYPT_FAILED", message);
+    // Last resort: use access token if Google still accepts it (not fully expired)
+    if (conn.accessToken && msLeft > 0) {
+      return conn.accessToken;
+    }
+    throw new StorageWriteError({
+      message,
+      className: "auth",
+      code: "TOKEN_DECRYPT_FAILED",
+      provider: "google_drive",
+    });
   }
 
   let clientId = conn.clientId;
@@ -39,7 +54,18 @@ export async function getFreshAccessToken(
     clientSecret = platform.clientSecret;
   }
   if (!clientId || !clientSecret) {
-    throw new Error("OAuth client credentials missing for storage connection");
+    await markConnectionNeedsReauth(
+      conn.id,
+      "MISSING_OAUTH_CLIENT",
+      "OAuth client credentials missing for storage connection (decrypt failed or not stored)"
+    );
+    throw new StorageWriteError({
+      message:
+        "OAuth client credentials are missing. Reconnect Google Drive from Settings → Integrations → File storage.",
+      className: "auth",
+      code: "MISSING_OAUTH_CLIENT",
+      provider: "google_drive",
+    });
   }
 
   try {
