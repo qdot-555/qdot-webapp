@@ -125,8 +125,6 @@ export const EditableTaskTitle = forwardRef<HTMLInputElement, EditableTaskTitleP
       placeholder,
       onChange,
       onInput,
-      onFocus: inputOnFocus,
-      onBlur: inputOnBlur,
       ...restInputProps
     } = inputProps;
     const generatedId = useId();
@@ -193,12 +191,10 @@ export const EditableTaskTitle = forwardRef<HTMLInputElement, EditableTaskTitleP
               onFocus={(e) => {
                 setFocused(true);
                 onFocus?.(e);
-                inputOnFocus?.(e);
               }}
               onBlur={(e) => {
                 setFocused(false);
                 onBlur?.(e);
-                inputOnBlur?.(e);
               }}
               onChange={onChange}
               onInput={onInput}
