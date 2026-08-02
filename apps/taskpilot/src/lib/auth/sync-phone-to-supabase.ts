@@ -13,10 +13,10 @@ export interface SyncPhoneResult {
   readonly error?: string;
 }
 
-interface ConflictingAuthUser {
-  readonly id: string;
-  readonly email: string | null;
-  readonly profile_count: number;
+interface ConflictingAuthUser extends Record<string, unknown> {
+  id: string;
+  email: string | null;
+  profile_count: number;
 }
 
 /**
