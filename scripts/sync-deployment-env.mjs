@@ -35,6 +35,7 @@ const VERCEL_SKIP = new Set(["DEV_MODE"]);
 /** Keys only for Supabase Edge Functions (not the Next.js app on Vercel). */
 const SUPABASE_ONLY = new Set([
   "MSG91_SENDER",
+  "MSG91_TEMPLATE_ID",
   "SEND_SMS_HOOK_SECRET",
 ]);
 
