@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useState, useMemo } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Check,
@@ -296,7 +296,8 @@ interface WorkspaceSwitcherProps {
 export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [targetSwitchId, setTargetSwitchId] = useState<string | null>(null);
+  const [isRefreshPending, startRefreshTransition] = useTransition();
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -325,18 +326,29 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const personalWorkspaces = filteredWorkspaces.filter((w) => w.type === "personal");
   const orgWorkspaces = filteredWorkspaces.filter((w) => w.type === "organization");
 
+  // Row spinner while mutate or soft refresh is in flight (NavigationProgress does not cover refresh).
+  const switchingId =
+    targetSwitchId != null &&
+    (targetSwitchId !== activeWorkspaceId ||
+      switchWorkspace.isPending ||
+      isRefreshPending)
+      ? targetSwitchId
+      : null;
+
   const handleSelect = async (workspace: Workspace) => {
-    if (workspace.id === activeWorkspaceId) {
+    if (workspace.id === activeWorkspaceId || switchingId) {
       setOpen(false);
       return;
     }
-    setSwitchingId(workspace.id);
+    setTargetSwitchId(workspace.id);
     try {
       await switchWorkspace.mutateAsync(workspace.id);
       setOpen(false);
-      router.refresh();
-    } finally {
-      setSwitchingId(null);
+      startRefreshTransition(() => {
+        router.refresh();
+      });
+    } catch {
+      setTargetSwitchId(null);
     }
   };
 

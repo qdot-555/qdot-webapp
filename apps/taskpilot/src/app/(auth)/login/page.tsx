@@ -268,6 +268,8 @@ function LoginPageContent() {
 
   /** Drives the post-success loading overlay transitions, then redirects. */
   const finishAuthSuccess = useCallback(() => {
+    // Clear submit spinner in the same turn as the overlay (one primary indicator).
+    setIsLoading(false);
     setIsAuthSuccess(true);
     setAuthLoadingStep("loading-profile");
     toast.success("Signed in successfully!");
@@ -482,19 +484,7 @@ function LoginPageContent() {
 
       // If we have a user (valid credentials), let them in regardless of email confirmation
       if (data?.user) {
-        // Show loading overlay with success state
-        setIsAuthSuccess(true);
-        setAuthLoadingStep("loading-profile");
-        toast.success("Signed in successfully!");
-
-        // Brief delay to show loading state, then redirect
-        setTimeout(() => {
-          setAuthLoadingStep("loading-workspace");
-          setTimeout(() => {
-            setAuthLoadingStep("redirecting");
-            router.push(redirectUrl || "/dashboard");
-          }, 400);
-        }, 400);
+        finishAuthSuccess();
         return;
       }
 

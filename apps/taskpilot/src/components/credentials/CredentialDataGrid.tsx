@@ -858,10 +858,14 @@ export function CredentialDataGrid({ orgId }: CredentialDataGridProps) {
         title="Delete Credential"
         description={`Are you sure you want to delete the credential for "${deletingCredential?.companyName}"? This action cannot be undone.`}
         onConfirm={() => {
-          if (deletingCredential) {
-            deleteCredential.mutate(deletingCredential.id);
-            setDeletingCredential(null);
-          }
+          if (!deletingCredential || deleteCredential.isPending) return;
+          const id = deletingCredential.id;
+          void deleteCredential.mutateAsync(id).then(
+            () => setDeletingCredential(null),
+            () => {
+              /* keep dialog open on error; toast handled by mutation hook */
+            }
+          );
         }}
         isLoading={deleteCredential.isPending}
       />

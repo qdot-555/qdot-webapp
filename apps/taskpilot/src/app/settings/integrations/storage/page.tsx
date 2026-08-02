@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { SettingsPageLayout } from "@/components/settings";
+import { ListPageSkeleton } from "@/components/loading";
 import { HardDrive } from "lucide-react";
 import { StorageIntegrationClient } from "./StorageIntegrationClient";
 
@@ -12,7 +13,7 @@ export default function StorageIntegrationPage() {
       maxWidth="lg"
       variant="plain"
     >
-      <Suspense fallback={<div className="text-sm text-muted-foreground">Loading…</div>}>
+      <Suspense fallback={<ListPageSkeleton />}>
         <StorageIntegrationClient />
       </Suspense>
     </SettingsPageLayout>

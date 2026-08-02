@@ -24,7 +24,6 @@ import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -693,9 +692,8 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
       >
         {viewer === undefined ? (
           <motion.div variants={staggerItem}>
-            <Button size="lg" className="w-full" disabled>
-              <LoadingSpinner size="sm" className="mr-2" />
-              Checking...
+            <Button size="lg" className="w-full" loading loadingText="Checking…">
+              Checking…
             </Button>
           </motion.div>
         ) : showWrongAccount ? (
@@ -721,12 +719,10 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
                 className={cn("w-full", justAuthenticated && "animate-pulse")}
                 onClick={handleAccept}
                 disabled={status === "accepting" || status === "declining"}
+                loading={status === "accepting"}
+                loadingText="Accepting…"
               >
-                {status === "accepting" ? (
-                  <LoadingSpinner size="sm" className="mr-2" />
-                ) : (
-                  <CheckCircle2 className="mr-2 h-4 w-4" />
-                )}
+                <CheckCircle2 className="mr-2 h-4 w-4" />
                 Accept invitation
               </Button>
             </motion.div>
@@ -737,10 +733,9 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
                 className="w-full"
                 onClick={handleDecline}
                 disabled={status === "accepting" || status === "declining"}
+                loading={status === "declining"}
+                loadingText="Declining…"
               >
-                {status === "declining" ? (
-                  <LoadingSpinner size="sm" className="mr-2" />
-                ) : null}
                 Decline
               </Button>
             </motion.div>

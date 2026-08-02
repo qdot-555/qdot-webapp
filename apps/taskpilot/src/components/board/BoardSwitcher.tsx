@@ -6,6 +6,7 @@ import { ChevronDown, LayoutGrid, Check, Plus, Copy } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   Popover,
   PopoverContent,
@@ -43,6 +44,7 @@ export function BoardSwitcher({
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("My Board");
   const [creating, setCreating] = useState(false);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
   const router = useRouter();
 
   const fetchBoards = useCallback(async () => {
@@ -70,10 +72,11 @@ export function BoardSwitcher({
   }, [currentBoardId, currentBoardName]);
 
   const handleSelect = (board: Board) => {
-    if (board.id === currentBoardId) {
+    if (board.id === currentBoardId || switchingId) {
       setOpen(false);
       return;
     }
+    setSwitchingId(board.id);
     setOpen(false);
     router.push(`/board/${board.id}`);
   };
@@ -163,24 +166,32 @@ export function BoardSwitcher({
             ) : (
               <>
                 <div className="max-h-[280px] overflow-y-auto">
-                  {boards.map((board) => (
-                    <button
-                      key={board.id}
-                      onClick={() => handleSelect(board)}
-                      title={board.name}
-                      className={cn(
-                        "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm",
-                        "transition-colors hover:bg-accent focus:bg-accent focus:outline-none",
-                        board.id === currentBoardId && "bg-accent"
-                      )}
-                    >
-                      <LayoutGrid className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <span className="flex-1 truncate font-medium">{board.name}</span>
-                      {board.id === currentBoardId && (
-                        <Check className="h-4 w-4 shrink-0 text-primary" />
-                      )}
-                    </button>
-                  ))}
+                  {boards.map((board) => {
+                    const isSwitching = switchingId === board.id;
+                    return (
+                      <button
+                        key={board.id}
+                        onClick={() => handleSelect(board)}
+                        title={board.name}
+                        disabled={Boolean(switchingId)}
+                        aria-busy={isSwitching}
+                        className={cn(
+                          "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm",
+                          "transition-colors hover:bg-accent focus:bg-accent focus:outline-none",
+                          board.id === currentBoardId && "bg-accent",
+                          switchingId && !isSwitching && "opacity-50"
+                        )}
+                      >
+                        <LayoutGrid className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        <span className="flex-1 truncate font-medium">{board.name}</span>
+                        {isSwitching ? (
+                          <LoadingSpinner size="sm" className="shrink-0 text-muted-foreground" />
+                        ) : board.id === currentBoardId ? (
+                          <Check className="h-4 w-4 shrink-0 text-primary" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
                 <div className="mt-2 border-t pt-2 space-y-1">
                   {onDuplicateBoard ? (
@@ -240,8 +251,13 @@ export function BoardSwitcher({
             <Button variant="outline" onClick={() => setCreateOpen(false)} disabled={creating}>
               Cancel
             </Button>
-            <Button onClick={handleCreate} disabled={creating || !createName.trim()}>
-              {creating ? "Creating..." : "Create"}
+            <Button
+              onClick={handleCreate}
+              disabled={!createName.trim()}
+              loading={creating}
+              loadingText="Creating..."
+            >
+              Create
             </Button>
           </DialogFooter>
         </DialogContent>

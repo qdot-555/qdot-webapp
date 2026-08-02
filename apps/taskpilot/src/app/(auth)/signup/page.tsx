@@ -286,7 +286,8 @@ function SignupPageContent() {
           toast.success("Account created successfully!");
         }
 
-        // Show loading overlay and redirect to intended destination or onboarding
+        // Overlay owns the wait — clear submit spinner in the same turn.
+        setIsLoading(false);
         setIsAuthSuccess(true);
         setAuthLoadingStep("loading-workspace");
 

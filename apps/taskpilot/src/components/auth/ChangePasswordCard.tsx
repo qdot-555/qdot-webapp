@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { KeyRound } from "lucide-react";
-import { Button } from "@/components/ui/button"
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { FormField } from "@/components/ui/form-field";
 import { PasswordInput } from "@/components/ui/password-input";
 import { PasswordStrengthMeter } from "@/components/ui/password-strength-meter";
@@ -195,9 +195,21 @@ export function ChangePasswordCard({ email }: ChangePasswordCardProps) {
 
   if (mode === "loading") {
     return (
-      <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground flex items-center gap-2">
-        <LoadingSpinner size="sm" />
-        Loading…
+      <div
+        className="rounded-lg border bg-card p-4 space-y-3"
+        role="status"
+        aria-busy="true"
+        aria-label="Loading password settings"
+      >
+        <div className="flex items-start gap-3">
+          <Skeleton className="h-8 w-8 shrink-0 rounded-md" />
+          <div className="min-w-0 flex-1 space-y-2">
+            <Skeleton className="h-4 w-36" />
+            <Skeleton className="h-3 w-full max-w-sm" />
+          </div>
+        </div>
+        <Skeleton className="h-10 w-full max-w-md" />
+        <Skeleton className="h-10 w-full max-w-md" />
       </div>
     );
   }

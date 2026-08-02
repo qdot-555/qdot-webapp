@@ -119,11 +119,24 @@ export const EditableTaskTitle = forwardRef<HTMLInputElement, EditableTaskTitleP
     },
     ref
   ) {
+    const {
+      value,
+      defaultValue,
+      placeholder,
+      onChange,
+      onInput,
+      onFocus: inputOnFocus,
+      onBlur: inputOnBlur,
+      ...restInputProps
+    } = inputProps;
     const generatedId = useId();
     const inputId = id ?? generatedId;
     const localRef = useRef<HTMLInputElement | null>(null);
     const [focused, setFocused] = useState(false);
     const editable = !disabled && !readOnly;
+    const placeholderText = String(placeholder ?? "");
+    const resolvedValue = String(value ?? defaultValue ?? "");
+    const sizeText = resolvedValue || placeholderText || " ";
 
     const setRefs = (el: HTMLInputElement | null) => {
       localRef.current = el;
@@ -147,35 +160,51 @@ export const EditableTaskTitle = forwardRef<HTMLInputElement, EditableTaskTitleP
         ) : null}
         <div
           className={cn(
-            "group/title relative flex items-start gap-0.5 rounded-md transition-colors",
+            "group/title inline-flex max-w-full items-start gap-0.5 rounded-md transition-colors",
             editable && !focused && "hover:bg-muted/45",
             focused && "bg-muted/55 ring-1 ring-ring/40"
           )}
         >
-          <Input
-            id={inputId}
-            type="text"
-            ref={setRefs}
-            disabled={disabled}
-            readOnly={readOnly}
-            aria-label={showLabel ? undefined : "Task title"}
-            title={editable ? "Edit title" : undefined}
-            className={cn(
-              "h-auto min-h-0 flex-1 border-0 bg-transparent px-2 py-1.5 text-xl font-semibold leading-snug tracking-tight shadow-none",
-              "placeholder:text-muted-foreground/60",
-              "focus-visible:ring-0",
-              editable && "cursor-text"
-            )}
-            onFocus={(e) => {
-              setFocused(true);
-              onFocus?.(e);
-            }}
-            onBlur={(e) => {
-              setFocused(false);
-              onBlur?.(e);
-            }}
-            {...inputProps}
-          />
+          <div className="relative min-w-0 max-w-full">
+            {/* Mirror text so the input shrinks to content and the pencil hugs the title. */}
+            <span
+              aria-hidden
+              className="invisible block max-w-full truncate whitespace-pre px-2 py-1.5 text-xl font-semibold leading-snug tracking-tight"
+            >
+              {sizeText}
+            </span>
+            <Input
+              id={inputId}
+              type="text"
+              ref={setRefs}
+              disabled={disabled}
+              readOnly={readOnly}
+              aria-label={showLabel ? undefined : "Task title"}
+              title={editable ? "Edit title" : undefined}
+              value={value}
+              defaultValue={defaultValue}
+              placeholder={placeholder}
+              className={cn(
+                "absolute inset-0 h-full w-full min-w-0 border-0 bg-transparent px-2 py-1.5 text-xl font-semibold leading-snug tracking-tight shadow-none",
+                "placeholder:text-muted-foreground/60",
+                "focus-visible:ring-0",
+                editable && "cursor-text"
+              )}
+              onFocus={(e) => {
+                setFocused(true);
+                onFocus?.(e);
+                inputOnFocus?.(e);
+              }}
+              onBlur={(e) => {
+                setFocused(false);
+                onBlur?.(e);
+                inputOnBlur?.(e);
+              }}
+              onChange={onChange}
+              onInput={onInput}
+              {...restInputProps}
+            />
+          </div>
           {editable ? (
             <Button
               type="button"

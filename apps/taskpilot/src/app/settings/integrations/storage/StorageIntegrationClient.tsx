@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   ExternalLink,
   HardDrive,
-  Loader2,
   Cloud,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +37,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { API } from "@/lib/api-paths";
 import { BYO_STORAGE_ENABLED } from "@/lib/storage/feature";
 
@@ -76,6 +76,9 @@ export function StorageIntegrationClient() {
   const [data, setData] = useState<StatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<
+    "connect" | "folder" | "test" | "settings" | "disconnect" | null
+  >(null);
   const [consentOpen, setConsentOpen] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [byoClientId, setByoClientId] = useState("");
@@ -119,7 +122,9 @@ export function StorageIntegrationClient() {
   }, [searchParams, load]);
 
   async function startConnect(mode: "platform_oauth" | "byo_oauth_client") {
+    if (busy) return;
     setBusy(true);
+    setBusyAction("connect");
     try {
       const body =
         mode === "byo_oauth_client"
@@ -141,12 +146,15 @@ export function StorageIntegrationClient() {
       toast.error("Could not start Google authorization");
     } finally {
       setBusy(false);
+      setBusyAction(null);
       setConsentOpen(false);
     }
   }
 
   async function saveFolder() {
+    if (busy) return;
     setBusy(true);
+    setBusyAction("folder");
     try {
       const body =
         folderMode === "create"
@@ -165,17 +173,22 @@ export function StorageIntegrationClient() {
       }
       toast.success("Destination folder saved");
       setShowFolderStep(false);
-      await runTest();
+      await runTest({ nested: true });
       await load();
     } catch {
       toast.error("Failed to set folder");
     } finally {
       setBusy(false);
+      setBusyAction(null);
     }
   }
 
-  async function runTest() {
-    setBusy(true);
+  async function runTest(opts?: { nested?: boolean }) {
+    if (!opts?.nested) {
+      if (busy) return;
+      setBusy(true);
+      setBusyAction("test");
+    }
     try {
       const res = await fetch(API.INTEGRATIONS_STORAGE_TEST, {
         method: "POST",
@@ -187,16 +200,21 @@ export function StorageIntegrationClient() {
       } else {
         toast.success(json.message || "Connection test passed");
       }
-      await load();
+      if (!opts?.nested) await load();
     } catch {
       toast.error("Connection test failed");
     } finally {
-      setBusy(false);
+      if (!opts?.nested) {
+        setBusy(false);
+        setBusyAction(null);
+      }
     }
   }
 
   async function patchSettings(patch: { enabled?: boolean; fallbackToPlatform?: boolean }) {
+    if (busy) return;
     setBusy(true);
+    setBusyAction("settings");
     try {
       const res = await fetch(API.INTEGRATIONS_STORAGE, {
         method: "PATCH",
@@ -215,11 +233,14 @@ export function StorageIntegrationClient() {
       toast.error("Update failed");
     } finally {
       setBusy(false);
+      setBusyAction(null);
     }
   }
 
   async function disconnect() {
+    if (busy) return;
     setBusy(true);
+    setBusyAction("disconnect");
     try {
       const res = await fetch(API.INTEGRATIONS_STORAGE_DISCONNECT, {
         method: "POST",
@@ -240,6 +261,7 @@ export function StorageIntegrationClient() {
       toast.error("Disconnect failed");
     } finally {
       setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -256,9 +278,10 @@ export function StorageIntegrationClient() {
 
   if (loading || !data) {
     return (
-      <div className="flex items-center gap-2 text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Loading…
+      <div className="space-y-3" role="status" aria-busy="true" aria-label="Loading storage settings">
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-10 w-40" />
       </div>
     );
   }
@@ -344,7 +367,13 @@ export function StorageIntegrationClient() {
           <CardContent className="flex gap-2">
             {data.canManage && (
               <>
-                <Button variant="outline" onClick={() => void runTest()} disabled={busy}>
+                <Button
+                  variant="outline"
+                  onClick={() => void runTest()}
+                  disabled={busy}
+                  loading={busyAction === "test"}
+                  loadingText="Testing…"
+                >
                   Retry
                 </Button>
                 <Button onClick={() => setConsentOpen(true)} disabled={busy}>
@@ -427,7 +456,14 @@ export function StorageIntegrationClient() {
                   />
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" onClick={() => void runTest()} disabled={busy}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void runTest()}
+                    disabled={busy}
+                    loading={busyAction === "test"}
+                    loadingText="Testing…"
+                  >
                     Test connection
                   </Button>
                   <Button
@@ -549,8 +585,12 @@ export function StorageIntegrationClient() {
                 />
               )}
             </RadioGroup>
-            <Button onClick={() => void saveFolder()} disabled={busy}>
-              {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            <Button
+              onClick={() => void saveFolder()}
+              loading={busyAction === "folder"}
+              loadingText="Saving…"
+              disabled={busy}
+            >
               Save and run test
             </Button>
           </CardContent>
@@ -592,6 +632,8 @@ export function StorageIntegrationClient() {
               <Button
                 className="w-full"
                 disabled={busy}
+                loading={busyAction === "connect"}
+                loadingText="Connecting…"
                 onClick={() => void startConnect("platform_oauth")}
               >
                 Continue with Google
@@ -630,6 +672,8 @@ export function StorageIntegrationClient() {
                   className="w-full"
                   variant="secondary"
                   disabled={busy || !byoClientId || !byoClientSecret}
+                  loading={busyAction === "connect"}
+                  loadingText="Connecting…"
                   onClick={() => void startConnect("byo_oauth_client")}
                 >
                   Connect with my client
@@ -656,12 +700,18 @@ export function StorageIntegrationClient() {
             <Input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDisconnectOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => setDisconnectOpen(false)}
+              disabled={busyAction === "disconnect"}
+            >
               Cancel
             </Button>
             <Button
               variant="destructive"
               disabled={busy || confirmName.trim() !== (data.orgName ?? "").trim()}
+              loading={busyAction === "disconnect"}
+              loadingText="Disconnecting…"
               onClick={() => void disconnect()}
             >
               Disconnect

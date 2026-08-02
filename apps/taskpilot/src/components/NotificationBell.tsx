@@ -75,6 +75,9 @@ export default function NotificationBell() {
   const [loading, setLoading] = useState(false);
   const [viewArchived, setViewArchived] = useState(false);
   const [hasOpenedDropdown, setHasOpenedDropdown] = useState(false);
+  const [bulkAction, setBulkAction] = useState<"markRead" | "archive" | "unarchive" | null>(
+    null
+  );
 
   const fetchNotifications = useCallback(async (archived: boolean) => {
     const res = await fetch(`/api/notifications?archived=${archived}`);
@@ -134,6 +137,8 @@ export default function NotificationBell() {
   };
 
   const markAllRead = async () => {
+    if (bulkAction) return;
+    setBulkAction("markRead");
     try {
       await fetch("/api/notifications/mark-read", {
         method: "POST",
@@ -146,6 +151,8 @@ export default function NotificationBell() {
       setUnreadCount(0);
     } catch {
       // ignore
+    } finally {
+      setBulkAction(null);
     }
   };
 
@@ -170,6 +177,8 @@ export default function NotificationBell() {
   };
 
   const archiveAll = async () => {
+    if (bulkAction) return;
+    setBulkAction("archive");
     try {
       await fetch("/api/notifications/archive", {
         method: "POST",
@@ -187,6 +196,8 @@ export default function NotificationBell() {
       setUnreadCount(0);
     } catch {
       // ignore
+    } finally {
+      setBulkAction(null);
     }
   };
 
@@ -212,6 +223,8 @@ export default function NotificationBell() {
   };
 
   const unarchiveAll = async () => {
+    if (bulkAction) return;
+    setBulkAction("unarchive");
     try {
       await fetch("/api/notifications/unarchive", {
         method: "POST",
@@ -227,6 +240,8 @@ export default function NotificationBell() {
       setUnreadCount((c) => c + restored.filter((r) => !r.readAt).length);
     } catch {
       // ignore
+    } finally {
+      setBulkAction(null);
     }
   };
 
@@ -409,7 +424,10 @@ export default function NotificationBell() {
                 variant="ghost"
                 size="sm"
                 className="h-7 text-xs"
-                onClick={markAllRead}
+                onClick={() => void markAllRead()}
+                loading={bulkAction === "markRead"}
+                loadingText="Working…"
+                disabled={Boolean(bulkAction)}
               >
                 Mark all read
               </Button>
@@ -419,7 +437,10 @@ export default function NotificationBell() {
                 variant="ghost"
                 size="sm"
                 className="h-7 text-xs"
-                onClick={archiveAll}
+                onClick={() => void archiveAll()}
+                loading={bulkAction === "archive"}
+                loadingText="Working…"
+                disabled={Boolean(bulkAction)}
               >
                 Archive all
               </Button>
@@ -465,7 +486,9 @@ export default function NotificationBell() {
                     variant="ghost"
                     size="sm"
                     className="h-7 text-xs w-full justify-start"
-                    onClick={unarchiveAll}
+                    onClick={() => void unarchiveAll()}
+                    loading={bulkAction === "unarchive"}
+                    loadingText="Working…"
                   >
                     <ArchiveRestore className="h-3.5 w-3.5 mr-2" />
                     Unarchive all

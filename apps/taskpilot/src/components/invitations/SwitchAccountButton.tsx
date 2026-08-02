@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
 
 interface SwitchAccountButtonProps {
@@ -27,6 +26,7 @@ export function SwitchAccountButton({
   const [loading, setLoading] = useState(false);
 
   const handleSwitch = async () => {
+    if (loading) return;
     setLoading(true);
     try {
       onBeforeSwitch?.();
@@ -34,6 +34,7 @@ export function SwitchAccountButton({
       const supabase = createSupabaseBrowser();
       await supabase.auth.signOut();
       router.push(loginHref);
+      // Keep loading through navigation; NavigationProgress covers the route change.
     } catch {
       setLoading(false);
     }
@@ -43,14 +44,11 @@ export function SwitchAccountButton({
     <Button
       size="lg"
       className={className}
-      onClick={handleSwitch}
-      disabled={loading}
+      onClick={() => void handleSwitch()}
+      loading={loading}
+      loadingText="Switching…"
     >
-      {loading ? (
-        <LoadingSpinner size="sm" className="mr-2" />
-      ) : (
-        <LogOut className="mr-2 h-4 w-4" />
-      )}
+      <LogOut className="mr-2 h-4 w-4" />
       Switch account
     </Button>
   );

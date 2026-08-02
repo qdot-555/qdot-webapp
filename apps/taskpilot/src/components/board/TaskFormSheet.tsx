@@ -4,7 +4,18 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
-import { ChevronDown, Copy, Link2, MoreHorizontal, Paperclip, Repeat, Trash2, X } from "lucide-react";
+import {
+  ChevronDown,
+  Copy,
+  Link2,
+  MoreHorizontal,
+  Paperclip,
+  Pencil,
+  Repeat,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import {
@@ -332,14 +343,85 @@ function RecurrenceFields({
   );
 }
 
+type DescriptionDraftFile = {
+  id: string;
+  file: File;
+  /** Editable stem (extension is locked separately). */
+  displayName: string;
+  /** Original extension including leading dot, e.g. ".pdf", or "". */
+  extension: string;
+};
+
+const MAX_ATTACHMENT_NAME_LEN = 200;
+
+function splitFileName(name: string): { stem: string; extension: string } {
+  const base = name.replace(/^.*[/\\]/, "").replace(/\0/g, "") || "file";
+  const lastDot = base.lastIndexOf(".");
+  if (lastDot <= 0) return { stem: base, extension: "" };
+  return { stem: base.slice(0, lastDot), extension: base.slice(lastDot) };
+}
+
+function sanitizeStem(raw: string, extension: string): string {
+  let stem = raw.replace(/[/\\]/g, "").replace(/\0/g, "").replace(/[\u0000-\u001f\u007f]/g, "");
+  const maxStem = Math.max(1, MAX_ATTACHMENT_NAME_LEN - extension.length);
+  return stem.slice(0, maxStem);
+}
+
+function finalDraftFileName(draft: DescriptionDraftFile): string {
+  const stem = draft.displayName.trim() || "file";
+  return `${sanitizeStem(stem, draft.extension)}${draft.extension}`.slice(
+    0,
+    MAX_ATTACHMENT_NAME_LEN
+  );
+}
+
+function isDraftNameValid(draft: DescriptionDraftFile): boolean {
+  return draft.displayName.trim().length > 0;
+}
+
+function draftsHaveInvalidNames(drafts: DescriptionDraftFile[]): boolean {
+  return drafts.some((d) => !isDraftNameValid(d));
+}
+
+function createDescriptionDraft(file: File): DescriptionDraftFile {
+  const { stem, extension } = splitFileName(file.name);
+  return {
+    id: crypto.randomUUID(),
+    file,
+    displayName: sanitizeStem(stem, extension) || "file",
+    extension,
+  };
+}
+
+function formatDraftFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function draftFileTypeLabel(draft: DescriptionDraftFile): string {
+  const ext = draft.extension.replace(/^\./, "").toUpperCase();
+  if (ext) return ext;
+  const subtype = draft.file.type.split("/")[1];
+  return subtype ? subtype.toUpperCase() : "FILE";
+}
+
 async function uploadDescriptionFiles(
   taskId: string,
-  files: File[]
+  drafts: DescriptionDraftFile[]
 ): Promise<DelegationUploadedFile[]> {
   const out: DelegationUploadedFile[] = [];
-  for (const f of files) {
+  for (const draft of drafts) {
+    const fileName = finalDraftFileName(draft);
+    const named = new File([draft.file], fileName, {
+      type: draft.file.type,
+      lastModified: draft.file.lastModified,
+    });
     const fd = new FormData();
-    fd.append("file", f);
+    fd.append("file", named);
     const res = await fetch(API.TASK_DESCRIPTION_UPLOAD(taskId), {
       method: "POST",
       body: fd,
@@ -470,8 +552,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const [dupColumnId, setDupColumnId] = useState("");
   const [dupSubmitting, setDupSubmitting] = useState(false);
   const [delegationAddedNames, setDelegationAddedNames] = useState<string[]>([]);
-  const [descriptionDraftFiles, setDescriptionDraftFiles] = useState<File[]>([]);
+  const [descriptionDraftFiles, setDescriptionDraftFiles] = useState<DescriptionDraftFile[]>([]);
   const [descriptionAttachmentsRefreshKey, setDescriptionAttachmentsRefreshKey] = useState(0);
+  const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
   const [viewCustomerId, setViewCustomerId] = useState<string | null>(null);
   const descriptionFileInputRef = useRef<HTMLInputElement>(null);
@@ -718,12 +801,15 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     props.columns.find((c) => c.id === (isEdit ? editTask?.columnId : form.watch("columnId")))?.name ?? "Task";
   const currentPriority = form.watch("priority") ?? editTask?.priority ?? "medium";
 
+  const titleValue = form.watch("title");
+
   const createTitleBlock =
     isCreate && !readOnly ? (
       <EditableTaskTitle
         id={titleId}
         showLabel
         {...titleField}
+        value={titleValue}
         ref={(el) => {
           titleInputRef.current = el;
           titleRef(el);
@@ -743,100 +829,221 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     );
   };
 
+  const handleUploadDescriptionAttachments = async () => {
+    if (!editTask || descriptionDraftFiles.length === 0 || descriptionUploading) return;
+    if (draftsHaveInvalidNames(descriptionDraftFiles)) {
+      toast.error("Enter a name for each file before uploading");
+      return;
+    }
+    try {
+      setDescriptionUploading(true);
+      const uploads = await uploadDescriptionFiles(editTask.id, descriptionDraftFiles);
+      const patchRes = await fetch(`/api/tasks/${editTask.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ descriptionAttachments: uploads }),
+      });
+      const patchData = (await patchRes.json()) as { ok?: boolean; error?: string };
+      if (!patchRes.ok || !patchData.ok) {
+        throw new Error(patchData.error || "Failed to attach files");
+      }
+      setDescriptionDraftFiles([]);
+      setDescriptionAttachmentsRefreshKey((k) => k + 1);
+      toast.success(uploads.length === 1 ? "File uploaded" : `${uploads.length} files uploaded`);
+      props.onAfterMutate?.();
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setDescriptionUploading(false);
+    }
+  };
+
   const descriptionSection = (
     <section className="space-y-3">
       <TaskSheetSectionLabel>Description</TaskSheetSectionLabel>
       {readOnly ? (
-        <>
-          {(editTask?.description ?? "").trim() ? (
-            <RichTextContent
-              value={editTask?.description}
-              className="block text-sm leading-relaxed text-foreground/90"
-            />
-          ) : (
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              No description yet.
-            </p>
-          )}
+        (editTask?.description ?? "").trim() ? (
+          <RichTextContent
+            value={editTask?.description}
+            className="block text-sm leading-relaxed text-foreground/90"
+          />
+        ) : (
+          <p className="text-sm leading-relaxed text-muted-foreground">No description yet.</p>
+        )
+      ) : (
+        <AutoDescriptionField
+          form={form}
+          id={descId}
+          search={descriptionMentionSearch}
+          className="min-h-[3rem] rounded-lg border-0 bg-muted/40 px-3 py-2.5 shadow-none focus-visible:ring-1"
+        />
+      )}
+    </section>
+  );
+
+  const attachmentsSection =
+    readOnly && editTask ? (
+      <DescriptionAttachmentsCumulative
+        taskId={editTask.id}
+        refreshKey={descriptionAttachmentsRefreshKey}
+      />
+    ) : !readOnly ? (
+      <section className="space-y-3">
+        <TaskSheetSectionLabel>Attachments</TaskSheetSectionLabel>
+        <div className="space-y-2">
+          <input
+            ref={descriptionFileInputRef}
+            type="file"
+            className="sr-only"
+            multiple
+            onChange={(e) => {
+              const list = e.target.files;
+              if (!list?.length) return;
+              setDescriptionDraftFiles((prev) => [
+                ...prev,
+                ...Array.from(list).map(createDescriptionDraft),
+              ]);
+              e.target.value = "";
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5"
+              disabled={descriptionUploading || props.submitting}
+              onClick={() => descriptionFileInputRef.current?.click()}
+            >
+              <Paperclip className="h-3.5 w-3.5" />
+              Attach files
+            </Button>
+            {editTask ? (
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 gap-1.5"
+                disabled={
+                  descriptionDraftFiles.length === 0 ||
+                  descriptionUploading ||
+                  props.submitting ||
+                  draftsHaveInvalidNames(descriptionDraftFiles)
+                }
+                loading={descriptionUploading}
+                loadingText="Uploading…"
+                onClick={() => void handleUploadDescriptionAttachments()}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Upload
+              </Button>
+            ) : null}
+            {descriptionDraftFiles.length > 0 ? (
+              <span className="text-xs text-muted-foreground">
+                {editTask
+                  ? `${descriptionDraftFiles.length} file(s) ready — rename if needed, then Upload`
+                  : `${descriptionDraftFiles.length} file(s) — rename if needed; attached when you create the task`}
+              </span>
+            ) : null}
+          </div>
+          <StorageUploadHint />
+          {descriptionDraftFiles.length > 0 ? (
+            <ul className="flex flex-col gap-2">
+              {descriptionDraftFiles.map((draft, index) => {
+                const nameInvalid = !isDraftNameValid(draft);
+                const nameFieldId = `draft-name-${draft.id}`;
+                return (
+                  <li
+                    key={draft.id}
+                    className="rounded-md border border-border/70 bg-background px-2.5 py-2 shadow-xs"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label
+                        htmlFor={nameFieldId}
+                        className="text-[11px] font-medium text-muted-foreground"
+                      >
+                        File name
+                      </label>
+                      <p className="truncate text-[10px] text-muted-foreground">
+                        {draftFileTypeLabel(draft)} · {formatDraftFileSize(draft.file.size)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <div
+                        className={cn(
+                          "flex min-w-0 flex-1 items-center gap-1 rounded-md border bg-muted/30 pl-2 pr-1.5",
+                          "focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30",
+                          nameInvalid && "border-destructive/60 focus-within:border-destructive"
+                        )}
+                      >
+                        <Pencil
+                          className="h-3 w-3 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                        <Input
+                          id={nameFieldId}
+                          value={draft.displayName}
+                          disabled={descriptionUploading || props.submitting}
+                          aria-label="File name"
+                          aria-invalid={nameInvalid}
+                          placeholder="Enter a clear file name"
+                          className={cn(
+                            "h-8 min-w-0 flex-1 border-0 bg-transparent px-1.5 text-sm shadow-none",
+                            "focus-visible:border-transparent focus-visible:ring-0"
+                          )}
+                          onChange={(e) => {
+                            const next = sanitizeStem(e.target.value, draft.extension);
+                            setDescriptionDraftFiles((prev) =>
+                              prev.map((d) =>
+                                d.id === draft.id ? { ...d, displayName: next } : d
+                              )
+                            );
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") e.preventDefault();
+                          }}
+                        />
+                        {draft.extension ? (
+                          <span className="shrink-0 select-none rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+                            {draft.extension}
+                          </span>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                        disabled={descriptionUploading || props.submitting}
+                        onClick={() =>
+                          setDescriptionDraftFiles((prev) =>
+                            prev.filter((d) => d.id !== draft.id)
+                          )
+                        }
+                        aria-label={`Remove ${finalDraftFileName(draft)}`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {nameInvalid ? (
+                      <p className="mt-1 text-[11px] text-destructive">Name required</p>
+                    ) : index === 0 ? (
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Edit the name above before uploading
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
           {editTask ? (
             <DescriptionAttachmentsCumulative
               taskId={editTask.id}
               refreshKey={descriptionAttachmentsRefreshKey}
+              canRemove
             />
           ) : null}
-        </>
-      ) : (
-        <>
-          <AutoDescriptionField
-            form={form}
-            id={descId}
-            search={descriptionMentionSearch}
-            className="min-h-[3rem] rounded-lg border-0 bg-muted/40 px-3 py-2.5 shadow-none focus-visible:ring-1"
-          />
-          <div className="space-y-2">
-              <input
-                ref={descriptionFileInputRef}
-                type="file"
-                className="sr-only"
-                multiple
-                onChange={(e) => {
-                  const list = e.target.files;
-                  if (!list?.length) return;
-                  setDescriptionDraftFiles((prev) => [...prev, ...Array.from(list)]);
-                  e.target.value = "";
-                }}
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5"
-                  onClick={() => descriptionFileInputRef.current?.click()}
-                >
-                  <Paperclip className="h-3.5 w-3.5" />
-                  Attach files
-                </Button>
-                {descriptionDraftFiles.length > 0 ? (
-                  <span className="text-xs text-muted-foreground">
-                    {descriptionDraftFiles.length} file(s) — uploaded when you save
-                  </span>
-                ) : null}
-              </div>
-              <StorageUploadHint />
-              {descriptionDraftFiles.length > 0 ? (
-                <ul className="flex flex-col gap-1.5">
-                  {descriptionDraftFiles.map((f, i) => (
-                    <li
-                      key={`${f.name}-${i}-${f.size}`}
-                      className="flex max-w-full items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs"
-                    >
-                      <span className="min-w-0 truncate">{f.name}</span>
-                      <button
-                        type="button"
-                        className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                        onClick={() =>
-                          setDescriptionDraftFiles((prev) => prev.filter((_, j) => j !== i))
-                        }
-                        aria-label={`Remove ${f.name}`}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {editTask ? (
-                <DescriptionAttachmentsCumulative
-                  taskId={editTask.id}
-                  refreshKey={descriptionAttachmentsRefreshKey}
-                />
-              ) : null}
-            </div>
-          </>
-        )}
-    </section>
-  );
+        </div>
+      </section>
+    ) : null;
 
   const boardDisplayName = isEdit ? props.boardName : undefined;
   const statusColumnId = isEdit
@@ -1165,6 +1372,15 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           />
         </div>
       ) : null}
+      {attachmentsSection ? (
+        <div
+          className={
+            !readOnly && isEdit && editTask ? "border-t border-border/60 pt-5" : undefined
+          }
+        >
+          {attachmentsSection}
+        </div>
+      ) : null}
     </>
   );
 
@@ -1235,6 +1451,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     <EditableTaskTitle
                       id={titleId}
                       {...titleField}
+                      value={titleValue}
                       ref={(el) => {
                         titleInputRef.current = el;
                         titleRef(el);
@@ -1320,6 +1537,14 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               onSubmit={form.handleSubmit(async (values) => {
                 const estimatePayload = parseEstimatePayload();
                 if (!estimatePayload) return;
+
+                if (
+                  descriptionDraftFiles.length > 0 &&
+                  draftsHaveInvalidNames(descriptionDraftFiles)
+                ) {
+                  toast.error("Enter a name for each file before uploading");
+                  return;
+                }
 
                 if (isCreate) {
                   try {
@@ -1537,12 +1762,21 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       <Button
                         type="button"
                         variant="outline"
-                        disabled={props.submitting}
+                        disabled={props.submitting || descriptionUploading}
                         onClick={() => props.onOpenChange(false)}
                       >
                         Cancel
                       </Button>
-                      <Button type="submit" loading={props.submitting} loadingText="Saving…">
+                      <Button
+                        type="submit"
+                        loading={props.submitting}
+                        loadingText="Saving…"
+                        disabled={
+                          descriptionUploading ||
+                          (descriptionDraftFiles.length > 0 &&
+                            draftsHaveInvalidNames(descriptionDraftFiles))
+                        }
+                      >
                         Save
                       </Button>
                     </div>
@@ -1557,7 +1791,15 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     >
                       Cancel
                     </Button>
-                    <Button type="submit" loading={props.submitting} loadingText="Creating task…">
+                    <Button
+                      type="submit"
+                      loading={props.submitting}
+                      loadingText="Creating task…"
+                      disabled={
+                        descriptionDraftFiles.length > 0 &&
+                        draftsHaveInvalidNames(descriptionDraftFiles)
+                      }
+                    >
                       Create task
                     </Button>
                   </div>
@@ -1581,9 +1823,16 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           }}
           taskId={editTask.id}
           addedDisplayNames={delegationAddedNames}
-          onConfirm={async (payload) => {
+            onConfirm={async (payload) => {
             const nextIds = pendingAssigneeIdsRef.current;
             const values = { ...form.getValues(), assigneeUserIds: nextIds };
+            if (
+              descriptionDraftFiles.length > 0 &&
+              draftsHaveInvalidNames(descriptionDraftFiles)
+            ) {
+              toast.error("Enter a name for each file before uploading");
+              return;
+            }
             try {
               props.setSubmitting(true);
               let descUploads: DelegationUploadedFile[] | undefined;

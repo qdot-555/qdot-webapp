@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AsyncBoundary } from "@/components/loading";
 import { ChevronDown, ChevronRight, History, MessageSquare } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
@@ -12,6 +13,16 @@ import type { TaskCommentItem } from "@/lib/comments/server";
 import type { DelegationEntry, DescriptionHistoryEntry } from "./board-types";
 import { DelegationHistoryRow } from "./DelegationHistoryRows";
 import { DescriptionHistoryRow } from "./DescriptionHistoryRows";
+
+function ActivityListSkeleton() {
+  return (
+    <div className="space-y-2 py-2" aria-hidden>
+      {[1, 2, 3].map((i) => (
+        <Skeleton key={i} className="h-8 w-full" />
+      ))}
+    </div>
+  );
+}
 
 type MergedItem =
   | { kind: "delegation"; id: string; createdAt: string; entry: DelegationEntry }
@@ -195,14 +206,14 @@ export function TaskActivityTimeline({
       </button>
       {expanded && (
         <div className="border-t px-3 py-2">
-          {loading ? (
-            <div className="flex items-center justify-center py-4">
-              <LoadingSpinner size="sm" />
-              <span className="ml-2 text-xs text-muted-foreground">Loading activity…</span>
-            </div>
-          ) : merged.length === 0 ? (
-            <p className="py-3 text-center text-xs text-muted-foreground">No activity yet.</p>
-          ) : (
+          <AsyncBoundary
+            isLoading={loading}
+            skeleton={<ActivityListSkeleton />}
+            isEmpty={!loading && merged.length === 0}
+            empty={
+              <p className="py-3 text-center text-xs text-muted-foreground">No activity yet.</p>
+            }
+          >
             <Tabs
               value={activityTab}
               onValueChange={(v) => setActivityTab(v as ActivityTab)}
@@ -316,7 +327,7 @@ export function TaskActivityTimeline({
                 )}
               </TabsContent>
             </Tabs>
-          )}
+          </AsyncBoundary>
         </div>
       )}
     </div>
