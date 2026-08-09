@@ -1,16 +1,18 @@
 import Link from "next/link";
 import {
   FileBarChart,
+  FolderOpen,
   LayoutGrid,
   Settings,
   Users,
   AlertCircle,
 } from "lucide-react";
-import { getUserContext } from "@/lib/auth";
+import { canAccessFileExplorer, getOrgContext, getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, profiles } from "@/db/schema";
 import { asc, desc, eq } from "drizzle-orm";
 import { APP_ROUTES } from "@/lib/app-routes";
+import { FILE_EXPLORER_ENABLED } from "@/lib/files/feature";
 import { formatDisplayName } from "@/lib/format-display-name";
 import { getDashboardGreeting } from "@/lib/dashboard-greeting";
 import DashboardQuickActionCard from "@/components/dashboard/DashboardQuickActionCard";
@@ -19,7 +21,13 @@ import PendingInvitationsBanner from "@/components/invitations/PendingInvitation
 import { Button } from "@/components/ui/button";
 
 export default async function DashboardPage() {
-  const ctx = await getUserContext();
+  const [ctx, org] = await Promise.all([getUserContext(), getOrgContext()]);
+  const role = org?.role ?? ctx?.activeWorkspace?.role ?? null;
+  const showFiles =
+    FILE_EXPLORER_ENABLED &&
+    !!role &&
+    canAccessFileExplorer(role) &&
+    !!(org?.orgId ?? ctx?.activeWorkspace?.orgId);
 
   let workspaceBoards: { id: string; name: string }[] = [];
   let profileIncomplete = false;
@@ -114,7 +122,13 @@ export default async function DashboardPage() {
         >
           Quick actions
         </h2>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div
+          className={
+            showFiles
+              ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+              : "grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          }
+        >
           <DashboardQuickActionCard
             href="/board"
             title="Boards"
@@ -122,6 +136,19 @@ export default async function DashboardPage() {
             icon={LayoutGrid}
             data-tour="dashboard-boards-quick"
           />
+          {showFiles ? (
+            <DashboardQuickActionCard
+              href={
+                ctx?.activeWorkspace?.id
+                  ? `${APP_ROUTES.FILES}?workspaceId=${ctx.activeWorkspace.id}`
+                  : APP_ROUTES.FILES
+              }
+              title="Files"
+              description="Customer folders by financial year — statements, filings, and supporting documents."
+              icon={FolderOpen}
+              data-tour="dashboard-files"
+            />
+          ) : null}
           <DashboardQuickActionCard
             href={APP_ROUTES.REPORTS}
             title="Reports"

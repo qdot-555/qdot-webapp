@@ -32,7 +32,7 @@ export async function insertDescriptionHistoryWithAttachments(
     nextText: string | null;
     attachments: DescriptionAttachmentRowInput[];
   }
-): Promise<string> {
+): Promise<{ historyId: string; attachmentIds: string[] }> {
   const { taskId, editedByUserId, previousText, nextText, attachments } = params;
 
   const [row] = await tx
@@ -46,22 +46,27 @@ export async function insertDescriptionHistoryWithAttachments(
     .returning({ id: taskDescriptionHistory.id });
 
   const historyId = row.id;
+  const attachmentIds: string[] = [];
 
   for (const att of attachments) {
-    await tx.insert(taskDescriptionAttachment).values({
-      descriptionHistoryId: historyId,
-      storagePath: att.storagePath,
-      storageProvider: att.storageProvider ?? "supabase",
-      storageConnectionId: att.storageConnectionId ?? null,
-      externalFileId: att.externalFileId ?? null,
-      externalUrl: att.externalUrl ?? null,
-      checksum: att.checksum ?? null,
-      fileName: att.fileName,
-      contentType: att.contentType,
-      sizeBytes: att.sizeBytes,
-      uploadedByUserId: editedByUserId,
-    });
+    const [inserted] = await tx
+      .insert(taskDescriptionAttachment)
+      .values({
+        descriptionHistoryId: historyId,
+        storagePath: att.storagePath,
+        storageProvider: att.storageProvider ?? "supabase",
+        storageConnectionId: att.storageConnectionId ?? null,
+        externalFileId: att.externalFileId ?? null,
+        externalUrl: att.externalUrl ?? null,
+        checksum: att.checksum ?? null,
+        fileName: att.fileName,
+        contentType: att.contentType,
+        sizeBytes: att.sizeBytes,
+        uploadedByUserId: editedByUserId,
+      })
+      .returning({ id: taskDescriptionAttachment.id });
+    if (inserted?.id) attachmentIds.push(inserted.id);
   }
 
-  return historyId;
+  return { historyId, attachmentIds };
 }

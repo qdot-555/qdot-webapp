@@ -44,6 +44,7 @@ import { DuplicateBoardDialog } from "@/components/board/DuplicateBoardDialog";
 import { BoardColumn } from "@/components/board/BoardColumn";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
+import { FILE_EXPLORER_ENABLED_PUBLIC } from "@/lib/files/feature";
 import type {
   ColumnDTO,
   TaskDTO,
@@ -1369,6 +1370,8 @@ export default function BoardClient({
           task={editingTask}
           readOnly={readOnly}
           boardId={boardId}
+          boardOrgId={boardOrgId}
+          boardWorkspaceId={boardWorkspaceId}
           boardName={localBoardName}
           currentUserId={currentUserId}
           restrictedToAssigned={restrictedToAssigned}
@@ -1390,6 +1393,7 @@ export default function BoardClient({
           onFocusCommentsConsumed={() => setFocusCommentsOnOpen(false)}
           onTaskTabChange={handleTaskTabChange}
           canManageWorkspace={canManageWorkflow}
+          canAccessFileExplorer={FILE_EXPLORER_ENABLED_PUBLIC && !restrictedToAssigned && Boolean(boardOrgId)}
           onCommentCountChange={handleCommentCountChange}
           workflowTransitions={workflowTransitions}
         />

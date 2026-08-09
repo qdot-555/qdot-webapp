@@ -51,3 +51,14 @@ Some Workspace policies block third-party apps. Use **Advanced: use my own OAuth
 `{your-app-url}/api/integrations/storage/google/callback`
 
 Request the same scopes (`drive.file`, `openid`, `email`). Your client secret is stored encrypted and is never shown again after save.
+
+
+## File Explorer layout (customer-linked uploads)
+
+When the File Explorer feature is enabled, new attachments on tasks that have customers are stored under:
+
+`{root}/Customers/{Customer Name} ({short id})/FY YYYY-YY/`
+
+Tasks with no customers continue to use `{root}/{workspace}/{board}/`.
+
+Multi-customer tasks keep one canonical Drive file and create shortcuts under the other customers’ FY folders. See [Files](./files.md).

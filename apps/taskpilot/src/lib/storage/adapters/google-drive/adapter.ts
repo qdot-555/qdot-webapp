@@ -19,8 +19,12 @@ import {
   driveTrashFile,
   driveUploadMultipart,
 } from "./client";
-import { resolveBoardFolder, resolveStagingFolder } from "./folders";
+import { resolveBoardFolder, resolveCustomerFyFolder, resolveStagingFolder } from "./folders";
 import { getFreshAccessToken } from "./tokens";
+import { db } from "@/data/store";
+import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
+import { pickCanonicalCustomerId } from "@/lib/files/names";
+import { toIndianFy } from "@/lib/fy/indian";
 
 export class GoogleDriveAdapter implements StorageAdapter {
   readonly id = "google_drive" as const;
@@ -71,7 +75,37 @@ export class GoogleDriveAdapter implements StorageAdapter {
       });
     }
     const token = await getFreshAccessToken(this.conn);
-    const boardFolder = await resolveBoardFolder(this.conn, scope);
+
+    const customerMap = await loadTaskCustomersByTaskIds(db, [scope.taskId]);
+    const customerIds = (customerMap.get(scope.taskId) ?? []).map((c) => c.id);
+    const canonicalCustomerId = pickCanonicalCustomerId(customerIds);
+    const fyKey = toIndianFy(new Date()).key;
+
+    let targetFolderId: string;
+    let appProps: Record<string, string> = {
+      taskpilotOrgId: this.conn.orgId,
+      taskpilotWorkspaceId: scope.workspaceId,
+      taskpilotBoardId: scope.boardId,
+      taskpilotTaskId: scope.taskId,
+      taskpilotKind: scope.kind,
+      taskpilotStaging: "0",
+    };
+
+    if (canonicalCustomerId) {
+      const fyFolder = await resolveCustomerFyFolder(this.conn, {
+        customerId: canonicalCustomerId,
+        fyKey,
+      });
+      targetFolderId = fyFolder.externalFolderId;
+      appProps = {
+        ...appProps,
+        taskpilotCustomerId: canonicalCustomerId,
+        taskpilotFyKey: fyKey,
+      };
+    } else {
+      const boardFolder = await resolveBoardFolder(this.conn, scope);
+      targetFolderId = boardFolder.externalFolderId;
+    }
 
     let oldParent: string | null = null;
     try {
@@ -81,14 +115,7 @@ export class GoogleDriveAdapter implements StorageAdapter {
       oldParent = null;
     }
 
-    const meta = await driveMoveFile(token, staged.handle, boardFolder.externalFolderId, oldParent, {
-      taskpilotOrgId: this.conn.orgId,
-      taskpilotWorkspaceId: scope.workspaceId,
-      taskpilotBoardId: scope.boardId,
-      taskpilotTaskId: scope.taskId,
-      taskpilotKind: scope.kind,
-      taskpilotStaging: "0",
-    });
+    const meta = await driveMoveFile(token, staged.handle, targetFolderId, oldParent, appProps);
 
     const externalUrl =
       meta.webViewLink && isSafeDriveExternalUrl(meta.webViewLink) ? meta.webViewLink : null;
@@ -103,6 +130,7 @@ export class GoogleDriveAdapter implements StorageAdapter {
       contentType: staged.contentType,
       sizeBytes: staged.sizeBytes,
       checksum: meta.md5Checksum ?? staged.checksum,
+      driveParentFolderId: targetFolderId,
     };
   }
 

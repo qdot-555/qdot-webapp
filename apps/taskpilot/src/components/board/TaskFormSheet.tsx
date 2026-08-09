@@ -6,7 +6,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import {
   ChevronDown,
-  Copy,
+      Copy,
+  FolderOpen,
   Link2,
   MoreHorizontal,
   Paperclip,
@@ -16,6 +17,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 
 import {
@@ -521,13 +523,20 @@ export type TaskFormSheetProps =
       onCommentCountChange?: (taskId: string, count: number) => void;
       /** Board workflow edges; empty means unrestricted. */
       workflowTransitions?: TransitionEdge[];
+      boardOrgId?: string;
+      boardWorkspaceId?: string;
+      /** Owner/admin + feature flag; shows Browse files when customers linked. */
+      canAccessFileExplorer?: boolean;
     };
 
 export function TaskFormSheet(props: TaskFormSheetProps) {
+  const router = useRouter();
   const form = useForm<TaskFormValues>({
     resolver: zodResolver(TaskFormSchema),
     defaultValues: emptyCreateValues(""),
   });
+  const [browseCustomerPickerOpen, setBrowseCustomerPickerOpen] = useState(false);
+  const [browseFilesBusy, setBrowseFilesBusy] = useState(false);
 
   const titleId = useId();
   const descId = useId();
@@ -1195,6 +1204,61 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             />
           )}
         </PropertyRow>
+
+        {isEdit &&
+        props.mode === "edit" &&
+        props.canAccessFileExplorer &&
+        props.boardOrgId &&
+        (form.watch("customerIds") ?? (editTask?.customers ?? []).map((c) => c.id)).length >
+          0 ? (
+          <PropertyRow label="Files">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="gap-1.5 px-2"
+              disabled={browseFilesBusy}
+              onClick={async () => {
+                const orgId = props.boardOrgId!;
+                const taskId = editTask!.id;
+                const workspaceId = props.boardWorkspaceId;
+                const ids =
+                  form.getValues("customerIds") ??
+                  (editTask?.customers ?? []).map((c) => c.id);
+                if (ids.length > 1) {
+                  setBrowseCustomerPickerOpen(true);
+                  return;
+                }
+                setBrowseFilesBusy(true);
+                try {
+                  const sp = new URLSearchParams({ taskId });
+                  if (ids[0]) sp.set("customerId", ids[0]);
+                  const res = await fetch(
+                    `${API.ORG_FILES_TASK_BROWSE_TARGET(orgId)}?${sp}`,
+                    { credentials: "include" }
+                  );
+                  const json = await res.json();
+                  if (!res.ok || !json.ok) {
+                    toast.error(json.error || "Could not open File Explorer");
+                    return;
+                  }
+                  const qs = new URLSearchParams({ taskId });
+                  if (workspaceId) qs.set("workspaceId", workspaceId);
+                  router.push(
+                    `/files/customers/${json.customerId}/fy/${json.fyKey}?${qs}`
+                  );
+                } catch {
+                  toast.error("Could not open File Explorer");
+                } finally {
+                  setBrowseFilesBusy(false);
+                }
+              }}
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Browse files
+            </Button>
+          </PropertyRow>
+        ) : null}
       </section>
 
       <section>
@@ -2034,7 +2098,74 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           if (!next) setViewCustomerId(null);
         }}
         currentTaskId={editTask?.id}
+        canBrowseFiles={props.mode === "edit" && Boolean(props.canAccessFileExplorer)}
       />
+
+      {isEdit && props.mode === "edit" && props.canAccessFileExplorer && props.boardOrgId ? (
+        <Dialog open={browseCustomerPickerOpen} onOpenChange={setBrowseCustomerPickerOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Choose a customer</DialogTitle>
+              <DialogDescription>
+                Open the File Explorer folder for one of this task&apos;s customers.
+              </DialogDescription>
+            </DialogHeader>
+            <ul className="max-h-72 space-y-1 overflow-y-auto">
+              {(form.watch("customerIds") ?? (editTask?.customers ?? []).map((c) => c.id)).map(
+                (cid) => {
+                  const c =
+                    props.customerList.find((x) => x.id === cid) ||
+                    editTask?.customers?.find((x) => x.id === cid);
+                  if (!c) return null;
+                  return (
+                    <li key={cid}>
+                      <button
+                        type="button"
+                        className="flex w-full flex-col rounded-lg px-3 py-2 text-left text-sm hover:bg-muted"
+                        disabled={browseFilesBusy}
+                        onClick={async () => {
+                          setBrowseFilesBusy(true);
+                          try {
+                            const orgId = props.boardOrgId!;
+                            const taskId = editTask!.id;
+                            const sp = new URLSearchParams({ taskId, customerId: cid });
+                            const res = await fetch(
+                              `${API.ORG_FILES_TASK_BROWSE_TARGET(orgId)}?${sp}`,
+                              { credentials: "include" }
+                            );
+                            const json = await res.json();
+                            if (!res.ok || !json.ok) {
+                              toast.error(json.error || "Could not open File Explorer");
+                              return;
+                            }
+                            const qs = new URLSearchParams({ taskId });
+                            if (props.boardWorkspaceId) qs.set("workspaceId", props.boardWorkspaceId);
+                            setBrowseCustomerPickerOpen(false);
+                            router.push(
+                              `/files/customers/${json.customerId}/fy/${json.fyKey}?${qs}`
+                            );
+                          } catch {
+                            toast.error("Could not open File Explorer");
+                          } finally {
+                            setBrowseFilesBusy(false);
+                          }
+                        }}
+                      >
+                        <span className="font-medium">{c.customerName}</span>
+                        {"companyName" in c && typeof (c as { companyName?: string }).companyName === "string" && (c as { companyName?: string }).companyName ? (
+                          <span className="text-xs text-muted-foreground">
+                            {(c as { companyName: string }).companyName}
+                          </span>
+                        ) : null}
+                      </button>
+                    </li>
+                  );
+                }
+              )}
+            </ul>
+          </DialogContent>
+        </Dialog>
+      ) : null}
 
     </>
   );

@@ -27,6 +27,8 @@ export interface StoredObjectRef {
   contentType: string;
   sizeBytes: number;
   checksum: string | null;
+  /** Drive folder id where the committed file was placed (Customer→FY or board). */
+  driveParentFolderId?: string | null;
 }
 
 export type DownloadResult =

@@ -42,3 +42,12 @@ npm run db:rls
 ## Observability
 
 Structured logs: `source=storage` JSON lines with `event`, `provider`, `orgId`, `connectionId`, `outcome`, `errorCode`, `durationMs`.
+
+
+## File Explorer sync cron
+
+- Path: `/api/cron/file-explorer-sync` (every 5 minutes)
+- Auth: `Authorization: Bearer $CRON_SECRET` or Vercel cron User-Agent; `?test=1` only outside production
+- Work: outbox (shortcuts/moves), backfill checkpoint advance, sampled Drive availability probes
+- Admin trigger: `POST /api/org/{orgId}/files/backfill`
+- Bulk CLI (all orgs): `cd apps/taskpilot && yarn files:backfill-all` (`--force` to restart done orgs; `--org <id>` for one org)

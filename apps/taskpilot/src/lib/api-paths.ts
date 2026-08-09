@@ -64,6 +64,16 @@ export const API = {
   ORG_REPORT_AUDIT: (orgId: string) => `/api/org/${orgId}/reports/audit`,
   ORG_REPORT_CUSTOMERS: (orgId: string) => `/api/org/${orgId}/reports/customers`,
   ORG_REPORT_MEMBERS: (orgId: string) => `/api/org/${orgId}/reports/members`,
+  ORG_FILES_CUSTOMERS: (orgId: string) => `/api/org/${orgId}/files/customers`,
+  ORG_FILES_CUSTOMER_FYS: (orgId: string, customerId: string) =>
+    `/api/org/${orgId}/files/customers/${customerId}/fys`,
+  ORG_FILES_CUSTOMER_FY: (orgId: string, customerId: string, fyKey: string) =>
+    `/api/org/${orgId}/files/customers/${customerId}/fy/${fyKey}`,
+  ORG_FILES_SEARCH: (orgId: string) => `/api/org/${orgId}/files/search`,
+  ORG_FILES_FOLDER_LINK: (orgId: string) => `/api/org/${orgId}/files/folder-link`,
+  ORG_FILES_TASK_BROWSE_TARGET: (orgId: string) =>
+    `/api/org/${orgId}/files/task-browse-target`,
+  ORG_FILES_BACKFILL: (orgId: string) => `/api/org/${orgId}/files/backfill`,
   INVITATIONS: "/api/invitations",
   INVITATION: (token: string) => `/api/invitations/${token}`,
   INVITATION_ACCEPT: (token: string) => `/api/invitations/${token}/accept`,

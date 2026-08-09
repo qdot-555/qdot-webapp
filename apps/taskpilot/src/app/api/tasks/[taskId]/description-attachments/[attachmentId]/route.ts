@@ -55,7 +55,7 @@ function toStoredRef(row: NonNullable<Awaited<ReturnType<typeof loadAttachmentRo
   };
 }
 
-export async function GET(_req: NextRequest, context: RouteContext) {
+export async function GET(req: NextRequest, context: RouteContext) {
   try {
     const user = await getServerUser();
     if (!user) {
@@ -63,6 +63,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     }
 
     const { taskId, attachmentId } = Params.parse(await context.params);
+    const inline = req.nextUrl.searchParams.get("inline") === "1";
 
     const access = await getTaskAccessContext(taskId, user.id);
     if (!access) {
@@ -91,10 +92,22 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       return NextResponse.redirect(download.url);
     }
 
+    const { isInlinePreviewContentType, safeContentTypeForInline } = await import(
+      "@/lib/files/preview"
+    );
+    const wantInline = inline && isInlinePreviewContentType(ref.contentType);
+    const contentType = wantInline
+      ? safeContentTypeForInline(ref.contentType)
+      : download.contentType;
+    const disposition = wantInline
+      ? `inline; filename="${encodeURIComponent(download.fileName || ref.fileName)}"`
+      : `attachment; filename="${encodeURIComponent(download.fileName || ref.fileName)}"`;
+
     const headers = new Headers({
-      "Content-Type": download.contentType,
+      "Content-Type": contentType,
       "Cache-Control": "no-store",
-      "Content-Disposition": `attachment; filename="${encodeURIComponent(download.fileName || ref.fileName)}"`,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Disposition": disposition,
     });
     if (download.contentLength != null) {
       headers.set("Content-Length", String(download.contentLength));
@@ -144,6 +157,16 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     } catch (storageErr) {
       // Still remove the DB row so the file disappears from the task UI.
       console.error("[description-attachments DELETE] storage remove failed", storageErr);
+    }
+
+    try {
+      const { deleteExplorerEntriesForAttachment } = await import("@/lib/files/index-writer");
+      await deleteExplorerEntriesForAttachment({
+        attachmentKind: "description",
+        attachmentId,
+      });
+    } catch (explorerErr) {
+      console.error("[file-explorer] delete description attachment index failed", explorerErr);
     }
 
     await db

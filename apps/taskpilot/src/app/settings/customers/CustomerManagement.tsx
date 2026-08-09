@@ -9,6 +9,7 @@ import {
   Building2,
   UserPlus,
   MoreHorizontal,
+  FolderOpen,
   Pencil,
   Trash2,
   Mail,
@@ -18,6 +19,9 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { APP_ROUTES } from "@/lib/app-routes";
+import { FILE_EXPLORER_ENABLED_PUBLIC } from "@/lib/files/feature";
+import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -195,6 +199,14 @@ function CustomerRow({ customer, onEdit, onDelete, onInvitePortal, isInviting }:
               <Pencil className="mr-2 h-4 w-4" />
               Edit
             </DropdownMenuItem>
+            {FILE_EXPLORER_ENABLED_PUBLIC ? (
+              <DropdownMenuItem asChild>
+                <Link href={APP_ROUTES.FILES_CUSTOMER(customer.id)}>
+                  <FolderOpen className="mr-2 h-4 w-4" />
+                  Browse files
+                </Link>
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem
               onClick={() => onInvitePortal(customer)}
               disabled={!!customer.userId || isInviting}
