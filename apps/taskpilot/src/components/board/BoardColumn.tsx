@@ -19,26 +19,18 @@ import { DroppableColumn } from "@/components/board/DroppableColumn";
 import { TaskCard } from "@/components/board/TaskCard";
 import type { ColumnDTO, TaskDTO } from "@/components/board/board-types";
 import {
-  BOARD_SORT_DEFAULT,
   BOARD_SORT_KINDS,
   BOARD_SORT_LABELS,
   type BoardSortKind,
 } from "@/lib/board-task-sort";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { Check, GripVertical, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { SortableContext } from "@dnd-kit/sortable";
 import type { TaskAddMode } from "@/lib/board-task-add-mode";
-
-export type BoardColumnColorScheme = {
-  bg: string;
-  border: string;
-  accent: string;
-};
 
 type BoardColumnProps = {
   column: ColumnDTO;
   tasks: TaskDTO[];
-  colorScheme: BoardColumnColorScheme;
   columnSort: BoardSortKind;
   readOnly: boolean;
   localTaskAddMode: TaskAddMode;
@@ -74,7 +66,6 @@ type BoardColumnProps = {
 export function BoardColumn({
   column: c,
   tasks: list,
-  colorScheme,
   columnSort,
   readOnly,
   localTaskAddMode,
@@ -112,28 +103,27 @@ export function BoardColumn({
 
   return (
     <div
-      className={`
-        relative flex h-full min-h-0 w-72 min-w-72 shrink-0 flex-col rounded-xl border-2
-        lg:w-80 lg:min-w-80
-        ${colorScheme.bg} ${colorScheme.border}
-        transition-colors duration-200
-      `}
+      className="relative flex h-full min-h-0 w-72 min-w-72 shrink-0 flex-col rounded-lg border border-border bg-muted/50 transition-colors duration-200 lg:w-80 lg:min-w-80"
       {...(tourAnchor ? { "data-tour": "board-columns" } : {})}
     >
       {isDeleting && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-xl bg-background/80 backdrop-blur-sm">
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg bg-background/80 backdrop-blur-sm">
           <LoadingSpinner size="lg" />
           <span className="text-sm font-medium text-muted-foreground">Deleting column...</span>
         </div>
       )}
-      <div className="flex-shrink-0 p-3 pb-2">
+      <div className="flex-shrink-0 px-2.5 pb-1.5 pt-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <div className={`h-2 w-2 shrink-0 rounded-full ${colorScheme.accent}`} />
-            <h3 className="truncate text-sm font-semibold tracking-tight">{c.name}</h3>
+            <h3 className="truncate text-sm font-medium tracking-tight text-foreground">
+              {c.name}
+            </h3>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <Badge variant="secondary" className="h-5 min-w-[20px] justify-center text-xs font-medium">
+            <Badge
+              variant="secondary"
+              className="h-5 min-w-[20px] justify-center bg-muted px-1.5 text-[11px] font-normal text-muted-foreground"
+            >
               {list.length}
             </Badge>
             {!readOnly && (
@@ -197,12 +187,12 @@ export function BoardColumn({
           </div>
         </div>
         {sortBlocksDrag && !readOnly ? (
-          <div className="mt-2 flex flex-wrap items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-900 dark:text-amber-200">
+          <div className="mt-2 flex flex-wrap items-center gap-1 rounded-md border border-border bg-muted/80 px-2 py-1.5 text-[10px] text-muted-foreground">
             <span>Sorted by {BOARD_SORT_LABELS[columnSort]} — drag disabled.</span>
             <Button
               type="button"
               variant="link"
-              className="h-auto p-0 text-[10px] font-medium text-amber-900 underline dark:text-amber-200"
+              className="h-auto p-0 text-[10px] font-medium text-foreground underline"
               onClick={() => onSortChange("manual")}
             >
               Use manual order
@@ -218,7 +208,7 @@ export function BoardColumn({
         }
         sourceColumnName={sourceColumnName}
         targetColumnName={c.name}
-        footerClassName={`${colorScheme.bg} supports-[backdrop-filter]:backdrop-blur-sm`}
+        footerClassName="bg-muted/50"
         footer={
           showQuickAddFooter ? (
             <div
@@ -241,7 +231,7 @@ export function BoardColumn({
                       }
                       if (e.key === "Escape") onQuickAddChange("");
                     }}
-                    className="h-8 min-w-0 flex-1 text-sm"
+                    className="h-8 min-w-0 flex-1 bg-background text-sm"
                     aria-label={`Add task to ${c.name}`}
                   />
                   {quickAddBusy ? <LoadingSpinner size="sm" className="shrink-0" /> : null}
@@ -261,9 +251,9 @@ export function BoardColumn({
               ) : null}
               <Button
                 type="button"
-                variant={localTaskAddMode === "dialog_only" ? "outline" : "ghost"}
+                variant="ghost"
                 size="sm"
-                className={`h-8 shrink-0 gap-1.5 text-muted-foreground hover:text-primary ${
+                className={`h-8 shrink-0 gap-1 text-muted-foreground hover:text-foreground ${
                   localTaskAddMode === "dialog_only" ? "px-2.5" : "w-8 px-0"
                 }`}
                 title="Open full task form"
@@ -275,7 +265,7 @@ export function BoardColumn({
                   className={
                     localTaskAddMode === "dialog_only"
                       ? "text-xs font-medium"
-                      : "sr-only sm:not-sr-only sm:text-xs sm:font-medium"
+                      : "sr-only"
                   }
                 >
                   {localTaskAddMode === "dialog_only" ? "Add task" : "Full form"}
@@ -287,8 +277,10 @@ export function BoardColumn({
       >
         <SortableContext items={list.map((t) => t.id)}>
           {list.length === 0 ? (
-            boardIsEmpty && !isPrimaryColumn ? null : boardIsEmpty && isPrimaryColumn && (restrictedToAssigned || !readOnly) ? (
-              <div className="rounded-lg border-2 border-dashed border-muted-foreground/25 bg-background/60 p-6 text-center">
+            boardIsEmpty && !isPrimaryColumn ? null : boardIsEmpty &&
+              isPrimaryColumn &&
+              (restrictedToAssigned || !readOnly) ? (
+              <div className="rounded-md border border-dashed border-border/60 bg-card/60 p-5 text-center">
                 {restrictedToAssigned ? (
                   <>
                     <p className="text-sm font-medium text-foreground">
@@ -322,9 +314,9 @@ export function BoardColumn({
                 )}
               </div>
             ) : (
-              <div className="rounded-lg border-2 border-dashed border-muted-foreground/20 p-4 text-center">
+              <div className="rounded-md border border-dashed border-border/60 p-3 text-center">
                 <p className="text-xs text-muted-foreground">No tasks</p>
-                <p className="mt-1 text-xs text-muted-foreground/60">
+                <p className="mt-1 text-xs text-muted-foreground/70">
                   {readOnly
                     ? "Nothing in this column"
                     : localTaskAddMode === "none" || c.quickAddEnabled === false

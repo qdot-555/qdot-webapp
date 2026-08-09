@@ -71,7 +71,7 @@ export function PriorityChip({ priority }: { priority?: string | null }) {
 
 export function StatusChip({ label }: { label: string }) {
   return (
-    <span className="inline-flex items-center rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+    <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
       {label}
     </span>
   );

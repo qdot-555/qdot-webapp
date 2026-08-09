@@ -36,7 +36,7 @@ export function TaskCustomersSection({
               <li
                 key={customer.id}
                 className={cn(
-                  "relative rounded-lg bg-muted/40 px-4 py-3.5 transition-colors",
+                  "relative rounded-lg bg-muted/40 px-3 py-2.5 transition-colors",
                   interactive && "hover:bg-muted/60 hover:ring-1 hover:ring-border"
                 )}
               >
@@ -107,7 +107,7 @@ export function TaskCustomersSection({
                     <CustomerPhoneQr
                       phoneNumber={phone}
                       customerName={customer.customerName}
-                      size={72}
+                      size={48}
                       className="pointer-events-auto"
                     />
                   ) : null}

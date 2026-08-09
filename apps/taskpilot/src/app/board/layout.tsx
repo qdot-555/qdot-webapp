@@ -25,7 +25,7 @@ export default async function BoardLayout({
   const displayName = profileRow?.displayName || user.email;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-gradient-to-b from-primary/[0.04] to-background">
+    <div className="flex h-screen flex-col overflow-hidden bg-background">
       {/* Top Navigation Bar */}
       <DashboardHeader
         userName={displayName}

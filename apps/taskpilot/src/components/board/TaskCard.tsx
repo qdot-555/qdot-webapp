@@ -21,15 +21,9 @@ import {
   PRIORITY_LABELS,
   PRIORITY_PILL,
   priorityKey,
+  showPriorityOnCard,
 } from "@/lib/task-priority-styles";
 import { cn } from "@/lib/utils";
-
-const PRIORITY_ACCENT: Record<string, string> = {
-  low: "from-emerald-500/80 to-emerald-500/20",
-  medium: "from-amber-500/80 to-amber-500/20",
-  high: "from-orange-500/80 to-orange-500/20",
-  urgent: "from-red-500/90 to-red-500/25",
-};
 
 function TimeTrackingStrip({
   loggedMinutes,
@@ -43,7 +37,6 @@ function TimeTrackingStrip({
   const hasEstimate = originalEstimateMinutes != null && originalEstimateMinutes > 0;
   const ratio = hasEstimate ? loggedMinutes / (originalEstimateMinutes as number) : 0;
   const over = hasEstimate && loggedMinutes > (originalEstimateMinutes as number);
-  const near = hasEstimate && !over && ratio >= 0.9;
   const fillPercent = hasEstimate
     ? Math.min(ratio, 1) * 100
     : loggedMinutes > 0
@@ -53,13 +46,7 @@ function TimeTrackingStrip({
     ? loggedMinutes - (originalEstimateMinutes as number)
     : 0;
 
-  const barColor = over
-    ? "bg-red-500"
-    : near
-      ? "bg-amber-500"
-      : hasEstimate
-        ? "bg-emerald-500"
-        : "bg-muted-foreground/40";
+  const barColor = over ? "bg-destructive/70" : "bg-muted-foreground/45";
 
   const summaryText = hasEstimate
     ? `${formatDurationShort(loggedMinutes)} / ${formatDurationShort(originalEstimateMinutes)}`
@@ -73,7 +60,7 @@ function TimeTrackingStrip({
   return (
     <div className="space-y-1">
       <div
-        className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        className="relative h-0.5 w-full overflow-hidden rounded-full bg-muted"
         role="progressbar"
         aria-valuenow={hasEstimate ? Math.round(ratio * 100) : 0}
         aria-valuemin={0}
@@ -85,16 +72,12 @@ function TimeTrackingStrip({
           style={{ width: `${fillPercent}%` }}
         />
       </div>
-      <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground tabular-nums">
-        <span
-          className={
-            over ? "font-medium text-red-700 dark:text-red-400" : undefined
-          }
-        >
+      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+        <span className={over ? "font-normal text-destructive/80" : undefined}>
           {summaryText}
         </span>
         {over ? (
-          <span className="font-medium text-red-700 dark:text-red-400">
+          <span className="font-normal text-destructive/80">
             · {formatDurationShort(overByMinutes)} over
           </span>
         ) : null}
@@ -122,7 +105,7 @@ function MetaChip({
     <span
       title={title}
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none",
+        "inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-none",
         "bg-muted/70 text-muted-foreground ring-1 ring-inset ring-border/50",
         className
       )}
@@ -200,15 +183,13 @@ export function TaskCard({
     scale: isDragging ? 1.02 : 1,
   };
   const pKey = priorityKey(priority);
+  const showPriority = showPriorityOnCard(priority);
   const priorityDot = PRIORITY_DOT[pKey];
   const priorityPill = PRIORITY_PILL[pKey];
   const priorityLabel = PRIORITY_LABELS[pKey];
   const priorityLabelShort = priorityLabel === "Medium" ? "Med" : priorityLabel;
   const dueDisplay = formatDueDateOnCard(dueDate);
   const isOverdue = dueDisplay?.overdueDays != null;
-  const accentGradient = isOverdue
-    ? "from-red-500 to-red-500/30"
-    : PRIORITY_ACCENT[pKey] ?? PRIORITY_ACCENT.medium;
 
   const openTask = () => {
     if (suppressOpenAfterDragRef.current) {
@@ -251,7 +232,7 @@ export function TaskCard({
       : undefined;
 
   const hasCompactMeta =
-    Boolean(priority) ||
+    showPriority ||
     Boolean(customerDisplayLabel) ||
     commentCountValue > 0 ||
     Boolean(dueDisplay);
@@ -276,12 +257,12 @@ export function TaskCard({
       onKeyDown={handleCardKeyDown}
       style={style}
       className={cn(
-        "group/card relative mb-1.5 overflow-hidden rounded-lg border text-sm text-left",
-        "bg-card/95 shadow-sm backdrop-blur-[2px]",
+        "group/card relative mb-1.5 overflow-hidden rounded-lg border border-border text-left text-sm",
+        "bg-card shadow-none",
         "transition-[box-shadow,border-color,transform] duration-200 ease-out",
-        "hover:border-primary/25 hover:shadow-md",
-        isOverdue && !expanded && "border-l-[3px] border-l-red-500/80",
-        isDragging && "z-10 shadow-lg ring-2 ring-primary/20",
+        "hover:border-border hover:shadow-sm",
+        isOverdue && "border-l-2 border-l-destructive/50",
+        isDragging && "z-10 shadow-sm",
         isMoveSaving && "pointer-events-none",
         dragEnabled && "cursor-grab touch-none select-none active:cursor-grabbing",
         onClick &&
@@ -289,20 +270,9 @@ export function TaskCard({
           "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         dragEnabled &&
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-        expanded &&
-          "border-primary/25 shadow-md ring-1 ring-primary/10 bg-gradient-to-b from-card to-muted/20"
+        expanded && "border-border shadow-sm"
       )}
     >
-      {/* Priority / overdue accent rail */}
-      <div
-        className={cn(
-          "pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-gradient-to-b opacity-0 transition-opacity duration-200",
-          accentGradient,
-          (expanded || isOverdue) && "opacity-100"
-        )}
-        aria-hidden
-      />
-
       {isMoveSaving && (
         <div className="absolute right-2 top-2 z-10" aria-hidden>
           <LoadingSpinner size="sm" />
@@ -338,7 +308,7 @@ export function TaskCard({
                     "opacity-0 transition-[opacity,background-color,color,transform] duration-150",
                     "group-hover/card:opacity-100 hover:bg-muted hover:text-foreground",
                     "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    expanded && "opacity-100 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
+                    expanded && "opacity-100 bg-muted text-foreground"
                   )}
                   aria-expanded={expanded}
                   aria-label={expanded ? "Show less" : "Show more"}
@@ -365,14 +335,14 @@ export function TaskCard({
 
           {/* Compact meta — icon row */}
           {!expanded && hasCompactMeta ? (
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-              {priority ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+              {showPriority ? (
                 <span
                   className="inline-flex items-center gap-1"
                   title={`Priority: ${priorityLabelShort}`}
                 >
                   <span
-                    className={cn("h-2 w-2 shrink-0 rounded-full", priorityDot)}
+                    className={cn("h-1.5 w-1.5 shrink-0 rounded-full", priorityDot)}
                     aria-hidden
                   />
                   <span className="sr-only">{priorityLabelShort}</span>
@@ -395,9 +365,8 @@ export function TaskCard({
               {dueDisplay ? (
                 <span
                   className={cn(
-                    "tabular-nums",
-                    dueDisplay.overdueDays != null &&
-                      "font-medium text-red-700 dark:text-red-400"
+                    "tabular-nums font-normal",
+                    dueDisplay.overdueDays != null && "text-destructive/80"
                   )}
                   title={dueDisplay.ariaLabel}
                 >
@@ -419,7 +388,7 @@ export function TaskCard({
               )}
             >
               <div className="flex flex-wrap items-center gap-1.5">
-                {priority ? (
+                {showPriority || priority ? (
                   <MetaChip
                     className={cn(priorityPill, "ring-0")}
                     title={`Priority: ${priorityLabel}`}
@@ -442,12 +411,12 @@ export function TaskCard({
                     title={dueDisplay.ariaLabel}
                     className={
                       dueDisplay.overdueDays != null
-                        ? "bg-red-500/10 text-red-800 ring-red-500/20 dark:text-red-300"
+                        ? "bg-destructive/10 text-destructive/80 ring-destructive/15"
                         : undefined
                     }
                   >
                     <CalendarDays className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                    <span className="tabular-nums">
+                    <span className="tabular-nums font-normal">
                       {dueDisplay.dateShort}
                       {dueDisplay.overdueDays != null
                         ? ` · ${dueDisplay.overdueDays === 1 ? "1d late" : `${dueDisplay.overdueDays}d late`}`
@@ -466,7 +435,7 @@ export function TaskCard({
               </div>
 
               {hasDescription ? (
-                <div className="relative overflow-hidden rounded-lg bg-muted/40 ring-1 ring-inset ring-border/40">
+                <div className="relative overflow-hidden rounded-md bg-muted/40 ring-1 ring-inset ring-border/40">
                   <div className="line-clamp-5 max-h-[7.5rem] overflow-hidden px-2.5 py-2 text-xs leading-relaxed text-muted-foreground [&_.rich-text-content]:text-xs [&_.rich-text-content]:leading-relaxed [&_p]:mb-1 [&_p:last-child]:mb-0">
                     <RichTextContent
                       value={description}
@@ -492,14 +461,14 @@ export function TaskCard({
 
           {assignees && assignees.length > 0 ? (
             <div
-              className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+              className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground"
               title={assignees.map((a) => a.displayName ?? "Unknown").join(", ")}
             >
               <div className="flex shrink-0 -space-x-1.5">
                 {assignees.slice(0, 3).map((a) => (
                   <Avatar
                     key={a.userId}
-                    className="h-5 w-5 ring-1 ring-border/60 ring-offset-0"
+                    className="h-5 w-5 ring-1 ring-border ring-offset-0"
                   >
                     <AvatarImage src={a.avatarUrl ?? undefined} />
                     <AvatarFallback className="text-[9px]">
@@ -508,7 +477,7 @@ export function TaskCard({
                   </Avatar>
                 ))}
                 {assignees.length > 3 ? (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-muted text-[9px] font-medium ring-1 ring-border/60">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-muted text-[9px] font-medium ring-1 ring-border">
                     +{assignees.length - 3}
                   </span>
                 ) : null}

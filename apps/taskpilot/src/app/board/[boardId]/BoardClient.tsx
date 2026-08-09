@@ -1094,7 +1094,7 @@ export default function BoardClient({
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-3.5rem)] bg-muted/30">
+    <div className="flex h-[calc(100vh-3.5rem)] flex-col bg-background">
       <BoardToolbar
         boardId={boardId}
         boardName={localBoardName}
@@ -1202,15 +1202,6 @@ export default function BoardClient({
               return null;
             }
             const columnSort = columnSortKinds[c.id] ?? BOARD_SORT_DEFAULT;
-            const columnColors = [
-              { bg: "bg-primary/5", border: "border-primary/25", accent: "bg-primary" },
-              { bg: "bg-blue-50", border: "border-blue-200", accent: "bg-blue-500" },
-              { bg: "bg-emerald-50", border: "border-emerald-200", accent: "bg-emerald-500" },
-              { bg: "bg-amber-50", border: "border-amber-200", accent: "bg-amber-500" },
-              { bg: "bg-violet-50", border: "border-violet-200", accent: "bg-violet-500" },
-              { bg: "bg-rose-50", border: "border-rose-200", accent: "bg-rose-500" },
-            ];
-            const colorScheme = columnColors[index % columnColors.length];
 
             return (
               <BoardColumn
@@ -1229,7 +1220,6 @@ export default function BoardClient({
                 }
                 column={c}
                 tasks={list}
-                colorScheme={colorScheme}
                 columnSort={columnSort}
                 readOnly={readOnly}
                 localTaskAddMode={localTaskAddMode}
@@ -1279,9 +1269,9 @@ export default function BoardClient({
             <button
               type="button"
               onClick={() => setOpenAddColumn(true)}
-              className="flex h-auto min-h-[120px] w-72 min-w-72 shrink-0 flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-muted-foreground/25 bg-muted/10 p-6 text-muted-foreground transition-all hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
+              className="flex h-auto min-h-[120px] w-72 min-w-72 shrink-0 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border p-6 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
             >
-              <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-dashed border-current">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full border border-dashed border-border">
                 <Plus className="h-5 w-5" />
               </div>
               <span className="text-sm font-medium">Create column</span>
