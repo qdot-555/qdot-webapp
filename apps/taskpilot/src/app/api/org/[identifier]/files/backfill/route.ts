@@ -1,14 +1,18 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { db } from "@/data/store";
 import { auditLog } from "@/db/schema";
 import { requireFileExplorerAdmin } from "@/lib/files/auth";
+import { filesApiError } from "@/lib/files/http";
 import { advanceBackfillForOrg, startOrResumeBackfill } from "@/lib/files/backfill";
+
+const Params = z.object({ identifier: z.string().uuid() });
 
 type Ctx = { params: Promise<{ identifier: string }> };
 
 export async function POST(_req: Request, context: Ctx) {
   try {
-    const { identifier } = await context.params;
+    const { identifier } = Params.parse(await context.params);
     const auth = await requireFileExplorerAdmin(identifier);
     if ("error" in auth) return auth.error;
 
@@ -30,7 +34,6 @@ export async function POST(_req: Request, context: Ctx) {
 
     return NextResponse.json({ ok: true, started, ...progress });
   } catch (e) {
-    console.error("[files/backfill]", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return filesApiError("files/backfill", e);
   }
 }

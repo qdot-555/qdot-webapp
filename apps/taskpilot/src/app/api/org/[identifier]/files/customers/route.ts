@@ -1,25 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireFileExplorerAdmin } from "@/lib/files/auth";
+import { filesApiError } from "@/lib/files/http";
 import { listExplorerCustomers } from "@/lib/files/queries";
+import { resolveExplorerWorkspaceFilter } from "@/lib/files/workspace";
+
+const Params = z.object({ identifier: z.string().uuid() });
 
 type Ctx = { params: Promise<{ identifier: string }> };
 
 export async function GET(req: NextRequest, context: Ctx) {
   try {
-    const { identifier } = await context.params;
+    const { identifier } = Params.parse(await context.params);
     const auth = await requireFileExplorerAdmin(identifier);
     if ("error" in auth) return auth.error;
 
-    const workspaceId = req.nextUrl.searchParams.get("workspaceId");
-    const q = req.nextUrl.searchParams.get("q");
+    const ws = await resolveExplorerWorkspaceFilter(
+      identifier,
+      req.nextUrl.searchParams.get("workspaceId")
+    );
+    if ("error" in ws) return ws.error;
+
     const data = await listExplorerCustomers({
       orgId: identifier,
-      workspaceId,
-      q,
+      workspaceId: ws.workspaceId,
+      q: req.nextUrl.searchParams.get("q"),
     });
     return NextResponse.json({ ok: true, ...data });
   } catch (e) {
-    console.error("[files/customers]", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return filesApiError("files/customers", e);
   }
 }

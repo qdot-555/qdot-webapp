@@ -39,9 +39,14 @@ export async function ensureBackfillCheckpoint(orgId: string) {
   return row!;
 }
 
-export async function getBackfillPhase(orgId: string): Promise<string> {
-  const cp = await ensureBackfillCheckpoint(orgId);
-  return cp.phase;
+/** Read-only phase lookup — does not insert checkpoints (GET-safe). */
+export async function getBackfillPhase(orgId: string): Promise<string | null> {
+  const [existing] = await db
+    .select({ phase: fileExplorerBackfillCheckpoint.phase })
+    .from(fileExplorerBackfillCheckpoint)
+    .where(eq(fileExplorerBackfillCheckpoint.orgId, orgId))
+    .limit(1);
+  return existing?.phase ?? null;
 }
 
 export async function startOrResumeBackfill(orgId: string): Promise<{ phase: string }> {

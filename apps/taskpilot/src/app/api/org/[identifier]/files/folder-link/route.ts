@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireFileExplorerAdmin } from "@/lib/files/auth";
+import { filesApiError } from "@/lib/files/http";
 import { assertCustomerInOrg } from "@/lib/files/queries";
 import { getActiveStorageConnection, getFolderMapEntry } from "@/lib/storage/connections";
 import {
@@ -13,6 +14,7 @@ import { isSafeDriveExternalUrl } from "@/lib/storage/policy";
 import { driveGetMeta } from "@/lib/storage/adapters/google-drive/client";
 import { getFreshAccessToken } from "@/lib/storage/adapters/google-drive/tokens";
 
+const Params = z.object({ identifier: z.string().uuid() });
 const Query = z.object({
   customerId: z.string().uuid(),
   fyKey: z.string().optional(),
@@ -22,7 +24,7 @@ type Ctx = { params: Promise<{ identifier: string }> };
 
 export async function GET(req: NextRequest, context: Ctx) {
   try {
-    const { identifier } = await context.params;
+    const { identifier } = Params.parse(await context.params);
     const auth = await requireFileExplorerAdmin(identifier);
     if ("error" in auth) return auth.error;
 
@@ -55,7 +57,6 @@ export async function GET(req: NextRequest, context: Ctx) {
         meta.webViewLink && isSafeDriveExternalUrl(meta.webViewLink) ? meta.webViewLink : null;
     }
 
-    // Touch folder map for fy if present
     if (q.fyKey) {
       await getFolderMapEntry(
         conn.id,
@@ -65,12 +66,11 @@ export async function GET(req: NextRequest, context: Ctx) {
       );
     }
 
-    if (!url) {
+    if (!url || !isSafeDriveExternalUrl(url)) {
       return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     }
     return NextResponse.json({ ok: true, url, displayPath: resolved.displayPath });
   } catch (e) {
-    console.error("[files/folder-link]", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return filesApiError("files/folder-link", e);
   }
 }

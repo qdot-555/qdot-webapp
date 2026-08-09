@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireFileExplorerAdmin } from "@/lib/files/auth";
+import { filesApiError } from "@/lib/files/http";
 import { assertCustomerInOrg, listExplorerFys } from "@/lib/files/queries";
+import { resolveExplorerWorkspaceFilter } from "@/lib/files/workspace";
 
 const Params = z.object({
   identifier: z.string().uuid(),
@@ -21,15 +23,19 @@ export async function GET(req: NextRequest, context: Ctx) {
       return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     }
 
-    const workspaceId = req.nextUrl.searchParams.get("workspaceId");
+    const ws = await resolveExplorerWorkspaceFilter(
+      parsed.identifier,
+      req.nextUrl.searchParams.get("workspaceId")
+    );
+    if ("error" in ws) return ws.error;
+
     const data = await listExplorerFys({
       orgId: parsed.identifier,
       customerId: parsed.customerId,
-      workspaceId,
+      workspaceId: ws.workspaceId,
     });
     return NextResponse.json({ ok: true, ...data });
   } catch (e) {
-    console.error("[files/fys]", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return filesApiError("files/fys", e);
   }
 }

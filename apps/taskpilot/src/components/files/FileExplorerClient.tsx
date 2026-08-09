@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -14,8 +14,10 @@ import {
 import { toast } from "sonner";
 import { API } from "@/lib/api-paths";
 import { APP_ROUTES } from "@/lib/app-routes";
+import { useBusyState } from "@/lib/hooks/useBusyState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
@@ -68,6 +70,30 @@ function formatBytes(n: number) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function CustomerListSkeleton() {
+  return (
+    <div className="space-y-2" aria-hidden>
+      {Array.from({ length: 6 }).map((_, i) => (
+        <div key={i} className="space-y-1.5 rounded-lg px-3 py-2">
+          <Skeleton className="h-4 w-32" />
+          <Skeleton className="h-3 w-24" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FilesTableSkeleton() {
+  return (
+    <div className="space-y-2 rounded-lg border p-3" aria-hidden>
+      <Skeleton className="h-8 w-full" />
+      {Array.from({ length: 5 }).map((_, i) => (
+        <Skeleton key={i} className="h-10 w-full" />
+      ))}
+    </div>
+  );
+}
+
 export function FileExplorerClient(props: {
   orgId: string;
   initialCustomerId?: string | null;
@@ -89,18 +115,48 @@ export function FileExplorerClient(props: {
   const [fys, setFys] = useState<FyRow[]>([]);
   const [fyKey, setFyKey] = useState<string | null>(props.initialFyKey ?? null);
   const [files, setFiles] = useState<FileRow[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [provider, setProvider] = useState<string>("all");
   const [fileQ, setFileQ] = useState("");
   const [loadingCustomers, setLoadingCustomers] = useState(true);
+  const [loadingFys, setLoadingFys] = useState(false);
   const [loadingFiles, setLoadingFiles] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasLoadedFilesOnce, setHasLoadedFilesOnce] = useState(false);
   const [previewFile, setPreviewFile] = useState<FileRow | null>(null);
+  const { busy: driveBusy, run: runDrive } = useBusyState();
+
+  const customersAbort = useRef<AbortController | null>(null);
+  const fysAbort = useRef<AbortController | null>(null);
+  const filesAbort = useRef<AbortController | null>(null);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === selectedCustomerId) ?? null,
     [customers, selectedCustomerId]
   );
 
+  const selectedFyLabel = useMemo(() => {
+    if (!fyKey) return null;
+    return fys.find((f) => f.fyKey === fyKey)?.fyLabel ?? `FY ${fyKey}`;
+  }, [fys, fyKey]);
+
+  const hasActiveFileFilters = Boolean(
+    taskIdFilter || fileQ.trim().length >= 2 || provider !== "all"
+  );
+
+  // Soft-nav prop sync (App Router may reuse this client instance)
+  useEffect(() => {
+    setSelectedCustomerId(props.initialCustomerId ?? null);
+  }, [props.initialCustomerId]);
+
+  useEffect(() => {
+    if (props.initialFyKey) setFyKey(props.initialFyKey);
+  }, [props.initialFyKey]);
+
   const loadCustomers = useCallback(async () => {
+    customersAbort.current?.abort();
+    const ac = new AbortController();
+    customersAbort.current = ac;
     setLoadingCustomers(true);
     try {
       const sp = new URLSearchParams();
@@ -108,15 +164,18 @@ export function FileExplorerClient(props: {
       if (customerQ.trim().length >= 2) sp.set("q", customerQ.trim());
       const res = await fetch(`${API.ORG_FILES_CUSTOMERS(props.orgId)}?${sp}`, {
         credentials: "include",
+        signal: ac.signal,
       });
       const json = await res.json();
       if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load customers");
+      if (ac.signal.aborted) return;
       setCustomers(json.customers ?? []);
       setBackfillPhase(json.backfillPhase ?? null);
     } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return;
       toast.error(e instanceof Error ? e.message : "Failed to load customers");
     } finally {
-      setLoadingCustomers(false);
+      if (!ac.signal.aborted) setLoadingCustomers(false);
     }
   }, [props.orgId, workspaceId, customerQ]);
 
@@ -127,7 +186,11 @@ export function FileExplorerClient(props: {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "/" && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
+      if (
+        e.key === "/" &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement)
+      ) {
         e.preventDefault();
         document.getElementById("files-customer-search")?.focus();
       }
@@ -138,19 +201,42 @@ export function FileExplorerClient(props: {
 
   const loadFys = useCallback(
     async (customerId: string) => {
-      const sp = new URLSearchParams();
-      if (workspaceId) sp.set("workspaceId", workspaceId);
-      const res = await fetch(
-        `${API.ORG_FILES_CUSTOMER_FYS(props.orgId, customerId)}?${sp}`,
-        { credentials: "include" }
-      );
-      const json = await res.json();
-      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load financial years");
-      setFys(json.fys ?? []);
-      const nextFy = props.initialFyKey && (json.fys ?? []).some((f: FyRow) => f.fyKey === props.initialFyKey)
-        ? props.initialFyKey
-        : json.defaultFyKey;
-      setFyKey(nextFy);
+      fysAbort.current?.abort();
+      const ac = new AbortController();
+      fysAbort.current = ac;
+      setLoadingFys(true);
+      setHasLoadedFilesOnce(false);
+      setFiles([]);
+      setNextCursor(null);
+      try {
+        const sp = new URLSearchParams();
+        if (workspaceId) sp.set("workspaceId", workspaceId);
+        const res = await fetch(
+          `${API.ORG_FILES_CUSTOMER_FYS(props.orgId, customerId)}?${sp}`,
+          { credentials: "include", signal: ac.signal }
+        );
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load financial years");
+        if (ac.signal.aborted) return;
+        const nextFys = (json.fys ?? []) as FyRow[];
+        setFys(nextFys);
+        if (nextFys.length === 0) {
+          setFyKey(null);
+          return;
+        }
+        const preferred =
+          props.initialFyKey && nextFys.some((f) => f.fyKey === props.initialFyKey)
+            ? props.initialFyKey
+            : (json.defaultFyKey as string | null);
+        setFyKey(preferred && nextFys.some((f) => f.fyKey === preferred) ? preferred : nextFys[0]!.fyKey);
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        toast.error(e instanceof Error ? e.message : "Failed to load FYs");
+        setFys([]);
+        setFyKey(null);
+      } finally {
+        if (!ac.signal.aborted) setLoadingFys(false);
+      }
     },
     [props.orgId, props.initialFyKey, workspaceId]
   );
@@ -158,99 +244,135 @@ export function FileExplorerClient(props: {
   useEffect(() => {
     if (!selectedCustomerId) {
       setFys([]);
+      setFyKey(null);
       setFiles([]);
+      setNextCursor(null);
+      setHasLoadedFilesOnce(false);
       return;
     }
-    void loadFys(selectedCustomerId).catch((e) =>
-      toast.error(e instanceof Error ? e.message : "Failed to load FYs")
-    );
+    void loadFys(selectedCustomerId);
   }, [selectedCustomerId, loadFys]);
 
-  const loadFiles = useCallback(async () => {
-    if (!selectedCustomerId || !fyKey) return;
-    setLoadingFiles(true);
-    try {
-      const sp = new URLSearchParams();
-      if (workspaceId) sp.set("workspaceId", workspaceId);
-      if (fileQ.trim().length >= 2) sp.set("q", fileQ.trim());
-      if (provider !== "all") sp.set("provider", provider);
-      if (taskIdFilter) sp.set("taskId", taskIdFilter);
-      const res = await fetch(
-        `${API.ORG_FILES_CUSTOMER_FY(props.orgId, selectedCustomerId, fyKey)}?${sp}`,
-        { credentials: "include" }
-      );
-      const json = await res.json();
-      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load files");
-      const list = (json.files ?? []) as FileRow[];
-      setFiles(list);
-      if (highlightAttachmentId) {
-        const hit = list.find((f) => f.attachmentId === highlightAttachmentId);
-        if (hit && autoPreview && hit.previewMode !== "none") setPreviewFile(hit);
+  const loadFiles = useCallback(
+    async (opts?: { cursor?: string | null; append?: boolean }) => {
+      if (!selectedCustomerId || !fyKey) return;
+      filesAbort.current?.abort();
+      const ac = new AbortController();
+      filesAbort.current = ac;
+      const append = Boolean(opts?.append);
+      if (append) setLoadingMore(true);
+      else setLoadingFiles(true);
+      try {
+        const sp = new URLSearchParams();
+        if (workspaceId) sp.set("workspaceId", workspaceId);
+        if (fileQ.trim().length >= 2) sp.set("q", fileQ.trim());
+        if (provider !== "all") sp.set("provider", provider);
+        if (taskIdFilter) sp.set("taskId", taskIdFilter);
+        if (opts?.cursor) sp.set("cursor", opts.cursor);
+        sp.set("limit", "50");
+        const res = await fetch(
+          `${API.ORG_FILES_CUSTOMER_FY(props.orgId, selectedCustomerId, fyKey)}?${sp}`,
+          { credentials: "include", signal: ac.signal }
+        );
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load files");
+        if (ac.signal.aborted) return;
+        const list = (json.files ?? []) as FileRow[];
+        setFiles((prev) => (append ? [...prev, ...list] : list));
+        setNextCursor(json.nextCursor ?? null);
+        setHasLoadedFilesOnce(true);
+        if (!append && highlightAttachmentId) {
+          const hit = list.find((f) => f.attachmentId === highlightAttachmentId);
+          if (hit && autoPreview && hit.previewMode !== "none") setPreviewFile(hit);
+        }
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        toast.error(e instanceof Error ? e.message : "Failed to load files");
+        if (!append) {
+          setFiles([]);
+          setNextCursor(null);
+        }
+      } finally {
+        if (!ac.signal.aborted) {
+          setLoadingFiles(false);
+          setLoadingMore(false);
+        }
       }
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to load files");
-    } finally {
-      setLoadingFiles(false);
-    }
-  }, [
-    props.orgId,
-    selectedCustomerId,
-    fyKey,
-    workspaceId,
-    fileQ,
-    provider,
-    taskIdFilter,
-    highlightAttachmentId,
-    autoPreview,
-  ]);
+    },
+    [
+      props.orgId,
+      selectedCustomerId,
+      fyKey,
+      workspaceId,
+      fileQ,
+      provider,
+      taskIdFilter,
+      highlightAttachmentId,
+      autoPreview,
+    ]
+  );
 
   useEffect(() => {
+    if (!selectedCustomerId || !fyKey) return;
     const t = setTimeout(() => void loadFiles(), 200);
     return () => clearTimeout(t);
-  }, [loadFiles]);
+  }, [selectedCustomerId, fyKey, loadFiles]);
 
   const navigateCustomer = (customerId: string) => {
     setSelectedCustomerId(customerId);
     const sp = new URLSearchParams(searchParams.toString());
+    sp.delete("taskId");
+    sp.delete("attachmentId");
+    sp.delete("autoPreview");
     router.push(`${APP_ROUTES.FILES_CUSTOMER(customerId)}?${sp}`);
   };
 
   const navigateFy = (next: string) => {
-    if (!selectedCustomerId) return;
+    if (!selectedCustomerId || !next) return;
     setFyKey(next);
+    setHasLoadedFilesOnce(false);
     const sp = new URLSearchParams(searchParams.toString());
     router.push(`${APP_ROUTES.FILES_CUSTOMER_FY(selectedCustomerId, next)}?${sp}`);
   };
 
-  const clearWorkspaceFilter = () => {
+  const clearQueryParam = (key: string) => {
     const sp = new URLSearchParams(searchParams.toString());
-    sp.delete("workspaceId");
+    sp.delete(key);
     const base = selectedCustomerId
       ? fyKey
         ? APP_ROUTES.FILES_CUSTOMER_FY(selectedCustomerId, fyKey)
         : APP_ROUTES.FILES_CUSTOMER(selectedCustomerId)
       : APP_ROUTES.FILES;
-    router.push(`${base}?${sp}`);
+    router.push(sp.toString() ? `${base}?${sp}` : base);
   };
 
-  const openFolderInDrive = async () => {
-    if (!selectedCustomerId) return;
-    const sp = new URLSearchParams({ customerId: selectedCustomerId });
-    if (fyKey) sp.set("fyKey", fyKey);
-    const res = await fetch(`${API.ORG_FILES_FOLDER_LINK(props.orgId)}?${sp}`, {
-      credentials: "include",
+  const openFolderInDrive = () =>
+    runDrive(async () => {
+      if (!selectedCustomerId) return;
+      try {
+        const sp = new URLSearchParams({ customerId: selectedCustomerId });
+        if (fyKey) sp.set("fyKey", fyKey);
+        const res = await fetch(`${API.ORG_FILES_FOLDER_LINK(props.orgId)}?${sp}`, {
+          credentials: "include",
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json.ok || !json.url) {
+          toast.error(
+            res.status === 404
+              ? "Google Drive is not connected or this folder is unavailable"
+              : "Drive folder unavailable"
+          );
+          return;
+        }
+        if (!isSafeDriveExternalUrl(json.url)) {
+          toast.error("Unsafe Drive URL");
+          return;
+        }
+        window.open(json.url, "_blank", "noopener,noreferrer");
+      } catch {
+        toast.error("Drive folder unavailable");
+      }
     });
-    const json = await res.json();
-    if (!res.ok || !json.ok || !json.url) {
-      toast.error("Drive folder unavailable");
-      return;
-    }
-    if (!isSafeDriveExternalUrl(json.url)) {
-      toast.error("Unsafe Drive URL");
-      return;
-    }
-    window.open(json.url, "_blank", "noopener,noreferrer");
-  };
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] flex-col md:flex-row">
@@ -263,8 +385,28 @@ export function FileExplorerClient(props: {
           {workspaceId ? (
             <div className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-xs">
               <span className="text-muted-foreground">Filtered to workspace</span>
-              <Button variant="ghost" size="sm" className="h-6 px-1" onClick={clearWorkspaceFilter}>
-                <X className="h-3.5 w-3.5" /> Clear
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1"
+                onClick={() => clearQueryParam("workspaceId")}
+                aria-label="Clear workspace filter"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden /> Clear
+              </Button>
+            </div>
+          ) : null}
+          {taskIdFilter ? (
+            <div className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-xs">
+              <span className="text-muted-foreground">Filtered to this task</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1"
+                onClick={() => clearQueryParam("taskId")}
+                aria-label="Clear task filter"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden /> Clear
               </Button>
             </div>
           ) : null}
@@ -274,30 +416,43 @@ export function FileExplorerClient(props: {
             </p>
           ) : null}
           <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden />
             <Input
               id="files-customer-search"
               className="pl-8"
               placeholder="Search customers (/)"
+              aria-label="Search customers"
               value={customerQ}
               onChange={(e) => setCustomerQ(e.target.value)}
             />
           </div>
-          <div className="max-h-[50vh] space-y-1 overflow-y-auto md:max-h-[calc(100vh-12rem)]">
+          <div
+            className="max-h-[50vh] space-y-1 overflow-y-auto md:max-h-[calc(100vh-12rem)]"
+            role="listbox"
+            aria-label="Customers with files"
+          >
             {loadingCustomers ? (
-              <p className="text-sm text-muted-foreground">Loading…</p>
+              <CustomerListSkeleton />
             ) : customers.length === 0 ? (
               <div className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-                No customers with files yet.{" "}
-                <Link href="/settings/customers" className="underline">
-                  Add customer
-                </Link>
+                {customerQ.trim().length >= 2 ? (
+                  "No matching customers."
+                ) : (
+                  <>
+                    No customers with files yet.{" "}
+                    <Link href="/settings/customers" className="underline">
+                      Add customer
+                    </Link>
+                  </>
+                )}
               </div>
             ) : (
               customers.map((c) => (
                 <button
                   key={c.id}
                   type="button"
+                  role="option"
+                  aria-selected={selectedCustomerId === c.id}
                   onClick={() => navigateCustomer(c.id)}
                   className={cn(
                     "flex w-full flex-col rounded-lg px-3 py-2 text-left text-sm transition-colors",
@@ -325,54 +480,65 @@ export function FileExplorerClient(props: {
         ) : (
           <>
             <div className="space-y-3 border-b px-4 py-3">
-              <nav className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
+              <nav
+                aria-label="Breadcrumb"
+                className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground"
+              >
                 <Link href={APP_ROUTES.FILES} className="hover:text-foreground">
                   Files
                 </Link>
-                <span>/</span>
-                <span className="text-foreground">{selectedCustomer?.name}</span>
-                {fyKey ? (
+                <span aria-hidden>/</span>
+                <span className="text-foreground">{selectedCustomer?.name ?? "Customer"}</span>
+                {selectedFyLabel ? (
                   <>
-                    <span>/</span>
-                    <span className="text-foreground">FY {fyKey}</span>
+                    <span aria-hidden>/</span>
+                    <span className="text-foreground">{selectedFyLabel}</span>
                   </>
                 ) : null}
               </nav>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="hidden md:block">
-                  <Tabs value={fyKey ?? undefined} onValueChange={navigateFy}>
-                    <TabsList>
-                      {fys.map((f) => (
-                        <TabsTrigger key={f.fyKey} value={f.fyKey}>
-                          {f.fyLabel} ({f.fileCount})
-                        </TabsTrigger>
-                      ))}
-                    </TabsList>
-                  </Tabs>
-                </div>
-                <div className="md:hidden">
-                  <Select value={fyKey ?? undefined} onValueChange={navigateFy}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Financial year" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {fys.map((f) => (
-                        <SelectItem key={f.fyKey} value={f.fyKey}>
-                          {f.fyLabel} ({f.fileCount})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                {loadingFys ? (
+                  <Skeleton className="h-9 w-48" />
+                ) : fys.length === 0 ? null : (
+                  <>
+                    <div className="hidden md:block">
+                      <Tabs value={fyKey ?? fys[0]!.fyKey} onValueChange={navigateFy}>
+                        <TabsList>
+                          {fys.map((f) => (
+                            <TabsTrigger key={f.fyKey} value={f.fyKey}>
+                              {f.fyLabel} ({f.fileCount})
+                            </TabsTrigger>
+                          ))}
+                        </TabsList>
+                      </Tabs>
+                    </div>
+                    <div className="md:hidden">
+                      <Select value={fyKey ?? fys[0]!.fyKey} onValueChange={navigateFy}>
+                        <SelectTrigger aria-label="Financial year">
+                          <SelectValue placeholder="Financial year" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {fys.map((f) => (
+                            <SelectItem key={f.fyKey} value={f.fyKey}>
+                              {f.fyLabel} ({f.fileCount})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     placeholder="Search files"
+                    aria-label="Search files"
                     className="h-9 w-40"
                     value={fileQ}
                     onChange={(e) => setFileQ(e.target.value)}
+                    disabled={!fyKey}
                   />
-                  <Select value={provider} onValueChange={setProvider}>
-                    <SelectTrigger className="h-9 w-36">
+                  <Select value={provider} onValueChange={setProvider} disabled={!fyKey}>
+                    <SelectTrigger className="h-9 w-36" aria-label="Storage provider">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -381,152 +547,195 @@ export function FileExplorerClient(props: {
                       <SelectItem value="google_drive">Google Drive</SelectItem>
                     </SelectContent>
                   </Select>
-                  <Button variant="outline" size="sm" onClick={() => void openFolderInDrive()}>
-                    <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void openFolderInDrive()}
+                    loading={driveBusy}
+                    loadingText="Opening…"
+                    disabled={!selectedCustomerId}
+                  >
+                    <ExternalLink className="mr-1.5 h-3.5 w-3.5" aria-hidden />
                     Open in Drive
                   </Button>
                 </div>
               </div>
             </div>
 
-            <div className="flex-1 overflow-auto p-4">
-              {loadingFiles ? (
-                <p className="text-sm text-muted-foreground">Loading files…</p>
+            <div
+              className="flex-1 overflow-auto p-4"
+              aria-busy={loadingFiles || loadingMore || undefined}
+            >
+              {loadingFys ? (
+                <FilesTableSkeleton />
+              ) : fys.length === 0 ? (
+                <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
+                  No financial years with files for this customer yet.
+                </div>
+              ) : loadingFiles && !hasLoadedFilesOnce ? (
+                <FilesTableSkeleton />
               ) : files.length === 0 ? (
                 <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-                  No files for FY {fyKey}.
+                  {hasActiveFileFilters
+                    ? "No matching files for the current filters."
+                    : `No files for ${selectedFyLabel ?? `FY ${fyKey}`}.`}
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-lg border">
-                  <table className="w-full text-sm">
-                    <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
-                      <tr>
-                        <th className="px-3 py-2 font-medium">Name</th>
-                        <th className="px-3 py-2 font-medium">Type</th>
-                        <th className="px-3 py-2 font-medium">Uploaded</th>
-                        <th className="px-3 py-2 font-medium">Size</th>
-                        <th className="px-3 py-2 font-medium">Task</th>
-                        <th className="px-3 py-2 font-medium">Status</th>
-                        <th className="px-3 py-2 font-medium">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {files.map((f) => {
-                        const highlighted = f.attachmentId === highlightAttachmentId;
-                        return (
-                          <tr
-                            key={f.id}
-                            className={cn(
-                              "border-t",
-                              highlighted && "bg-primary/5 ring-1 ring-inset ring-primary/30"
-                            )}
-                          >
-                            <td className="px-3 py-2">
-                              <button
-                                type="button"
-                                className="text-left font-medium hover:underline"
-                                onClick={() => {
-                                  if (f.previewMode !== "none") setPreviewFile(f);
-                                  else window.open(f.downloadUrl, "_blank");
-                                }}
-                              >
-                                {f.fileName}
-                              </button>
-                            </td>
-                            <td className="px-3 py-2 text-muted-foreground">
-                              {(f.contentType || "—").split("/")[1] || f.contentType || "—"}
-                            </td>
-                            <td className="px-3 py-2 text-muted-foreground">
-                              {new Date(f.uploadedAt).toLocaleString()}
-                            </td>
-                            <td className="px-3 py-2 text-muted-foreground">
-                              {formatBytes(f.sizeBytes)}
-                            </td>
-                            <td className="px-3 py-2">
-                              <Link
-                                href={`/board/${f.boardId}?task=${f.taskId}`}
-                                className="hover:underline"
-                              >
-                                {f.taskTitle}
-                              </Link>
-                              <div className="text-xs text-muted-foreground">{f.boardName}</div>
-                            </td>
-                            <td className="px-3 py-2 text-xs">
-                              {f.availability === "available" ? (
-                                <span className="text-muted-foreground">Available</span>
-                              ) : (
-                                <span className="text-amber-700 dark:text-amber-300">
-                                  Unavailable in Drive
-                                </span>
+                <div className={cn("space-y-3", loadingFiles && "opacity-70 transition-opacity")}>
+                  <div className="overflow-x-auto rounded-lg border">
+                    <table className="w-full text-sm" aria-label="Customer files">
+                      <caption className="sr-only">
+                        Files for {selectedCustomer?.name ?? "customer"}{" "}
+                        {selectedFyLabel ? `(${selectedFyLabel})` : ""}
+                      </caption>
+                      <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">Name</th>
+                          <th className="px-3 py-2 font-medium">Type</th>
+                          <th className="px-3 py-2 font-medium">Uploaded</th>
+                          <th className="px-3 py-2 font-medium">Size</th>
+                          <th className="px-3 py-2 font-medium">Task</th>
+                          <th className="px-3 py-2 font-medium">Status</th>
+                          <th className="px-3 py-2 font-medium">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {files.map((f) => {
+                          const highlighted = f.attachmentId === highlightAttachmentId;
+                          return (
+                            <tr
+                              key={f.id}
+                              className={cn(
+                                "border-t",
+                                highlighted && "bg-primary/5 ring-1 ring-inset ring-primary/30"
                               )}
-                            </td>
-                            <td className="px-3 py-2">
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8"
-                                    aria-label={`Actions for ${f.fileName}`}
-                                  >
-                                    <MoreHorizontal className="h-4 w-4" />
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">
-                                  {f.previewMode !== "none" ? (
-                                    <DropdownMenuItem onClick={() => setPreviewFile(f)}>
-                                      Preview
-                                    </DropdownMenuItem>
-                                  ) : null}
-                                  <DropdownMenuItem
-                                    disabled={f.availability !== "available"}
-                                    onClick={() => window.open(f.downloadUrl, "_blank")}
-                                  >
-                                    <Download className="mr-2 h-3.5 w-3.5" /> Download
-                                  </DropdownMenuItem>
-                                  {f.storageProvider === "google_drive" &&
-                                  f.externalUrl &&
-                                  isSafeDriveExternalUrl(f.externalUrl) ? (
-                                    <>
-                                      <DropdownMenuSeparator />
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          window.open(f.externalUrl!, "_blank", "noopener,noreferrer")
-                                        }
-                                      >
-                                        Open in Drive
+                            >
+                              <td className="px-3 py-2">
+                                <button
+                                  type="button"
+                                  className="text-left font-medium hover:underline"
+                                  onClick={() => {
+                                    if (f.previewMode !== "none") setPreviewFile(f);
+                                    else window.open(f.downloadUrl, "_blank", "noopener,noreferrer");
+                                  }}
+                                >
+                                  {f.fileName}
+                                </button>
+                              </td>
+                              <td className="px-3 py-2 text-muted-foreground">
+                                {(f.contentType || "—").split("/")[1] || f.contentType || "—"}
+                              </td>
+                              <td className="px-3 py-2 text-muted-foreground">
+                                {new Date(f.uploadedAt).toLocaleString()}
+                              </td>
+                              <td className="px-3 py-2 text-muted-foreground">
+                                {formatBytes(f.sizeBytes)}
+                              </td>
+                              <td className="px-3 py-2">
+                                <Link
+                                  href={`/board/${f.boardId}?task=${f.taskId}`}
+                                  className="hover:underline"
+                                >
+                                  {f.taskTitle}
+                                </Link>
+                                <div className="text-xs text-muted-foreground">{f.boardName}</div>
+                              </td>
+                              <td className="px-3 py-2 text-xs">
+                                {f.availability === "available" ? (
+                                  <span className="text-muted-foreground">Available</span>
+                                ) : (
+                                  <span className="text-amber-700 dark:text-amber-300">
+                                    Unavailable in Drive
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2">
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8"
+                                      aria-label={`Actions for ${f.fileName}`}
+                                    >
+                                      <MoreHorizontal className="h-4 w-4" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    {f.previewMode !== "none" ? (
+                                      <DropdownMenuItem onClick={() => setPreviewFile(f)}>
+                                        Preview
                                       </DropdownMenuItem>
-                                    </>
-                                  ) : null}
-                                  <DropdownMenuItem
-                                    onClick={async () => {
-                                      const url = `${window.location.origin}${APP_ROUTES.FILES_CUSTOMER_FY(
-                                        selectedCustomerId!,
-                                        fyKey!
-                                      )}?attachmentId=${f.attachmentId}&kind=${f.attachmentKind}&taskId=${f.taskId}`;
-                                      try {
-                                        await navigator.clipboard.writeText(url);
-                                        toast.success("Link copied");
-                                      } catch {
-                                        toast.error("Could not copy link");
+                                    ) : null}
+                                    <DropdownMenuItem
+                                      disabled={f.availability !== "available"}
+                                      onClick={() =>
+                                        window.open(f.downloadUrl, "_blank", "noopener,noreferrer")
                                       }
-                                    }}
-                                  >
-                                    Copy explorer link
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem asChild>
-                                    <Link href={`/board/${f.boardId}?task=${f.taskId}`}>
-                                      Go to task
-                                    </Link>
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                                    >
+                                      <Download className="mr-2 h-3.5 w-3.5" /> Download
+                                    </DropdownMenuItem>
+                                    {f.storageProvider === "google_drive" &&
+                                    f.externalUrl &&
+                                    isSafeDriveExternalUrl(f.externalUrl) ? (
+                                      <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                          onClick={() =>
+                                            window.open(
+                                              f.externalUrl!,
+                                              "_blank",
+                                              "noopener,noreferrer"
+                                            )
+                                          }
+                                        >
+                                          Open in Drive
+                                        </DropdownMenuItem>
+                                      </>
+                                    ) : null}
+                                    <DropdownMenuItem
+                                      onClick={async () => {
+                                        const url = `${window.location.origin}${APP_ROUTES.FILES_CUSTOMER_FY(
+                                          selectedCustomerId!,
+                                          fyKey!
+                                        )}?attachmentId=${f.attachmentId}&kind=${f.attachmentKind}&taskId=${f.taskId}`;
+                                        try {
+                                          await navigator.clipboard.writeText(url);
+                                          toast.success("Link copied");
+                                        } catch {
+                                          toast.error("Could not copy link");
+                                        }
+                                      }}
+                                    >
+                                      Copy explorer link
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem asChild>
+                                      <Link href={`/board/${f.boardId}?task=${f.taskId}`}>
+                                        Go to task
+                                      </Link>
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {nextCursor ? (
+                    <div className="flex justify-center">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        loading={loadingMore}
+                        loadingText="Loading…"
+                        onClick={() => void loadFiles({ cursor: nextCursor, append: true })}
+                      >
+                        Load more
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>

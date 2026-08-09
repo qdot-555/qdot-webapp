@@ -25,7 +25,7 @@ export default async function FilesPage({
 
   return (
     <Suspense fallback={<ListPageSkeleton />}>
-      <FileExplorerClient orgId={orgId} />
+      <FileExplorerClient key="files-root" orgId={orgId} />
     </Suspense>
   );
 }

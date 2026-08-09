@@ -107,17 +107,19 @@ export async function listExplorerFys(input: {
     latestUploadedAt: r.latest,
   }));
 
-  const current = currentIndianFyKey();
-  let defaultFyKey = current;
-  const currentRow = fys.find((f) => f.fyKey === current && f.fileCount > 0);
-  if (currentRow) defaultFyKey = current;
-  else if (fys.length > 0) {
-    defaultFyKey = [...fys].sort(
-      (a, b) =>
-        new Date(b.latestUploadedAt as unknown as string).getTime() -
-        new Date(a.latestUploadedAt as unknown as string).getTime()
-    )[0]!.fyKey;
+  if (fys.length === 0) {
+    return { fys, defaultFyKey: null as string | null };
   }
+
+  const current = currentIndianFyKey();
+  const currentRow = fys.find((f) => f.fyKey === current && f.fileCount > 0);
+  const defaultFyKey = currentRow
+    ? current
+    : [...fys].sort(
+        (a, b) =>
+          new Date(b.latestUploadedAt as unknown as string).getTime() -
+          new Date(a.latestUploadedAt as unknown as string).getTime()
+      )[0]!.fyKey;
 
   return { fys, defaultFyKey };
 }
