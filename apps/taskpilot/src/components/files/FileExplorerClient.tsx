@@ -70,6 +70,26 @@ function formatBytes(n: number) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function fileCountLabel(n: number): string {
+  return n === 1 ? "1 file" : `${n} files`;
+}
+
+/** Short human type for the Type column (MIME stays in title tooltip). */
+function humanFileType(contentType: string | null): string {
+  if (!contentType) return "—";
+  const ct = contentType.toLowerCase();
+  if (ct.includes("pdf")) return "PDF";
+  if (ct.includes("spreadsheet") || ct.includes("excel") || ct.endsWith("sheet")) return "Excel";
+  if (ct.includes("wordprocessing") || ct.includes("msword") || ct.includes("word")) return "Word";
+  if (ct.includes("presentation") || ct.includes("powerpoint")) return "PowerPoint";
+  if (ct.startsWith("image/")) return "Image";
+  if (ct.startsWith("text/") || ct.includes("csv")) return "Text";
+  if (ct.includes("zip") || ct.includes("compressed")) return "Zip";
+  const subtype = ct.split("/")[1];
+  if (subtype && subtype.length <= 8 && !subtype.includes(".")) return subtype.toUpperCase();
+  return "File";
+}
+
 function CustomerListSkeleton() {
   return (
     <div className="space-y-2" aria-hidden>
@@ -384,7 +404,7 @@ export function FileExplorerClient(props: {
           </div>
           {workspaceId ? (
             <div className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-xs">
-              <span className="text-muted-foreground">Filtered to workspace</span>
+              <span className="text-muted-foreground">Showing: this workspace</span>
               <Button
                 variant="ghost"
                 size="sm"
@@ -398,7 +418,7 @@ export function FileExplorerClient(props: {
           ) : null}
           {taskIdFilter ? (
             <div className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-xs">
-              <span className="text-muted-foreground">Filtered to this task</span>
+              <span className="text-muted-foreground">Showing: this task</span>
               <Button
                 variant="ghost"
                 size="sm"
@@ -463,7 +483,9 @@ export function FileExplorerClient(props: {
                 >
                   <span className="font-medium">{c.name}</span>
                   <span className="text-xs text-muted-foreground">
-                    {c.company || "—"} · {c.fileCount} files
+                    {c.company
+                      ? `${c.company} · ${fileCountLabel(c.fileCount)}`
+                      : fileCountLabel(c.fileCount)}
                   </span>
                 </button>
               ))
@@ -474,8 +496,11 @@ export function FileExplorerClient(props: {
 
       <main className="flex min-w-0 flex-1 flex-col">
         {!selectedCustomerId ? (
-          <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
-            Select a customer to browse files by financial year.
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+            <p className="text-sm font-medium text-foreground">Choose a customer</p>
+            <p className="max-w-sm text-sm text-muted-foreground">
+              Browse their files by Indian financial year (1 Apr–31 Mar).
+            </p>
           </div>
         ) : (
           <>
@@ -506,7 +531,7 @@ export function FileExplorerClient(props: {
                         <TabsList>
                           {fys.map((f) => (
                             <TabsTrigger key={f.fyKey} value={f.fyKey}>
-                              {f.fyLabel} ({f.fileCount})
+                              {f.fyLabel} · {fileCountLabel(f.fileCount)}
                             </TabsTrigger>
                           ))}
                         </TabsList>
@@ -520,7 +545,7 @@ export function FileExplorerClient(props: {
                         <SelectContent>
                           {fys.map((f) => (
                             <SelectItem key={f.fyKey} value={f.fyKey}>
-                              {f.fyLabel} ({f.fileCount})
+                              {f.fyLabel} · {fileCountLabel(f.fileCount)}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -570,15 +595,15 @@ export function FileExplorerClient(props: {
                 <FilesTableSkeleton />
               ) : fys.length === 0 ? (
                 <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-                  No financial years with files for this customer yet.
+                  No files indexed for this customer yet.
                 </div>
               ) : loadingFiles && !hasLoadedFilesOnce ? (
                 <FilesTableSkeleton />
               ) : files.length === 0 ? (
                 <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
                   {hasActiveFileFilters
-                    ? "No matching files for the current filters."
-                    : `No files for ${selectedFyLabel ?? `FY ${fyKey}`}.`}
+                    ? "No files match your filters."
+                    : `No files in ${selectedFyLabel ?? `FY ${fyKey}`}.`}
                 </div>
               ) : (
                 <div className={cn("space-y-3", loadingFiles && "opacity-70 transition-opacity")}>
@@ -622,9 +647,12 @@ export function FileExplorerClient(props: {
                                   {f.fileName}
                                 </button>
                               </td>
-                              <td className="px-3 py-2 text-muted-foreground">
-                                {(f.contentType || "—").split("/")[1] || f.contentType || "—"}
-                              </td>
+                            <td
+                              className="px-3 py-2 text-muted-foreground"
+                              title={f.contentType ?? undefined}
+                            >
+                              {humanFileType(f.contentType)}
+                            </td>
                               <td className="px-3 py-2 text-muted-foreground">
                                 {new Date(f.uploadedAt).toLocaleString()}
                               </td>
@@ -640,15 +668,15 @@ export function FileExplorerClient(props: {
                                 </Link>
                                 <div className="text-xs text-muted-foreground">{f.boardName}</div>
                               </td>
-                              <td className="px-3 py-2 text-xs">
-                                {f.availability === "available" ? (
-                                  <span className="text-muted-foreground">Available</span>
-                                ) : (
-                                  <span className="text-amber-700 dark:text-amber-300">
-                                    Unavailable in Drive
-                                  </span>
-                                )}
-                              </td>
+                            <td className="px-3 py-2 text-xs">
+                              {f.availability === "available" ? (
+                                <span className="text-muted-foreground">—</span>
+                              ) : (
+                                <span className="text-amber-700 dark:text-amber-300">
+                                  Unavailable in Drive
+                                </span>
+                              )}
+                            </td>
                               <td className="px-3 py-2">
                                 <DropdownMenu>
                                   <DropdownMenuTrigger asChild>
@@ -707,7 +735,7 @@ export function FileExplorerClient(props: {
                                         }
                                       }}
                                     >
-                                      Copy explorer link
+                                      Copy link
                                     </DropdownMenuItem>
                                     <DropdownMenuItem asChild>
                                       <Link href={`/board/${f.boardId}?task=${f.taskId}`}>

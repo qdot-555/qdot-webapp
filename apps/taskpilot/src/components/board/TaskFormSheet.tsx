@@ -2107,7 +2107,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             <DialogHeader>
               <DialogTitle>Choose a customer</DialogTitle>
               <DialogDescription>
-                Open the File Explorer folder for one of this task&apos;s customers.
+                Open Files for one of this task&apos;s customers.
               </DialogDescription>
             </DialogHeader>
             <ul className="max-h-72 space-y-1 overflow-y-auto">
