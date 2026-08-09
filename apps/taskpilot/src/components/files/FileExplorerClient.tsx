@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Info,
   MoreHorizontal,
   Search,
   X,
@@ -34,11 +35,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
 import { cn } from "@/lib/utils";
 import { isSafeDriveExternalUrl } from "@/lib/storage/policy";
 
@@ -144,6 +145,7 @@ export function FileExplorerClient(props: {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasLoadedFilesOnce, setHasLoadedFilesOnce] = useState(false);
   const [previewFile, setPreviewFile] = useState<FileRow | null>(null);
+  const [driveConnected, setDriveConnected] = useState<boolean | null>(null);
   const { busy: driveBusy, run: runDrive } = useBusyState();
 
   const customersAbort = useRef<AbortController | null>(null);
@@ -195,7 +197,7 @@ export function FileExplorerClient(props: {
       if (e instanceof DOMException && e.name === "AbortError") return;
       toast.error(e instanceof Error ? e.message : "Failed to load customers");
     } finally {
-      if (!ac.signal.aborted) setLoadingCustomers(false);
+      setLoadingCustomers(false);
     }
   }, [props.orgId, workspaceId, customerQ]);
 
@@ -203,6 +205,33 @@ export function FileExplorerClient(props: {
     const t = setTimeout(() => void loadCustomers(), 200);
     return () => clearTimeout(t);
   }, [loadCustomers]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(API.INTEGRATIONS_STORAGE, { credentials: "include" });
+        const json = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        const conn = json?.connection;
+        setDriveConnected(
+          Boolean(
+            json?.ok &&
+              json?.featureEnabled &&
+              conn &&
+              conn.provider === "google_drive" &&
+              conn.enabled &&
+              conn.status === "connected"
+          )
+        );
+      } catch {
+        if (!cancelled) setDriveConnected(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -225,9 +254,6 @@ export function FileExplorerClient(props: {
       const ac = new AbortController();
       fysAbort.current = ac;
       setLoadingFys(true);
-      setHasLoadedFilesOnce(false);
-      setFiles([]);
-      setNextCursor(null);
       try {
         const sp = new URLSearchParams();
         if (workspaceId) sp.set("workspaceId", workspaceId);
@@ -255,12 +281,14 @@ export function FileExplorerClient(props: {
         setFys([]);
         setFyKey(null);
       } finally {
-        if (!ac.signal.aborted) setLoadingFys(false);
+        setLoadingFys(false);
       }
     },
     [props.orgId, props.initialFyKey, workspaceId]
   );
 
+  // Reset file pane only when the selected customer changes (not on every FY refetch).
+  const prevCustomerRef = useRef<string | null>(null);
   useEffect(() => {
     if (!selectedCustomerId) {
       setFys([]);
@@ -268,10 +296,19 @@ export function FileExplorerClient(props: {
       setFiles([]);
       setNextCursor(null);
       setHasLoadedFilesOnce(false);
+      setLoadingFiles(false);
+      prevCustomerRef.current = null;
       return;
     }
+    if (prevCustomerRef.current !== selectedCustomerId) {
+      prevCustomerRef.current = selectedCustomerId;
+      setFiles([]);
+      setNextCursor(null);
+      setHasLoadedFilesOnce(false);
+      if (!props.initialFyKey) setFyKey(null);
+    }
     void loadFys(selectedCustomerId);
-  }, [selectedCustomerId, loadFys]);
+  }, [selectedCustomerId, loadFys, props.initialFyKey]);
 
   const loadFiles = useCallback(
     async (opts?: { cursor?: string | null; append?: boolean }) => {
@@ -295,8 +332,8 @@ export function FileExplorerClient(props: {
           { credentials: "include", signal: ac.signal }
         );
         const json = await res.json();
-        if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load files");
         if (ac.signal.aborted) return;
+        if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load files");
         const list = (json.files ?? []) as FileRow[];
         setFiles((prev) => (append ? [...prev, ...list] : list));
         setNextCursor(json.nextCursor ?? null);
@@ -311,12 +348,12 @@ export function FileExplorerClient(props: {
         if (!append) {
           setFiles([]);
           setNextCursor(null);
+          setHasLoadedFilesOnce(true);
         }
       } finally {
-        if (!ac.signal.aborted) {
-          setLoadingFiles(false);
-          setLoadingMore(false);
-        }
+        // Always clear busy flags — aborted requests must not leave the pane stuck loading.
+        setLoadingFiles(false);
+        setLoadingMore(false);
       }
     },
     [
@@ -333,9 +370,15 @@ export function FileExplorerClient(props: {
   );
 
   useEffect(() => {
-    if (!selectedCustomerId || !fyKey) return;
+    if (!selectedCustomerId || !fyKey) {
+      setLoadingFiles(false);
+      return;
+    }
     const t = setTimeout(() => void loadFiles(), 200);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      filesAbort.current?.abort();
+    };
   }, [selectedCustomerId, fyKey, loadFiles]);
 
   const navigateCustomer = (customerId: string) => {
@@ -494,7 +537,7 @@ export function FileExplorerClient(props: {
         </div>
       </aside>
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <section className="flex min-w-0 flex-1 flex-col" aria-label="File browser">
         {!selectedCustomerId ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
             <p className="text-sm font-medium text-foreground">Choose a customer</p>
@@ -513,7 +556,9 @@ export function FileExplorerClient(props: {
                   Files
                 </Link>
                 <span aria-hidden>/</span>
-                <span className="text-foreground">{selectedCustomer?.name ?? "Customer"}</span>
+                <span className="text-foreground">
+                  {selectedCustomer?.name ?? (loadingCustomers ? "…" : "Customer")}
+                </span>
                 {selectedFyLabel ? (
                   <>
                     <span aria-hidden>/</span>
@@ -572,19 +617,42 @@ export function FileExplorerClient(props: {
                       <SelectItem value="google_drive">Google Drive</SelectItem>
                     </SelectContent>
                   </Select>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void openFolderInDrive()}
-                    loading={driveBusy}
-                    loadingText="Opening…"
-                    disabled={!selectedCustomerId}
-                  >
-                    <ExternalLink className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                    Open in Drive
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="inline-flex">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void openFolderInDrive()}
+                          loading={driveBusy}
+                          loadingText="Opening…"
+                          disabled={!selectedCustomerId || driveConnected === false}
+                          aria-label={
+                            driveConnected === false
+                              ? "Open in Drive unavailable — Google Drive is not connected"
+                              : "Open customer folder in Google Drive"
+                          }
+                        >
+                          <ExternalLink className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                          Open in Drive
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {driveConnected === false
+                        ? "Connect Google Drive in Settings → Integrations to open folders here"
+                        : "Open this customer’s FY folder in Google Drive"}
+                    </TooltipContent>
+                  </Tooltip>
                 </div>
               </div>
+              <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>
+                  Indian financial year runs 1 Apr–31 Mar. Sidebar counts cover all years; the
+                  selected year above is one year only.
+                </span>
+              </p>
             </div>
 
             <div
@@ -630,10 +698,14 @@ export function FileExplorerClient(props: {
                           return (
                             <tr
                               key={f.id}
-                              className={cn(
-                                "border-t",
-                                highlighted && "bg-primary/5 ring-1 ring-inset ring-primary/30"
-                              )}
+                            className={cn(
+                              "border-t",
+                              highlighted && "bg-primary/10 ring-2 ring-inset ring-primary/40",
+                              taskIdFilter &&
+                                f.taskId === taskIdFilter &&
+                                !highlighted &&
+                                "bg-muted/50"
+                            )}
                             >
                               <td className="px-3 py-2">
                                 <button
@@ -769,30 +841,18 @@ export function FileExplorerClient(props: {
             </div>
           </>
         )}
-      </main>
+      </section>
 
-      <Dialog open={!!previewFile} onOpenChange={(o) => !o && setPreviewFile(null)}>
-        <DialogContent className="max-w-4xl">
-          <DialogHeader>
-            <DialogTitle>{previewFile?.fileName}</DialogTitle>
-          </DialogHeader>
-          {previewFile?.previewMode === "image" ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={previewFile.previewUrl}
-              alt={previewFile.fileName}
-              className="max-h-[70vh] w-full object-contain"
-            />
-          ) : previewFile?.previewMode === "pdf" ? (
-            <iframe
-              title={previewFile.fileName}
-              src={previewFile.previewUrl}
-              className="h-[70vh] w-full rounded border"
-              sandbox=""
-            />
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      <FilePreviewDialog
+        open={!!previewFile}
+        onOpenChange={(o) => !o && setPreviewFile(null)}
+        fileName={previewFile?.fileName ?? ""}
+        previewMode={previewFile?.previewMode ?? "none"}
+        previewUrl={previewFile?.previewUrl ?? ""}
+        downloadUrl={previewFile?.downloadUrl}
+        storageProvider={previewFile?.storageProvider}
+        externalUrl={previewFile?.externalUrl}
+      />
     </div>
   );
 }

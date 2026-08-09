@@ -53,6 +53,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
         id: string;
         fileName: string;
         downloadUrl: string;
+        contentType?: string | null;
+        sizeBytes?: number;
         storageProvider?: string;
         externalUrl?: string | null;
       }[],
@@ -65,6 +67,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
           id: taskDescriptionAttachment.id,
           descriptionHistoryId: taskDescriptionAttachment.descriptionHistoryId,
           fileName: taskDescriptionAttachment.fileName,
+          contentType: taskDescriptionAttachment.contentType,
+          sizeBytes: taskDescriptionAttachment.sizeBytes,
           storageProvider: taskDescriptionAttachment.storageProvider,
           externalUrl: taskDescriptionAttachment.externalUrl,
         })
@@ -85,6 +89,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
           id: a.id as string,
           fileName: a.fileName,
           downloadUrl: `/api/tasks/${taskId}/description-attachments/${a.id}`,
+          contentType: a.contentType,
+          sizeBytes: Number(a.sizeBytes ?? 0),
           storageProvider: a.storageProvider ?? "supabase",
           externalUrl: a.externalUrl,
         }));

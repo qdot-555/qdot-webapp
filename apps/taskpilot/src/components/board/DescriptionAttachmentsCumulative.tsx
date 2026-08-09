@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import { cn } from "@/lib/utils";
+import type { PreviewMode } from "@/lib/files/preview";
+import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
 import type { DescriptionHistoryEntry } from "./board-types";
 import { AttachmentLink } from "./AttachmentLink";
 
@@ -13,6 +15,18 @@ type CumulativeItem = {
   id: string;
   fileName: string;
   downloadUrl: string;
+  contentType?: string | null;
+  sizeBytes?: number;
+  storageProvider?: string;
+  externalUrl?: string | null;
+};
+
+type PreviewTarget = {
+  id: string;
+  fileName: string;
+  downloadUrl: string;
+  previewUrl: string;
+  previewMode: Exclude<PreviewMode, "none">;
   storageProvider?: string;
   externalUrl?: string | null;
 };
@@ -31,6 +45,7 @@ export function DescriptionAttachmentsCumulative({
   const [items, setItems] = useState<CumulativeItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,6 +66,8 @@ export function DescriptionAttachmentsCumulative({
                 id: a.id,
                 fileName: a.fileName,
                 downloadUrl: a.downloadUrl,
+                contentType: a.contentType,
+                sizeBytes: a.sizeBytes,
                 storageProvider: a.storageProvider,
                 externalUrl: a.externalUrl,
               });
@@ -78,6 +95,7 @@ export function DescriptionAttachmentsCumulative({
         "Failed to remove file"
       );
       setItems((prev) => prev.filter((a) => a.id !== item.id));
+      if (preview?.id === item.id) setPreview(null);
       toast.success("File removed");
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Failed to remove file");
@@ -104,8 +122,15 @@ export function DescriptionAttachmentsCumulative({
               <AttachmentLink
                 fileName={a.fileName}
                 downloadUrl={a.downloadUrl}
+                contentType={a.contentType}
                 storageProvider={a.storageProvider}
                 externalUrl={a.externalUrl}
+                onPreview={(payload) =>
+                  setPreview({
+                    id: a.id,
+                    ...payload,
+                  })
+                }
               />
             </div>
             {canRemove ? (
@@ -122,6 +147,17 @@ export function DescriptionAttachmentsCumulative({
           </li>
         ))}
       </ul>
+
+      <FilePreviewDialog
+        open={!!preview}
+        onOpenChange={(o) => !o && setPreview(null)}
+        fileName={preview?.fileName ?? ""}
+        previewMode={preview?.previewMode ?? "none"}
+        previewUrl={preview?.previewUrl ?? ""}
+        downloadUrl={preview?.downloadUrl}
+        storageProvider={preview?.storageProvider}
+        externalUrl={preview?.externalUrl}
+      />
     </div>
   );
 }
