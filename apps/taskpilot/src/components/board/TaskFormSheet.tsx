@@ -1,22 +1,47 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
-import { ChevronDown, Copy, Link2, Paperclip, Repeat, X } from "lucide-react";
+import {
+  ChevronDown,
+  Copy,
+  Link2,
+  MoreHorizontal,
+  Paperclip,
+  Pencil,
+  Repeat,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import {
+  EditableTaskTitle,
   PriorityChip,
   PropertyRow,
+  RailSectionHeading,
   StatusChip,
   TaskSheetSectionLabel,
   propertyFieldClass,
   taskSheetTabTriggerClass,
   taskSheetTabsListClass,
 } from "@/components/board/task-sheet-ui";
+import { TaskStatusPicker, type StatusOption } from "@/components/board/TaskStatusPicker";
+import {
+  evaluateColumnTransition,
+  formatTransitionDenial,
+  type TransitionEdge,
+} from "@/lib/workflow-rules";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Collapsible,
@@ -50,16 +75,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { API } from "@/lib/api-paths";
 import { DelegateTaskConfirmDialog } from "@/components/board/DelegateTaskConfirmDialog";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { DescriptionAttachmentsCumulative } from "@/components/board/DescriptionAttachmentsCumulative";
+import { StorageUploadHint } from "@/components/board/StorageUploadHint";
 import { TaskActivityTimeline } from "@/components/board/TaskActivityTimeline";
 import { TaskWorklogPanel } from "@/components/board/TaskWorklogPanel";
 import { TaskCommentsPanel } from "@/components/board/TaskCommentsPanel";
@@ -75,25 +95,37 @@ import { MENTIONS_ENABLED } from "@/lib/mentions/feature";
 import { RICHTEXT_ENABLED } from "@/lib/richtext/feature";
 import type { Member, TaskDTO, TaskSheetTab, TaskTimeSummary } from "@/components/board/board-types";
 import { TaskFormSchema, type TaskFormValues } from "@/lib/task-form-schema";
+import type { CustomerLite } from "@/lib/customer-lite";
+import type { CustomerData } from "@/lib/validations";
 import { cn } from "@/lib/utils";
+import { MultiCustomerPicker } from "@/components/customers/MultiCustomerPicker";
+import { MultiAssigneePicker } from "@/components/board/MultiAssigneePicker";
+import { TaskCustomersSection } from "@/components/customers/TaskCustomersSection";
+import { CustomerDetailDialog } from "@/components/customers/CustomerDetailDialog";
+import CustomerFormDialog from "@/app/settings/customers/CustomerFormDialog";
 import {
   formatDurationShort,
   minutesToDurationInput,
   parseDurationInputToMinutes,
 } from "@/lib/worklog/utils";
+import { assigneeSetsEqual, diffAssignees } from "@/lib/tasks/assignees";
 
 type ColumnLite = { id: string; name: string };
 
-type CustomerLite = { id: string; customerName: string; email: string };
+const EMPTY_WORKFLOW_TRANSITIONS: TransitionEdge[] = [];
 
-function emptyCreateValues(columnId: string): TaskFormValues {
+function emptyCreateValues(
+  columnId: string,
+  options?: { defaultAssigneeUserId?: string | null }
+): TaskFormValues {
+  const selfId = options?.defaultAssigneeUserId;
   return {
     title: "",
     description: "",
     columnId,
     priority: "medium",
-    assigneeUserId: null,
-    customerId: null,
+    assigneeUserIds: selfId ? [selfId] : [],
+    customerIds: [],
     dueDate: "",
     originalEstimate: "",
     remainingEstimate: "",
@@ -311,14 +343,85 @@ function RecurrenceFields({
   );
 }
 
+type DescriptionDraftFile = {
+  id: string;
+  file: File;
+  /** Editable stem (extension is locked separately). */
+  displayName: string;
+  /** Original extension including leading dot, e.g. ".pdf", or "". */
+  extension: string;
+};
+
+const MAX_ATTACHMENT_NAME_LEN = 200;
+
+function splitFileName(name: string): { stem: string; extension: string } {
+  const base = name.replace(/^.*[/\\]/, "").replace(/\0/g, "") || "file";
+  const lastDot = base.lastIndexOf(".");
+  if (lastDot <= 0) return { stem: base, extension: "" };
+  return { stem: base.slice(0, lastDot), extension: base.slice(lastDot) };
+}
+
+function sanitizeStem(raw: string, extension: string): string {
+  let stem = raw.replace(/[/\\]/g, "").replace(/\0/g, "").replace(/[\u0000-\u001f\u007f]/g, "");
+  const maxStem = Math.max(1, MAX_ATTACHMENT_NAME_LEN - extension.length);
+  return stem.slice(0, maxStem);
+}
+
+function finalDraftFileName(draft: DescriptionDraftFile): string {
+  const stem = draft.displayName.trim() || "file";
+  return `${sanitizeStem(stem, draft.extension)}${draft.extension}`.slice(
+    0,
+    MAX_ATTACHMENT_NAME_LEN
+  );
+}
+
+function isDraftNameValid(draft: DescriptionDraftFile): boolean {
+  return draft.displayName.trim().length > 0;
+}
+
+function draftsHaveInvalidNames(drafts: DescriptionDraftFile[]): boolean {
+  return drafts.some((d) => !isDraftNameValid(d));
+}
+
+function createDescriptionDraft(file: File): DescriptionDraftFile {
+  const { stem, extension } = splitFileName(file.name);
+  return {
+    id: crypto.randomUUID(),
+    file,
+    displayName: sanitizeStem(stem, extension) || "file",
+    extension,
+  };
+}
+
+function formatDraftFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function draftFileTypeLabel(draft: DescriptionDraftFile): string {
+  const ext = draft.extension.replace(/^\./, "").toUpperCase();
+  if (ext) return ext;
+  const subtype = draft.file.type.split("/")[1];
+  return subtype ? subtype.toUpperCase() : "FILE";
+}
+
 async function uploadDescriptionFiles(
   taskId: string,
-  files: File[]
+  drafts: DescriptionDraftFile[]
 ): Promise<DelegationUploadedFile[]> {
   const out: DelegationUploadedFile[] = [];
-  for (const f of files) {
+  for (const draft of drafts) {
+    const fileName = finalDraftFileName(draft);
+    const named = new File([draft.file], fileName, {
+      type: draft.file.type,
+      lastModified: draft.file.lastModified,
+    });
     const fd = new FormData();
-    fd.append("file", f);
+    fd.append("file", named);
     const res = await fetch(API.TASK_DESCRIPTION_UPLOAD(taskId), {
       method: "POST",
       body: fd,
@@ -328,20 +431,29 @@ async function uploadDescriptionFiles(
       ok?: boolean;
       error?: string;
       file?: {
-        storagePath: string;
+        stagingToken?: string;
+        storagePath?: string | null;
         fileName: string;
         sizeBytes: number;
         contentType?: string | null;
+        provider?: string;
+        fellBackToPlatform?: boolean;
       };
     };
     if (!res.ok || !data.ok || !data.file) {
       throw new Error(data.error || "Upload failed");
     }
+    if (data.file.fellBackToPlatform) {
+      toast.message("Couldn't save to Google Drive — saved to TaskPilot Storage instead");
+    }
     out.push({
+      stagingToken: data.file.stagingToken,
       storagePath: data.file.storagePath,
       fileName: data.file.fileName,
       sizeBytes: data.file.sizeBytes,
       contentType: data.file.contentType ?? null,
+      provider: data.file.provider,
+      fellBackToPlatform: data.file.fellBackToPlatform,
     });
   }
   return out;
@@ -358,12 +470,16 @@ export type TaskFormSheetProps =
       columns: ColumnLite[];
       members: Member[];
       customerList: CustomerLite[];
+      canCreateCustomer?: boolean;
+      onCustomerCreated?: (customer: CustomerData) => void;
       submitting: boolean;
       setSubmitting: (v: boolean) => void;
       initialColumnId?: string | null;
       onTaskCreated: (task: TaskDTO) => void;
       onAfterMutate?: () => void;
       currentUserId?: string;
+      /** When true, default-assign the creator and warn if they remove themselves. */
+      restrictedToAssigned?: boolean;
     }
   | {
       mode: "edit";
@@ -372,10 +488,15 @@ export type TaskFormSheetProps =
       task: TaskDTO;
       readOnly: boolean;
       boardId: string;
+      boardName: string;
       currentUserId?: string;
+      /** When true, warn if the user removes themselves (task will disappear for them). */
+      restrictedToAssigned?: boolean;
       columns: ColumnLite[];
       members: Member[];
       customerList: CustomerLite[];
+      canCreateCustomer?: boolean;
+      onCustomerCreated?: (customer: CustomerData) => void;
       submitting: boolean;
       setSubmitting: (v: boolean) => void;
       executeEditTaskPatch: (
@@ -383,8 +504,9 @@ export type TaskFormSheetProps =
         values: TaskFormValues,
         delegation?: { reason: string; attachments: DelegationUploadedFile[] },
         descriptionAttachments?: DelegationUploadedFile[]
-      ) => Promise<void>;
-      onUnassignAssignee: (task: TaskDTO) => Promise<void>;
+      ) => Promise<boolean | void>;
+      /** Applies status (column) change immediately — not part of form Save. */
+      onStatusChange: (task: TaskDTO, columnId: string) => Promise<void>;
       onTaskDeleted?: (taskId: string) => void;
       /** Called after a successful duplicate (new task id). */
       onTaskCloned?: (newTaskId: string) => void;
@@ -392,8 +514,13 @@ export type TaskFormSheetProps =
       onTaskTimeSummaryChange?: (taskId: string, summary: TaskTimeSummary) => void;
       initialTab?: TaskSheetTab;
       onTaskTabChange?: (tab: TaskSheetTab) => void;
+      /** When true (e.g. deep link from comment notification), scroll/focus comments in Overview. */
+      focusCommentsOnOpen?: boolean;
+      onFocusCommentsConsumed?: () => void;
       canManageWorkspace?: boolean;
       onCommentCountChange?: (taskId: string, count: number) => void;
+      /** Board workflow edges; empty means unrestricted. */
+      workflowTransitions?: TransitionEdge[];
     };
 
 export function TaskFormSheet(props: TaskFormSheetProps) {
@@ -414,24 +541,33 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const repeatCheckboxId = useId();
 
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const initialEditAssigneeRef = useRef<string | null>(null);
+  const initialEditAssigneeRef = useRef<string[]>([]);
+  const pendingAssigneeIdsRef = useRef<string[]>([]);
   const [delegateConfirmOpen, setDelegateConfirmOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
+  const [statusChanging, setStatusChanging] = useState(false);
+  const statusChangingRef = useRef(false);
   const [dupTitle, setDupTitle] = useState("");
   const [dupColumnId, setDupColumnId] = useState("");
   const [dupSubmitting, setDupSubmitting] = useState(false);
-  const [delegationTargetUserId, setDelegationTargetUserId] = useState<string | null>(null);
-  const [delegationTargetDisplayName, setDelegationTargetDisplayName] = useState<string | null>(
-    null
-  );
-  const [descriptionDraftFiles, setDescriptionDraftFiles] = useState<File[]>([]);
+  const [delegationAddedNames, setDelegationAddedNames] = useState<string[]>([]);
+  const [descriptionDraftFiles, setDescriptionDraftFiles] = useState<DescriptionDraftFile[]>([]);
+  const [descriptionAttachmentsRefreshKey, setDescriptionAttachmentsRefreshKey] = useState(0);
+  const [descriptionUploading, setDescriptionUploading] = useState(false);
+  const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
+  const [viewCustomerId, setViewCustomerId] = useState<string | null>(null);
   const descriptionFileInputRef = useRef<HTMLInputElement>(null);
   const isCreate = props.mode === "create";
   const isEdit = props.mode === "edit";
   const editTask = isEdit ? props.task : null;
   const readOnly = isEdit && props.readOnly;
+  const canCreateCustomer =
+    !readOnly &&
+    (props.canCreateCustomer ??
+      (isCreate ? Boolean(props.boardOrgId) : false));
   const [activeTab, setActiveTab] = useState<TaskSheetTab>("overview");
+  const [pendingCommentFocus, setPendingCommentFocus] = useState(false);
 
   // Mention suggestions: server-backed once a task exists, otherwise filter the
   // member/customer lists already loaded for the sheet (create mode).
@@ -443,28 +579,53 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     [editTask, props.members, props.customerList]
   );
 
+  const editOpenKey = isEdit ? editTask?.id ?? "edit" : "create";
+  const initialTabProp = isEdit ? props.initialTab : undefined;
+  const focusCommentsOnOpenProp = isEdit ? props.focusCommentsOnOpen : undefined;
+
   useEffect(() => {
-    if (!props.open) return;
-    if (isEdit && props.initialTab) {
-      setActiveTab(props.initialTab);
+    if (!props.open) {
+      setViewCustomerId(null);
+      setPendingCommentFocus(false);
+      return;
+    }
+    if (isEdit && initialTabProp) {
+      setActiveTab(initialTabProp);
     } else {
       setActiveTab("overview");
     }
-  }, [props.open, isEdit ? editTask?.id : "create", isEdit ? props.initialTab : undefined]);
+    if (isEdit && focusCommentsOnOpenProp) {
+      setPendingCommentFocus(true);
+    }
+  }, [props.open, editOpenKey, initialTabProp, focusCommentsOnOpenProp, isEdit]);
 
   const handleTabChange = (tab: TaskSheetTab) => {
     setActiveTab(tab);
     if (isEdit) props.onTaskTabChange?.(tab);
   };
 
+  const restrictedToAssigned =
+    "restrictedToAssigned" in props ? Boolean(props.restrictedToAssigned) : false;
+  const selfDefaultAssigneeId =
+    restrictedToAssigned && props.currentUserId ? props.currentUserId : null;
+
   useEffect(() => {
     if (!props.open) return;
     if (isCreate) {
       const col = props.initialColumnId ?? props.columns[0]?.id ?? "";
-      form.reset(emptyCreateValues(col));
+      form.reset(
+        emptyCreateValues(col, { defaultAssigneeUserId: selfDefaultAssigneeId })
+      );
       setDescriptionDraftFiles([]);
     }
-  }, [props.open, isCreate, isCreate ? props.initialColumnId : undefined, props.columns, form]);
+  }, [
+    props.open,
+    isCreate,
+    isCreate ? props.initialColumnId : undefined,
+    props.columns,
+    form,
+    selfDefaultAssigneeId,
+  ]);
 
   useEffect(() => {
     if (!props.open || !isEdit || !editTask) return;
@@ -473,8 +634,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       description: editTask.description ?? "",
       columnId: editTask.columnId,
       priority: editTask.priority ?? "medium",
-      assigneeUserId: editTask.assigneeUserId ?? null,
-      customerId: editTask.customerId ?? null,
+      assigneeUserIds: (editTask.assignees ?? []).map((a) => a.userId),
+      customerIds: (editTask.customers ?? []).map((c) => c.id),
       dueDate: editTask.dueDate ? editTask.dueDate.slice(0, 10) : "",
       originalEstimate: minutesToDurationInput(editTask.originalEstimateMinutes),
       remainingEstimate: minutesToDurationInput(editTask.remainingEstimateMinutes),
@@ -482,11 +643,12 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       recurrenceType: "daily",
       recurrenceConfig: { interval: 1 },
     });
-    initialEditAssigneeRef.current = editTask.assigneeUserId ?? null;
+    initialEditAssigneeRef.current = (editTask.assignees ?? []).map((a) => a.userId);
     setDelegateConfirmOpen(false);
-    setDelegationTargetUserId(null);
-    setDelegationTargetDisplayName(null);
+    setDelegationAddedNames([]);
+    pendingAssigneeIdsRef.current = [];
     setDescriptionDraftFiles([]);
+    setDescriptionAttachmentsRefreshKey(0);
   }, [props.open, isEdit, editTask?.id, form]);
 
   useEffect(() => {
@@ -495,51 +657,107 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     setDupColumnId(editTask.columnId);
   }, [duplicateDialogOpen, editTask?.id, editTask?.title, editTask?.columnId]);
 
+  // Autofocus title only when creating — edit mode keeps the idle pencil affordance visible.
   useEffect(() => {
-    if (!props.open || readOnly) return;
+    if (!props.open || readOnly || !isCreate) return;
     const t = requestAnimationFrame(() => titleInputRef.current?.focus());
     return () => cancelAnimationFrame(t);
-  }, [props.open, readOnly]);
+  }, [props.open, readOnly, isCreate]);
 
   const handleSheetOpenChange = (next: boolean) => {
     if (!next) {
       setDeleteDialogOpen(false);
       setDuplicateDialogOpen(false);
+      setStatusChanging(false);
       if (isCreate) {
-        form.reset(emptyCreateValues(props.columns[0]?.id ?? ""));
+        form.reset(
+          emptyCreateValues(props.columns[0]?.id ?? "", {
+            defaultAssigneeUserId: selfDefaultAssigneeId,
+          })
+        );
         setDescriptionDraftFiles([]);
       }
     }
     props.onOpenChange(next);
   };
 
-  const handleEditAssigneeChange = (v: string) => {
-    if (!isEdit || !editTask || readOnly) return;
-    const next = v === "none" ? null : v;
-    if (next === null) {
-      if (initialEditAssigneeRef.current) {
-        void (async () => {
-          try {
-            await props.onUnassignAssignee(editTask);
-            form.setValue("assigneeUserId", null);
-            initialEditAssigneeRef.current = null;
-          } catch {
-            /* parent shows toast */
+  const handleStatusPick = async (columnId: string) => {
+    if (readOnly) return;
+    if (isCreate) {
+      form.setValue("columnId", columnId, { shouldDirty: true, shouldValidate: true });
+      return;
+    }
+    if (!isEdit || !editTask || columnId === editTask.columnId) return;
+    if (statusChangingRef.current) return;
+
+    const edges =
+      "workflowTransitions" in props
+        ? (props.workflowTransitions ?? EMPTY_WORKFLOW_TRANSITIONS)
+        : EMPTY_WORKFLOW_TRANSITIONS;
+    const evaluation = evaluateColumnTransition(
+      editTask.columnId,
+      columnId,
+      edges
+    );
+    if (!evaluation.allowed) {
+      const columnNameById = new Map(props.columns.map((c) => [c.id, c.name]));
+      toast.error(formatTransitionDenial(evaluation.denial, columnNameById));
+      return;
+    }
+
+    try {
+      statusChangingRef.current = true;
+      setStatusChanging(true);
+      await props.onStatusChange(editTask, columnId);
+      form.setValue("columnId", columnId);
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Failed to update status");
+    } finally {
+      statusChangingRef.current = false;
+      setStatusChanging(false);
+    }
+  };
+
+  const handleAssigneesChange = (nextIds: string[]) => {
+    if (readOnly) return;
+    form.setValue("assigneeUserIds", nextIds, { shouldDirty: true });
+
+    if (!isEdit || !editTask) return;
+
+    const previous = initialEditAssigneeRef.current;
+    if (assigneeSetsEqual(previous, nextIds)) return;
+
+    const { added } = diffAssignees(previous, nextIds);
+    if (added.length === 0) {
+      // Removal-only or clear — apply immediately without reason
+      void (async () => {
+        try {
+          props.setSubmitting(true);
+          const values = { ...form.getValues(), assigneeUserIds: nextIds };
+          const stillVisible = await props.executeEditTaskPatch(editTask, values);
+          if (stillVisible === false) {
+            props.onAfterMutate?.();
+            return;
           }
-        })();
-      } else {
-        form.setValue("assigneeUserId", null);
-      }
+          initialEditAssigneeRef.current = nextIds;
+          toast.success(nextIds.length === 0 ? "Assignees cleared" : "Assignees updated");
+          props.onAfterMutate?.();
+        } catch (e: unknown) {
+          form.setValue("assigneeUserIds", previous);
+          toast.error(e instanceof Error ? e.message : "Failed to update assignees");
+        } finally {
+          props.setSubmitting(false);
+        }
+      })();
       return;
     }
-    if (next === initialEditAssigneeRef.current) {
-      form.setValue("assigneeUserId", next);
-      return;
-    }
-    const m = props.members.find((x) => x.userId === next);
-    setDelegationTargetUserId(next);
-    setDelegationTargetDisplayName(m?.displayName ?? "Unknown");
-    form.setValue("assigneeUserId", next);
+
+    pendingAssigneeIdsRef.current = nextIds;
+    setDelegationAddedNames(
+      added.map(
+        (id) => props.members.find((m) => m.userId === id)?.displayName ?? "Unknown"
+      )
+    );
     setDelegateConfirmOpen(true);
   };
 
@@ -583,24 +801,22 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     props.columns.find((c) => c.id === (isEdit ? editTask?.columnId : form.watch("columnId")))?.name ?? "Task";
   const currentPriority = form.watch("priority") ?? editTask?.priority ?? "medium";
 
+  const titleValue = form.watch("title");
+
   const createTitleBlock =
     isCreate && !readOnly ? (
-      <div className="space-y-2">
-        <TaskSheetSectionLabel>Title</TaskSheetSectionLabel>
-        <Input
-          id={titleId}
-          {...titleField}
-          ref={(el) => {
-            titleInputRef.current = el;
-            titleRef(el);
-          }}
-          placeholder="What needs to be done?"
-          className="h-auto border-0 bg-muted/40 px-3 py-2.5 text-xl font-semibold shadow-none focus-visible:ring-1"
-        />
-        {form.formState.errors.title && (
-          <p className="text-xs text-red-500">{form.formState.errors.title.message}</p>
-        )}
-      </div>
+      <EditableTaskTitle
+        id={titleId}
+        showLabel
+        {...titleField}
+        value={titleValue}
+        ref={(el) => {
+          titleInputRef.current = el;
+          titleRef(el);
+        }}
+        placeholder="What needs to be done?"
+        errorMessage={form.formState.errors.title?.message}
+      />
     ) : null;
 
   const copyTaskLink = () => {
@@ -613,226 +829,376 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     );
   };
 
+  const handleUploadDescriptionAttachments = async () => {
+    if (!editTask || descriptionDraftFiles.length === 0 || descriptionUploading) return;
+    if (draftsHaveInvalidNames(descriptionDraftFiles)) {
+      toast.error("Enter a name for each file before uploading");
+      return;
+    }
+    try {
+      setDescriptionUploading(true);
+      const uploads = await uploadDescriptionFiles(editTask.id, descriptionDraftFiles);
+      const patchRes = await fetch(`/api/tasks/${editTask.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ descriptionAttachments: uploads }),
+      });
+      const patchData = (await patchRes.json()) as { ok?: boolean; error?: string };
+      if (!patchRes.ok || !patchData.ok) {
+        throw new Error(patchData.error || "Failed to attach files");
+      }
+      setDescriptionDraftFiles([]);
+      setDescriptionAttachmentsRefreshKey((k) => k + 1);
+      toast.success(uploads.length === 1 ? "File uploaded" : `${uploads.length} files uploaded`);
+      props.onAfterMutate?.();
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setDescriptionUploading(false);
+    }
+  };
+
   const descriptionSection = (
     <section className="space-y-3">
       <TaskSheetSectionLabel>Description</TaskSheetSectionLabel>
       {readOnly ? (
-        <>
-          {(editTask?.description ?? "").trim() ? (
-            <RichTextContent
-              value={editTask?.description}
-              className="block text-sm leading-relaxed text-foreground/90"
-            />
-          ) : (
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              No description yet.
-            </p>
-          )}
-          {editTask ? <DescriptionAttachmentsCumulative taskId={editTask.id} /> : null}
-        </>
-      ) : (
-        <>
-          <AutoDescriptionField
-            form={form}
-            id={descId}
-            search={descriptionMentionSearch}
-            className="min-h-[4.5rem] rounded-lg border-0 bg-muted/40 px-3 py-2.5 shadow-none focus-visible:ring-1"
+        (editTask?.description ?? "").trim() ? (
+          <RichTextContent
+            value={editTask?.description}
+            className="block text-sm leading-relaxed text-foreground/90"
           />
-          <div className="space-y-2">
-              <input
-                ref={descriptionFileInputRef}
-                type="file"
-                className="sr-only"
-                multiple
-                onChange={(e) => {
-                  const list = e.target.files;
-                  if (!list?.length) return;
-                  setDescriptionDraftFiles((prev) => [...prev, ...Array.from(list)]);
-                  e.target.value = "";
-                }}
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5"
-                  onClick={() => descriptionFileInputRef.current?.click()}
-                >
-                  <Paperclip className="h-3.5 w-3.5" />
-                  Attach files
-                </Button>
-                {descriptionDraftFiles.length > 0 ? (
-                  <span className="text-xs text-muted-foreground">
-                    {descriptionDraftFiles.length} file(s) — uploaded when you save
-                  </span>
-                ) : null}
-              </div>
-              {descriptionDraftFiles.length > 0 ? (
-                <ul className="flex flex-col gap-1.5">
-                  {descriptionDraftFiles.map((f, i) => (
-                    <li
-                      key={`${f.name}-${i}-${f.size}`}
-                      className="flex max-w-full items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs"
-                    >
-                      <span className="min-w-0 truncate">{f.name}</span>
-                      <button
-                        type="button"
-                        className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                        onClick={() =>
-                          setDescriptionDraftFiles((prev) => prev.filter((_, j) => j !== i))
-                        }
-                        aria-label={`Remove ${f.name}`}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          </>
-        )}
+        ) : (
+          <p className="text-sm leading-relaxed text-muted-foreground">No description yet.</p>
+        )
+      ) : (
+        <AutoDescriptionField
+          form={form}
+          id={descId}
+          search={descriptionMentionSearch}
+          className="min-h-[3rem] rounded-lg border-0 bg-muted/40 px-3 py-2.5 shadow-none focus-visible:ring-1"
+        />
+      )}
     </section>
   );
 
-  const detailsRail = (
-    <div>
-      <PropertyRow label="Status">
-        {readOnly ? (
-          <StatusChip label={currentColumnName} />
-        ) : (
-          <>
-            <Select value={form.watch("columnId")} onValueChange={(v) => form.setValue("columnId", v)}>
-              <SelectTrigger id={columnFieldId} className={propertyFieldClass}>
-                <SelectValue placeholder="Select column" />
-              </SelectTrigger>
-              <SelectContent>
-                {props.columns.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {form.formState.errors.columnId && (
-              <p className="mt-1 text-xs text-red-500">{form.formState.errors.columnId.message}</p>
-            )}
-          </>
-        )}
-      </PropertyRow>
-
-      <PropertyRow label="Priority">
-        {readOnly ? (
-          <PriorityChip priority={editTask?.priority} />
-        ) : (
-          <Select
-            value={form.watch("priority") ?? "medium"}
-            onValueChange={(v) => form.setValue("priority", v as TaskFormValues["priority"])}
-          >
-            <SelectTrigger id={priorityId} className={propertyFieldClass}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="low">Low</SelectItem>
-              <SelectItem value="medium">Medium</SelectItem>
-              <SelectItem value="high">High</SelectItem>
-              <SelectItem value="urgent">Urgent</SelectItem>
-            </SelectContent>
-          </Select>
-        )}
-      </PropertyRow>
-
-      <PropertyRow label="Assignee">
-        {readOnly ? (
-          <p className="pt-1.5 text-sm font-medium">{editTask?.assigneeDisplayName ?? "Unassigned"}</p>
-        ) : isEdit ? (
-          <div className="space-y-1">
-            <Select value={form.watch("assigneeUserId") ?? "none"} onValueChange={handleEditAssigneeChange}>
-              <SelectTrigger id={assigneeId} className={propertyFieldClass}>
-                <SelectValue placeholder="Unassigned" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Unassigned</SelectItem>
-                {props.members.map((m) => (
-                  <SelectItem key={m.userId} value={m.userId}>
-                    {m.displayName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-[10px] text-muted-foreground">Reassigning opens delegation flow.</p>
-          </div>
-        ) : (
-          <Select
-            value={form.watch("assigneeUserId") ?? "none"}
-            onValueChange={(v) => form.setValue("assigneeUserId", v === "none" ? null : v)}
-          >
-            <SelectTrigger id={assigneeId} className={propertyFieldClass}>
-              <SelectValue placeholder="Unassigned" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">Unassigned</SelectItem>
-              {props.members.map((m) => (
-                <SelectItem key={m.userId} value={m.userId}>
-                  {m.displayName}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </PropertyRow>
-
-      <PropertyRow label="Due date">
-        {readOnly ? (
-          <p className="pt-1.5 text-sm font-medium">
-            {editTask?.dueDate ? new Date(editTask.dueDate).toLocaleDateString() : "—"}
-          </p>
-        ) : (
-          <Input
-            id={dueId}
-            type="date"
-            {...form.register("dueDate")}
-            className={propertyFieldClass}
+  const attachmentsSection =
+    readOnly && editTask ? (
+      <DescriptionAttachmentsCumulative
+        taskId={editTask.id}
+        refreshKey={descriptionAttachmentsRefreshKey}
+      />
+    ) : !readOnly ? (
+      <section className="space-y-3">
+        <TaskSheetSectionLabel>Attachments</TaskSheetSectionLabel>
+        <div className="space-y-2">
+          <input
+            ref={descriptionFileInputRef}
+            type="file"
+            className="sr-only"
+            multiple
+            onChange={(e) => {
+              const list = e.target.files;
+              if (!list?.length) return;
+              setDescriptionDraftFiles((prev) => [
+                ...prev,
+                ...Array.from(list).map(createDescriptionDraft),
+              ]);
+              e.target.value = "";
+            }}
           />
-        )}
-      </PropertyRow>
-
-      <PropertyRow label="Customer">
-        {readOnly ? (
-          <p className="pt-1.5 text-sm font-medium">
-            {props.customerList.find((c) => c.id === editTask?.customerId)?.customerName ?? "—"}
-          </p>
-        ) : (
-          <div className="space-y-1">
-            <Select
-              value={form.watch("customerId") ?? "none"}
-              onValueChange={(v) => form.setValue("customerId", v === "none" ? null : v)}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5"
+              disabled={descriptionUploading || props.submitting}
+              onClick={() => descriptionFileInputRef.current?.click()}
             >
-              <SelectTrigger id={customerFieldId} className={propertyFieldClass}>
-                <SelectValue placeholder="No customer" />
+              <Paperclip className="h-3.5 w-3.5" />
+              Attach files
+            </Button>
+            {editTask ? (
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 gap-1.5"
+                disabled={
+                  descriptionDraftFiles.length === 0 ||
+                  descriptionUploading ||
+                  props.submitting ||
+                  draftsHaveInvalidNames(descriptionDraftFiles)
+                }
+                loading={descriptionUploading}
+                loadingText="Uploading…"
+                onClick={() => void handleUploadDescriptionAttachments()}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Upload
+              </Button>
+            ) : null}
+            {descriptionDraftFiles.length > 0 ? (
+              <span className="text-xs text-muted-foreground">
+                {editTask
+                  ? `${descriptionDraftFiles.length} file(s) ready — rename if needed, then Upload`
+                  : `${descriptionDraftFiles.length} file(s) — rename if needed; attached when you create the task`}
+              </span>
+            ) : null}
+          </div>
+          <StorageUploadHint />
+          {descriptionDraftFiles.length > 0 ? (
+            <ul className="flex flex-col gap-2">
+              {descriptionDraftFiles.map((draft, index) => {
+                const nameInvalid = !isDraftNameValid(draft);
+                const nameFieldId = `draft-name-${draft.id}`;
+                return (
+                  <li
+                    key={draft.id}
+                    className="rounded-md border border-border/70 bg-background px-2.5 py-2 shadow-xs"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label
+                        htmlFor={nameFieldId}
+                        className="text-[11px] font-medium text-muted-foreground"
+                      >
+                        File name
+                      </label>
+                      <p className="truncate text-[10px] text-muted-foreground">
+                        {draftFileTypeLabel(draft)} · {formatDraftFileSize(draft.file.size)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <div
+                        className={cn(
+                          "flex min-w-0 flex-1 items-center gap-1 rounded-md border bg-muted/30 pl-2 pr-1.5",
+                          "focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30",
+                          nameInvalid && "border-destructive/60 focus-within:border-destructive"
+                        )}
+                      >
+                        <Pencil
+                          className="h-3 w-3 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                        <Input
+                          id={nameFieldId}
+                          value={draft.displayName}
+                          disabled={descriptionUploading || props.submitting}
+                          aria-label="File name"
+                          aria-invalid={nameInvalid}
+                          placeholder="Enter a clear file name"
+                          className={cn(
+                            "h-8 min-w-0 flex-1 border-0 bg-transparent px-1.5 text-sm shadow-none",
+                            "focus-visible:border-transparent focus-visible:ring-0"
+                          )}
+                          onChange={(e) => {
+                            const next = sanitizeStem(e.target.value, draft.extension);
+                            setDescriptionDraftFiles((prev) =>
+                              prev.map((d) =>
+                                d.id === draft.id ? { ...d, displayName: next } : d
+                              )
+                            );
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") e.preventDefault();
+                          }}
+                        />
+                        {draft.extension ? (
+                          <span className="shrink-0 select-none rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+                            {draft.extension}
+                          </span>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                        disabled={descriptionUploading || props.submitting}
+                        onClick={() =>
+                          setDescriptionDraftFiles((prev) =>
+                            prev.filter((d) => d.id !== draft.id)
+                          )
+                        }
+                        aria-label={`Remove ${finalDraftFileName(draft)}`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {nameInvalid ? (
+                      <p className="mt-1 text-[11px] text-destructive">Name required</p>
+                    ) : index === 0 ? (
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Edit the name above before uploading
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          {editTask ? (
+            <DescriptionAttachmentsCumulative
+              taskId={editTask.id}
+              refreshKey={descriptionAttachmentsRefreshKey}
+              canRemove
+            />
+          ) : null}
+        </div>
+      </section>
+    ) : null;
+
+  const boardDisplayName = isEdit ? props.boardName : undefined;
+  const statusColumnId = isEdit
+    ? (editTask?.columnId ?? form.watch("columnId"))
+    : form.watch("columnId");
+  const formColumnName =
+    props.columns.find((c) => c.id === statusColumnId)?.name ?? currentColumnName;
+
+  const workflowTransitions: TransitionEdge[] =
+    isEdit && "workflowTransitions" in props
+      ? (props.workflowTransitions ?? EMPTY_WORKFLOW_TRANSITIONS)
+      : EMPTY_WORKFLOW_TRANSITIONS;
+
+  const statusOptions: StatusOption[] = useMemo(() => {
+    const columnNameById = new Map(props.columns.map((c) => [c.id, c.name]));
+    const fromColumnId = statusColumnId;
+
+    return props.columns.map((column) => {
+      if (!isEdit || !fromColumnId) {
+        return { id: column.id, name: column.name, selectable: true };
+      }
+
+      if (column.id === fromColumnId) {
+        return { id: column.id, name: column.name, selectable: false };
+      }
+
+      const result = evaluateColumnTransition(
+        fromColumnId,
+        column.id,
+        workflowTransitions
+      );
+
+      if (result.allowed) {
+        return { id: column.id, name: column.name, selectable: true };
+      }
+
+      return {
+        id: column.id,
+        name: column.name,
+        selectable: false,
+        blockedReason: formatTransitionDenial(result.denial, columnNameById),
+      };
+    });
+  }, [isEdit, props.columns, statusColumnId, workflowTransitions]);
+
+  const hasBlockedStatuses = statusOptions.some((o) => Boolean(o.blockedReason));
+
+  const statusPicker = !readOnly ? (
+    <div className="space-y-1.5">
+      <TaskStatusPicker
+        id={columnFieldId}
+        options={statusOptions}
+        value={statusColumnId}
+        disabled={props.submitting}
+        busy={statusChanging}
+        onChange={(columnId) => void handleStatusPick(columnId)}
+      />
+      {isEdit ? (
+        <p className="text-[10px] text-muted-foreground">
+          {hasBlockedStatuses
+            ? "Only allowed next statuses can be selected."
+            : "Click a status to move the task immediately."}
+        </p>
+      ) : null}
+      {form.formState.errors.columnId && (
+        <p className="text-xs text-red-500">{form.formState.errors.columnId.message}</p>
+      )}
+    </div>
+  ) : (
+    <StatusChip label={formColumnName} />
+  );
+
+  const overviewRail = (
+    <div className="space-y-5">
+      <section>
+        <RailSectionHeading>Status</RailSectionHeading>
+        {statusPicker}
+      </section>
+
+      <section>
+        <RailSectionHeading>Properties</RailSectionHeading>
+        <PropertyRow label="Priority">
+          {readOnly ? (
+            <PriorityChip priority={editTask?.priority} />
+          ) : (
+            <Select
+              value={form.watch("priority") ?? "medium"}
+              onValueChange={(v) => form.setValue("priority", v as TaskFormValues["priority"])}
+            >
+              <SelectTrigger id={priorityId} className={propertyFieldClass}>
+                <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">No customer</SelectItem>
-                {props.customerList.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.customerName}
-                  </SelectItem>
-                ))}
+                <SelectItem value="low">Low</SelectItem>
+                <SelectItem value="medium">Medium</SelectItem>
+                <SelectItem value="high">High</SelectItem>
+                <SelectItem value="urgent">Urgent</SelectItem>
               </SelectContent>
             </Select>
-            {props.customerList.length === 0 && (
-              <p className="text-[10px] text-muted-foreground">
-                <Link href="/settings/customers" className="underline">
-                  Add customers
-                </Link>
-              </p>
-            )}
-          </div>
-        )}
-      </PropertyRow>
+          )}
+        </PropertyRow>
 
-      <div className="mt-4 border-t border-border/50 pt-2">
+        <PropertyRow label="Assignees">
+          {readOnly ? (
+            <p className="pt-1.5 text-sm font-medium">
+              {(editTask?.assignees ?? []).length > 0
+                ? (editTask?.assignees ?? [])
+                    .map((a) => a.displayName ?? "Unknown")
+                    .join(", ")
+                : "Unassigned"}
+            </p>
+          ) : (
+            <div className="space-y-1">
+              <MultiAssigneePicker
+                id={assigneeId}
+                value={form.watch("assigneeUserIds") ?? []}
+                onChange={handleAssigneesChange}
+                members={props.members}
+                placeholder="Add assignees"
+                showChips
+              />
+              {isEdit ? (
+                <p className="text-[10px] text-muted-foreground">
+                  Adding assignees asks for a short handoff note.
+                </p>
+              ) : null}
+              {restrictedToAssigned &&
+              props.currentUserId &&
+              !(form.watch("assigneeUserIds") ?? []).includes(props.currentUserId) ? (
+                <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                  You won&apos;t see this task after saving because it won&apos;t be assigned to you.
+                </p>
+              ) : null}
+            </div>
+          )}
+        </PropertyRow>
+
+        <PropertyRow label="Due date">
+          {readOnly ? (
+            <p className="pt-1.5 text-sm font-medium">
+              {editTask?.dueDate ? new Date(editTask.dueDate).toLocaleDateString() : "—"}
+            </p>
+          ) : (
+            <Input
+              id={dueId}
+              type="date"
+              {...form.register("dueDate")}
+              className={propertyFieldClass}
+            />
+          )}
+        </PropertyRow>
+      </section>
+
+      <section>
+        <RailSectionHeading>Estimates</RailSectionHeading>
         <PropertyRow label="Original">
           {readOnly ? (
             <p className="pt-1.5 text-sm font-medium">
@@ -875,18 +1241,18 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             </div>
           )}
         </PropertyRow>
-      </div>
-    </div>
-  );
-
-  const overviewRail = (
-    <div className="space-y-4">
-      {detailsRail}
-      {isEdit && editTask && !readOnly ? (
-        <Button type="button" variant="secondary" size="sm" className="w-full" onClick={() => setActiveTab("time")}>
-          Log time
-        </Button>
-      ) : null}
+        {isEdit && editTask && !readOnly ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="mt-2 w-full"
+            onClick={() => setActiveTab("time")}
+          >
+            Log time
+          </Button>
+        ) : null}
+      </section>
     </div>
   );
 
@@ -953,32 +1319,79 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       </div>
     ) : null;
 
+  const selectedCustomerIds =
+    form.watch("customerIds") ?? (editTask?.customers ?? []).map((c) => c.id);
+  const selectedCustomers = props.customerList.filter((c) =>
+    selectedCustomerIds.includes(c.id)
+  );
+
+  const customerSection = (
+    <TaskCustomersSection
+      customers={selectedCustomers}
+      onViewCustomer={setViewCustomerId}
+      picker={
+        readOnly ? undefined : (
+          <MultiCustomerPicker
+            id={customerFieldId}
+            value={selectedCustomerIds}
+            onChange={(customerIds) => form.setValue("customerIds", customerIds)}
+            customers={props.customerList}
+            onAddCustomer={canCreateCustomer ? () => setCustomerDialogOpen(true) : undefined}
+            placeholder="Add customers"
+            showChips
+            popoverClassName="w-80"
+          />
+        )
+      }
+    />
+  );
+
   const overviewMainColumn = (
     <>
       {createTitleBlock}
+      {customerSection}
       {descriptionSection}
       {recurrenceCreateBlock}
       {editRecurrenceNotice}
+      {isEdit && editTask ? (
+        <div className="border-t border-border/60 pt-5">
+          <TaskCommentsPanel
+            taskId={editTask.id}
+            readOnly={readOnly}
+            currentUserId={props.currentUserId}
+            canManageWorkspace={Boolean(props.canManageWorkspace)}
+            showSectionLabel
+            autoFocusComposer={pendingCommentFocus}
+            onAutoFocusConsumed={() => {
+              setPendingCommentFocus(false);
+              if (isEdit) props.onFocusCommentsConsumed?.();
+            }}
+            onCommentCountChange={(count) => {
+              props.onCommentCountChange?.(editTask.id, count);
+            }}
+          />
+        </div>
+      ) : null}
+      {attachmentsSection ? (
+        <div
+          className={
+            !readOnly && isEdit && editTask ? "border-t border-border/60 pt-5" : undefined
+          }
+        >
+          {attachmentsSection}
+        </div>
+      ) : null}
     </>
   );
 
   const overviewLayout = (
-    <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
-      <div className="space-y-8 px-5 py-5 lg:flex-1 lg:min-w-0 lg:overflow-y-auto">
+    <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4 lg:min-w-0">
         {overviewMainColumn}
       </div>
-      <aside className="border-t px-4 py-5 lg:w-[300px] lg:shrink-0 lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5 lg:overflow-y-auto">
+      <aside className="shrink-0 border-t px-4 py-4 lg:w-[340px] lg:overflow-y-auto lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5">
         {overviewRail}
       </aside>
-    </div>
-  );
-
-  const detailsTabLayout = (
-    <div className="max-w-lg px-5 py-5">
-      <p className="mb-4 text-sm text-muted-foreground">
-        All fields are also available in the Overview sidebar.
-      </p>
-      {detailsRail}
     </div>
   );
 
@@ -993,22 +1406,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       </div>
     ) : null;
 
-  const commentsTabLayout =
-    isEdit && editTask ? (
-      <div className="px-5 py-5">
-        <TaskCommentsPanel
-          taskId={editTask.id}
-          readOnly={readOnly}
-          currentUserId={props.currentUserId}
-          canManageWorkspace={isEdit ? Boolean(props.canManageWorkspace) : false}
-          showSectionLabel={false}
-          onCommentCountChange={(count) => {
-            if (isEdit) props.onCommentCountChange?.(editTask.id, count);
-          }}
-        />
-      </div>
-    ) : null;
-
   const headerTitle = isCreate ? "Create task" : form.watch("title") || editTask?.title || "Task";
 
   const tabBar = (
@@ -1017,14 +1414,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         <TabsTrigger value="overview" className={taskSheetTabTriggerClass}>
           Overview
         </TabsTrigger>
-        <TabsTrigger value="details" className={taskSheetTabTriggerClass}>
-          Details
-        </TabsTrigger>
         <TabsTrigger value="time" className={taskSheetTabTriggerClass}>
           Time
-        </TabsTrigger>
-        <TabsTrigger value="comments" className={taskSheetTabTriggerClass}>
-          Comments
         </TabsTrigger>
         <TabsTrigger value="activity" className={taskSheetTabTriggerClass}>
           Activity
@@ -1044,9 +1435,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             "[&>button]:top-3.5"
           )}
         >
-          <SheetHeader className="shrink-0 space-y-3 border-b bg-muted/15 px-5 py-4 text-left">
+          <SheetHeader className="shrink-0 space-y-2 border-b bg-muted/15 px-5 py-3 text-left">
             <div className="flex flex-wrap items-start justify-between gap-3 pr-8">
-              <div className="min-w-0 flex-1 space-y-2">
+              <div className="min-w-0 flex-1 space-y-1.5">
                 {isCreate || readOnly ? (
                   <SheetTitle className="text-left text-xl font-semibold leading-snug tracking-tight">
                     {headerTitle}
@@ -1057,22 +1448,28 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     <SheetDescription className="sr-only">
                       Update title, status, assignee, due date, and other task details.
                     </SheetDescription>
-                    <Input
+                    <EditableTaskTitle
                       id={titleId}
                       {...titleField}
+                      value={titleValue}
                       ref={(el) => {
                         titleInputRef.current = el;
                         titleRef(el);
                       }}
                       placeholder="Task title"
-                      aria-label="Task title"
-                      className="h-auto border-0 bg-transparent px-0 text-xl font-semibold shadow-none focus-visible:ring-0"
+                      errorMessage={form.formState.errors.title?.message}
                     />
                   </>
                 )}
                 {isEdit && editTask ? (
                   <div className="flex flex-wrap items-center gap-2">
-                    <StatusChip label={currentColumnName} />
+                    <p className="text-xs text-muted-foreground">
+                      <span className="font-medium text-foreground/80">{boardDisplayName}</span>
+                      <span className="mx-1.5 text-muted-foreground/70" aria-hidden>
+                        ›
+                      </span>
+                      <span>{formColumnName}</span>
+                    </p>
                     <PriorityChip priority={currentPriority} />
                     <span className="text-[10px] tabular-nums text-muted-foreground">
                       {editTask.id.slice(0, 8).toUpperCase()}
@@ -1113,28 +1510,19 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   {overviewLayout}
                 </TabsContent>
                 <TabsContent
-                  value="details"
-                  className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
-                >
-                  {detailsTabLayout}
-                </TabsContent>
-                <TabsContent
                   value="time"
                   className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
                 >
                   {timeTabLayout}
                 </TabsContent>
                 <TabsContent
-                  value="comments"
-                  className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
-                >
-                  {commentsTabLayout}
-                </TabsContent>
-                <TabsContent
                   value="activity"
                   className="mt-0 min-h-0 flex-1 overflow-y-auto px-5 py-5 data-[state=inactive]:hidden"
                 >
-                  <TaskActivityTimeline taskId={editTask.id} />
+                  <TaskActivityTimeline
+                    taskId={editTask.id}
+                    refreshKey={descriptionAttachmentsRefreshKey}
+                  />
                 </TabsContent>
               </Tabs>
               <SheetFooter className="shrink-0 border-t bg-background/80">
@@ -1149,6 +1537,14 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               onSubmit={form.handleSubmit(async (values) => {
                 const estimatePayload = parseEstimatePayload();
                 if (!estimatePayload) return;
+
+                if (
+                  descriptionDraftFiles.length > 0 &&
+                  draftsHaveInvalidNames(descriptionDraftFiles)
+                ) {
+                  toast.error("Enter a name for each file before uploading");
+                  return;
+                }
 
                 if (isCreate) {
                   try {
@@ -1176,8 +1572,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         title: values.title,
                         description: values.description || null,
                         priority: values.priority ?? "medium",
-                        assigneeUserId: values.assigneeUserId || null,
-                        customerId: values.customerId || null,
+                        assigneeUserIds: values.assigneeUserIds ?? [],
+                        customerIds: values.customerIds ?? [],
                         dueDate: values.dueDate || null,
                         originalEstimateMinutes: estimatePayload.originalEstimateMinutes,
                         remainingEstimateMinutes: estimatePayload.remainingEstimateMinutes,
@@ -1193,8 +1589,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       columnId: string;
                       position?: number;
                       priority?: string;
-                      assigneeUserId?: string | null;
-                      customerId?: string | null;
+                      assigneeUserIds?: string[];
                       dueDate?: string | null;
                       originalEstimateMinutes?: number | null;
                       remainingEstimateMinutes?: number | null;
@@ -1202,15 +1597,26 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       recurrenceConfig?: Record<string, unknown> | null;
                       recurrenceTemplateId?: string | null;
                     };
-                    const assignee = raw.assigneeUserId
-                      ? props.members.find((m) => m.userId === raw.assigneeUserId)
-                      : null;
+                    const assigneeIds = raw.assigneeUserIds ?? values.assigneeUserIds ?? [];
+                    const assignees = props.members
+                      .filter((m) => assigneeIds.includes(m.userId))
+                      .map((m) => ({
+                        userId: m.userId,
+                        displayName: m.displayName,
+                        avatarUrl: m.avatarUrl,
+                      }));
+                    const linkedCustomers = props.customerList.filter((c) =>
+                      (values.customerIds ?? []).includes(c.id)
+                    );
                     const task: TaskDTO = {
                       ...raw,
                       priority: (raw.priority as TaskDTO["priority"]) ?? "medium",
-                      customerId: raw.customerId ?? null,
-                      assigneeDisplayName: assignee?.displayName ?? null,
-                      assigneeAvatarUrl: assignee?.avatarUrl ?? null,
+                      customers: linkedCustomers.map((c) => ({
+                        id: c.id,
+                        customerName: c.customerName,
+                        phoneNumber: c.phoneNumber,
+                      })),
+                      assignees,
                       originalEstimateMinutes: raw.originalEstimateMinutes ?? null,
                       remainingEstimateMinutes: raw.remainingEstimateMinutes ?? null,
                       loggedMinutes: 0,
@@ -1237,7 +1643,11 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     props.onTaskCreated(task);
                     toast.success("Task created");
                     props.onOpenChange(false);
-                    form.reset(emptyCreateValues(props.columns[0]?.id ?? ""));
+                    form.reset(
+                      emptyCreateValues(props.columns[0]?.id ?? "", {
+                        defaultAssigneeUserId: selfDefaultAssigneeId,
+                      })
+                    );
                     props.onAfterMutate?.();
                   } catch (e: unknown) {
                     toast.error(e instanceof Error ? e.message : "Error creating task");
@@ -1254,7 +1664,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   if (descriptionDraftFiles.length > 0) {
                     descUploads = await uploadDescriptionFiles(editTask.id, descriptionDraftFiles);
                   }
-                  await props.executeEditTaskPatch(
+                  const stillVisible = await props.executeEditTaskPatch(
                     editTask,
                     {
                       ...values,
@@ -1264,8 +1674,13 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     undefined,
                     descUploads
                   );
+                  if (descUploads && descUploads.length > 0) {
+                    setDescriptionAttachmentsRefreshKey((k) => k + 1);
+                  }
                   setDescriptionDraftFiles([]);
-                  toast.success("Task saved");
+                  if (stillVisible !== false) {
+                    toast.success("Task saved");
+                  }
                   props.onAfterMutate?.();
                 } catch (e: unknown) {
                   toast.error(e instanceof Error ? e.message : "Error updating task");
@@ -1288,28 +1703,19 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     {overviewLayout}
                   </TabsContent>
                   <TabsContent
-                    value="details"
-                    className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
-                  >
-                    {detailsTabLayout}
-                  </TabsContent>
-                  <TabsContent
                     value="time"
                     className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
                   >
                     {timeTabLayout}
                   </TabsContent>
                   <TabsContent
-                    value="comments"
-                    className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
-                  >
-                    {commentsTabLayout}
-                  </TabsContent>
-                  <TabsContent
                     value="activity"
                     className="mt-0 min-h-0 flex-1 overflow-y-auto px-5 py-5 data-[state=inactive]:hidden"
                   >
-                    <TaskActivityTimeline taskId={editTask.id} />
+                    <TaskActivityTimeline
+                    taskId={editTask.id}
+                    refreshKey={descriptionAttachmentsRefreshKey}
+                  />
                   </TabsContent>
                 </Tabs>
               ) : (
@@ -1320,49 +1726,57 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               <SheetFooter className="mt-0 shrink-0 flex-col gap-3 border-t bg-background/80 sm:flex-row sm:items-center sm:justify-between">
                 {isEdit && editTask ? (
                   <>
-                    <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="border-destructive/40 text-destructive hover:bg-destructive/10"
-                        disabled={props.submitting}
-                        onClick={() => setDeleteDialogOpen(true)}
-                      >
-                        Delete
-                      </Button>
-                      <TooltipProvider delayDuration={300}>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              className="inline-flex items-center gap-2"
-                              disabled={props.submitting}
-                              onClick={() => setDuplicateDialogOpen(true)}
-                            >
-                              <Copy className="h-4 w-4" />
-                              Duplicate
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent side="top" className="max-w-xs">
-                            <p className="text-xs">
-                              Choose title and column for the copy. Comments and labels are included;
-                              delegation and description history are not.
-                            </p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    </div>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="h-9 w-9 shrink-0"
+                          disabled={props.submitting}
+                          aria-label="More actions"
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-52">
+                        <DropdownMenuItem
+                          disabled={props.submitting}
+                          onClick={() => setDuplicateDialogOpen(true)}
+                        >
+                          <Copy className="h-4 w-4" />
+                          Duplicate
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          disabled={props.submitting}
+                          onClick={() => setDeleteDialogOpen(true)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     <div className="flex w-full gap-2 sm:w-auto sm:justify-end">
                       <Button
                         type="button"
                         variant="outline"
-                        disabled={props.submitting}
+                        disabled={props.submitting || descriptionUploading}
                         onClick={() => props.onOpenChange(false)}
                       >
                         Cancel
                       </Button>
-                      <Button type="submit" loading={props.submitting} loadingText="Saving…">
+                      <Button
+                        type="submit"
+                        loading={props.submitting}
+                        loadingText="Saving…"
+                        disabled={
+                          descriptionUploading ||
+                          (descriptionDraftFiles.length > 0 &&
+                            draftsHaveInvalidNames(descriptionDraftFiles))
+                        }
+                      >
                         Save
                       </Button>
                     </div>
@@ -1377,7 +1791,15 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     >
                       Cancel
                     </Button>
-                    <Button type="submit" loading={props.submitting} loadingText="Creating task…">
+                    <Button
+                      type="submit"
+                      loading={props.submitting}
+                      loadingText="Creating task…"
+                      disabled={
+                        descriptionDraftFiles.length > 0 &&
+                        draftsHaveInvalidNames(descriptionDraftFiles)
+                      }
+                    >
                       Create task
                     </Button>
                   </div>
@@ -1393,33 +1815,52 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           open={delegateConfirmOpen}
           onOpenChange={(open) => {
             if (!open) {
-              form.setValue("assigneeUserId", initialEditAssigneeRef.current);
-              setDelegationTargetUserId(null);
-              setDelegationTargetDisplayName(null);
+              form.setValue("assigneeUserIds", initialEditAssigneeRef.current);
+              pendingAssigneeIdsRef.current = [];
+              setDelegationAddedNames([]);
             }
             setDelegateConfirmOpen(open);
           }}
           taskId={editTask.id}
-          delegateToDisplayName={delegationTargetDisplayName}
-          onConfirm={async (payload) => {
-            if (!delegationTargetUserId) return;
-            const targetUserId = delegationTargetUserId;
-            const values = form.getValues();
+          addedDisplayNames={delegationAddedNames}
+            onConfirm={async (payload) => {
+            const nextIds = pendingAssigneeIdsRef.current;
+            const values = { ...form.getValues(), assigneeUserIds: nextIds };
+            if (
+              descriptionDraftFiles.length > 0 &&
+              draftsHaveInvalidNames(descriptionDraftFiles)
+            ) {
+              toast.error("Enter a name for each file before uploading");
+              return;
+            }
             try {
               props.setSubmitting(true);
               let descUploads: DelegationUploadedFile[] | undefined;
               if (descriptionDraftFiles.length > 0) {
                 descUploads = await uploadDescriptionFiles(editTask.id, descriptionDraftFiles);
               }
-              await props.executeEditTaskPatch(editTask, values, payload, descUploads);
+              const stillVisible = await props.executeEditTaskPatch(
+                editTask,
+                values,
+                payload,
+                descUploads
+              );
+              if (descUploads && descUploads.length > 0) {
+                setDescriptionAttachmentsRefreshKey((k) => k + 1);
+              }
               setDescriptionDraftFiles([]);
-              initialEditAssigneeRef.current = targetUserId;
-              setDelegationTargetUserId(null);
-              setDelegationTargetDisplayName(null);
-              toast.success("Task saved");
               setDelegateConfirmOpen(false);
+              if (stillVisible === false) {
+                props.onAfterMutate?.();
+                return;
+              }
+              initialEditAssigneeRef.current = nextIds;
+              pendingAssigneeIdsRef.current = [];
+              setDelegationAddedNames([]);
+              toast.success("Task saved");
               props.onAfterMutate?.();
             } catch (e: unknown) {
+              form.setValue("assigneeUserIds", initialEditAssigneeRef.current);
               toast.error(e instanceof Error ? e.message : "Error updating task");
             } finally {
               props.setSubmitting(false);
@@ -1476,13 +1917,20 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       )}
 
       {isEdit && editTask && !readOnly && (
-        <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
-          <DialogContent showCloseButton={!dupSubmitting}>
+        <Dialog
+          open={duplicateDialogOpen}
+          onOpenChange={(next) => !dupSubmitting && setDuplicateDialogOpen(next)}
+        >
+          <DialogContent
+            showCloseButton={!dupSubmitting}
+            onInteractOutside={(e) => dupSubmitting && e.preventDefault()}
+            onEscapeKeyDown={(e) => dupSubmitting && e.preventDefault()}
+          >
             <DialogHeader>
               <DialogTitle>Duplicate task</DialogTitle>
               <DialogDescription>
-                Comments and label links are copied. Delegation history and description attachment history
-                are not.
+                Copies the description, labels, assignees, customers, and estimate. The new task
+                starts fresh: comments, activity history, and worklogs are not copied.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 py-1">
@@ -1565,6 +2013,28 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           </DialogContent>
         </Dialog>
       )}
+
+      <CustomerFormDialog
+        open={customerDialogOpen}
+        onOpenChange={setCustomerDialogOpen}
+        customer={null}
+        onCreated={(customer) => {
+          props.onCustomerCreated?.(customer);
+          const current = form.getValues("customerIds") ?? [];
+          if (!current.includes(customer.id)) {
+            form.setValue("customerIds", [...current, customer.id]);
+          }
+        }}
+      />
+
+      <CustomerDetailDialog
+        customerId={viewCustomerId}
+        open={Boolean(viewCustomerId)}
+        onOpenChange={(next) => {
+          if (!next) setViewCustomerId(null);
+        }}
+        currentTaskId={editTask?.id}
+      />
 
     </>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useState, useMemo } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Check,
@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   Copy,
   Link2,
+  Mail,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,7 @@ import {
   fadeInScale,
 } from "@/lib/animations";
 import { useWorkspaces, useSwitchWorkspace, type Workspace } from "@/lib/hooks/useWorkspaces";
+import { usePendingInvitations } from "@/lib/hooks/useInvitations";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CreateOrganizationDialog from "./CreateOrganizationDialog";
@@ -294,16 +296,19 @@ interface WorkspaceSwitcherProps {
 export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [targetSwitchId, setTargetSwitchId] = useState<string | null>(null);
+  const [isRefreshPending, startRefreshTransition] = useTransition();
   const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const router = useRouter();
   const { data, isLoading, error } = useWorkspaces();
+  const { data: pendingInvitesData } = usePendingInvitations();
   const switchWorkspace = useSwitchWorkspace();
 
   const workspaces = useMemo(() => data?.workspaces || [], [data?.workspaces]);
   const activeWorkspaceId = data?.activeWorkspaceId;
+  const pendingInvitations = pendingInvitesData?.invitations ?? [];
 
   const activeWorkspace = useMemo(
     () => workspaces.find((w) => w.id === activeWorkspaceId),
@@ -321,18 +326,29 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const personalWorkspaces = filteredWorkspaces.filter((w) => w.type === "personal");
   const orgWorkspaces = filteredWorkspaces.filter((w) => w.type === "organization");
 
+  // Row spinner while mutate or soft refresh is in flight (NavigationProgress does not cover refresh).
+  const switchingId =
+    targetSwitchId != null &&
+    (targetSwitchId !== activeWorkspaceId ||
+      switchWorkspace.isPending ||
+      isRefreshPending)
+      ? targetSwitchId
+      : null;
+
   const handleSelect = async (workspace: Workspace) => {
-    if (workspace.id === activeWorkspaceId) {
+    if (workspace.id === activeWorkspaceId || switchingId) {
       setOpen(false);
       return;
     }
-    setSwitchingId(workspace.id);
+    setTargetSwitchId(workspace.id);
     try {
       await switchWorkspace.mutateAsync(workspace.id);
       setOpen(false);
-      router.refresh();
-    } finally {
-      setSwitchingId(null);
+      startRefreshTransition(() => {
+        router.refresh();
+      });
+    } catch {
+      setTargetSwitchId(null);
     }
   };
 
@@ -383,6 +399,14 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
           ) : (
             <span className="text-muted-foreground">Select workspace</span>
           )}
+          {pendingInvitations.length > 0 ? (
+            <Badge
+              variant="secondary"
+              className="h-5 min-w-5 justify-center px-1.5 text-[10px] font-semibold"
+            >
+              {pendingInvitations.length}
+            </Badge>
+          ) : null}
           <ChevronDown className={cn(
             "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200",
             open && "rotate-180"
@@ -427,7 +451,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                   <div className="p-4 text-center text-sm text-muted-foreground">
                     Failed to load workspaces
                   </div>
-                ) : filteredWorkspaces.length === 0 ? (
+                ) : filteredWorkspaces.length === 0 && pendingInvitations.length === 0 ? (
                   <motion.div 
                     variants={fadeInScale}
                     initial="hidden"
@@ -478,6 +502,34 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                             isSwitching={switchingId === workspace.id}
                             copiedId={copiedId}
                           />
+                        ))}
+                      </div>
+                    )}
+
+                    {pendingInvitations.length > 0 && (
+                      <div>
+                        <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                          Pending invitations ({pendingInvitations.length})
+                        </div>
+                        {pendingInvitations.map((inv) => (
+                          <Link
+                            key={inv.id}
+                            href={inv.token ? `/invite/${inv.token}` : "/dashboard"}
+                            onClick={() => setOpen(false)}
+                            className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm hover:bg-accent transition-colors"
+                          >
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                              <Mail className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="font-medium truncate">
+                                {inv.organization?.name || "Organization"}
+                              </p>
+                              <p className="text-xs text-muted-foreground capitalize">
+                                {inv.role} · Review invite
+                              </p>
+                            </div>
+                          </Link>
                         ))}
                       </div>
                     )}

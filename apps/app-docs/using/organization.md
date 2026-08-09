@@ -13,11 +13,21 @@ You must be in an **organization workspace** (not only a personal workspace) to 
 
 The hub typically includes:
 
-- **Company profile** — Legal name, contact details, branding
+- **Company profile** — Legal name, contact details, branding, and tax IDs
 - **Branches and offices** — Departments or locations your org uses to group people and work
 - **Setup wizard** — Checklist for new organizations (complete profile, invite team, create boards, etc.)
 
 If you are an **owner** or **admin**, work through the setup wizard when your company is new to TaskPilot.
+
+## Company profile and PAN
+
+Open **Settings** → **Company / Organization Profile** (About tab).
+
+- **Company PAN is required** to save the profile. Existing organizations without a PAN see a prompt when they open the page.
+- You may optionally **Verify PAN** (with consent) so TaskPilot confirms the legal name via Setu / the Income Tax department.
+- **GSTIN verification** remains available as an optional enrichment: it can auto-fill company name, trade name, and address. When both GSTIN and PAN are present, they must match (GSTIN embeds the PAN).
+
+Personal PAN verification on your user profile is separate from the company PAN.
 
 ## Branches and offices
 

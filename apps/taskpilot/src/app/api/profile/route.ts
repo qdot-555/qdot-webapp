@@ -11,6 +11,8 @@ import {
   IdentityVerificationSummary,
 } from "@/lib/identity/types";
 import { toCanonicalPhoneOrNull, phoneForDisplay } from "@/lib/auth/profile-lookup";
+import { syncPhoneToSupabaseAuth } from "@/lib/auth/sync-phone-to-supabase";
+import { profileSearchFields } from "@/lib/search/search-fields";
 import type { AppUser } from "@/lib/auth";
 
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -35,7 +37,8 @@ const PatchSchema = z.object({
     .nullable(),
   consentGiven: z.enum(["true", "false"]).optional(),
   bio: z.string().max(500).optional().nullable(),
-  avatarUrl: z.string().url().max(500).optional().nullable().or(z.literal("")),
+  avatarUrl: z.string().url().max(2048).optional().nullable().or(z.literal("")),
+  bannerUrl: z.string().url().max(2048).optional().nullable().or(z.literal("")),
   // Bank Details
   bankAccountNumber: z.string().max(20).optional().nullable().or(z.literal("")),
   ifscCode: z.string()
@@ -67,6 +70,7 @@ const profileSelectFields = {
   consentGiven: profiles.consentGiven,
   bio: profiles.bio,
   avatarUrl: profiles.avatarUrl,
+  bannerUrl: profiles.bannerUrl,
   bankAccountNumber: profiles.bankAccountNumber,
   ifscCode: profiles.ifscCode,
   accountType: profiles.accountType,
@@ -180,6 +184,7 @@ function buildProfileResponse(
       (row?.consentGiven as string | null | undefined) ?? "false",
     bio: (row?.bio as string | null | undefined) ?? "",
     avatarUrl: (row?.avatarUrl as string | null | undefined) ?? "",
+    bannerUrl: (row?.bannerUrl as string | null | undefined) ?? "",
     bankAccountNumber:
       (row?.bankAccountNumber as string | null | undefined) ?? "",
     ifscCode: (row?.ifscCode as string | null | undefined) ?? "",
@@ -233,7 +238,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   const {
-    displayName, jobTitle, department, phoneNumber, address, city, state, country, pinCode, pan, consentGiven, bio, avatarUrl,
+    displayName, jobTitle, department, phoneNumber, address, city, state, country, pinCode, pan, consentGiven, bio, avatarUrl, bannerUrl,
     bankAccountNumber, ifscCode, accountType, accountHolderType
   } = parse.data;
 
@@ -253,25 +258,40 @@ export async function PATCH(req: NextRequest) {
       (existing?.displayName as string | null | undefined) ??
       normalizedEmail.split("@")[0];
 
+    const canonicalPhone = toCanonicalPhoneOrNull(phoneNumber);
+    const normalizedPan = pan ? pan.toUpperCase() : null;
+
     const updateData = {
       displayName: nextDisplayName,
       jobTitle: jobTitle ?? null,
       department: department ?? null,
-      phoneNumber: toCanonicalPhoneOrNull(phoneNumber),
+      phoneNumber: canonicalPhone,
       address: address ?? null,
       city: city ?? null,
       state: state ?? null,
       country: country ?? null,
       pinCode: pinCode ?? null,
-      pan: pan ? pan.toUpperCase() : null,
+      pan: normalizedPan,
       consentGiven: consentGiven ?? "false",
       bio: bio ?? null,
-      avatarUrl: avatarUrl ?? null,
+      // Media URLs are managed by /api/profile/media; preserve when omitted from PATCH.
+      avatarUrl:
+        avatarUrl !== undefined
+          ? avatarUrl || null
+          : ((existing?.avatarUrl as string | null | undefined) ?? null),
+      bannerUrl:
+        bannerUrl !== undefined
+          ? bannerUrl || null
+          : ((existing?.bannerUrl as string | null | undefined) ?? null),
       bankAccountNumber: bankAccountNumber ?? null,
       ifscCode: ifscCode ? ifscCode.toUpperCase() : null,
       accountType: accountType ?? null,
       accountHolderType: accountHolderType ?? null,
       updatedAt: now,
+      ...profileSearchFields({
+        phoneNumber: canonicalPhone,
+        pan: normalizedPan,
+      }),
     };
 
     if (existing) {
@@ -280,6 +300,14 @@ export async function PATCH(req: NextRequest) {
         .set(updateData)
         .where(eq(profiles.id, existing.id))
         .returning(profileSelectFields);
+
+      if (canonicalPhone && user.id) {
+        const sync = await syncPhoneToSupabaseAuth(user.id, canonicalPhone);
+        if (!sync.ok) {
+          console.warn("[api/profile] failed to sync phone to Supabase auth:", sync.error);
+        }
+      }
+
       return NextResponse.json({
         ok: true,
         profile: buildProfileResponse(updated[0], user.email),
@@ -294,6 +322,14 @@ export async function PATCH(req: NextRequest) {
           createdAt: now,
         })
         .returning(profileSelectFields);
+
+      if (canonicalPhone && user.id) {
+        const sync = await syncPhoneToSupabaseAuth(user.id, canonicalPhone);
+        if (!sync.ok) {
+          console.warn("[api/profile] failed to sync phone to Supabase auth:", sync.error);
+        }
+      }
+
       return NextResponse.json({
         ok: true,
         profile: buildProfileResponse(inserted[0], user.email),

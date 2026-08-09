@@ -16,3 +16,11 @@ export type OrgMembershipRole = "owner" | "admin" | "member" | "viewer";
 export function canAccessOrgReports(role: OrgMembershipRole): boolean {
   return role === "owner" || role === "admin";
 }
+
+/**
+ * True if the role may see every task on a board (not only assigned tasks).
+ * Members and viewers are restricted to tasks they are assigned to.
+ */
+export function canViewAllTasks(role: OrgMembershipRole): boolean {
+  return role === "owner" || role === "admin";
+}

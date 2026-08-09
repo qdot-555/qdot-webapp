@@ -35,6 +35,8 @@ export const API_ERRORS = {
   COMPANY_PROFILE_UPDATE: "Failed to update company profile",
   COMPANY_IDENTITY_VERIFICATION_START:
     "Failed to verify GSTIN with Setu",
+  COMPANY_PAN_VERIFICATION_START:
+    "Failed to verify company PAN with Setu",
 
   // Tasks
   TASK_CREATE: "Failed to create task",

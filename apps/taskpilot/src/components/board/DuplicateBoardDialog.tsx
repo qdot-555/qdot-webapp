@@ -83,8 +83,12 @@ export function DuplicateBoardDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={!loading}>
+    <Dialog open={open} onOpenChange={(next) => !loading && onOpenChange(next)}>
+      <DialogContent
+        showCloseButton={!loading}
+        onInteractOutside={(e) => loading && e.preventDefault()}
+        onEscapeKeyDown={(e) => loading && e.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle>Duplicate board</DialogTitle>
           <DialogDescription className="line-clamp-none">
@@ -115,9 +119,9 @@ export function DuplicateBoardDialog({
             <span>
               <span className="font-medium">Include tasks</span>
               <span className="block text-muted-foreground text-xs mt-0.5">
-                Copies task titles, descriptions, assignees, due dates, comments, and label links.
-                Delegation history and description attachment history are not copied. Uncheck for
-                structure only.
+                Copies task titles, descriptions, assignees, due dates, labels, customers, estimates,
+                and recurrence. Tasks start fresh: comments, activity history, and worklogs are not
+                copied. Uncheck for structure only.
               </span>
             </span>
           </label>

@@ -10,6 +10,12 @@ export type ColumnDTO = {
   quickAddEnabled?: boolean;
 };
 
+export type TaskAssigneeDTO = {
+  userId: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+};
+
 export type TaskDTO = {
   id: string;
   title: string;
@@ -17,18 +23,15 @@ export type TaskDTO = {
   columnId: string;
   position?: number;
   priority?: "low" | "medium" | "high" | "urgent";
-  assigneeUserId?: string | null;
-  customerId?: string | null;
+  assignees?: TaskAssigneeDTO[];
+  customers?: { id: string; customerName: string; phoneNumber?: string | null }[];
   dueDate?: string | null;
-  assigneeDisplayName?: string | null;
-  assigneeAvatarUrl?: string | null;
   recurrenceType?: string | null;
   recurrenceConfig?: Record<string, unknown> | null;
   recurrenceTemplateId?: string | null;
   /** ISO timestamps for board sorting */
   createdAt?: string | null;
   updatedAt?: string | null;
-  customerName?: string | null;
   originalEstimateMinutes?: number | null;
   remainingEstimateMinutes?: number | null;
   loggedMinutes?: number;
@@ -36,7 +39,7 @@ export type TaskDTO = {
   commentCount?: number;
 };
 
-export type TaskSheetTab = "overview" | "details" | "time" | "activity" | "comments";
+export type TaskSheetTab = "overview" | "time" | "activity";
 
 export type Member = { userId: string; displayName: string; avatarUrl: string | null };
 
@@ -46,18 +49,22 @@ export type DelegationAttachmentEntry = {
   id: string;
   fileName: string;
   downloadUrl: string;
+  storageProvider?: string;
+  externalUrl?: string | null;
+};
+
+export type DelegationPerson = {
+  userId: string;
+  displayName: string | null;
+  avatarUrl: string | null;
 };
 
 export type DelegationEntry = {
   id: string;
-  fromAssigneeUserId: string | null;
-  toAssigneeUserId: string | null;
+  fromAssignees: DelegationPerson[];
+  toAssignees: DelegationPerson[];
   delegatedByUserId: string;
   createdAt: string;
-  fromDisplayName: string | null;
-  fromAvatarUrl: string | null;
-  toDisplayName: string | null;
-  toAvatarUrl: string | null;
   byDisplayName: string | null;
   byAvatarUrl: string | null;
   reason: string | null;
@@ -69,6 +76,8 @@ export type DescriptionHistoryAttachmentEntry = {
   id: string;
   fileName: string;
   downloadUrl: string;
+  storageProvider?: string;
+  externalUrl?: string | null;
 };
 
 export type DescriptionHistoryEntry = {

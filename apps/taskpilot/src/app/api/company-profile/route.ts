@@ -6,9 +6,14 @@ import { companyProfiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
+import { buildCompanyPanVerificationResetUpdate } from "@/lib/identity/company-pan";
+import { isValidPan, normalizePan } from "@/lib/identity/setu-pan";
+import { gstinMatchesPan } from "@/lib/identity/tax-ids";
 import {
   CompanyIdentityVerificationDetails,
   CompanyIdentityVerificationSummary,
+  CompanyPanVerificationDetails,
+  CompanyPanVerificationSummary,
 } from "@/lib/identity/types";
 
 const SubsidiaryInfoSchema = z.object({
@@ -18,13 +23,18 @@ const SubsidiaryInfoSchema = z.object({
   isDefault: z.boolean().optional(),
 });
 
-// NOTE: branchInfo has been deprecated in favor of the branches table
-// Branch offices are now managed through /api/organizations/[orgId]/offices
-
-// Fields that are server-managed once identity is verified.  Clients may send
-// them (e.g. stale form values) but the server always preserves its own
+// Fields that are server-managed once GST identity is verified.  Clients may
+// send them (e.g. stale form values) but the server always preserves its own
 // authoritative values.
 const LOCKED_FIELDS = ["companyName", "tradeName", "address", "gstNumber"] as const;
+
+const panNumberSchema = z
+  .string()
+  .min(1, "PAN number is required")
+  .max(10, "PAN must be 10 characters")
+  .refine((val) => isValidPan(val), {
+    message: "Invalid PAN format (e.g., ABCDE1234F)",
+  });
 
 const PatchSchema = z.object({
   companyName: z.string().max(200).optional().nullable(),
@@ -32,7 +42,8 @@ const PatchSchema = z.object({
   tagline: z.string().max(500).optional().nullable(),
   tradeName: z.string().max(200).optional().nullable(),
   gstNumber: z.string().max(50).optional().nullable(),
-  panNumber: z.string().max(20).optional().nullable(),
+  panNumber: panNumberSchema,
+  panConsentGiven: z.enum(["true", "false"]).optional(),
   address: z.string().max(500).optional().nullable(),
   companyEmail: z.string().email().max(100).optional().nullable().or(z.literal("")),
   companyPhone: z.string().max(20).optional().nullable(),
@@ -71,6 +82,13 @@ const companySelectFields = {
   identityVerifiedAddress: companyProfiles.identityVerifiedAddress,
   identityVerifiedDocumentType: companyProfiles.identityVerifiedDocumentType,
   identityVerifiedMetadata: companyProfiles.identityVerifiedMetadata,
+  panVerificationStatus: companyProfiles.panVerificationStatus,
+  panVerificationProvider: companyProfiles.panVerificationProvider,
+  panVerificationReference: companyProfiles.panVerificationReference,
+  panVerifiedAt: companyProfiles.panVerifiedAt,
+  panVerifiedName: companyProfiles.panVerifiedName,
+  panVerifiedMetadata: companyProfiles.panVerifiedMetadata,
+  panConsentGiven: companyProfiles.panConsentGiven,
   createdAt: companyProfiles.createdAt,
   updatedAt: companyProfiles.updatedAt,
 };
@@ -102,6 +120,13 @@ type CompanyRow = {
   identityVerifiedAddress: string | null;
   identityVerifiedDocumentType: string | null;
   identityVerifiedMetadata: unknown;
+  panVerificationStatus: string | null;
+  panVerificationProvider: string | null;
+  panVerificationReference: string | null;
+  panVerifiedAt: Date | null;
+  panVerifiedName: string | null;
+  panVerifiedMetadata: unknown;
+  panConsentGiven: string | null;
   createdAt: Date | null;
   updatedAt: Date | null;
 };
@@ -158,6 +183,37 @@ function buildIdentityDetails(
   };
 }
 
+function buildPanSummary(row: CompanyRow): CompanyPanVerificationSummary {
+  return {
+    status:
+      (row.panVerificationStatus as CompanyPanVerificationSummary["status"]) ??
+      "unverified",
+    provider:
+      (row.panVerificationProvider as CompanyPanVerificationSummary["provider"]) ??
+      null,
+    reference: row.panVerificationReference ?? null,
+    verifiedAt:
+      row.panVerifiedAt instanceof Date
+        ? row.panVerifiedAt.toISOString()
+        : null,
+    verifiedName: row.panVerifiedName ?? null,
+  };
+}
+
+function buildPanDetails(row: CompanyRow): CompanyPanVerificationDetails {
+  const metadata =
+    row.panVerifiedMetadata && typeof row.panVerifiedMetadata === "object"
+      ? (row.panVerifiedMetadata as Record<string, unknown>)
+      : null;
+  return {
+    firstName: readMetadataString(metadata, "firstName"),
+    middleName: readMetadataString(metadata, "middleName"),
+    lastName: readMetadataString(metadata, "lastName"),
+    category: readMetadataString(metadata, "category"),
+    aadhaarSeedingStatus: readMetadataString(metadata, "aadhaarSeedingStatus"),
+  };
+}
+
 function toCompanyProfileResponse(row: CompanyRow) {
   return {
     id: row.id,
@@ -179,6 +235,9 @@ function toCompanyProfileResponse(row: CompanyRow) {
     isDefault: row.isDefault ?? "false",
     identityVerification: buildIdentitySummary(row),
     identityVerificationDetails: buildIdentityDetails(row),
+    panVerification: buildPanSummary(row),
+    panVerificationDetails: buildPanDetails(row),
+    panConsentGiven: row.panConsentGiven ?? "false",
     createdAt: row.createdAt ?? new Date(),
     updatedAt: row.updatedAt ?? new Date(),
   };
@@ -204,6 +263,20 @@ function emptyCompanyProfileResponse() {
     jurisdiction: null,
     principalAddress: null,
   };
+  const emptyPanSummary: CompanyPanVerificationSummary = {
+    status: "unverified",
+    provider: null,
+    reference: null,
+    verifiedAt: null,
+    verifiedName: null,
+  };
+  const emptyPanDetails: CompanyPanVerificationDetails = {
+    firstName: null,
+    middleName: null,
+    lastName: null,
+    category: null,
+    aadhaarSeedingStatus: null,
+  };
   return {
     id: "",
     orgId: "",
@@ -224,6 +297,9 @@ function emptyCompanyProfileResponse() {
     isDefault: "false",
     identityVerification: emptySummary,
     identityVerificationDetails: emptyDetails,
+    panVerification: emptyPanSummary,
+    panVerificationDetails: emptyPanDetails,
+    panConsentGiven: "false",
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -274,13 +350,14 @@ export async function PATCH(req: NextRequest) {
       await db.select(companySelectFields).from(companyProfiles).limit(1)
     )[0] as CompanyRow | undefined;
 
-    const isVerified = existing?.identityVerificationStatus === "verified";
+    const isGstVerified = existing?.identityVerificationStatus === "verified";
+    const isPanVerified = existing?.panVerificationStatus === "verified";
 
     const resolveLockedField = (
       clientValue: string | null | undefined,
       existingValue: string | null | undefined
     ): string | null => {
-      if (isVerified) return (existingValue ?? null) as string | null;
+      if (isGstVerified) return (existingValue ?? null) as string | null;
       if (clientValue === undefined) return (existingValue ?? null) as string | null;
       if (clientValue === null || clientValue.trim().length === 0) return null;
       return clientValue;
@@ -297,15 +374,58 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    const normalizedPan = normalizePan(data.panNumber);
+    if (!isValidPan(normalizedPan)) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid PAN format (e.g., ABCDE1234F)" },
+        { status: 400 }
+      );
+    }
+
+    const existingPan = existing?.panNumber
+      ? normalizePan(existing.panNumber)
+      : "";
+
+    // When PAN is verified, lock panNumber to the stored value.
+    const panNumber = isPanVerified ? existingPan || normalizedPan : normalizedPan;
+
+    if (isPanVerified && existingPan && normalizedPan !== existingPan) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Verified PAN cannot be changed. Use Re-verify to update the company PAN.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const gstNumber = resolveLockedField(data.gstNumber, existing?.gstNumber);
+    if (!gstinMatchesPan(gstNumber, panNumber)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "PAN does not match the PAN embedded in the GSTIN. Please correct one of them.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const panChanged =
+      Boolean(existing) && existingPan.length > 0 && existingPan !== panNumber;
+    const shouldResetPanVerification =
+      panChanged && existing?.panVerificationStatus !== "unverified";
+
     const now = new Date();
     const updateData = {
       companyName: companyName,
       tradeName: resolveLockedField(data.tradeName, existing?.tradeName),
-      gstNumber: resolveLockedField(data.gstNumber, existing?.gstNumber),
+      gstNumber,
       address: resolveLockedField(data.address, existing?.address),
       logoUrl: data.logoUrl ?? null,
       tagline: data.tagline ?? null,
-      panNumber: data.panNumber ?? null,
+      panNumber,
       companyEmail: data.companyEmail ?? null,
       companyPhone: data.companyPhone ?? null,
       businessType: data.businessType ?? null,
@@ -315,6 +435,12 @@ export async function PATCH(req: NextRequest) {
       subsidiaryInfo: data.subsidiaryInfo ?? null,
       isDefault: data.isDefault ?? existing?.isDefault ?? "false",
       updatedAt: now,
+      ...(data.panConsentGiven !== undefined
+        ? { panConsentGiven: data.panConsentGiven }
+        : {}),
+      ...(shouldResetPanVerification
+        ? buildCompanyPanVerificationResetUpdate()
+        : {}),
     };
 
     // Suppress "unused constant" warning while still keeping the allowlist documented.
@@ -340,7 +466,23 @@ export async function PATCH(req: NextRequest) {
         .insert(companyProfiles)
         .values({
           orgId: "00000000-0000-0000-0000-000000000000",
-          ...updateData,
+          companyName: updateData.companyName,
+          tradeName: updateData.tradeName,
+          gstNumber: updateData.gstNumber,
+          address: updateData.address,
+          logoUrl: updateData.logoUrl,
+          tagline: updateData.tagline,
+          panNumber: updateData.panNumber,
+          companyEmail: updateData.companyEmail,
+          companyPhone: updateData.companyPhone,
+          businessType: updateData.businessType,
+          website: updateData.website,
+          billingAddress: updateData.billingAddress,
+          shippingAddress: updateData.shippingAddress,
+          subsidiaryInfo: updateData.subsidiaryInfo,
+          isDefault: updateData.isDefault,
+          panConsentGiven: data.panConsentGiven ?? "false",
+          updatedAt: now,
           createdAt: now,
         })
         .returning(companySelectFields)

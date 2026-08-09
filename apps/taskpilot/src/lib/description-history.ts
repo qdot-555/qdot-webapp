@@ -9,7 +9,12 @@ import { taskDescriptionAttachment, taskDescriptionHistory } from "@/db/schema";
 type DbExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export type DescriptionAttachmentRowInput = {
-  storagePath: string;
+  storagePath: string | null;
+  storageProvider?: string;
+  storageConnectionId?: string | null;
+  externalFileId?: string | null;
+  externalUrl?: string | null;
+  checksum?: string | null;
   fileName: string;
   contentType: string | null;
   sizeBytes: number;
@@ -46,6 +51,11 @@ export async function insertDescriptionHistoryWithAttachments(
     await tx.insert(taskDescriptionAttachment).values({
       descriptionHistoryId: historyId,
       storagePath: att.storagePath,
+      storageProvider: att.storageProvider ?? "supabase",
+      storageConnectionId: att.storageConnectionId ?? null,
+      externalFileId: att.externalFileId ?? null,
+      externalUrl: att.externalUrl ?? null,
+      checksum: att.checksum ?? null,
       fileName: att.fileName,
       contentType: att.contentType,
       sizeBytes: att.sizeBytes,

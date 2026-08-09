@@ -94,8 +94,13 @@ export default function BoardEmptyState() {
             <Button variant="outline" onClick={() => setOpen(false)} disabled={creating}>
               Cancel
             </Button>
-            <Button onClick={handleCreate} disabled={creating || !name.trim()}>
-              {creating ? "Creating..." : "Create"}
+            <Button
+              onClick={handleCreate}
+              disabled={!name.trim()}
+              loading={creating}
+              loadingText="Creating..."
+            >
+              Create
             </Button>
           </DialogFooter>
         </DialogContent>

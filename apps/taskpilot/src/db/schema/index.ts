@@ -17,3 +17,4 @@ export * from "./comment-history";
 export * from "./mentions";
 export * from "./user-preferences";
 export * from "./workload";
+export * from "./storage";

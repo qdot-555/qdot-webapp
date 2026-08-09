@@ -27,7 +27,7 @@ import {
   DragOverEvent,
   DragOverlay,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
   TouchSensor,
   closestCorners,
   useSensor,
@@ -41,7 +41,6 @@ import {
 import BoardSettingsSheet, { type BoardSettingsSaveResult } from "@/components/board/BoardSettingsSheet";
 import { BoardToolbar, type BoardFilterChip } from "@/components/board/BoardToolbar";
 import { DuplicateBoardDialog } from "@/components/board/DuplicateBoardDialog";
-import { DuplicateColumnDialog } from "@/components/board/DuplicateColumnDialog";
 import { BoardColumn } from "@/components/board/BoardColumn";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
@@ -52,6 +51,7 @@ import type {
   TaskSheetTab,
   TaskTimeSummary,
 } from "@/components/board/board-types";
+import { resolveTaskSheetNavigation } from "@/components/board/task-sheet-navigation";
 import {
   BOARD_SORT_DEFAULT,
   BOARD_SORT_KINDS,
@@ -61,7 +61,15 @@ import {
   writeStoredColumnSorts,
   type BoardSortKind,
 } from "@/lib/board-task-sort";
+import {
+  CARD_DENSITY_DEFAULT,
+  isTaskCardExpanded,
+  parseStoredCardDensity,
+  writeStoredCardDensity,
+  type CardDensity,
+} from "@/lib/board-card-density";
 import { parseDurationInputToMinutes } from "@/lib/worklog/utils";
+import { evaluateColumnTransition } from "@/lib/workflow-rules";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -101,8 +109,15 @@ import {
   type BoardDueFilter,
 } from "@/lib/board-filters";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { useQueryClient } from "@tanstack/react-query";
 import type { TaskFormValues } from "@/lib/task-form-schema";
 import type { TaskAddMode } from "@/lib/board-task-add-mode";
+import { customerKeys, useCustomers } from "@/lib/hooks/useCustomers";
+import {
+  sortCustomersByName,
+  toCustomerLite,
+} from "@/lib/customer-lite";
+import type { CustomerData } from "@/lib/validations";
 
 export type { ColumnDTO, TaskDTO };
 
@@ -115,6 +130,7 @@ export default function BoardClient({
   boardWorkspaceId,
   readOnly = false,
   canManageWorkflow = false,
+  restrictedToAssigned = false,
   taskAddMode = "inline_and_dialog",
   autoOpenSettingsTab,
   currentUserId,
@@ -128,11 +144,14 @@ export default function BoardClient({
   readonly currentUserId?: string;
   readonly readOnly?: boolean;
   readonly canManageWorkflow?: boolean;
+  /** When true, the server only returned tasks assigned to the current user. */
+  readonly restrictedToAssigned?: boolean;
   readonly taskAddMode?: TaskAddMode;
   readonly autoOpenSettingsTab?: "task-creation" | "move-rules";
 }) {
   const [cols, setCols] = useState(columns);
   const [items, setItems] = useState(tasks);
+  const [localBoardName, setLocalBoardName] = useState(boardName);
   const [localTaskAddMode, setLocalTaskAddMode] = useState(taskAddMode);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -146,8 +165,21 @@ export default function BoardClient({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [columnSortKinds, setColumnSortKinds] = useState<Record<string, BoardSortKind>>({});
+  const [cardDensity, setCardDensity] = useState<CardDensity>(CARD_DENSITY_DEFAULT);
+  /** Task ids that flip the board default density for that card. */
+  const [cardDensityOverrides, setCardDensityOverrides] = useState<Set<string>>(
+    () => new Set()
+  );
   const [members, setMembers] = useState<Member[]>([]);
-  const [customerList, setCustomerList] = useState<{ id: string; customerName: string; email: string }[]>([]);
+  const queryClient = useQueryClient();
+  const { data: customersFromApi = [] } = useCustomers({
+    isActive: true,
+    enabled: !readOnly,
+  });
+  const customerList = useMemo(
+    () => sortCustomersByName(customersFromApi.map(toCustomerLite)),
+    [customersFromApi]
+  );
   const [openCreate, setOpenCreate] = useState(false);
   const [createSheetColumnId, setCreateSheetColumnId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
@@ -157,13 +189,11 @@ export default function BoardClient({
   const [isAddingColumn, setIsAddingColumn] = useState(false);
   const [renamingColumnId, setRenamingColumnId] = useState<string | null>(null);
   const [renameColumnName, setRenameColumnName] = useState("");
+  const [renameBoardOpen, setRenameBoardOpen] = useState(false);
+  const [renameBoardName, setRenameBoardName] = useState("");
+  const [renamingBoard, setRenamingBoard] = useState(false);
   const [deletingColumnId, setDeletingColumnId] = useState<string | null>(null);
   const [duplicateBoardOpen, setDuplicateBoardOpen] = useState(false);
-  const [duplicateColumnRequest, setDuplicateColumnRequest] = useState<{
-    columnId: string;
-    columnName: string;
-    taskCount: number;
-  } | null>(null);
   const [pendingScrollTaskId, setPendingScrollTaskId] = useState<string | null>(null);
   const [deleteColumnDialog, setDeleteColumnDialog] = useState<{
     columnId: string;
@@ -178,10 +208,16 @@ export default function BoardClient({
   const [quickAddByColumn, setQuickAddByColumn] = useState<Record<string, string>>({});
   /** Column currently creating via quick-add (for per-column loading UI). */
   const [quickAddBusyColumnId, setQuickAddBusyColumnId] = useState<string | null>(null);
-  /** Last column used for full-form create (session + header default). */
-  const [sessionCreateColumnId, setSessionCreateColumnId] = useState<string | null>(null);
   const quickAddInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [persistingMoveTaskId, setPersistingMoveTaskId] = useState<string | null>(null);
+  /** Sync lock so rapid drops cannot fire overlapping /api/tasks/move calls before React re-renders. */
+  const moveFlushInFlightRef = useRef(false);
+  const pendingMovesRef = useRef<
+    Map<
+      string,
+      { toColumnId: string; newIndex: number; previousItems: TaskDTO[]; fromColumnId: string }
+    >
+  >(new Map());
   const [boardSettingsOpen, setBoardSettingsOpen] = useState(
     () => Boolean(autoOpenSettingsTab && !readOnly)
   );
@@ -199,46 +235,74 @@ export default function BoardClient({
 
   const columnIdsKey = cols.map((c) => c.id).join(",");
 
-  const persistCreateColumnSession = useCallback(
-    (columnId: string) => {
-      setSessionCreateColumnId(columnId);
-      try {
-        sessionStorage.setItem(`taskpilot:createTaskColumn:${boardId}`, columnId);
-      } catch {
-        /* ignore */
-      }
-    },
-    [boardId]
-  );
-
-  useEffect(() => {
-    try {
-      const v = sessionStorage.getItem(`taskpilot:createTaskColumn:${boardId}`);
-      if (!v) return;
-      const ids = columnIdsKey ? columnIdsKey.split(",") : [];
-      if (ids.includes(v)) {
-        setSessionCreateColumnId(v);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, [boardId, columnIdsKey]);
-
-  useEffect(() => {
-    if (sessionCreateColumnId && !cols.some((c) => c.id === sessionCreateColumnId)) {
-      setSessionCreateColumnId(null);
-    }
-  }, [cols, sessionCreateColumnId]);
-
   useLayoutEffect(() => {
     setColumnSortKinds(parseStoredColumnSorts(boardId, cols.map((c) => c.id)));
   }, [boardId, columnIdsKey]);
+
+  useLayoutEffect(() => {
+    setCardDensity(parseStoredCardDensity(boardId));
+    setCardDensityOverrides(new Set());
+  }, [boardId]);
+
+  const isTaskExpanded = useCallback(
+    (taskId: string) => isTaskCardExpanded(taskId, cardDensity, cardDensityOverrides),
+    [cardDensity, cardDensityOverrides]
+  );
+
+  const toggleTaskExpanded = useCallback((taskId: string) => {
+    setCardDensityOverrides((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
+  }, []);
+
+  const setBoardCardDensity = useCallback(
+    (density: CardDensity) => {
+      setCardDensity(density);
+      writeStoredCardDensity(boardId, density);
+      setCardDensityOverrides(new Set());
+    },
+    [boardId]
+  );
 
   // Sync items when server data changes (e.g. after router.refresh() from create/delete)
   const taskIdsKey = tasks.map((t) => t.id).join(",");
   useEffect(() => {
     setItems(tasks);
   }, [taskIdsKey, tasks]);
+
+  useEffect(() => {
+    setLocalBoardName(boardName);
+  }, [boardName]);
+
+  const handleRenameBoard = useCallback(async () => {
+    const name = renameBoardName.trim();
+    if (!name) return;
+    if (name === localBoardName) {
+      setRenameBoardOpen(false);
+      return;
+    }
+    try {
+      setRenamingBoard(true);
+      const res = await fetch(`/api/boards/${boardId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to rename board");
+      setLocalBoardName(data.board?.name ?? name);
+      setRenameBoardOpen(false);
+      toast.success("Board renamed");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to rename board");
+    } finally {
+      setRenamingBoard(false);
+    }
+  }, [boardId, localBoardName, renameBoardName, router]);
 
   useEffect(() => {
     if (!pendingScrollTaskId) return;
@@ -291,29 +355,20 @@ export default function BoardClient({
     fetchMembers();
   }, [boardWorkspaceId, readOnly]);
 
-  useEffect(() => {
-    if (readOnly) return;
-    async function fetchCustomers() {
-      try {
-        const res = await fetch("/api/customers?isActive=true");
-        const data = await res.json();
-        if (res.ok && data.ok && Array.isArray(data.customers)) {
-          setCustomerList(
-            data.customers.map((c: { id: string; customerName: string; email: string }) => ({
-              id: c.id,
-              customerName: c.customerName,
-              email: c.email,
-            }))
+  const handleCustomerCreated = useCallback(
+    (customer: CustomerData) => {
+      queryClient.setQueryData<CustomerData[]>(
+        customerKeys.list("current", { isActive: true }),
+        (existing) => {
+          const next = existing ? [...existing, customer] : [customer];
+          return next.sort((a, b) =>
+            a.customerName.localeCompare(b.customerName, undefined, { sensitivity: "base" })
           );
-        } else {
-          setCustomerList([]);
         }
-      } catch {
-        setCustomerList([]);
-      }
-    }
-    fetchCustomers();
-  }, [readOnly]);
+      );
+    },
+    [queryClient]
+  );
 
   useEffect(() => {
     if (readOnly) return;
@@ -332,11 +387,8 @@ export default function BoardClient({
   }, [boardId, readOnly]);
 
   function canMoveTo(fromColumnId: string, toColumnId: string): boolean {
-    if (fromColumnId === toColumnId) return true;
-    if (workflowTransitions.length === 0) return true;
-    return workflowTransitions.some(
-      (t) => t.fromColumnId === fromColumnId && t.toColumnId === toColumnId
-    );
+    return evaluateColumnTransition(fromColumnId, toColumnId, workflowTransitions)
+      .allowed;
   }
 
   const executeEditTaskPatch = useCallback(
@@ -359,8 +411,8 @@ export default function BoardClient({
         columnId: values.columnId,
         boardId,
         priority: values.priority ?? "medium",
-        assigneeUserId: values.assigneeUserId ?? null,
-        customerId: values.customerId ?? null,
+        assigneeUserIds: values.assigneeUserIds ?? [],
+        customerIds: values.customerIds ?? [],
         dueDate: values.dueDate || null,
         originalEstimateMinutes,
         remainingEstimateMinutes,
@@ -380,63 +432,67 @@ export default function BoardClient({
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update task");
 
-      const assignee = values.assigneeUserId ? members.find((m) => m.userId === values.assigneeUserId) : null;
-      setItems((prev) =>
-        prev.map((t) =>
-          t.id === task.id
-            ? {
-                ...t,
-                title: values.title,
-                description: values.description || null,
-                columnId: values.columnId,
-                priority: (values.priority ?? "medium") as TaskDTO["priority"],
-                assigneeUserId: values.assigneeUserId ?? null,
-                customerId: values.customerId ?? null,
-                dueDate: values.dueDate || null,
-                originalEstimateMinutes,
-                remainingEstimateMinutes,
-                assigneeDisplayName: assignee?.displayName ?? null,
-                assigneeAvatarUrl: assignee?.avatarUrl ?? null,
-              }
-            : t
-        )
+      const assigneeIds = values.assigneeUserIds ?? [];
+      const assignees = members
+        .filter((m) => assigneeIds.includes(m.userId))
+        .map((m) => ({
+          userId: m.userId,
+          displayName: m.displayName,
+          avatarUrl: m.avatarUrl,
+        }));
+      const linkedCustomers = customerList.filter((c) =>
+        (values.customerIds ?? []).includes(c.id)
       );
-    },
-    [boardId, members]
-  );
+      const patched = {
+        title: values.title,
+        description: values.description || null,
+        columnId: values.columnId,
+        priority: (values.priority ?? "medium") as TaskDTO["priority"],
+        assignees,
+        customers: linkedCustomers.map((c) => ({
+          id: c.id,
+          customerName: c.customerName,
+          phoneNumber: c.phoneNumber,
+        })),
+        dueDate: values.dueDate || null,
+        originalEstimateMinutes,
+        remainingEstimateMinutes,
+      };
+      const stillAssignedToSelf =
+        !restrictedToAssigned ||
+        !currentUserId ||
+        assigneeIds.includes(currentUserId);
 
-  const handleUnassignAssignee = useCallback(
-    async (task: TaskDTO) => {
-      try {
-        setSubmitting(true);
-        const res = await fetch(`/api/tasks/${task.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ boardId, assigneeUserId: null }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update assignee");
-        setItems((prev) =>
-          prev.map((x) =>
-            x.id === task.id
-              ? { ...x, assigneeUserId: null, assigneeDisplayName: null, assigneeAvatarUrl: null }
-              : x
-          )
-        );
-        setEditingTask((cur) =>
-          cur?.id === task.id
-            ? { ...cur, assigneeUserId: null, assigneeDisplayName: null, assigneeAvatarUrl: null }
-            : cur
-        );
-        toast.success("Assignee removed");
-      } catch (e: unknown) {
-        toast.error(e instanceof Error ? e.message : "Failed to remove assignee");
-        throw e;
-      } finally {
-        setSubmitting(false);
+      if (!stillAssignedToSelf) {
+        setItems((prev) => prev.filter((t) => t.id !== task.id));
+        setEditingTask(null);
+        const params = new URLSearchParams(searchParams.toString());
+        params.delete("task");
+        params.delete("tab");
+        const qs = params.toString();
+        router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+        toast.message("This task is no longer assigned to you.");
+        return false;
       }
+
+      setItems((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, ...patched } : t))
+      );
+      setEditingTask((cur) =>
+        cur?.id === task.id ? { ...cur, ...patched } : cur
+      );
+      return true;
     },
-    [boardId]
+    [
+      boardId,
+      members,
+      customerList,
+      restrictedToAssigned,
+      currentUserId,
+      searchParams,
+      pathname,
+      router,
+    ]
   );
 
   const handleTaskTimeSummaryChange = useCallback((taskId: string, summary: TaskTimeSummary) => {
@@ -483,8 +539,9 @@ export default function BoardClient({
             title,
             description: null,
             priority: "medium",
-            assigneeUserId: null,
-            customerId: null,
+            assigneeUserIds:
+              restrictedToAssigned && currentUserId ? [currentUserId] : [],
+            customerIds: [],
             dueDate: null,
           }),
         });
@@ -497,8 +554,7 @@ export default function BoardClient({
           columnId: string;
           position?: number;
           priority?: string;
-          assigneeUserId?: string | null;
-          customerId?: string | null;
+          assigneeUserIds?: string[];
           dueDate?: string | null;
           recurrenceType?: string | null;
           recurrenceConfig?: Record<string, unknown> | null;
@@ -506,13 +562,21 @@ export default function BoardClient({
           originalEstimateMinutes?: number | null;
           remainingEstimateMinutes?: number | null;
         };
-        const assignee = raw.assigneeUserId ? members.find((m) => m.userId === raw.assigneeUserId) : null;
+        const assigneeIds = raw.assigneeUserIds ?? (
+          restrictedToAssigned && currentUserId ? [currentUserId] : []
+        );
+        const assignees = members
+          .filter((m) => assigneeIds.includes(m.userId))
+          .map((m) => ({
+            userId: m.userId,
+            displayName: m.displayName,
+            avatarUrl: m.avatarUrl,
+          }));
         const task: TaskDTO = {
           ...raw,
           priority: (raw.priority as TaskDTO["priority"]) ?? "medium",
-          customerId: raw.customerId ?? null,
-          assigneeDisplayName: assignee?.displayName ?? null,
-          assigneeAvatarUrl: assignee?.avatarUrl ?? null,
+          customers: [],
+          assignees,
           originalEstimateMinutes: raw.originalEstimateMinutes ?? null,
           remainingEstimateMinutes: raw.remainingEstimateMinutes ?? null,
           loggedMinutes: 0,
@@ -522,7 +586,6 @@ export default function BoardClient({
           recurrenceTemplateId: raw.recurrenceTemplateId ?? null,
         };
         setItems((prev) => [...prev, task]);
-        persistCreateColumnSession(columnId);
         toast.success("Task created");
         setQuickAddByColumn((prev) => ({ ...prev, [columnId]: "" }));
         router.refresh();
@@ -535,7 +598,15 @@ export default function BoardClient({
         setQuickAddBusyColumnId(null);
       }
     },
-    [boardId, boardOrgId, boardWorkspaceId, members, persistCreateColumnSession, router]
+    [
+      boardId,
+      boardOrgId,
+      boardWorkspaceId,
+      members,
+      router,
+      restrictedToAssigned,
+      currentUserId,
+    ]
   );
 
   const filteredItems = useMemo(
@@ -613,19 +684,6 @@ export default function BoardClient({
     searchQuery.trim().length > 0 || activeFilterCount > 0;
   const boardIsEmpty = items.length === 0;
 
-  const parseTaskTabFromUrl = useCallback((raw: string | null): TaskSheetTab | undefined => {
-    if (
-      raw === "overview" ||
-      raw === "details" ||
-      raw === "time" ||
-      raw === "activity" ||
-      raw === "comments"
-    ) {
-      return raw;
-    }
-    return undefined;
-  }, []);
-
   const setTaskQueryParam = useCallback(
     (taskId: string | null, tab?: TaskSheetTab | null) => {
       const params = new URLSearchParams(searchParams.toString());
@@ -655,8 +713,47 @@ export default function BoardClient({
     setTaskQueryParam(null);
   }, [setTaskQueryParam]);
 
+  const handleStatusChange = useCallback(
+    async (task: TaskDTO, columnId: string) => {
+      const res = await fetch(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ columnId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update status");
+
+      const nextColumnId = (data.columnId as string | undefined) ?? columnId;
+      const columnName = cols.find((c) => c.id === nextColumnId)?.name ?? "status";
+
+      setItems((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, columnId: nextColumnId } : t))
+      );
+      setEditingTask((cur) =>
+        cur?.id === task.id ? { ...cur, columnId: nextColumnId } : cur
+      );
+      toast.success(`Moved to ${columnName}`);
+    },
+    [cols]
+  );
+
   const taskIdFromUrl = searchParams.get("task");
-  const taskTabFromUrl = parseTaskTabFromUrl(searchParams.get("tab"));
+  const rawTaskTabFromUrl = searchParams.get("tab");
+  const taskSheetNavigation = resolveTaskSheetNavigation(rawTaskTabFromUrl);
+  const taskTabFromUrl = taskSheetNavigation.tab;
+  const [focusCommentsOnOpen, setFocusCommentsOnOpen] = useState(false);
+
+  // Latch focus intent before normalizing ?tab=comments → overview (avoids losing the signal).
+  useEffect(() => {
+    if (!taskIdFromUrl) {
+      setFocusCommentsOnOpen(false);
+      return;
+    }
+    if (rawTaskTabFromUrl === "comments") {
+      setFocusCommentsOnOpen(true);
+      setTaskQueryParam(taskIdFromUrl, "overview");
+    }
+  }, [taskIdFromUrl, rawTaskTabFromUrl, setTaskQueryParam]);
 
   const handleCommentCountChange = useCallback((taskId: string, count: number) => {
     setItems((prev) =>
@@ -680,11 +777,28 @@ export default function BoardClient({
     [editingTask, setTaskQueryParam]
   );
 
+  const deepLinkToastShownRef = useRef<string | null>(null);
   useEffect(() => {
     if (!taskIdFromUrl) return;
     const task = items.find((t) => t.id === taskIdFromUrl);
-    if (task) setEditingTask(task);
-  }, [taskIdFromUrl, items]);
+    if (task) {
+      setEditingTask(task);
+      return;
+    }
+    // Task not in the loaded set (e.g. restricted user linked to someone else's task).
+    if (
+      restrictedToAssigned &&
+      deepLinkToastShownRef.current !== taskIdFromUrl
+    ) {
+      deepLinkToastShownRef.current = taskIdFromUrl;
+      toast.message("Task not available or not assigned to you");
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete("task");
+      params.delete("tab");
+      const qs = params.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    }
+  }, [taskIdFromUrl, items, restrictedToAssigned, pathname, router, searchParams]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -726,8 +840,14 @@ export default function BoardClient({
   }, [cols, filteredItems, columnSortKinds]);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: readOnly ? 999999 : 5 } }),
-    useSensor(TouchSensor),
+    // Mouse: whole card is draggable; a <5px movement stays a click (opens the task).
+    useSensor(MouseSensor, { activationConstraint: { distance: readOnly ? 999999 : 5 } }),
+    // Touch: long-press to drag so quick swipes still scroll the column.
+    useSensor(TouchSensor, {
+      activationConstraint: readOnly
+        ? { delay: 100000, tolerance: 0 }
+        : { delay: 220, tolerance: 8 },
+    }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
@@ -738,30 +858,58 @@ export default function BoardClient({
     previousItems: TaskDTO[],
     fromColumnId: string
   ): Promise<boolean> {
+    pendingMovesRef.current.set(taskId, { toColumnId, newIndex, previousItems, fromColumnId });
     setPersistingMoveTaskId(taskId);
-    try {
-      const res = await fetch("/api/tasks/move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ boardId, taskId, toColumnId, newIndex }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (res.status === 400) {
-          setItems(previousItems);
-          toast.error(data.error ?? "Workflow does not allow this move");
-        }
-        return false;
-      }
-      if (fromColumnId !== toColumnId) {
-        toast.success("Task moved", { duration: 2000 });
-      }
+
+    if (moveFlushInFlightRef.current) {
       return true;
-    } catch (e) {
-      setItems(previousItems);
-      toast.error("Failed to save move");
-      return false;
+    }
+
+    moveFlushInFlightRef.current = true;
+    let allOk = true;
+    try {
+      while (pendingMovesRef.current.size > 0) {
+        const batch = [...pendingMovesRef.current.entries()];
+        pendingMovesRef.current.clear();
+
+        for (const [id, move] of batch) {
+          setPersistingMoveTaskId(id);
+          try {
+            const res = await fetch("/api/tasks/move", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                boardId,
+                taskId: id,
+                toColumnId: move.toColumnId,
+                newIndex: move.newIndex,
+              }),
+            });
+            if (!res.ok) {
+              const data = await res.json().catch(() => ({}));
+              allOk = false;
+              if (res.status === 400) {
+                setItems(move.previousItems);
+                toast.error(data.error ?? "Workflow does not allow this move");
+              } else {
+                setItems(move.previousItems);
+                toast.error(data.error ?? "Failed to save move");
+              }
+              continue;
+            }
+            if (move.fromColumnId !== move.toColumnId) {
+              toast.success("Task moved", { duration: 2000 });
+            }
+          } catch {
+            allOk = false;
+            setItems(move.previousItems);
+            toast.error("Failed to save move");
+          }
+        }
+      }
+      return allOk;
     } finally {
+      moveFlushInFlightRef.current = false;
       setPersistingMoveTaskId(null);
     }
   }
@@ -948,7 +1096,7 @@ export default function BoardClient({
     <div className="flex flex-col h-[calc(100vh-3.5rem)] bg-muted/30">
       <BoardToolbar
         boardId={boardId}
-        boardName={boardName}
+        boardName={localBoardName}
         readOnly={readOnly}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
@@ -968,10 +1116,15 @@ export default function BoardClient({
         filteredCount={filteredItems.length}
         totalCount={items.length}
         onClearAllFilters={clearAllFilters}
+        showAssigneeFilter={!restrictedToAssigned}
         canManageWorkflow={canManageWorkflow}
         onOpenBoardSettings={() => {
           setBoardSettingsDefaultTab("task-creation");
           setBoardSettingsOpen(true);
+        }}
+        onRenameBoard={() => {
+          setRenameBoardName(localBoardName);
+          setRenameBoardOpen(true);
         }}
         onDuplicateBoard={() => setDuplicateBoardOpen(true)}
         onAddTask={() => {
@@ -999,6 +1152,8 @@ export default function BoardClient({
           }
         }}
         showKeyboardHints={!readOnly}
+        cardDensity={cardDensity}
+        onCardDensityChange={setBoardCardDensity}
       />
 
       {/* Columns */}
@@ -1061,6 +1216,7 @@ export default function BoardClient({
                 key={c.id}
                 tourAnchor={index === 0}
                 boardIsEmpty={boardIsEmpty}
+                restrictedToAssigned={restrictedToAssigned}
                 isPrimaryColumn={index === 0}
                 onCreateFirstTask={
                   !readOnly && localTaskAddMode !== "none"
@@ -1088,6 +1244,8 @@ export default function BoardClient({
                 canMoveTo={canMoveTo}
                 persistingMoveTaskId={persistingMoveTaskId}
                 onOpenTask={openTaskSheet}
+                isTaskExpanded={isTaskExpanded}
+                onToggleTaskExpanded={toggleTaskExpanded}
                 onSortChange={(k) => {
                   setColumnSortKinds((prev) => {
                     const next = { ...prev, [c.id]: k };
@@ -1099,20 +1257,12 @@ export default function BoardClient({
                   setRenamingColumnId(c.id);
                   setRenameColumnName(c.name);
                 }}
-                onDuplicate={() =>
-                  setDuplicateColumnRequest({
-                    columnId: c.id,
-                    columnName: c.name,
-                    taskCount: list.length,
-                  })
-                }
                 onDelete={() => openDeleteColumnDialog(c.id, c.name)}
                 onQuickAddChange={(value) =>
                   setQuickAddByColumn((prev) => ({ ...prev, [c.id]: value }))
                 }
                 onQuickAddSubmit={() => void submitQuickAdd(c.id, quickAddByColumn[c.id] ?? "")}
                 onOpenFullForm={() => {
-                  persistCreateColumnSession(c.id);
                   setCreateSheetColumnId(c.id);
                   setOpenCreate(true);
                 }}
@@ -1142,7 +1292,7 @@ export default function BoardClient({
           {activeId ? (
             <div
               className={`
-                flex gap-1 rounded-lg border-2 p-3 text-sm
+                flex items-stretch gap-2 overflow-hidden rounded-lg border-2 p-3 pl-0 text-sm
                 bg-card
                 shadow-2xl
                 rotate-[2deg] scale-105
@@ -1150,7 +1300,7 @@ export default function BoardClient({
               `}
               style={{ minWidth: 220, maxWidth: 340 }}
             >
-              <div className="mt-0.5 flex h-7 w-6 shrink-0 items-center justify-center text-muted-foreground/50">
+              <div className="-my-3 flex w-6 shrink-0 items-center justify-center border-r border-border/50 bg-muted/60 text-primary">
                 <GripVertical className="h-4 w-4" aria-hidden />
               </div>
               <span className="min-w-0 flex-1 font-medium leading-snug">
@@ -1181,16 +1331,28 @@ export default function BoardClient({
           columns={cols}
           members={members}
           customerList={customerList}
+          canCreateCustomer={Boolean(boardOrgId)}
+          onCustomerCreated={handleCustomerCreated}
           submitting={submitting}
           setSubmitting={setSubmitting}
-          initialColumnId={createSheetColumnId ?? sessionCreateColumnId ?? undefined}
+          initialColumnId={createSheetColumnId ?? cols[0]?.id}
           currentUserId={currentUserId}
+          restrictedToAssigned={restrictedToAssigned}
           onTaskCreated={(task) => {
-            persistCreateColumnSession(task.columnId);
-            setItems((prev) => [...prev, task]);
             setOpenCreate(false);
             setCreateSheetColumnId(null);
-            openTaskSheet(task);
+            const assignedToSelf =
+              !restrictedToAssigned ||
+              !currentUserId ||
+              (task.assignees ?? []).some((a) => a.userId === currentUserId);
+            if (assignedToSelf) {
+              setItems((prev) => [...prev, task]);
+              openTaskSheet(task);
+            } else {
+              toast.message(
+                "Task created, but you won't see it because it isn't assigned to you."
+              );
+            }
           }}
           onAfterMutate={() => router.refresh()}
         />
@@ -1207,22 +1369,29 @@ export default function BoardClient({
           task={editingTask}
           readOnly={readOnly}
           boardId={boardId}
+          boardName={localBoardName}
           currentUserId={currentUserId}
+          restrictedToAssigned={restrictedToAssigned}
           columns={cols}
           members={members}
           customerList={customerList}
+          canCreateCustomer={Boolean(boardOrgId)}
+          onCustomerCreated={handleCustomerCreated}
           submitting={submitting}
           setSubmitting={setSubmitting}
           executeEditTaskPatch={executeEditTaskPatch}
-          onUnassignAssignee={handleUnassignAssignee}
+          onStatusChange={handleStatusChange}
           onTaskDeleted={(id) => setItems((prev) => prev.filter((t) => t.id !== id))}
           onAfterMutate={() => router.refresh()}
           onTaskCloned={(newTaskId) => setPendingScrollTaskId(newTaskId)}
           onTaskTimeSummaryChange={handleTaskTimeSummaryChange}
           initialTab={taskTabFromUrl}
+          focusCommentsOnOpen={focusCommentsOnOpen}
+          onFocusCommentsConsumed={() => setFocusCommentsOnOpen(false)}
           onTaskTabChange={handleTaskTabChange}
           canManageWorkspace={canManageWorkflow}
           onCommentCountChange={handleCommentCountChange}
+          workflowTransitions={workflowTransitions}
         />
       )}
 
@@ -1256,6 +1425,59 @@ export default function BoardClient({
                 disabled={!addColumnName.trim() || isAddingColumn}
               >
                 Add
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Board Dialog */}
+      <Dialog
+        open={renameBoardOpen}
+        onOpenChange={(v) => {
+          if (!v && !renamingBoard) setRenameBoardOpen(false);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Rename board</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label htmlFor="rename-board-name" className="text-sm font-medium">
+                Board name
+              </label>
+              <Input
+                id="rename-board-name"
+                value={renameBoardName}
+                onChange={(e) => setRenameBoardName(e.target.value)}
+                placeholder="Board name"
+                maxLength={100}
+                autoFocus
+                disabled={renamingBoard}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && renameBoardName.trim() && !renamingBoard) {
+                    e.preventDefault();
+                    void handleRenameBoard();
+                  }
+                }}
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => setRenameBoardOpen(false)}
+                disabled={renamingBoard}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={() => void handleRenameBoard()}
+                loading={renamingBoard}
+                loadingText="Saving..."
+                disabled={!renameBoardName.trim() || renamingBoard}
+              >
+                Save
               </Button>
             </DialogFooter>
           </div>
@@ -1371,35 +1593,13 @@ export default function BoardClient({
       </Dialog>
 
       {!readOnly && (
-        <>
-          <DuplicateBoardDialog
-            open={duplicateBoardOpen}
-            onOpenChange={setDuplicateBoardOpen}
-            boardId={boardId}
-            boardName={boardName}
-            taskCount={items.length}
-          />
-          {duplicateColumnRequest ? (
-            <DuplicateColumnDialog
-              key={duplicateColumnRequest.columnId}
-              open
-              onOpenChange={(v) => {
-                if (!v) setDuplicateColumnRequest(null);
-              }}
-              boardId={boardId}
-              columnId={duplicateColumnRequest.columnId}
-              columnName={duplicateColumnRequest.columnName}
-              taskCountInColumn={duplicateColumnRequest.taskCount}
-              onSuccess={({ column }) => {
-                setCols((prev) =>
-                  [...prev, column].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-                );
-                setDuplicateColumnRequest(null);
-                router.refresh();
-              }}
-            />
-          ) : null}
-        </>
+        <DuplicateBoardDialog
+          open={duplicateBoardOpen}
+          onOpenChange={setDuplicateBoardOpen}
+          boardId={boardId}
+          boardName={localBoardName}
+          taskCount={items.length}
+        />
       )}
 
       {canManageWorkflow ? (
@@ -1407,11 +1607,15 @@ export default function BoardClient({
           open={boardSettingsOpen}
           onOpenChange={setBoardSettingsOpen}
           boardId={boardId}
-          boardName={boardName}
+          boardName={localBoardName}
           initialTaskAddMode={localTaskAddMode}
           defaultTab={boardSettingsDefaultTab}
           onDuplicateBoard={() => setDuplicateBoardOpen(true)}
           onClose={() => router.refresh()}
+          onBoardNameChange={(name) => {
+            setLocalBoardName(name);
+            router.refresh();
+          }}
           onSave={(result: BoardSettingsSaveResult) => {
             setLocalTaskAddMode(result.taskAddMode);
             setCols((prev) =>

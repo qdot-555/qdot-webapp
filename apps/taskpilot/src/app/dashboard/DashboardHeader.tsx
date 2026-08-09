@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { LayoutGrid } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
+import GlobalSearch from "@/components/search/GlobalSearch";
 import WorkspaceSwitcher from "@/components/workspace/WorkspaceSwitcher";
 import { cn } from "@/lib/utils";
 
 interface DashboardHeaderProps {
   userName: string;
   userEmail: string;
+  avatarUrl?: string | null;
 }
 
 /**
@@ -17,6 +19,7 @@ interface DashboardHeaderProps {
 export default function DashboardHeader({
   userName,
   userEmail,
+  avatarUrl,
 }: DashboardHeaderProps) {
   const appName = process.env.NEXT_PUBLIC_APP_NAME || "TaskPilot";
 
@@ -58,9 +61,14 @@ export default function DashboardHeader({
           </div>
         </div>
 
+        <div className="min-w-0 flex-1 px-2 sm:max-w-md lg:flex-initial">
+          <GlobalSearch />
+        </div>
+
         <HeaderActions
           userName={userName}
           userEmail={userEmail}
+          avatarUrl={avatarUrl}
           showWelcome={false}
         />
       </div>

@@ -1,12 +1,11 @@
 import { createSupabaseServer } from "./supabase/server";
+import { cache } from "react";
 import { db } from "@/data/store";
 import { profiles, workspaces, memberships, organizations } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
-import { readAuthSessionCookie } from "./auth/cookies";
-import { verifySession } from "./auth/session";
-import { canAccessOrgReports, type OrgMembershipRole } from "./auth/roles";
+import { canAccessOrgReports, canViewAllTasks, type OrgMembershipRole } from "./auth/roles";
 
-export { canAccessOrgReports };
+export { canAccessOrgReports, canViewAllTasks };
 export type { OrgMembershipRole };
 
 /**
@@ -108,43 +107,14 @@ export async function getOrgContext(): Promise<OrgContext | null> {
 }
 
 /**
- * Returns the current authenticated user.
+ * Returns the current authenticated user from the Supabase session.
  *
- * Resolution order:
- *   1. First-party MSG91/custom session cookie (signed token).
- *   2. Supabase session cookie (legacy email-password / OAuth flows).
- *
- * Checking the custom session first lets the MSG91 flow fully bypass Supabase
- * while keeping all existing OAuth/password guards working unchanged. This
- * function should be called at the start of EVERY API route to verify
+ * This function should be called at the start of EVERY API route to verify
  * authentication.
  *
  * @returns User object with id and email, or null if not authenticated.
- *
- * @example
- * ```typescript
- * export async function GET(req: NextRequest) {
- *   const user = await getServerUser();
- *   if (!user) {
- *     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
- *   }
- *   // ... rest of logic
- * }
- * ```
- *
- * @see getUserContext for getting full user context with workspace info
  */
 export async function getServerUser(): Promise<AppUser | null> {
-  // 1. Prefer first-party signed session (issued after MSG91 OTP verify).
-  const sessionToken = await readAuthSessionCookie();
-  if (sessionToken) {
-    const payload = await verifySession(sessionToken);
-    if (payload) {
-      return { id: payload.userId, email: payload.email };
-    }
-  }
-
-  // 2. Fall back to Supabase session for legacy OAuth / password flows.
   const supabase = await createSupabaseServer();
   const {
     data: { user },
@@ -185,6 +155,10 @@ export async function getServerUser(): Promise<AppUser | null> {
  * @see validateWorkspaceAccess for validating access to a specific workspace
  */
 export async function getUserContext(): Promise<UserContext | null> {
+  return getUserContextCached();
+}
+
+const getUserContextCached = cache(async function getUserContextImpl(): Promise<UserContext | null> {
   const user = await getServerUser();
   if (!user) return null;
 
@@ -227,7 +201,7 @@ export async function getUserContext(): Promise<UserContext | null> {
     profile,
     activeWorkspace,
   };
-}
+});
 
 /**
  * Get workspace details with user's role.

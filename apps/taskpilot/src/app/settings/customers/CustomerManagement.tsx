@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus,
@@ -47,6 +48,8 @@ import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
 import { useCustomers, useDeleteCustomer, customerKeys } from "@/lib/hooks/useCustomers";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { apiClient } from "@/lib/api-client";
+import { API } from "@/lib/api-paths";
 import { staggerContainer, staggerItem, fadeInUp } from "@/lib/animations";
 import type { CustomerData } from "@/lib/validations";
 import CustomerFormDialog from "./CustomerFormDialog";
@@ -255,6 +258,9 @@ function DeleteConfirmDialog({ customer, open, onOpenChange, onConfirm, isDeleti
 // ============================================================================
 
 export default function CustomerManagement() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const editHandledRef = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [formDialogOpen, setFormDialogOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerData | null>(null);
@@ -302,6 +308,29 @@ export default function CustomerManagement() {
     setEditingCustomer(customer);
     setFormDialogOpen(true);
   };
+
+  useEffect(() => {
+    const editId = searchParams.get("edit");
+    if (!editId || editHandledRef.current === editId || workspacesLoading) return;
+
+    editHandledRef.current = editId;
+
+    void (async () => {
+      try {
+        const res = await apiClient.get<{ ok: boolean; customer: CustomerData }>(
+          API.CUSTOMER(editId),
+          "Customer not found"
+        );
+        if (res.customer) {
+          handleEditCustomer(res.customer);
+        }
+      } catch {
+        toast.error("Customer not found");
+      } finally {
+        router.replace("/settings/customers");
+      }
+    })();
+  }, [searchParams, workspacesLoading, router]);
 
   const handleDeleteClick = (customer: CustomerData) => {
     setCustomerToDelete(customer);

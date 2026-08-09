@@ -14,6 +14,16 @@ import { API_ERRORS } from "@/lib/constants";
 // Query Keys
 // ============================================================================
 
+export type CustomerLinkedTask = {
+  id: string;
+  title: string;
+  boardId: string;
+  boardName: string;
+  columnName: string;
+  dueDate: string | null;
+  updatedAt: string;
+};
+
 export const customerKeys = {
   all: ["customers"] as const,
   lists: () => [...customerKeys.all, "list"] as const,
@@ -21,6 +31,7 @@ export const customerKeys = {
     [...customerKeys.lists(), orgId, filters] as const,
   details: () => [...customerKeys.all, "detail"] as const,
   detail: (customerId: string) => [...customerKeys.details(), customerId] as const,
+  tasks: (customerId: string) => [...customerKeys.detail(customerId), "tasks"] as const,
 };
 
 // ============================================================================
@@ -30,7 +41,7 @@ export const customerKeys = {
 /**
  * Fetch all customers for the current workspace
  */
-export function useCustomers(options?: { search?: string; isActive?: boolean }) {
+export function useCustomers(options?: { search?: string; isActive?: boolean; enabled?: boolean }) {
   return useQuery({
     queryKey: customerKeys.list("current", options),
     queryFn: async () => {
@@ -45,13 +56,14 @@ export function useCustomers(options?: { search?: string; isActive?: boolean }) 
       return data.customers;
     },
     staleTime: 1000 * 60 * 2, // 2 minutes
+    enabled: options?.enabled !== false,
   });
 }
 
 /**
  * Fetch a specific customer by ID
  */
-export function useCustomer(customerId: string) {
+export function useCustomer(customerId: string, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: customerKeys.detail(customerId),
     queryFn: async () => {
@@ -61,7 +73,26 @@ export function useCustomer(customerId: string) {
       );
       return data.customer;
     },
-    enabled: !!customerId,
+    enabled: !!customerId && options?.enabled !== false,
+  });
+}
+
+/**
+ * Fetch recent tasks linked to a customer
+ */
+export function useCustomerTasks(customerId: string, options?: { enabled?: boolean; limit?: number }) {
+  const limit = options?.limit ?? 10;
+  return useQuery({
+    queryKey: [...customerKeys.tasks(customerId), limit] as const,
+    queryFn: async () => {
+      const data = await apiClient.get<{ tasks: CustomerLinkedTask[] }>(
+        `${API.CUSTOMER_TASKS(customerId)}?limit=${limit}`,
+        API_ERRORS.CUSTOMERS_LOAD
+      );
+      return data.tasks;
+    },
+    enabled: !!customerId && options?.enabled !== false,
+    staleTime: 1000 * 60,
   });
 }
 

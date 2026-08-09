@@ -3,6 +3,7 @@ import type { InferSelectModel } from "drizzle-orm";
 import { db } from "@/data/store";
 import { boards, profiles, taskWorklogs, tasks } from "@/db/schema";
 import { canWriteInWorkspace, validateWorkspaceAccess, type WorkspaceContext } from "@/lib/auth";
+import { canUserViewTask } from "@/lib/tasks/visibility";
 
 type TaskRow = InferSelectModel<typeof tasks>;
 
@@ -39,6 +40,11 @@ export type TaskAccessContext = {
   workspace: WorkspaceContext | null;
 };
 
+/**
+ * Resolve workspace membership for a task and enforce assignee-scoped visibility.
+ * Returns null when the task is missing, the user lacks workspace access, or
+ * (for member/viewer) the user is not an assignee.
+ */
 export async function getTaskAccessContext(
   taskId: string,
   userId: string
@@ -74,6 +80,13 @@ export async function getTaskAccessContext(
 
   const workspace = await validateWorkspaceAccess(userId, effectiveWorkspaceId);
   if (!workspace) return null;
+
+  const canView = await canUserViewTask(db, {
+    taskId,
+    userId,
+    role: workspace.role,
+  });
+  if (!canView) return null;
 
   return {
     task: {

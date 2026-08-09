@@ -20,7 +20,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { staggerContainer, staggerItem } from "@/lib/animations";
 import { ORGANIZATION_CODE_MAX_LENGTH } from "@/lib/organization-code";
 import { useOrganization } from "@/lib/hooks/useWorkspaces";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useAppMutation } from "@/lib/hooks";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -63,6 +64,7 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
   const [deleteStep, setDeleteStep] = useState<"check" | "confirm" | "deleting">("check");
   const [deletionInfo, setDeletionInfo] = useState<any>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [checkingDeletion, setCheckingDeletion] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const router = useRouter();
@@ -103,7 +105,7 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
     }
   }
 
-  const updateOrg = useMutation({
+  const updateOrg = useAppMutation({
     mutationFn: async (data: OrgSettingsFormData) => {
       const res = await fetch(`/api/organizations/${orgId}`, {
         method: "PATCH",
@@ -133,6 +135,8 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
 
   // Check deletion status when dialog opens
   const handleCheckDeletion = async () => {
+    if (checkingDeletion) return;
+    setCheckingDeletion(true);
     try {
       setDeleteError(null);
       const res = await fetch(`/api/organizations/${orgId}/deletion-check`);
@@ -154,6 +158,8 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
       setDeleteStep("confirm");
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : "Failed to check deletion status");
+    } finally {
+      setCheckingDeletion(false);
     }
   };
 
@@ -396,10 +402,19 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
                 Are you sure you want to delete <strong>{org?.name}</strong>?
               </p>
               <TeamDialogFooter>
-                <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>
+                <Button
+                  variant="outline"
+                  onClick={() => setShowDeleteDialog(false)}
+                  disabled={checkingDeletion}
+                >
                   Cancel
                 </Button>
-                <Button variant="destructive" onClick={handleCheckDeletion}>
+                <Button
+                  variant="destructive"
+                  onClick={() => void handleCheckDeletion()}
+                  loading={checkingDeletion}
+                  loadingText="Checking..."
+                >
                   Continue
                 </Button>
               </TeamDialogFooter>

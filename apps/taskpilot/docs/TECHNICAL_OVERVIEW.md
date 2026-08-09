@@ -351,13 +351,13 @@ The project uses automated code quality tools:
 
 ```bash
 # Lint check (runs on commit via husky)
-npm run lint
+yarn workspace taskpilot lint
 
 # Type check
-npm run typecheck
+yarn workspace taskpilot typecheck
 
 # Run tests
-npm run test
+yarn workspace taskpilot test
 ```
 
 ### Git Hooks (Husky + lint-staged)
@@ -371,26 +371,26 @@ On every commit:
 
 ```bash
 # Run all tests once
-npm run test
+yarn workspace taskpilot test
 
 # Watch mode during development
-npm run test:watch
+yarn workspace taskpilot test:watch
 
 # Coverage report
-npm run coverage
+yarn workspace taskpilot coverage
 ```
 
 ### Database Migrations
 
 ```bash
 # Generate migration from schema changes
-npm run drizzle:generate
+yarn workspace taskpilot drizzle:generate
 
 # Push changes to database
-npm run drizzle:push
+yarn workspace taskpilot drizzle:push
 
 # Seed demo data
-npm run db:seed
+yarn workspace taskpilot db:seed
 ```
 
 ---

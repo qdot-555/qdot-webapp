@@ -26,7 +26,7 @@ export async function fetchWorklogReport(params: {
       ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${filters.authorUserId ? sql`AND w.author_user_id = ${filters.authorUserId}::uuid` : sql``}
-      ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
       AND w.started_at >= ${rangeStartIso}::timestamptz
       AND w.started_at <= ${rangeEndIso}::timestamptz
@@ -45,7 +45,7 @@ export async function fetchWorklogReport(params: {
       ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${filters.authorUserId ? sql`AND w.author_user_id = ${filters.authorUserId}::uuid` : sql``}
-      ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
       AND w.started_at >= ${rangeStartIso}::timestamptz
       AND w.started_at <= ${rangeEndIso}::timestamptz
@@ -67,7 +67,7 @@ export async function fetchWorklogReport(params: {
       ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${filters.authorUserId ? sql`AND w.author_user_id = ${filters.authorUserId}::uuid` : sql``}
-      ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
       AND w.started_at >= ${rangeStartIso}::timestamptz
       AND w.started_at <= ${rangeEndIso}::timestamptz
@@ -88,7 +88,7 @@ export async function fetchWorklogReport(params: {
           ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
           ${filters.authorUserId ? sql`AND w.author_user_id = ${filters.authorUserId}::uuid` : sql``}
-          ${filters.customerId ? sql`AND t.customer_id = ${filters.customerId}::uuid` : sql``}
+          ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
           ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
           AND w.started_at >= gs.bucket_start
           AND w.started_at < gs.bucket_start + ${sql.raw(intervalSql)}::interval

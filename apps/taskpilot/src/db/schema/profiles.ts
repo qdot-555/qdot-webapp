@@ -18,9 +18,12 @@ export const profiles = pgTable(
     country: text("country"),
     address: text("address"),
     pan: text("pan"),
+    phoneDigits: text("phone_digits"),
+    panNormalized: text("pan_normalized"),
     consentGiven: text("consent_given").default("false"),
     bio: text("bio"),
     avatarUrl: text("avatar_url"),
+    bannerUrl: text("banner_url"),
     bankAccountNumber: text("bank_account_number"),
     ifscCode: text("ifsc_code"),
     accountType: text("account_type"),
@@ -44,6 +47,8 @@ export const profiles = pgTable(
     index("profiles_email_idx").on(t.email),
     uniqueIndex("idx_profiles_user_id").on(t.userId),
     index("idx_profiles_active_workspace").on(t.activeWorkspaceId),
+    index("idx_profiles_phone_digits").on(t.phoneDigits),
+    index("idx_profiles_pan_normalized").on(t.panNormalized),
   ]
 );
 
@@ -78,6 +83,13 @@ export const companyProfiles = pgTable(
     identityVerifiedAddress: text("identity_verified_address"),
     identityVerifiedDocumentType: text("identity_verified_document_type"),
     identityVerifiedMetadata: jsonb("identity_verified_metadata"),
+    panVerificationStatus: text("pan_verification_status").default("unverified"),
+    panVerificationProvider: text("pan_verification_provider"),
+    panVerificationReference: text("pan_verification_reference"),
+    panVerifiedAt: timestamp("pan_verified_at", { withTimezone: true }),
+    panVerifiedName: text("pan_verified_name"),
+    panVerifiedMetadata: jsonb("pan_verified_metadata"),
+    panConsentGiven: text("pan_consent_given").default("false"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -88,5 +100,6 @@ export const companyProfiles = pgTable(
     index("idx_company_profiles_identity_verification_status").on(
       t.identityVerificationStatus
     ),
+    index("idx_company_profiles_pan_verification_status").on(t.panVerificationStatus),
   ]
 );

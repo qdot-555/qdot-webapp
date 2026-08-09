@@ -212,6 +212,8 @@ export type WorkloadSuccessResponse = {
     windowEndUtc: string;
     workspaceId: string;
     filters: WorkloadFilters;
+    /** True when the viewer only sees their own assigned workload. */
+    selfScoped?: boolean;
   };
   summary: WorkloadSummary;
   urgencyBreakdown: WorkloadBreakdownItem[];

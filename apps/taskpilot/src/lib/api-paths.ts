@@ -4,10 +4,18 @@
 
 export const API = {
   PROFILE: "/api/profile",
+  PROFILE_MEDIA: "/api/profile/media",
   PROFILE_IDENTITY_VERIFICATION_START: "/api/profile/identity-verification/start",
+  INTEGRATIONS_STORAGE: "/api/integrations/storage",
+  INTEGRATIONS_STORAGE_GOOGLE_AUTHORIZE: "/api/integrations/storage/google/authorize",
+  INTEGRATIONS_STORAGE_FOLDER: "/api/integrations/storage/folder",
+  INTEGRATIONS_STORAGE_TEST: "/api/integrations/storage/test",
+  INTEGRATIONS_STORAGE_DISCONNECT: "/api/integrations/storage/disconnect",
   COMPANY_PROFILE: "/api/company-profile",
   COMPANY_PROFILE_IDENTITY_VERIFICATION_START:
     "/api/company-profile/identity-verification/start",
+  COMPANY_PROFILE_PAN_VERIFICATION_START:
+    "/api/company-profile/pan-verification/start",
   BOARDS: "/api/boards",
   BOARD: (id: string) => `/api/boards/${id}`,
   BOARD_CLONE: (boardId: string) => `/api/boards/${boardId}/clone`,
@@ -66,10 +74,15 @@ export const API = {
   CREDENTIAL_COLUMN: (columnId: string) => `/api/credentials/columns/${columnId}`,
   COLUMNS: (boardId: string) => `/api/boards/${boardId}/columns`,
   COLUMN: (boardId: string, columnId: string) => `/api/boards/${boardId}/columns/${columnId}`,
-  COLUMN_CLONE: (boardId: string, columnId: string) =>
-    `/api/boards/${boardId}/columns/${columnId}/clone`,
   CUSTOMERS: "/api/customers",
   CUSTOMER: (customerId: string) => `/api/customers/${customerId}`,
+  CUSTOMER_TASKS: (customerId: string) => `/api/customers/${customerId}/tasks`,
+  SEARCH: (params: { q: string; types?: string; limit?: number }) => {
+    const sp = new URLSearchParams({ q: params.q });
+    if (params.types) sp.set("types", params.types);
+    if (params.limit != null) sp.set("limit", String(params.limit));
+    return `/api/search?${sp.toString()}`;
+  },
   MENTION_SEARCH: (params: { taskId: string; q?: string; types?: string; limit?: number }) => {
     const sp = new URLSearchParams({ taskId: params.taskId });
     if (params.q) sp.set("q", params.q);
@@ -78,6 +91,7 @@ export const API = {
     return `/api/mentions/search?${sp.toString()}`;
   },
   CHECK_EMAIL: "/api/auth/check-email",
+  FORGOT_PASSWORD: "/api/auth/forgot-password",
   NOTIFICATIONS: "/api/notifications",
   NOTIFICATIONS_MARK_READ: "/api/notifications/mark-read",
   NOTIFICATIONS_UNARCHIVE: "/api/notifications/unarchive",

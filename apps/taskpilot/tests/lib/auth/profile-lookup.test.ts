@@ -7,6 +7,7 @@ import {
   toCanonicalPhone,
   toCanonicalPhoneOrNull,
   phoneForDisplay,
+  normalizePhoneForE164,
 } from "@/lib/auth/profile-lookup";
 
 describe("auth/profile-lookup", () => {
@@ -54,6 +55,14 @@ describe("auth/profile-lookup", () => {
     it("returns an empty string for empty input", () => {
       expect(toCanonicalPhone("")).toBe("");
       expect(toCanonicalPhone("   ")).toBe("");
+    });
+  });
+
+  describe("normalizePhoneForE164", () => {
+    it("formats Indian numbers to E.164", () => {
+      expect(normalizePhoneForE164("9876543210")).toBe("+919876543210");
+      expect(normalizePhoneForE164("+91 98765 43210")).toBe("+919876543210");
+      expect(normalizePhoneForE164("919876543210")).toBe("+919876543210");
     });
   });
 

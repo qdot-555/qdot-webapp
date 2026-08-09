@@ -81,17 +81,17 @@ export function ExportConfirmDialog({
   const handleExportWithout = () => {
     if (exportAllMode && selectedCount === 0) return;
     onExportWithoutPasswords();
-    onOpenChange(false);
+    // Keep dialog open until parent clears isExporting (LongOp protocol).
   };
 
   const handleExportWith = () => {
     if (!canExportWithPasswords || (exportAllMode && selectedCount === 0)) return;
     onExportWithPasswords();
-    onOpenChange(false);
-    setConfirmInput("");
+    // Keep dialog open until export finishes; reset confirm only when closed.
   };
 
   const handleOpenChange = (next: boolean) => {
+    if (isExporting && !next) return; // block dismiss while exporting
     if (!next) setConfirmInput("");
     onOpenChange(next);
   };
@@ -191,14 +191,14 @@ export function ExportConfirmDialog({
           <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isExporting}>
             Cancel
           </Button>
-          <Button variant="outline" onClick={handleExportWithout} disabled={isExporting || !canExportMulti}>
+          <Button variant="outline" onClick={handleExportWithout} loading={isExporting} loadingText="Preparing spreadsheet…" disabled={!canExportMulti}>
             Export without passwords
           </Button>
           <Button
             onClick={handleExportWith}
             loading={isExporting}
-            loadingText="Exporting..."
-            disabled={!canExportWithPasswords || isExporting || !canExportMulti}
+            loadingText="Preparing spreadsheet…"
+            disabled={!canExportWithPasswords || !canExportMulti}
           >
             <Download className="mr-2 h-4 w-4" />
             Export with passwords

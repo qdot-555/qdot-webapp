@@ -11,8 +11,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import ReportsFilterBar from "@/components/reports/ReportsFilterBar";
 import ReportsKpiCards from "@/components/reports/ReportsKpiCards";
+import { ReportsQueryShell } from "@/components/reports/ReportsQueryShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { REPORTS_DEFAULT_FILTERS } from "@/lib/reports/dashboard";
@@ -21,33 +21,23 @@ import { useProductivityReport } from "@/lib/hooks";
 export default function ProductivityReportClient({ orgId }: { orgId: string }) {
   const [filters, setFilters] = useState(REPORTS_DEFAULT_FILTERS);
   const query = useMemo(() => new URLSearchParams({ ...(filters.workspaceId ? { workspaceId: filters.workspaceId } : {}), ...(filters.boardId ? { boardId: filters.boardId } : {}), rangePreset: filters.rangePreset, granularity: filters.granularity }), [filters]);
-  const { data, isLoading, error } = useProductivityReport({ orgId, query });
+  const { data, isLoading, isFetching, error } = useProductivityReport({ orgId, query });
   const report = data?.data;
   const s = report?.summary;
 
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-muted-foreground">Loading productivity report...</p>
-      </div>
-    );
-  }
-
-  if (error || !report || !s) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Could not load productivity report."}
-        </p>
-      </div>
-    );
-  }
-
   return (
+    <ReportsQueryShell
+      filters={filters}
+      onChange={setFilters}
+      isLoading={isLoading}
+      isFetching={isFetching}
+      isError={!!error}
+      error={error}
+      hasData={!!report && !!s}
+      errorMessage="Could not load productivity report."
+    >
+      {report && s ? (
     <div className="space-y-4" data-tour="reports-productivity-content">
-      <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards items={[{ label: "Created", value: s.createdInRange }, { label: "Completed", value: s.completedInRange }, { label: "Avg cycle (h)", value: s.avgCycleTimeHours ?? 0 }]} />
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -108,5 +98,7 @@ export default function ProductivityReportClient({ orgId }: { orgId: string }) {
         </CardContent>
       </Card>
     </div>
+      ) : null}
+    </ReportsQueryShell>
   );
 }

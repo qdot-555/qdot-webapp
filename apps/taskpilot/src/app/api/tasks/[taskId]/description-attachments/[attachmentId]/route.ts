@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { boards, taskDescriptionAttachment, taskDescriptionHistory, tasks } from "@/db/schema";
+import { taskDescriptionAttachment, taskDescriptionHistory, tasks } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
-import { getServerUser, validateWorkspaceAccess } from "@/lib/auth";
-import { createDescriptionAttachmentSignedUrl } from "@/lib/description-storage";
-import { createSupabaseAdmin } from "@/lib/supabase/admin";
+import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
+import { getTaskAccessContext } from "@/lib/worklog/server";
+import { canUserViewTask } from "@/lib/tasks/visibility";
+import { resolveReadAdapter } from "@/lib/storage/resolver";
+import type { StoredObjectRef } from "@/lib/storage/types";
 
 const Params = z.object({
   taskId: z.string().uuid(),
@@ -13,6 +15,45 @@ const Params = z.object({
 });
 
 type RouteContext = { params: Promise<{ taskId: string; attachmentId: string }> };
+
+async function loadAttachmentRow(taskId: string, attachmentId: string) {
+  const [row] = await db
+    .select({
+      id: taskDescriptionAttachment.id,
+      storagePath: taskDescriptionAttachment.storagePath,
+      storageProvider: taskDescriptionAttachment.storageProvider,
+      storageConnectionId: taskDescriptionAttachment.storageConnectionId,
+      externalFileId: taskDescriptionAttachment.externalFileId,
+      externalUrl: taskDescriptionAttachment.externalUrl,
+      fileName: taskDescriptionAttachment.fileName,
+      contentType: taskDescriptionAttachment.contentType,
+      sizeBytes: taskDescriptionAttachment.sizeBytes,
+      checksum: taskDescriptionAttachment.checksum,
+    })
+    .from(taskDescriptionAttachment)
+    .innerJoin(
+      taskDescriptionHistory,
+      eq(taskDescriptionAttachment.descriptionHistoryId, taskDescriptionHistory.id)
+    )
+    .innerJoin(tasks, eq(taskDescriptionHistory.taskId, tasks.id))
+    .where(and(eq(taskDescriptionAttachment.id, attachmentId), eq(tasks.id, taskId)))
+    .limit(1);
+  return row ?? null;
+}
+
+function toStoredRef(row: NonNullable<Awaited<ReturnType<typeof loadAttachmentRow>>>): StoredObjectRef {
+  return {
+    provider: (row.storageProvider as "supabase" | "google_drive") || "supabase",
+    connectionId: row.storageConnectionId,
+    storagePath: row.storagePath,
+    externalFileId: row.externalFileId,
+    externalUrl: row.externalUrl,
+    fileName: row.fileName,
+    contentType: row.contentType || "application/octet-stream",
+    sizeBytes: row.sizeBytes,
+    checksum: row.checksum,
+  };
+}
 
 export async function GET(_req: NextRequest, context: RouteContext) {
   try {
@@ -23,55 +64,95 @@ export async function GET(_req: NextRequest, context: RouteContext) {
 
     const { taskId, attachmentId } = Params.parse(await context.params);
 
-    const [row] = await db
-      .select({
-        storagePath: taskDescriptionAttachment.storagePath,
-        taskWorkspaceId: tasks.workspaceId,
-        taskBoardId: tasks.boardId,
-      })
-      .from(taskDescriptionAttachment)
-      .innerJoin(
-        taskDescriptionHistory,
-        eq(taskDescriptionAttachment.descriptionHistoryId, taskDescriptionHistory.id)
-      )
-      .innerJoin(tasks, eq(taskDescriptionHistory.taskId, tasks.id))
-      .where(and(eq(taskDescriptionAttachment.id, attachmentId), eq(tasks.id, taskId)))
-      .limit(1);
+    const access = await getTaskAccessContext(taskId, user.id);
+    if (!access) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
 
+    const canView = await canUserViewTask(db, {
+      taskId,
+      userId: user.id,
+      role: access.workspace?.role ?? "viewer",
+    });
+    if (!canView) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+
+    const row = await loadAttachmentRow(taskId, attachmentId);
     if (!row) {
       return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     }
 
-    let effectiveWorkspaceId = row.taskWorkspaceId as string | null;
-    if (!effectiveWorkspaceId) {
-      const [b] = await db
-        .select({ workspaceId: boards.workspaceId })
-        .from(boards)
-        .where(eq(boards.id, row.taskBoardId as string))
-        .limit(1);
-      effectiveWorkspaceId = b?.workspaceId ?? null;
+    const ref = toStoredRef(row);
+    const adapter = await resolveReadAdapter(ref);
+    const download = await adapter.createDownload(ref);
+
+    if (download.kind === "redirect") {
+      return NextResponse.redirect(download.url);
     }
 
-    if (effectiveWorkspaceId) {
-      const workspace = await validateWorkspaceAccess(user.id, effectiveWorkspaceId);
-      if (!workspace) {
-        return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
-      }
+    const headers = new Headers({
+      "Content-Type": download.contentType,
+      "Cache-Control": "no-store",
+      "Content-Disposition": `attachment; filename="${encodeURIComponent(download.fileName || ref.fileName)}"`,
+    });
+    if (download.contentLength != null) {
+      headers.set("Content-Length", String(download.contentLength));
     }
-
-    const admin = createSupabaseAdmin();
-    if (!admin) {
-      return NextResponse.json({ ok: false, error: "File storage is not configured" }, { status: 503 });
-    }
-
-    const { url, error } = await createDescriptionAttachmentSignedUrl(admin, row.storagePath);
-    if (!url || error) {
-      return NextResponse.json({ ok: false, error: error ?? "Could not create download link" }, { status: 500 });
-    }
-
-    return NextResponse.redirect(url);
+    return new NextResponse(download.body, { status: 200, headers });
   } catch (e) {
     console.error("[description-attachments GET]", e);
+    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+  }
+}
+
+export async function DELETE(_req: NextRequest, context: RouteContext) {
+  try {
+    const user = await getServerUser();
+    if (!user) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { taskId, attachmentId } = Params.parse(await context.params);
+
+    const access = await getTaskAccessContext(taskId, user.id);
+    if (!access) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+    if (!canWriteInWorkspace(access.workspace?.role ?? "viewer")) {
+      return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
+
+    const canView = await canUserViewTask(db, {
+      taskId,
+      userId: user.id,
+      role: access.workspace?.role ?? "viewer",
+    });
+    if (!canView) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+
+    const row = await loadAttachmentRow(taskId, attachmentId);
+    if (!row) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+
+    const ref = toStoredRef(row);
+    try {
+      const adapter = await resolveReadAdapter(ref);
+      await adapter.remove(ref);
+    } catch (storageErr) {
+      // Still remove the DB row so the file disappears from the task UI.
+      console.error("[description-attachments DELETE] storage remove failed", storageErr);
+    }
+
+    await db
+      .delete(taskDescriptionAttachment)
+      .where(eq(taskDescriptionAttachment.id, attachmentId));
+
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    console.error("[description-attachments DELETE]", e);
     return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
   }
 }

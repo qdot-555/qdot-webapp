@@ -74,7 +74,7 @@ Before you begin, you'll need:
 | Software | Minimum Version | How to Check | Download Link |
 |----------|-----------------|--------------|---------------|
 | **Node.js** | 18.x | Run `node --version` | [nodejs.org](https://nodejs.org/) |
-| **npm** | 9.x | Run `npm --version` | Comes with Node.js |
+| **Yarn** | 4.x | Run `yarn --version` | Enabled via Corepack / project `.yarn` |
 | **Git** | 2.x | Run `git --version` | [git-scm.com](https://git-scm.com/) |
 | **Code Editor** | Any | - | [VS Code](https://code.visualstudio.com/) (recommended) |
 
@@ -91,8 +91,9 @@ Before you begin, you'll need:
    node --version
    # Should show something like: v20.10.0
 
-   npm --version
-   # Should show something like: 10.2.3
+   corepack enable   # if yarn is not already available
+   yarn --version
+   # Should show something like: 4.17.1 (project-pinned)
    ```
 
 ### Step 2: Clone the Repository
@@ -127,18 +128,18 @@ Before you begin, you'll need:
 Run the following command in the project root folder:
 
 ```bash
-npm install
+yarn install
 ```
 
 **What to expect:**
 - This will take 1-3 minutes depending on your internet speed
 - You'll see a progress bar and lots of text scrolling
 - When complete, you'll see a `node_modules` folder in your project
-- **Ignore** any `npm warn` messages (warnings are normal)
+- **Ignore** peer-dependency warnings unless something fails to start
 
 **If you see errors:**
 - Make sure you're in the correct folder (`task-management`)
-- Try running `npm install` again
+- Try running `yarn install` again
 - See [Troubleshooting](#troubleshooting) section
 
 ### Step 4: Environment Setup
@@ -254,7 +255,7 @@ DEV_MODE=true
 1. **Start the development server:**
 
    ```bash
-   npm run dev
+   yarn dev
    ```
 
    > **What is a development server?** It runs your application locally and automatically refreshes when you make code changes.
@@ -362,17 +363,17 @@ After configuring your environment variables:
 
 ```bash
 # Push the database schema to Supabase
-npm run drizzle:push
+yarn workspace taskpilot drizzle:push
 
 # Seed the database with demo data
-npm run db:seed
+yarn workspace taskpilot db:seed
 ```
 
 ### Step 6: Restart and Test
 
 ```bash
 # Restart the development server
-npm run dev
+yarn dev
 ```
 
 Now the app will use your Supabase database instead of in-memory storage!
@@ -446,30 +447,30 @@ After configuring SMTP:
 
 ### Common Issues and Solutions
 
-#### ❌ `npm install` fails with permission errors
+#### ❌ `yarn install` fails with permission errors
 
 **Windows:**
 - Run PowerShell as Administrator
-- Or try: `npm install --force`
+- Or try: `yarn install --force`
 
 **Mac/Linux:**
 ```bash
-sudo npm install
+sudo yarn install
 ```
 
-#### ❌ "Module not found" error when running `npm run dev`
+#### ❌ "Module not found" error when running `yarn dev`
 
 The dependencies might not be installed properly:
 ```bash
 # Delete node_modules and reinstall
 rm -rf node_modules
-npm install
+yarn install
 ```
 
 **Windows:**
 ```powershell
 Remove-Item -Recurse -Force node_modules
-npm install
+yarn install
 ```
 
 #### ❌ Port 3000 is already in use
@@ -478,7 +479,7 @@ Another application is using port 3000. Either:
 1. Close the other application, or
 2. Use a different port:
    ```bash
-   npm run dev -- -p 3001
+   yarn workspace taskpilot dev -p 3001
    ```
    Then open http://localhost:3001
 
@@ -498,14 +499,14 @@ Your `.env.local` file might not be configured correctly:
 #### ❌ "Cannot find module" TypeScript errors
 
 ```bash
-npm run typecheck
+yarn typecheck
 ```
 
 If there are errors, try:
 ```bash
 # Clear TypeScript cache
 rm -rf .next
-npm run dev
+yarn dev
 ```
 
 ### Getting Help
@@ -677,12 +678,12 @@ For self-hosted deployments:
 
 1. Build the application:
    ```bash
-   npm run build
+   yarn build
    ```
 
 2. Start the production server:
    ```bash
-   npm run start
+   yarn start
    ```
 
 Check out the [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
@@ -696,15 +697,15 @@ Check out the [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 1. **Read the [Technical Overview](./docs/TECHNICAL_OVERVIEW.md)** to understand the architecture
 2. **Run the linter** to ensure your code follows the project style:
    ```bash
-   npm run lint
+   yarn lint
    ```
 3. **Run type checking** to catch TypeScript errors:
    ```bash
-   npm run typecheck
+   yarn typecheck
    ```
 4. **Run tests** to make sure nothing is broken:
    ```bash
-   npm run test
+   yarn test
    ```
 
 ### Code Style
@@ -727,10 +728,10 @@ Check out the [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 ┌─────────────────────────────────────────────────────────────┐
 │                    QUICK REFERENCE                          │
 ├─────────────────────────────────────────────────────────────┤
-│  Start development:     npm run dev                         │
-│  Run tests:             npm run test                        │
-│  Check for errors:      npm run lint && npm run typecheck   │
-│  Build for production:  npm run build                       │
+│  Start development:     yarn dev                            │
+│  Run tests:             yarn test                           │
+│  Check for errors:      yarn lint && yarn typecheck         │
+│  Build for production:  yarn build                          │
 │                                                             │
 │  App URL:               http://localhost:3000               │
 │  Login (dev mode):      Any email/password works            │

@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/button"
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
@@ -19,7 +20,7 @@ import {
   type TaskAddMode,
 } from "@/lib/board-task-add-mode";
 import { cn } from "@/lib/utils";
-import { GitBranch, Loader2, Copy } from "lucide-react";
+import { GitBranch, Copy } from "lucide-react";
 import { toast } from "sonner";
 
 type SheetColumn = { id: string; name: string; position: number; quickAddEnabled: boolean };
@@ -51,6 +52,7 @@ export default function BoardSettingsSheet({
   onDuplicateBoard,
   onClose,
   onSave,
+  onBoardNameChange,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -64,10 +66,14 @@ export default function BoardSettingsSheet({
   readonly onClose?: () => void;
   /** Called immediately after a successful save with the new values. Use to update local state. */
   readonly onSave?: (result: BoardSettingsSaveResult) => void;
+  /** Called after the board name is renamed (immediate save, not part of workflow draft). */
+  readonly onBoardNameChange?: (name: string) => void;
 }) {
   const [tab, setTab] = useState<BoardSettingsTab>(defaultTab);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [nameDraft, setNameDraft] = useState(boardName);
+  const [savingName, setSavingName] = useState(false);
 
   // Server state (what's persisted)
   const [serverTaskAddMode, setServerTaskAddMode] = useState<TaskAddMode>(initialTaskAddMode);
@@ -85,10 +91,42 @@ export default function BoardSettingsSheet({
   }, [initialTaskAddMode]);
 
   useEffect(() => {
+    setNameDraft(boardName);
+  }, [boardName]);
+
+  useEffect(() => {
     if (open) {
       setTab(defaultTab);
+      setNameDraft(boardName);
     }
-  }, [open, defaultTab]);
+  }, [open, defaultTab, boardName]);
+
+  const saveBoardName = async () => {
+    const name = nameDraft.trim();
+    if (!name || name === boardName) {
+      setNameDraft(boardName);
+      return;
+    }
+    try {
+      setSavingName(true);
+      const res = await fetch(`/api/boards/${boardId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to rename board");
+      const nextName = data.board?.name ?? name;
+      setNameDraft(nextName);
+      onBoardNameChange?.(nextName);
+      toast.success("Board renamed");
+    } catch (e) {
+      setNameDraft(boardName);
+      toast.error(e instanceof Error ? e.message : "Failed to rename board");
+    } finally {
+      setSavingName(false);
+    }
+  };
 
   const fetchWorkflow = useCallback(async () => {
     try {
@@ -284,7 +322,34 @@ export default function BoardSettingsSheet({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 flex-1 space-y-1">
               <SheetTitle>Board settings</SheetTitle>
-              <SheetDescription className="line-clamp-2">{boardName}</SheetDescription>
+              <div className="space-y-1.5 pt-1">
+                <label htmlFor="board-settings-name" className="text-xs font-medium text-muted-foreground">
+                  Board name
+                </label>
+                <Input
+                  id="board-settings-name"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onBlur={() => {
+                    void saveBoardName();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      (e.target as HTMLInputElement).blur();
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setNameDraft(boardName);
+                      (e.target as HTMLInputElement).blur();
+                    }
+                  }}
+                  disabled={savingName}
+                  maxLength={100}
+                  placeholder="Board name"
+                  className="h-9"
+                />
+              </div>
             </div>
             {onDuplicateBoard ? (
               <Button
@@ -304,7 +369,7 @@ export default function BoardSettingsSheet({
         <div className="flex min-h-0 flex-1 flex-col px-4 py-3">
           {loading ? (
             <div className="flex flex-1 items-center justify-center py-12">
-              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+              <LoadingSpinner size="lg" className="h-8 w-8 text-muted-foreground" />
             </div>
           ) : (
             <Tabs
@@ -489,16 +554,11 @@ export default function BoardSettingsSheet({
             <Button
               type="button"
               onClick={() => void handleSave()}
-              disabled={saving || !isDirty}
+              disabled={!isDirty}
+              loading={saving}
+              loadingText="Saving…"
             >
-              {saving ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Saving…
-                </>
-              ) : (
-                "Save settings"
-              )}
+              Save settings
             </Button>
           </div>
         )}

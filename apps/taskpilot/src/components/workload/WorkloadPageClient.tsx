@@ -135,10 +135,11 @@ export default function WorkloadPageClient() {
       <WorkloadHeader
         asOf={data?.meta.asOf ?? null}
         boardLabel={boardLabel}
-        assigneeLabel={assigneeLabel}
+        assigneeLabel={data?.meta.selfScoped ? "You" : assigneeLabel}
         filters={filters}
         isFetching={isFetching}
         onRefresh={() => refetch()}
+        selfScoped={Boolean(data?.meta.selfScoped)}
       />
 
       <div data-tour="reports-workload-filters">

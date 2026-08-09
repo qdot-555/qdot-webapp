@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
-import { getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+import { canViewAllTasks, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
 import { API_ERRORS, HTTP_STATUS } from "@/lib/constants";
 import { handleApiError } from "@/lib/api-error";
 import { fetchWorkloadDrilldown } from "@/lib/workload/server";
@@ -57,8 +57,23 @@ export async function GET(req: NextRequest, context: RouteContext) {
   }
 
   try {
-    const assigneeUserId =
+    const canSeeAll = canViewAllTasks(workspace.role);
+    const requestedAssignee =
       parseParams.data.assigneeUserId === "unassigned" ? null : parseParams.data.assigneeUserId;
+
+    // Restricted roles may only drill into their own assigned tasks.
+    if (!canSeeAll) {
+      if (requestedAssignee === null || requestedAssignee !== user.id) {
+        const body: WorkloadErrorResponse = {
+          ok: false,
+          error: "You can only view your own assigned tasks",
+          code: "UNAUTHORIZED",
+        };
+        return NextResponse.json(body, { status: HTTP_STATUS.FORBIDDEN });
+      }
+    }
+
+    const assigneeUserId = requestedAssignee;
     const { assignee, tasks } = await fetchWorkloadDrilldown({
       workspace,
       filters: {

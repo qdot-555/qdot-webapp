@@ -239,7 +239,7 @@ To add the foreign key constraints to an existing database:
 
 ```bash
 # Run the migration
-npm run drizzle:push
+yarn workspace taskpilot drizzle:push
 
 # Or manually apply
 psql $DATABASE_URL < drizzle/0007_add_organization_fk_constraints.sql

@@ -53,6 +53,14 @@ export const boardTour: TourDefinition = {
       side: "bottom",
     },
     {
+      id: "task-drag-handle",
+      element: '[data-tour="task-drag-handle"]',
+      title: "Drag tasks to move them",
+      description:
+        "Grab anywhere on a task card to drag it — reorder within a column or drop it in another column to update its status. On touch devices, press and hold briefly, then drag. Click a card to open it.",
+      side: "right",
+    },
+    {
       id: "board-columns",
       element: '[data-tour="board-columns"]',
       title: "Kanban columns",

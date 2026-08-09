@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Crown,
@@ -59,6 +59,7 @@ import ManageMemberBranchesDialog from "./ManageMemberBranchesDialog";
 import MemberFilters, { type FilterState } from "./MemberFilters";
 import BulkAssignDialog from "./BulkAssignDialog";
 import InviteMemberDialog from "./InviteMemberDialog";
+import { getMemberInitials, getMemberLabel } from "./member-display";
 import {
   TeamDialogFooter,
   TeamDialogHeader,
@@ -69,6 +70,7 @@ import {
   teamDialogContentClass,
 } from "./team-ui";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { toast } from "sonner";
 
 // ============================================================================
 // Types & Constants
@@ -79,8 +81,8 @@ type Role = "owner" | "admin" | "member" | "viewer";
 interface Member {
   id: string;
   userId: string;
-  email: string;
-  displayName?: string;
+  email: string | null;
+  displayName?: string | null;
   role: Role;
   joinedAt: string;
   branches?: MemberBranchInfo[];
@@ -103,13 +105,6 @@ const defaultFilters: FilterState = {
 // Sub-components
 // ============================================================================
 
-function getInitials(name: string, email: string): string {
-  if (name) {
-    return name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
-  }
-  return email.slice(0, 2).toUpperCase();
-}
-
 interface MemberRowProps {
   member: Member;
   currentUserRole: Role;
@@ -120,6 +115,7 @@ interface MemberRowProps {
   isSelected?: boolean;
   onSelect?: (memberId: string, selected: boolean) => void;
   selectionMode?: boolean;
+  highlighted?: boolean;
 }
 
 function MemberRow({
@@ -132,6 +128,7 @@ function MemberRow({
   isSelected = false,
   onSelect,
   selectionMode = false,
+  highlighted = false,
 }: MemberRowProps) {
   const [expanded, setExpanded] = useState(false);
   const config = roleConfig[member.role];
@@ -143,8 +140,14 @@ function MemberRow({
   const memberBranches = member.branches || [];
 
   return (
-    <motion.div variants={staggerItem}>
-      <TeamListRow className={cn("overflow-hidden", isSelected && "ring-2 ring-primary")}>
+    <motion.div variants={staggerItem} id={`member-${member.id}`}>
+      <TeamListRow
+        className={cn(
+          "overflow-hidden transition-shadow",
+          isSelected && "ring-2 ring-primary",
+          highlighted && "ring-2 ring-primary/70 bg-primary/5"
+        )}
+      >
       <div className="flex items-center justify-between gap-4 p-4 hover:bg-accent/30 transition-colors">
         <div className="flex items-center gap-3 min-w-0">
           {selectionMode && (
@@ -156,13 +159,13 @@ function MemberRow({
           )}
           <Avatar className="h-10 w-10 shrink-0">
             <AvatarFallback className="text-sm font-medium bg-primary/10 text-primary">
-              {getInitials(member.displayName || "", member.email)}
+              {getMemberInitials(member.displayName, member.email)}
             </AvatarFallback>
           </Avatar>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-medium truncate">
-                {member.displayName || member.email.split("@")[0]}
+                {getMemberLabel(member.displayName, member.email)}
               </span>
               <Badge variant="outline" className={cn("shrink-0 gap-1", config.color)}>
                 <RoleIcon className="h-3 w-3" />
@@ -175,7 +178,9 @@ function MemberRow({
                 </Badge>
               )}
             </div>
-            <p className="text-sm text-muted-foreground truncate">{member.email}</p>
+            <p className="text-sm text-muted-foreground truncate">
+              {member.email || "No email on file"}
+            </p>
           </div>
         </div>
 
@@ -215,7 +220,7 @@ function MemberRow({
                   variant="ghost"
                   size="icon"
                   className="h-8 w-8"
-                  aria-label={`Actions for ${member.displayName || member.email}`}
+                  aria-label={`Actions for ${getMemberLabel(member.displayName, member.email)}`}
                 >
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
@@ -330,6 +335,8 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showBulkDialog, setShowBulkDialog] = useState(false);
   const [showInviteDialog, setShowInviteDialog] = useState(false);
+  const [highlightedMemberId, setHighlightedMemberId] = useState<string | null>(null);
+  const highlightHandledRef = useRef<string | null>(null);
 
   // Fetch members with branch data for filtering
   const { data, isLoading } = useOrganizationMembers(orgId, { includeBranches: true });
@@ -381,7 +388,7 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
       if (search.trim()) {
         const query = search.toLowerCase();
         const matchesSearch =
-          m.email.toLowerCase().includes(query) ||
+          m.email?.toLowerCase().includes(query) ||
           m.displayName?.toLowerCase().includes(query);
         if (!matchesSearch) return false;
       }
@@ -456,6 +463,37 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
     await removeMember.mutateAsync(memberToRemove.id);
     setMemberToRemove(null);
   };
+
+  useEffect(() => {
+    const highlightId = searchParams.get("highlight");
+    if (!highlightId || highlightHandledRef.current === highlightId || isLoading) return;
+
+    const member = members.find((m) => m.id === highlightId);
+    if (!member) {
+      if (members.length > 0) {
+        highlightHandledRef.current = highlightId;
+        toast.error("Team member not found in the current list");
+        router.replace(pathname);
+      }
+      return;
+    }
+
+    highlightHandledRef.current = highlightId;
+    setHighlightedMemberId(highlightId);
+    setSearch("");
+
+    requestAnimationFrame(() => {
+      document.getElementById(`member-${highlightId}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+
+    const clearHighlight = window.setTimeout(() => setHighlightedMemberId(null), 4000);
+    router.replace(pathname);
+
+    return () => window.clearTimeout(clearHighlight);
+  }, [searchParams, members, isLoading, router, pathname]);
 
   if (isLoading) {
     return <MembersSkeleton />;
@@ -644,6 +682,7 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
               onRemove={setMemberToRemove}
               onManageBranches={setMemberToManageBranches}
               isUpdating={updateRole.isPending}
+              highlighted={highlightedMemberId === member.id}
             />
           ))}
         </motion.div>
@@ -665,7 +704,7 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
               <>
                 Are you sure you want to remove{" "}
                 <span className="font-medium text-foreground">
-                  {memberToRemove?.displayName || memberToRemove?.email}
+                  {getMemberLabel(memberToRemove?.displayName, memberToRemove?.email)}
                 </span>{" "}
                 from the team? They will lose access to all organization workspaces.
               </>

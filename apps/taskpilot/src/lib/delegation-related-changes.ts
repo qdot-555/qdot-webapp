@@ -1,5 +1,5 @@
 import { db } from "@/data/store";
-import { columns, customers, tasks } from "@/db/schema";
+import { columns, customers, taskCustomers, tasks } from "@/db/schema";
 import { eq, inArray } from "drizzle-orm";
 
 export type TaskSnapshotForDelegation = {
@@ -7,7 +7,7 @@ export type TaskSnapshotForDelegation = {
   description: string | null;
   columnId: string;
   priority: string;
-  customerId: string | null;
+  customerIds: string[];
   dueDate: Date | null;
 };
 
@@ -16,7 +16,7 @@ export type ParsedTaskPatchFields = {
   description?: string | null;
   columnId?: string;
   priority?: "low" | "medium" | "high" | "urgent";
-  customerId?: string | null;
+  customerIds?: string[];
   dueDate?: string | null;
 };
 
@@ -29,6 +29,10 @@ function dueKey(d: Date | null): string | null {
 function truncateText(s: string, max: number): string {
   if (s.length <= max) return s;
   return `${s.slice(0, max)}…`;
+}
+
+function sortedIdsKey(ids: string[]): string {
+  return [...ids].sort().join(",");
 }
 
 /**
@@ -78,11 +82,11 @@ export async function buildDelegationRelatedChanges(
     out.priority = { from: current.priority, to: parsed.priority };
   }
 
-  if (parsed.customerId !== undefined) {
-    const next = parsed.customerId ?? null;
-    const prev = current.customerId ?? null;
-    if (next !== prev) {
-      const ids = [prev, next].filter((x): x is string => !!x);
+  if (parsed.customerIds !== undefined) {
+    const next = [...new Set(parsed.customerIds)];
+    const prev = current.customerIds;
+    if (sortedIdsKey(next) !== sortedIdsKey(prev)) {
+      const ids = [...new Set([...prev, ...next])];
       const nameById = new Map<string, string>();
       if (ids.length) {
         const rows = await db
@@ -91,9 +95,13 @@ export async function buildDelegationRelatedChanges(
           .where(inArray(customers.id, ids));
         for (const r of rows) nameById.set(r.id, r.customerName);
       }
-      out.customer = {
-        from: prev ? (nameById.get(prev) ?? prev) : null,
-        to: next ? (nameById.get(next) ?? next) : null,
+      const formatNames = (list: string[]) =>
+        list.length
+          ? list.map((id) => nameById.get(id) ?? id).join(", ")
+          : null;
+      out.customers = {
+        from: formatNames(prev),
+        to: formatNames(next),
       };
     }
   }
@@ -117,19 +125,24 @@ export async function getTaskSnapshotForDelegation(taskId: string): Promise<Task
       description: tasks.description,
       columnId: tasks.columnId,
       priority: tasks.priority,
-      customerId: tasks.customerId,
       dueDate: tasks.dueDate,
     })
     .from(tasks)
     .where(eq(tasks.id, taskId))
     .limit(1);
   if (!row) return null;
+
+  const customerRows = await db
+    .select({ customerId: taskCustomers.customerId })
+    .from(taskCustomers)
+    .where(eq(taskCustomers.taskId, taskId));
+
   return {
     title: row.title,
     description: row.description ?? null,
     columnId: row.columnId,
     priority: row.priority,
-    customerId: row.customerId ?? null,
+    customerIds: customerRows.map((r) => r.customerId),
     dueDate: row.dueDate,
   };
 }

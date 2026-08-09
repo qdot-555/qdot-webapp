@@ -14,6 +14,7 @@ The `sms-hook` Edge Function sends OTP SMS via MSG91 when users sign in with pho
 2. **Fill in values** in `supabase/.env`:
    - `MSG91_AUTH_KEY` - Your MSG91 API key from [msg91.com](https://msg91.com) (Settings > API Keys)
    - `MSG91_SENDER` - DLT-approved sender ID (default: SMSIND)
+   - `MSG91_TEMPLATE_ID` - OTP template id from Dashboard → OTP → Templates (not the Widget ID)
    - `SEND_SMS_HOOK_SECRET` - From Supabase Dashboard: Auth > Hooks > Send SMS hook > Generate secret
 
 3. **Configure Send SMS Hook** in Supabase Dashboard:

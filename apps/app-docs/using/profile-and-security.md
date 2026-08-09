@@ -29,6 +29,8 @@ If your organization enables **OTP (one-time password)** login by phone, enter t
 
 ## Identity verification (PAN)
 
+### Personal PAN
+
 Some workspaces support verifying your identity with a **PAN** (Permanent Account Number):
 
 1. Save your PAN on the profile page when the field is shown.
@@ -37,6 +39,10 @@ Some workspaces support verifying your identity with a **PAN** (Permanent Accoun
 4. On success, your profile may show a verified status and updated name details from the verification service.
 
 Only complete verification if your organization asked you to. You are responsible for accurate information.
+
+### Company PAN
+
+Organization **company profiles** require a company PAN to save. Admins can optionally verify that PAN from **Settings** → **Company / Organization Profile**. See [Organization](/using/organization).
 
 ## DigiLocker and other checks
 

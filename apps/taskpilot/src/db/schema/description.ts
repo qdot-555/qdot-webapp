@@ -27,12 +27,20 @@ export const taskDescriptionAttachment = pgTable(
     descriptionHistoryId: uuid("description_history_id")
       .notNull()
       .references(() => taskDescriptionHistory.id, { onDelete: "cascade" }),
-    storagePath: text("storage_path").notNull(),
+    storagePath: text("storage_path"),
+    storageProvider: text("storage_provider").notNull().default("supabase"),
+    storageConnectionId: uuid("storage_connection_id"),
+    externalFileId: text("external_file_id"),
+    externalUrl: text("external_url"),
+    checksum: text("checksum"),
     fileName: text("file_name").notNull(),
     contentType: text("content_type"),
     sizeBytes: integer("size_bytes").notNull(),
     uploadedByUserId: uuid("uploaded_by_user_id").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("idx_task_description_attachment_history").on(t.descriptionHistoryId)]
+  (t) => [
+    index("idx_task_description_attachment_history").on(t.descriptionHistoryId),
+    index("idx_task_description_attachment_provider").on(t.storageProvider, t.storageConnectionId),
+  ]
 );

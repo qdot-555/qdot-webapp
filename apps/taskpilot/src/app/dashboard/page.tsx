@@ -15,6 +15,7 @@ import { formatDisplayName } from "@/lib/format-display-name";
 import { getDashboardGreeting } from "@/lib/dashboard-greeting";
 import DashboardQuickActionCard from "@/components/dashboard/DashboardQuickActionCard";
 import DashboardBoardsSection from "@/components/dashboard/DashboardBoardsSection";
+import PendingInvitationsBanner from "@/components/invitations/PendingInvitationsBanner";
 import { Button } from "@/components/ui/button";
 
 export default async function DashboardPage() {
@@ -75,6 +76,8 @@ export default async function DashboardPage() {
             : "Choose a workspace to get started, or open a quick action below."}
         </p>
       </header>
+
+      <PendingInvitationsBanner />
 
       {profileIncomplete && (
         <div

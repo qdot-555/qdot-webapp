@@ -1,0 +1,125 @@
+import { eq, inArray } from "drizzle-orm";
+import { customers, taskCustomers } from "@/db/schema";
+import type { DbExecutor } from "@/lib/clone/db-executor";
+
+export type TaskCustomerLite = {
+  id: string;
+  customerName: string;
+  phoneNumber: string;
+};
+
+/**
+ * Validate customers exist and belong to the board workspace.
+ * Returns an error message, or null when valid.
+ */
+export async function validateTaskCustomerIds(
+  db: DbExecutor,
+  customerIds: string[],
+  boardWorkspaceId: string | null
+): Promise<string | null> {
+  if (customerIds.length === 0) return null;
+
+  const uniqueIds = [...new Set(customerIds)];
+  const rows = await db
+    .select({ id: customers.id, workspaceId: customers.workspaceId })
+    .from(customers)
+    .where(inArray(customers.id, uniqueIds));
+
+  if (rows.length !== uniqueIds.length) {
+    return "One or more customers were not found";
+  }
+  for (const row of rows) {
+    if (row.workspaceId !== boardWorkspaceId) {
+      return "Customer not found or does not belong to this board's workspace";
+    }
+  }
+  return null;
+}
+
+/** Replace all customer links for a task (delete missing + insert new). */
+export async function syncTaskCustomers(
+  db: DbExecutor,
+  taskId: string,
+  customerIds: string[]
+): Promise<void> {
+  const uniqueIds = [...new Set(customerIds)];
+
+  await db.delete(taskCustomers).where(eq(taskCustomers.taskId, taskId));
+
+  if (uniqueIds.length === 0) return;
+
+  await db.insert(taskCustomers).values(
+    uniqueIds.map((customerId) => ({
+      taskId,
+      customerId,
+    }))
+  );
+}
+
+/** Load customer links for many tasks, grouped by task id. */
+export async function loadTaskCustomersByTaskIds(
+  db: DbExecutor,
+  taskIds: string[]
+): Promise<Map<string, TaskCustomerLite[]>> {
+  const map = new Map<string, TaskCustomerLite[]>();
+  if (taskIds.length === 0) return map;
+
+  const rows = await db
+    .select({
+      taskId: taskCustomers.taskId,
+      id: customers.id,
+      customerName: customers.customerName,
+      phoneNumber: customers.phoneNumber,
+    })
+    .from(taskCustomers)
+    .innerJoin(customers, eq(customers.id, taskCustomers.customerId))
+    .where(inArray(taskCustomers.taskId, taskIds));
+
+  for (const row of rows) {
+    const list = map.get(row.taskId) ?? [];
+    list.push({
+      id: row.id,
+      customerName: row.customerName,
+      phoneNumber: row.phoneNumber,
+    });
+    map.set(row.taskId, list);
+  }
+  return map;
+}
+
+export async function copyTaskCustomers(
+  tx: DbExecutor,
+  args: {
+    taskMap: Map<string, string>;
+    links: { taskId: string; customerId: string }[];
+  }
+): Promise<void> {
+  const { taskMap, links } = args;
+  for (const link of links) {
+    const newTaskId = taskMap.get(link.taskId);
+    if (!newTaskId) continue;
+    await tx.insert(taskCustomers).values({
+      taskId: newTaskId,
+      customerId: link.customerId,
+    });
+  }
+}
+
+/** Fetch contact fields for fan-out email/notify. */
+export async function loadCustomersForNotify(
+  db: DbExecutor,
+  customerIds: string[]
+): Promise<
+  { id: string; email: string | null; customerName: string; userId: string | null }[]
+> {
+  if (customerIds.length === 0) return [];
+  return db
+    .select({
+      id: customers.id,
+      email: customers.email,
+      customerName: customers.customerName,
+      userId: customers.userId,
+    })
+    .from(customers)
+    .where(inArray(customers.id, [...new Set(customerIds)]));
+}

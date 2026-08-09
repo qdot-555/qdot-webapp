@@ -217,8 +217,8 @@ return NextResponse.json(
 - [ ] All queries include `workspaceId` filter
 - [ ] Input validated with Zod schema
 - [ ] Error responses use `{ ok: false, error: string }` format
-- [ ] TypeScript compiles: `npm run typecheck`
-- [ ] Tests pass: `npm test`
+- [ ] TypeScript compiles: `yarn typecheck`
+- [ ] Tests pass: `yarn test`
 - [ ] No `any` types used
 - [ ] Functions have return types
 - [ ] Complex logic has comments

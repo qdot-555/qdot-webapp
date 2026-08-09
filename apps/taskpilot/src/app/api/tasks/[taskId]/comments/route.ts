@@ -18,6 +18,7 @@ import {
 } from "@/lib/mentions/server";
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
+import { loadAssigneeUserIdsForTask } from "@/lib/tasks/assignees";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -78,10 +79,12 @@ export async function POST(req: NextRequest, context: RouteContext) {
     const body = prepared.html;
 
     const [taskMeta] = await db
-      .select({ title: tasks.title, assigneeUserId: tasks.assigneeUserId })
+      .select({ title: tasks.title })
       .from(tasks)
       .where(eq(tasks.id, taskId))
       .limit(1);
+
+    const assigneeIds = await loadAssigneeUserIdsForTask(db, taskId);
 
     const orgId = access.task.orgId;
     const resolvedMentions = orgId
@@ -89,6 +92,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
           orgId,
           workspaceId: access.task.workspaceId ?? null,
           createdByUserId: user.id,
+          taskId,
         })
       : [];
 
@@ -132,27 +136,29 @@ export async function POST(req: NextRequest, context: RouteContext) {
     const commentList = await listTaskComments(taskId);
     const created = commentList.find((c) => c.id === insertedId);
 
-    const assigneeId = taskMeta?.assigneeUserId;
-    if (assigneeId && assigneeId !== user.id) {
+    const assigneeIdsToNotify = assigneeIds.filter((id) => id !== user.id);
+    if (assigneeIdsToNotify.length > 0) {
       const title = taskMeta?.title ?? "Task";
       const preview = mentionPreview(body);
-      try {
-        await db.insert(notifications).values({
-          recipientUserId: assigneeId,
-          type: "task_comment",
-          title: `New comment on ${title}`,
-          body: preview,
-          meta: {
-            boardId: access.task.boardId,
-            taskId,
-            commentId: insertedId,
-            tab: "comments",
-          },
-          entityType: "task",
-          entityId: taskId,
-        });
-      } catch (err) {
-        console.error("[Comments] Failed to create notification:", err);
+      for (const assigneeId of assigneeIdsToNotify) {
+        try {
+          await db.insert(notifications).values({
+            recipientUserId: assigneeId,
+            type: "task_comment",
+            title: `New comment on ${title}`,
+            body: preview,
+            meta: {
+              boardId: access.task.boardId,
+              taskId,
+              commentId: insertedId,
+              tab: "comments",
+            },
+            entityType: "task",
+            entityId: taskId,
+          });
+        } catch (err) {
+          console.error("[Comments] Failed to create notification:", err);
+        }
       }
     }
 
@@ -165,7 +171,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
         boardId: access.task.boardId,
         commentId: insertedId,
         actorUserId: user.id,
-        excludeUserIds: assigneeId ? [assigneeId] : [],
+        excludeUserIds: assigneeIds,
       });
     }
 

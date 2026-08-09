@@ -5,98 +5,132 @@ import { profiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { setupUserProfile } from "@/lib/user-setup";
 import { setWorkspaceCookie } from "@/lib/workspace-middleware";
+import {
+  isPasswordResetPath,
+  safeInternalPath,
+} from "@/lib/auth/safe-redirect";
 
 /**
- * OAuth callback handler for Supabase Auth.
+ * OAuth / PKCE callback handler for Supabase Auth.
  *
- * This route handles the OAuth callback from providers like Google and Microsoft.
- * It exchanges the authorization code for a session, creates a profile if needed,
- * and ensures the user has a personal workspace.
+ * Password recovery emails redirect directly to /reset-password (client page)
+ * so hash tokens are preserved. This route still handles:
+ * - OAuth (Google, Microsoft)
+ * - Legacy recovery links that include ?code= (PKCE) with next=/reset-password
  *
  * Query params:
- * - code: The authorization code from the OAuth provider
- * - next: The URL to redirect to after successful auth (default: /dashboard)
+ * - code: The authorization code from the provider / email link
+ * - next: Safe internal path after auth (default: /dashboard)
  */
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
-  const next = requestUrl.searchParams.get("next") ?? "/dashboard";
+  const next = safeInternalPath(
+    requestUrl.searchParams.get("next"),
+    "/dashboard"
+  );
   const origin = requestUrl.origin;
 
-  if (code) {
-    const supabase = await createSupabaseServer();
-
-    // Exchange the code for a session
-    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-
-    if (error) {
-      console.error("OAuth callback error:", error);
-      // Redirect to login with error
+  if (!code) {
+    // No PKCE code. Recovery tokens in the URL hash never reach this server
+    // route — if we redirect, the hash is lost. Ask for a fresh reset email.
+    if (isPasswordResetPath(next)) {
       return NextResponse.redirect(
-        `${origin}/login?error=${encodeURIComponent(error.message)}`
+        `${origin}/forgot-password?error=${encodeURIComponent(
+          "This reset link could not be opened. Please request a new password reset email and use the latest link."
+        )}`
       );
     }
+    return NextResponse.redirect(`${origin}/login`);
+  }
 
-    if (data.user) {
-      const userId = data.user.id;
-      const userEmail = data.user.email;
+  const supabase = await createSupabaseServer();
 
-      if (userEmail && userId) {
-        try {
-          // Check if profile exists
-          const existingProfile = await db
-            .select({ email: profiles.email, activeWorkspaceId: profiles.activeWorkspaceId })
-            .from(profiles)
-            .where(eq(profiles.email, userEmail))
-            .limit(1);
+  const { data, error } = await supabase.auth.exchangeCodeForSession(code);
 
-          if (existingProfile.length === 0) {
-            // New user via OAuth - setup profile and personal workspace
-            const userMetadata = data.user.user_metadata || {};
-            const displayName =
-              userMetadata.full_name ||
-              userMetadata.name ||
-              userMetadata.preferred_username ||
-              userEmail.split("@")[0];
+  if (error) {
+    console.error("Auth callback error:", error);
+    const dest = isPasswordResetPath(next)
+      ? `${origin}/forgot-password?error=${encodeURIComponent(
+          "This password reset link is invalid or has expired. Please request a new one."
+        )}`
+      : `${origin}/login?error=${encodeURIComponent(error.message)}`;
+    return NextResponse.redirect(dest);
+  }
 
-            const result = await setupUserProfile({
-              userId,
-              email: userEmail,
-              displayName,
-              avatarUrl: userMetadata.avatar_url || userMetadata.picture || null,
-              signupSource: "direct",
-            });
+  // Password recovery (PKCE): skip onboarding / dashboard branching.
+  if (isPasswordResetPath(next)) {
+    if (data.user?.email) {
+      try {
+        const existingProfile = await db
+          .select({ activeWorkspaceId: profiles.activeWorkspaceId })
+          .from(profiles)
+          .where(eq(profiles.email, data.user.email))
+          .limit(1);
 
-            // Set workspace cookie for the new user
-            if (result.workspace) {
-              await setWorkspaceCookie(result.workspace.id);
-            }
-
-            // New OAuth user should go to onboarding to complete profile
-            return NextResponse.redirect(`${origin}/onboarding`);
-          }
-
-          // Existing user - ensure they have workspace cookie set
-          if (existingProfile[0].activeWorkspaceId) {
-            await setWorkspaceCookie(existingProfile[0].activeWorkspaceId);
-          }
-
-          // Redirect to the intended destination
-          return NextResponse.redirect(`${origin}${next}`);
-        } catch (dbError) {
-          console.error("Database error during OAuth callback:", dbError);
-          // Even if profile creation fails, user is authenticated
-          // Redirect to intended destination, onboarding will handle missing profile
-          return NextResponse.redirect(`${origin}${next}`);
+        if (existingProfile[0]?.activeWorkspaceId) {
+          await setWorkspaceCookie(existingProfile[0].activeWorkspaceId);
         }
+      } catch (dbError) {
+        console.error(
+          "Database error during password recovery callback:",
+          dbError
+        );
       }
     }
-
-    // User authenticated but no email - redirect to intended destination
     return NextResponse.redirect(`${origin}${next}`);
   }
 
-  // No code provided - redirect to login
-  return NextResponse.redirect(`${origin}/login`);
-}
+  if (data.user) {
+    const userId = data.user.id;
+    const userEmail = data.user.email;
 
+    if (userEmail && userId) {
+      try {
+        const existingProfile = await db
+          .select({
+            email: profiles.email,
+            activeWorkspaceId: profiles.activeWorkspaceId,
+          })
+          .from(profiles)
+          .where(eq(profiles.email, userEmail))
+          .limit(1);
+
+        if (existingProfile.length === 0) {
+          const userMetadata = data.user.user_metadata || {};
+          const displayName =
+            userMetadata.full_name ||
+            userMetadata.name ||
+            userMetadata.preferred_username ||
+            userEmail.split("@")[0];
+
+          const result = await setupUserProfile({
+            userId,
+            email: userEmail,
+            displayName,
+            avatarUrl:
+              userMetadata.avatar_url || userMetadata.picture || null,
+            signupSource: "direct",
+          });
+
+          if (result.workspace) {
+            await setWorkspaceCookie(result.workspace.id);
+          }
+
+          return NextResponse.redirect(`${origin}/onboarding`);
+        }
+
+        if (existingProfile[0].activeWorkspaceId) {
+          await setWorkspaceCookie(existingProfile[0].activeWorkspaceId);
+        }
+
+        return NextResponse.redirect(`${origin}${next}`);
+      } catch (dbError) {
+        console.error("Database error during OAuth callback:", dbError);
+        return NextResponse.redirect(`${origin}${next}`);
+      }
+    }
+  }
+
+  return NextResponse.redirect(`${origin}${next}`);
+}

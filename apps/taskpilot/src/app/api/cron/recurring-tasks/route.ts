@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { tasks, boards, customers, profiles, notifications } from "@/db/schema";
+import { tasks, boards, notifications, taskCustomers } from "@/db/schema";
 import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { sendTaskCreatedEmail } from "@/lib/email";
 import {
@@ -9,6 +9,11 @@ import {
   type RecurrenceConfig,
   type RecurrenceType,
 } from "@/lib/recurrence";
+import { loadCustomersForNotify, syncTaskCustomers } from "@/lib/tasks/customers";
+import {
+  loadAssigneeUserIdsForTask,
+  syncTaskAssignees,
+} from "@/lib/tasks/assignees";
 
 const MINUTE_RECURRENCE_MAX_INSTANCES = 5;
 
@@ -72,8 +77,6 @@ export async function GET(req: NextRequest) {
         title: template.title,
         description: template.description,
         priority: template.priority,
-        assigneeUserId: template.assigneeUserId,
-        customerId: template.customerId,
         dueDate: next,
         position: Number(c),
         recurrenceType: null,
@@ -84,6 +87,20 @@ export async function GET(req: NextRequest) {
       .returning({ id: tasks.id });
 
     if (!inserted) continue;
+
+    const templateCustomerLinks = await db
+      .select({ customerId: taskCustomers.customerId })
+      .from(taskCustomers)
+      .where(eq(taskCustomers.taskId, template.id));
+    const templateCustomerIds = templateCustomerLinks.map((r) => r.customerId);
+    if (templateCustomerIds.length > 0) {
+      await syncTaskCustomers(db, inserted.id, templateCustomerIds);
+    }
+
+    const templateAssigneeIds = await loadAssigneeUserIdsForTask(db, template.id);
+    if (templateAssigneeIds.length > 0) {
+      await syncTaskAssignees(db, inserted.id, templateAssigneeIds);
+    }
 
     await db
       .update(tasks)
@@ -108,31 +125,31 @@ export async function GET(req: NextRequest) {
         console.error("[Cron] Failed to create notification:", err);
       }
     };
-    if (template.assigneeUserId) {
-      await createNotification(template.assigneeUserId, `Task created: ${template.title}`);
+    for (const assigneeId of templateAssigneeIds) {
+      await createNotification(assigneeId, `Task created: ${template.title}`);
     }
-    if (template.customerId) {
-      const [cust] = await db
-        .select({ userId: customers.userId, email: customers.email, customerName: customers.customerName })
-        .from(customers)
-        .where(eq(customers.id, template.customerId))
+    if (templateCustomerIds.length > 0) {
+      const custRows = await loadCustomersForNotify(db, templateCustomerIds);
+      const [boardRow] = await db
+        .select({ name: boards.name })
+        .from(boards)
+        .where(eq(boards.id, template.boardId))
         .limit(1);
-      if (cust?.userId) {
-        await createNotification(cust.userId, `Task created: ${template.title}`);
-      }
-      if (cust?.email) {
-        const [boardRow] = await db
-          .select({ name: boards.name })
-          .from(boards)
-          .where(eq(boards.id, template.boardId))
-          .limit(1);
-        sendTaskCreatedEmail({
-          recipientEmail: cust.email,
-          customerName: cust.customerName,
-          taskTitle: template.title,
-          creatorName: "TaskPilot",
-          boardName: boardRow?.name ?? "Board",
-        }).catch((err) => console.error("[Cron] Failed to send email:", err));
+      const notifiedUserIds = new Set<string>();
+      for (const cust of custRows) {
+        if (cust.userId && !notifiedUserIds.has(cust.userId)) {
+          notifiedUserIds.add(cust.userId);
+          await createNotification(cust.userId, `Task created: ${template.title}`);
+        }
+        if (cust.email) {
+          sendTaskCreatedEmail({
+            recipientEmail: cust.email,
+            customerName: cust.customerName,
+            taskTitle: template.title,
+            creatorName: "TaskPilot",
+            boardName: boardRow?.name ?? "Board",
+          }).catch((err) => console.error("[Cron] Failed to send email:", err));
+        }
       }
     }
   }

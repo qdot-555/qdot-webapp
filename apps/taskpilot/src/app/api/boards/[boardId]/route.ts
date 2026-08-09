@@ -33,9 +33,17 @@ async function boardInActiveWorkspace(boardId: string) {
 
 const PatchBodySchema = z
   .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Board name is required")
+      .max(100, "Board name too long")
+      .optional(),
     taskAddMode: taskAddModeSchema.optional(),
   })
-  .refine((b) => b.taskAddMode !== undefined, { message: "No valid fields to update" });
+  .refine((b) => b.name !== undefined || b.taskAddMode !== undefined, {
+    message: "No valid fields to update",
+  });
 
 /**
  * GET /api/boards/[boardId]
@@ -96,7 +104,10 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const [updated] = await db
       .update(boards)
       .set({
-        taskAddMode: parsed.data.taskAddMode,
+        ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+        ...(parsed.data.taskAddMode !== undefined
+          ? { taskAddMode: parsed.data.taskAddMode }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(boards.id, boardId))

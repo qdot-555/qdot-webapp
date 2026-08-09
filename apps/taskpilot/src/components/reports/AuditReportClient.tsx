@@ -1,8 +1,8 @@
 "use client";
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import ReportsFilterBar from "@/components/reports/ReportsFilterBar";
 import ReportsKpiCards from "@/components/reports/ReportsKpiCards";
+import { ReportsQueryShell } from "@/components/reports/ReportsQueryShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { REPORTS_DEFAULT_FILTERS } from "@/lib/reports/dashboard";
@@ -11,32 +11,22 @@ import { useAuditReport } from "@/lib/hooks";
 export default function AuditReportClient({ orgId }: { orgId: string }) {
   const [filters, setFilters] = useState(REPORTS_DEFAULT_FILTERS);
   const query = useMemo(() => new URLSearchParams({ ...(filters.workspaceId ? { workspaceId: filters.workspaceId } : {}), ...(filters.assigneeUserId ? { assigneeUserId: filters.assigneeUserId } : {}), rangePreset: filters.rangePreset }), [filters]);
-  const { data, isLoading, error } = useAuditReport({ orgId, query });
+  const { data, isLoading, isFetching, error } = useAuditReport({ orgId, query });
   const report = data?.data;
 
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-muted-foreground">Loading audit report...</p>
-      </div>
-    );
-  }
-
-  if (error || !report) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Could not load audit report."}
-        </p>
-      </div>
-    );
-  }
-
   return (
+    <ReportsQueryShell
+      filters={filters}
+      onChange={setFilters}
+      isLoading={isLoading}
+      isFetching={isFetching}
+      isError={!!error}
+      error={error}
+      hasData={!!report}
+      errorMessage="Could not load audit report."
+    >
+      {report ? (
     <div className="space-y-4" data-tour="reports-audit-content">
-      <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards items={[{ label: "Rows", value: report.rows.length }, { label: "Total", value: report.total }, { label: "Actions", value: report.byAction.length }, { label: "Actors", value: report.byActor.length }]} />
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -98,5 +88,7 @@ export default function AuditReportClient({ orgId }: { orgId: string }) {
         </CardContent>
       </Card>
     </div>
+      ) : null}
+    </ReportsQueryShell>
   );
 }

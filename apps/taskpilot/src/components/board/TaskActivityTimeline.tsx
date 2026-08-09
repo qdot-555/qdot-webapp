@@ -2,15 +2,27 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AsyncBoundary } from "@/components/loading";
 import { ChevronDown, ChevronRight, History, MessageSquare } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
+import { richTextToPlain } from "@/lib/richtext/serialize";
 import type { TaskCommentItem } from "@/lib/comments/server";
 import type { DelegationEntry, DescriptionHistoryEntry } from "./board-types";
 import { DelegationHistoryRow } from "./DelegationHistoryRows";
 import { DescriptionHistoryRow } from "./DescriptionHistoryRows";
+
+function ActivityListSkeleton() {
+  return (
+    <div className="space-y-2 py-2" aria-hidden>
+      {[1, 2, 3].map((i) => (
+        <Skeleton key={i} className="h-8 w-full" />
+      ))}
+    </div>
+  );
+}
 
 type MergedItem =
   | { kind: "delegation"; id: string; createdAt: string; entry: DelegationEntry }
@@ -57,6 +69,8 @@ function sortByCreatedAtDesc<T extends { createdAt: string }>(items: T[]): T[] {
   );
 }
 
+const COMMENT_PREVIEW_LEN = 120;
+
 function CommentActivityRow({
   comment,
   isLast,
@@ -64,8 +78,12 @@ function CommentActivityRow({
   readonly comment: TaskCommentItem;
   readonly isLast: boolean;
 }) {
+  const plain = richTextToPlain(comment.body);
   const preview =
-    comment.body.length > 120 ? `${comment.body.slice(0, 117)}…` : comment.body;
+    plain.length > COMMENT_PREVIEW_LEN
+      ? `${plain.slice(0, COMMENT_PREVIEW_LEN - 3)}…`
+      : plain;
+
   return (
     <div
       className={`relative flex gap-2 pb-4 pl-6 ${isLast ? "" : "border-l border-border/60 ml-2"}`}
@@ -81,7 +99,7 @@ function CommentActivityRow({
           commented
           {comment.updatedAt ? " (edited later)" : ""}
         </p>
-        <p className="whitespace-pre-wrap text-sm text-foreground/90">{preview}</p>
+        <p className="whitespace-pre-wrap text-sm text-foreground/90">{preview || "—"}</p>
       </div>
     </div>
   );
@@ -89,7 +107,14 @@ function CommentActivityRow({
 
 type ActivityTab = "all" | "delegation" | "description" | "comments";
 
-export function TaskActivityTimeline({ taskId }: { readonly taskId: string }) {
+export function TaskActivityTimeline({
+  taskId,
+  refreshKey = 0,
+}: {
+  readonly taskId: string;
+  /** Bump after save so an already-expanded timeline refetches. */
+  readonly refreshKey?: number | string;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [activityTab, setActivityTab] = useState<ActivityTab>("all");
   const [delegation, setDelegation] = useState<DelegationEntry[]>([]);
@@ -97,6 +122,7 @@ export function TaskActivityTimeline({ taskId }: { readonly taskId: string }) {
   const [comments, setComments] = useState<TaskCommentItem[]>([]);
   const [loading, setLoading] = useState(false);
   const prevTaskIdRef = useRef(taskId);
+  const prevRefreshKeyRef = useRef(refreshKey);
 
   const merged = useMemo(
     () => mergeAndSort(delegation, description, comments),
@@ -141,8 +167,15 @@ export function TaskActivityTimeline({ taskId }: { readonly taskId: string }) {
       setComments([]);
       setExpanded(false);
       setActivityTab("all");
+      prevRefreshKeyRef.current = refreshKey;
     }
-  }, [taskId]);
+  }, [taskId, refreshKey]);
+
+  useEffect(() => {
+    if (prevRefreshKeyRef.current === refreshKey) return;
+    prevRefreshKeyRef.current = refreshKey;
+    if (expanded) void fetchAll();
+  }, [refreshKey, expanded, fetchAll]);
 
   const handleToggle = () => {
     const next = !expanded;
@@ -173,14 +206,14 @@ export function TaskActivityTimeline({ taskId }: { readonly taskId: string }) {
       </button>
       {expanded && (
         <div className="border-t px-3 py-2">
-          {loading ? (
-            <div className="flex items-center justify-center py-4">
-              <LoadingSpinner size="sm" />
-              <span className="ml-2 text-xs text-muted-foreground">Loading activity…</span>
-            </div>
-          ) : merged.length === 0 ? (
-            <p className="py-3 text-center text-xs text-muted-foreground">No activity yet.</p>
-          ) : (
+          <AsyncBoundary
+            isLoading={loading}
+            skeleton={<ActivityListSkeleton />}
+            isEmpty={!loading && merged.length === 0}
+            empty={
+              <p className="py-3 text-center text-xs text-muted-foreground">No activity yet.</p>
+            }
+          >
             <Tabs
               value={activityTab}
               onValueChange={(v) => setActivityTab(v as ActivityTab)}
@@ -294,7 +327,7 @@ export function TaskActivityTimeline({ taskId }: { readonly taskId: string }) {
                 )}
               </TabsContent>
             </Tabs>
-          )}
+          </AsyncBoundary>
         </div>
       )}
     </div>

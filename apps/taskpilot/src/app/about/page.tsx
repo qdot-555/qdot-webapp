@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
 import { Button } from "@/components/ui/button";
+import { useBusyState } from "@/lib/hooks";
 
 export default function AboutPage() {
   const [form, setForm] = useState({
@@ -17,6 +18,7 @@ export default function AboutPage() {
   });
 
   const [agreed, setAgreed] = useState(false);
+  const { busy, run } = useBusyState();
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
@@ -24,23 +26,25 @@ export default function AboutPage() {
     setForm({ ...form, [e.target.name]: e.target.value });
   };
 
-  const handleSubmit = async () => {
-    if (!agreed) {
-      alert("Please agree to the declaration before saving.");
+  const handleSubmit = () => {
+    if (!agreed || busy) {
+      if (!agreed) alert("Please agree to the declaration before saving.");
       return;
     }
 
-    const res = await fetch("/api/about", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
-    });
+    void run(async () => {
+      const res = await fetch("/api/about", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
 
-    if (res.ok) {
-      alert("About details saved");
-    } else {
-      alert("Error saving details");
-    }
+      if (res.ok) {
+        alert("About details saved");
+      } else {
+        alert("Error saving details");
+      }
+    });
   };
 
   const handleCancel = () => {
@@ -71,7 +75,12 @@ export default function AboutPage() {
               </Button>
             }
             primaryAction={
-              <Button onClick={handleSubmit} disabled={!agreed}>
+              <Button
+                onClick={handleSubmit}
+                disabled={!agreed}
+                loading={busy}
+                loadingText="Saving..."
+              >
                 ✓ Save Changes
               </Button>
             }

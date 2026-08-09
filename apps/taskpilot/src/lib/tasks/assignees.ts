@@ -1,0 +1,192 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { TASK_ASSIGNEES } from "@/config/task-assignees";
+import { memberships, profiles, taskAssignees, workspaces } from "@/db/schema";
+import type { DbExecutor } from "@/lib/clone/db-executor";
+
+export type TaskAssigneeLite = {
+  userId: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+};
+
+export type AssigneeDiff = {
+  added: string[];
+  removed: string[];
+};
+
+/** Pure set-diff of previous vs next assignee user ids (order-independent). */
+export function diffAssignees(previous: string[], next: string[]): AssigneeDiff {
+  const prev = new Set(previous);
+  const nxt = new Set(next);
+  const added: string[] = [];
+  const removed: string[] = [];
+  for (const id of nxt) {
+    if (!prev.has(id)) added.push(id);
+  }
+  for (const id of prev) {
+    if (!nxt.has(id)) removed.push(id);
+  }
+  return { added, removed };
+}
+
+/** True when both id lists represent the same set. */
+export function assigneeSetsEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  for (const id of b) {
+    if (!setA.has(id)) return false;
+  }
+  return true;
+}
+
+/**
+ * Validate assignees: max cap, dedupe, and each id must be an active org member
+ * or the personal-workspace owner. Returns an error message, or null when valid.
+ */
+export async function validateTaskAssigneeIds(
+  db: DbExecutor,
+  userIds: string[],
+  context: { orgId: string | null; workspaceId: string | null }
+): Promise<string | null> {
+  if (userIds.length === 0) return null;
+
+  const uniqueIds = [...new Set(userIds)];
+  if (uniqueIds.length > TASK_ASSIGNEES.maxPerTask) {
+    return `A task can have at most ${TASK_ASSIGNEES.maxPerTask} assignees`;
+  }
+
+  const { orgId, workspaceId } = context;
+
+  if (orgId) {
+    const rows = await db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.orgId, orgId),
+          eq(memberships.status, "active"),
+          inArray(memberships.userId, uniqueIds)
+        )
+      );
+    if (rows.length !== uniqueIds.length) {
+      return "One or more assignees are not active members of this organization";
+    }
+    return null;
+  }
+
+  if (workspaceId) {
+    const [ws] = await db
+      .select({ ownerUserId: workspaces.ownerUserId, type: workspaces.type })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+    if (!ws) {
+      return "Workspace not found";
+    }
+    if (ws.type === "personal") {
+      if (!ws.ownerUserId || uniqueIds.some((id) => id !== ws.ownerUserId)) {
+        return "One or more assignees are not members of this workspace";
+      }
+      return null;
+    }
+    // Org workspace without orgId on the task — fall through to soft accept of profile existence
+  }
+
+  const profilesFound = await db
+    .select({ userId: profiles.userId })
+    .from(profiles)
+    .where(inArray(profiles.userId, uniqueIds));
+  if (profilesFound.length !== uniqueIds.length) {
+    return "One or more assignees were not found";
+  }
+  return null;
+}
+
+/** Replace all assignee links for a task (delete missing + insert new). */
+export async function syncTaskAssignees(
+  db: DbExecutor,
+  taskId: string,
+  userIds: string[]
+): Promise<void> {
+  const uniqueIds = [...new Set(userIds)];
+
+  await db.delete(taskAssignees).where(eq(taskAssignees.taskId, taskId));
+
+  if (uniqueIds.length === 0) return;
+
+  await db.insert(taskAssignees).values(
+    uniqueIds.map((userId) => ({
+      taskId,
+      userId,
+    }))
+  );
+}
+
+/** Load assignee links for many tasks, grouped by task id (sorted by display name). */
+export async function loadTaskAssigneesByTaskIds(
+  db: DbExecutor,
+  taskIds: string[]
+): Promise<Map<string, TaskAssigneeLite[]>> {
+  const map = new Map<string, TaskAssigneeLite[]>();
+  if (taskIds.length === 0) return map;
+
+  const rows = await db
+    .select({
+      taskId: taskAssignees.taskId,
+      userId: taskAssignees.userId,
+      displayName: profiles.displayName,
+      avatarUrl: profiles.avatarUrl,
+    })
+    .from(taskAssignees)
+    .leftJoin(profiles, eq(profiles.userId, taskAssignees.userId))
+    .where(inArray(taskAssignees.taskId, taskIds));
+
+  for (const row of rows) {
+    const list = map.get(row.taskId) ?? [];
+    list.push({
+      userId: row.userId,
+      displayName: row.displayName,
+      avatarUrl: row.avatarUrl,
+    });
+    map.set(row.taskId, list);
+  }
+
+  for (const [, list] of map) {
+    list.sort((a, b) =>
+      (a.displayName ?? a.userId).localeCompare(b.displayName ?? b.userId)
+    );
+  }
+
+  return map;
+}
+
+/** Copy assignee rows when cloning tasks (taskMap: oldTaskId → newTaskId). */
+export async function copyTaskAssignees(
+  tx: DbExecutor,
+  args: {
+    taskMap: Map<string, string>;
+    links: { taskId: string; userId: string }[];
+  }
+): Promise<void> {
+  const { taskMap, links } = args;
+  for (const link of links) {
+    const newTaskId = taskMap.get(link.taskId);
+    if (!newTaskId) continue;
+    await tx.insert(taskAssignees).values({
+      taskId: newTaskId,
+      userId: link.userId,
+    });
+  }
+}
+
+/** Load raw assignee user ids for a single task (no profile join). */
+export async function loadAssigneeUserIdsForTask(
+  db: DbExecutor,
+  taskId: string
+): Promise<string[]> {
+  const rows = await db
+    .select({ userId: taskAssignees.userId })
+    .from(taskAssignees)
+    .where(eq(taskAssignees.taskId, taskId));
+  return rows.map((r) => r.userId);
+}

@@ -42,6 +42,7 @@ interface CustomerFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   customer: CustomerData | null;
+  onCreated?: (customer: CustomerData) => void;
 }
 
 // ============================================================================
@@ -76,6 +77,7 @@ export default function CustomerFormDialog({
   open,
   onOpenChange,
   customer,
+  onCreated,
 }: CustomerFormDialogProps) {
   const isEditing = !!customer;
 
@@ -125,7 +127,8 @@ export default function CustomerFormDialog({
       if (isEditing) {
         await updateCustomer.mutateAsync(data);
       } else {
-        await createCustomer.mutateAsync(data);
+        const created = await createCustomer.mutateAsync(data);
+        onCreated?.(created);
       }
       onOpenChange(false);
     } catch {

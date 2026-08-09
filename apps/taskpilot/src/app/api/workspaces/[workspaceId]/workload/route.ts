@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
-import { getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+import { canViewAllTasks, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
 import { API_ERRORS, HTTP_STATUS } from "@/lib/constants";
 import { handleApiError } from "@/lib/api-error";
 import { fetchWorkloadForWorkspace } from "@/lib/workload/server";
@@ -81,6 +81,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     const { assignees, summary, urgencyBreakdown, priorityBreakdown, trendSeries, capacity, drilldownPreview, time, meta } =
       await fetchWorkloadForWorkspace({
       workspace,
+      viewerUserId: user.id,
       filters: {
         boardId: boardId ?? null,
         assigneeUserId: assigneeUserId ?? null,
@@ -105,6 +106,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       })
     );
 
+    const selfScoped = !canViewAllTasks(workspace.role);
     const payload: WorkloadSuccessResponse = {
       ok: true,
       schemaVersion: WORKLOAD_SCHEMA_VERSION,
@@ -114,9 +116,10 @@ export async function GET(req: NextRequest, context: RouteContext) {
         startOfTodayUtc: meta.startOfTodayUtc,
         windowEndUtc: meta.windowEndUtc,
         workspaceId,
+        selfScoped,
         filters: {
           boardId: boardId ?? null,
-          assigneeUserId: assigneeUserId ?? null,
+          assigneeUserId: selfScoped ? user.id : (assigneeUserId ?? null),
           priority: priority ?? null,
           includeZeroTaskMembers: includeZeroTaskMembers ?? false,
           includeCompleted: includeCompleted ?? false,

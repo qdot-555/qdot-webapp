@@ -25,7 +25,7 @@ import {
   type BoardSortKind,
 } from "@/lib/board-task-sort";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { Check, Copy, GripVertical, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, GripVertical, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { SortableContext } from "@dnd-kit/sortable";
 import type { TaskAddMode } from "@/lib/board-task-add-mode";
 
@@ -52,9 +52,10 @@ type BoardColumnProps = {
   canMoveTo: (from: string, to: string) => boolean;
   persistingMoveTaskId: string | null;
   onOpenTask: (task: TaskDTO) => void;
+  isTaskExpanded: (taskId: string) => boolean;
+  onToggleTaskExpanded: (taskId: string) => void;
   onSortChange: (kind: BoardSortKind) => void;
   onRename: () => void;
-  onDuplicate: () => void;
   onDelete: () => void;
   onQuickAddChange: (value: string) => void;
   onQuickAddSubmit: () => void;
@@ -66,6 +67,8 @@ type BoardColumnProps = {
   /** First column — shows primary empty-state CTA when the board is empty. */
   isPrimaryColumn?: boolean;
   onCreateFirstTask?: () => void;
+  /** When true, empty board copy reflects assignee-scoped visibility. */
+  restrictedToAssigned?: boolean;
 };
 
 export function BoardColumn({
@@ -85,9 +88,10 @@ export function BoardColumn({
   canMoveTo,
   persistingMoveTaskId,
   onOpenTask,
+  isTaskExpanded,
+  onToggleTaskExpanded,
   onSortChange,
   onRename,
-  onDuplicate,
   onDelete,
   onQuickAddChange,
   onQuickAddSubmit,
@@ -97,6 +101,7 @@ export function BoardColumn({
   boardIsEmpty = false,
   isPrimaryColumn = false,
   onCreateFirstTask,
+  restrictedToAssigned = false,
 }: BoardColumnProps) {
   const showQuickAddFooter =
     !readOnly &&
@@ -168,10 +173,6 @@ export function BoardColumn({
                   <DropdownMenuItem onClick={onRename}>
                     <Pencil className="h-4 w-4" />
                     Rename
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={deletingColumnId !== null} onClick={onDuplicate}>
-                    <Copy className="h-4 w-4" />
-                    Duplicate column
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant="destructive"
@@ -286,18 +287,39 @@ export function BoardColumn({
       >
         <SortableContext items={list.map((t) => t.id)}>
           {list.length === 0 ? (
-            boardIsEmpty && !isPrimaryColumn ? null : boardIsEmpty && isPrimaryColumn && !readOnly ? (
+            boardIsEmpty && !isPrimaryColumn ? null : boardIsEmpty && isPrimaryColumn && (restrictedToAssigned || !readOnly) ? (
               <div className="rounded-lg border-2 border-dashed border-muted-foreground/25 bg-background/60 p-6 text-center">
-                <p className="text-sm font-medium text-foreground">No tasks on this board yet</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Type a title below or open the full form to create your first task.
-                </p>
-                {localTaskAddMode !== "none" && onCreateFirstTask ? (
-                  <Button type="button" size="sm" className="mt-4" onClick={onCreateFirstTask}>
-                    <Plus className="mr-1.5 h-4 w-4" />
-                    Create first task
-                  </Button>
-                ) : null}
+                {restrictedToAssigned ? (
+                  <>
+                    <p className="text-sm font-medium text-foreground">
+                      No tasks assigned to you on this board
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {readOnly
+                        ? "An owner or admin can assign you to a task so it appears here."
+                        : "An owner or admin can assign you, or create a task and assign yourself."}
+                    </p>
+                    {!readOnly && localTaskAddMode !== "none" && onCreateFirstTask ? (
+                      <Button type="button" size="sm" className="mt-4" onClick={onCreateFirstTask}>
+                        <Plus className="mr-1.5 h-4 w-4" />
+                        Create a task
+                      </Button>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm font-medium text-foreground">No tasks on this board yet</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Type a title below or open the full form to create your first task.
+                    </p>
+                    {localTaskAddMode !== "none" && onCreateFirstTask ? (
+                      <Button type="button" size="sm" className="mt-4" onClick={onCreateFirstTask}>
+                        <Plus className="mr-1.5 h-4 w-4" />
+                        Create first task
+                      </Button>
+                    ) : null}
+                  </>
+                )}
               </div>
             ) : (
               <div className="rounded-lg border-2 border-dashed border-muted-foreground/20 p-4 text-center">
@@ -314,13 +336,16 @@ export function BoardColumn({
               </div>
             )
           ) : (
-            list.map((t) => (
+            list.map((t, taskIndex) => (
               <TaskCard
                 key={t.id}
                 task={t}
                 onClick={() => onOpenTask(t)}
                 dragDisabled={readOnly || sortBlocksDrag}
                 isMoveSaving={persistingMoveTaskId === t.id}
+                expanded={isTaskExpanded(t.id)}
+                onToggleExpanded={() => onToggleTaskExpanded(t.id)}
+                dragTourAnchor={tourAnchor && taskIndex === 0 && !sortBlocksDrag && !readOnly}
               />
             ))
           )}

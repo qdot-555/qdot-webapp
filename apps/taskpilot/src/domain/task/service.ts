@@ -5,7 +5,7 @@ export type CreateTaskInput = {
   title: string;
   description?: string;
   priority?: "low" | "medium" | "high" | "urgent";
-  assigneeUserId?: string | null;
+  assigneeUserIds?: string[];
   dueDate?: Date | null;
 };
 

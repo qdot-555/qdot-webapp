@@ -234,6 +234,7 @@ CREATE TABLE profiles (
     consent_given       TEXT DEFAULT 'false',
     bio                 TEXT,
     avatar_url          TEXT,
+    banner_url          TEXT,
 
     -- Bank details
     bank_account_number TEXT,
@@ -468,16 +469,16 @@ CREATE POLICY org_delete ON organizations
 
 ```bash
 # Generate migration from schema changes
-npm run drizzle:generate
+yarn workspace taskpilot drizzle:generate
 
 # Push changes to database
-npm run drizzle:push
+yarn workspace taskpilot drizzle:push
 
 # Apply RLS policies
-npm run db:rls
+yarn workspace taskpilot db:rls
 
 # Seed sample data
-npm run db:seed
+yarn workspace taskpilot db:seed
 ```
 
 ### Migration Files

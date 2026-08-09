@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, eq, ilike, or } from "drizzle-orm";
+import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/data/store";
-import { customers, memberships, profiles } from "@/db/schema";
+import { customers, memberships, profiles, taskAssignees } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/comments/server";
 
@@ -65,9 +65,22 @@ export async function GET(req: NextRequest) {
     let customerResults: MentionCustomerResult[] = [];
 
     if (wantTypes.has("member") && orgId) {
+      // Only people who can open this task: owners/admins or current assignees.
+      const assigneeRows = await db
+        .select({ userId: taskAssignees.userId })
+        .from(taskAssignees)
+        .where(eq(taskAssignees.taskId, parsed.taskId));
+      const assigneeIds = assigneeRows.map((r) => r.userId);
+
       const memberConditions = [
         eq(memberships.orgId, orgId),
         eq(memberships.status, "active"),
+        or(
+          inArray(memberships.role, ["owner", "admin"]),
+          assigneeIds.length > 0
+            ? inArray(memberships.userId, assigneeIds)
+            : sql`false`
+        )!,
       ];
       if (parsed.q) {
         memberConditions.push(

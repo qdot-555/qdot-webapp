@@ -2,6 +2,8 @@ import { db } from "@/data/store";
 import { profiles, workspaces } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { toCanonicalPhoneOrNull } from "@/lib/auth/profile-lookup";
+import { syncPhoneToSupabaseAuth } from "@/lib/auth/sync-phone-to-supabase";
+import { profileSearchFields } from "@/lib/search/search-fields";
 
 /**
  * User profile data for creation/update
@@ -70,7 +72,11 @@ export async function setupUserProfile(data: ProfileData): Promise<SetupResult> 
     // Only update fields that are provided
     if (data.displayName) updateData.displayName = data.displayName;
     if (data.avatarUrl !== undefined) updateData.avatarUrl = data.avatarUrl;
-    if (data.phoneNumber !== undefined) updateData.phoneNumber = toCanonicalPhoneOrNull(data.phoneNumber);
+    if (data.phoneNumber !== undefined) {
+      const canonicalPhone = toCanonicalPhoneOrNull(data.phoneNumber);
+      updateData.phoneNumber = canonicalPhone;
+      Object.assign(updateData, profileSearchFields({ phoneNumber: canonicalPhone }));
+    }
     if (data.pinCode !== undefined) updateData.pinCode = data.pinCode;
     if (data.city !== undefined) updateData.city = data.city;
     if (data.state !== undefined) updateData.state = data.state;
@@ -96,6 +102,7 @@ export async function setupUserProfile(data: ProfileData): Promise<SetupResult> 
   } else {
     // Create new profile
     isNewUser = true;
+    const canonicalPhone = toCanonicalPhoneOrNull(data.phoneNumber);
     const [inserted] = await db
       .insert(profiles)
       .values({
@@ -103,12 +110,13 @@ export async function setupUserProfile(data: ProfileData): Promise<SetupResult> 
         email: normalizedEmail,
         displayName: data.displayName,
         avatarUrl: data.avatarUrl ?? null,
-        phoneNumber: toCanonicalPhoneOrNull(data.phoneNumber),
+        phoneNumber: canonicalPhone,
         pinCode: data.pinCode ?? null,
         city: data.city ?? null,
         state: data.state ?? null,
         country: data.country ?? null,
         signupSource: data.signupSource ?? "direct",
+        ...profileSearchFields({ phoneNumber: canonicalPhone }),
         createdAt: now,
         updatedAt: now,
       })
@@ -120,6 +128,17 @@ export async function setupUserProfile(data: ProfileData): Promise<SetupResult> 
       });
 
     profile = inserted;
+  }
+
+  const canonicalPhoneForSync = toCanonicalPhoneOrNull(data.phoneNumber);
+  if (canonicalPhoneForSync && data.userId) {
+    const sync = await syncPhoneToSupabaseAuth(data.userId, canonicalPhoneForSync);
+    if (!sync.ok) {
+      console.warn(
+        "[user-setup] failed to sync phone to Supabase auth:",
+        sync.error
+      );
+    }
   }
 
   // Ensure user has a personal workspace

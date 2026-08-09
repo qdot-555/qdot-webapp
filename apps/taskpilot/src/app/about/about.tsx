@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { useBusyState } from "@/lib/hooks";
 
 export default function AboutPage() {
   const [form, setForm] = useState({
@@ -14,29 +16,28 @@ export default function AboutPage() {
     pincode: "",
   });
 
-  const [loading, setLoading] = useState(false);
+  const { busy, run } = useBusyState();
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSave = async () => {
-    setLoading(true);
+  const handleSave = () => {
+    if (busy) return;
+    void run(async () => {
+      const res = await fetch("/api/about", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
 
-    const res = await fetch("/api/about", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
+      if (res.ok) {
+        alert("About details saved successfully");
+      } else {
+        alert("Failed to save details");
+      }
     });
-
-    setLoading(false);
-
-    if (res.ok) {
-      alert("About details saved successfully");
-    } else {
-      alert("Failed to save details");
-    }
   };
 
   return (
@@ -107,13 +108,14 @@ export default function AboutPage() {
         className="w-full border p-2 rounded"
       />
 
-      <button
+      <Button
         onClick={handleSave}
-        disabled={loading}
-        className="bg-black text-white px-4 py-2 rounded w-full"
+        loading={busy}
+        loadingText="Saving..."
+        className="w-full"
       >
-        {loading ? "Saving..." : "Save"}
-      </button>
+        Save
+      </Button>
     </div>
   );
 }

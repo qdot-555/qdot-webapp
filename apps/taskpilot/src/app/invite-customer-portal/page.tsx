@@ -1,11 +1,30 @@
+import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
-import { customers, customerPortalInvites } from "@/db/schema";
+import { customers, customerPortalInvites, profiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { LayoutGrid, UserPlus, LogIn } from "lucide-react";
+import { LayoutGrid, UserPlus, LogIn, Clock, XCircle, AlertCircle } from "lucide-react";
+import { InviteShell, InviteStatusIcon } from "@/components/invitations/InviteShell";
+import { SwitchAccountButton } from "@/components/invitations/SwitchAccountButton";
+
+function PortalInviteLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  return (
+    <InviteShell className="text-center">
+      <div className="flex items-center justify-center gap-2 mb-6">
+        <LayoutGrid className="h-8 w-8 text-primary" />
+        <span className="text-xl font-semibold">TaskPilot</span>
+      </div>
+      {children}
+    </InviteShell>
+  );
+}
 
 export default async function InviteCustomerPortalPage({
   searchParams,
@@ -17,14 +36,19 @@ export default async function InviteCustomerPortalPage({
 
   if (!token) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4">
-        <p className="text-muted-foreground">Invalid or missing invitation link.</p>
-        <Link href="/dashboard">
-          <Button variant="link" className="mt-2">
-            Go to Dashboard
-          </Button>
-        </Link>
-      </div>
+      <PortalInviteLayout>
+        <InviteStatusIcon
+          icon={<XCircle className="h-8 w-8" />}
+          tone="danger"
+        />
+        <h1 className="text-2xl font-bold mb-2">Invalid invitation</h1>
+        <p className="text-muted-foreground mb-6">
+          This invitation link is missing or incomplete.
+        </p>
+        <Button asChild>
+          <Link href="/login">Go to login</Link>
+        </Button>
+      </PortalInviteLayout>
     );
   }
 
@@ -41,92 +65,195 @@ export default async function InviteCustomerPortalPage({
 
   if (!invite) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4">
-        <p className="text-muted-foreground">
-          This invitation is invalid or has expired.
+      <PortalInviteLayout>
+        <InviteStatusIcon
+          icon={<XCircle className="h-8 w-8" />}
+          tone="danger"
+        />
+        <h1 className="text-2xl font-bold mb-2">Invitation not found</h1>
+        <p className="text-muted-foreground mb-6">
+          This invitation is invalid or has been removed.
         </p>
-        <Link href="/dashboard">
-          <Button variant="link" className="mt-2">
-            Go to Dashboard
-          </Button>
-        </Link>
-      </div>
+        <Button asChild>
+          <Link href={user ? "/dashboard" : "/login"}>
+            {user ? "Go to dashboard" : "Go to login"}
+          </Link>
+        </Button>
+      </PortalInviteLayout>
     );
   }
 
-  // usedAt is only set when we successfully link the customer - never on first visit
-  const expiresAt = invite.expiresAt instanceof Date ? invite.expiresAt : new Date(invite.expiresAt as string);
+  const expiresAt =
+    invite.expiresAt instanceof Date
+      ? invite.expiresAt
+      : new Date(invite.expiresAt as string);
   const isExpired = new Date() > expiresAt;
 
-  if (invite.usedAt || isExpired) {
+  if (invite.usedAt) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4">
-        <p className="text-muted-foreground">
-          This invitation is invalid or has expired.
+      <PortalInviteLayout>
+        <InviteStatusIcon
+          icon={<AlertCircle className="h-8 w-8" />}
+          tone="muted"
+        />
+        <h1 className="text-2xl font-bold mb-2">Invitation already used</h1>
+        <p className="text-muted-foreground mb-6">
+          This portal invitation has already been accepted.
         </p>
-        <Link href="/dashboard">
-          <Button variant="link" className="mt-2">
-            Go to Dashboard
-          </Button>
-        </Link>
-      </div>
+        <Button asChild>
+          <Link href={user ? "/portal" : "/login"}>
+            {user ? "Open portal" : "Go to login"}
+          </Link>
+        </Button>
+      </PortalInviteLayout>
+    );
+  }
+
+  if (isExpired) {
+    return (
+      <PortalInviteLayout>
+        <InviteStatusIcon icon={<Clock className="h-8 w-8" />} tone="warning" />
+        <h1 className="text-2xl font-bold mb-2">Invitation expired</h1>
+        <p className="text-muted-foreground mb-6">
+          This portal invitation has expired. Ask your contact to send a new one.
+        </p>
+        <Button asChild>
+          <Link href={user ? "/dashboard" : "/login"}>
+            {user ? "Go to dashboard" : "Go to login"}
+          </Link>
+        </Button>
+      </PortalInviteLayout>
     );
   }
 
   const [customer] = await db
-    .select({ id: customers.id, userId: customers.userId, customerName: customers.customerName, email: customers.email })
+    .select({
+      id: customers.id,
+      userId: customers.userId,
+      customerName: customers.customerName,
+      email: customers.email,
+    })
     .from(customers)
     .where(eq(customers.id, invite.customerId))
     .limit(1);
 
   if (!customer) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4">
-        <p className="text-muted-foreground">Customer not found.</p>
-        <Link href="/dashboard">
-          <Button variant="link" className="mt-2">
-            Go to Dashboard
-          </Button>
-        </Link>
-      </div>
+      <PortalInviteLayout>
+        <InviteStatusIcon
+          icon={<XCircle className="h-8 w-8" />}
+          tone="danger"
+        />
+        <h1 className="text-2xl font-bold mb-2">Customer not found</h1>
+        <p className="text-muted-foreground mb-6">
+          The customer linked to this invitation no longer exists.
+        </p>
+        <Button asChild>
+          <Link href="/dashboard">Go to dashboard</Link>
+        </Button>
+      </PortalInviteLayout>
     );
   }
 
   if (customer.userId) {
-    redirect("/portal");
+    if (user?.id === customer.userId) {
+      redirect("/portal");
+    }
+    return (
+      <PortalInviteLayout>
+        <InviteStatusIcon
+          icon={<AlertCircle className="h-8 w-8" />}
+          tone="muted"
+        />
+        <h1 className="text-2xl font-bold mb-2">Portal already linked</h1>
+        <p className="text-muted-foreground mb-6">
+          This customer portal access is already linked to another account.
+        </p>
+        <Button asChild>
+          <Link href={user ? "/dashboard" : "/login"}>
+            {user ? "Go to dashboard" : "Go to login"}
+          </Link>
+        </Button>
+      </PortalInviteLayout>
+    );
   }
 
-  // User not logged in: show landing page with Create account / Sign in options
+  const redirectUrl = `/invite-customer-portal?token=${encodeURIComponent(token)}`;
+  const customerEmail = customer.email?.toLowerCase() ?? "";
+
+  // Guest: show landing with create account / sign in
   if (!user?.id) {
-    const redirectUrl = `/invite-customer-portal?token=${encodeURIComponent(token)}`;
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-muted/30">
-        <div className="w-full max-w-md rounded-xl border bg-background p-8 shadow-sm">
-          <div className="flex items-center gap-2 mb-6">
-            <LayoutGrid className="h-8 w-8 text-primary" />
-            <span className="text-xl font-semibold">TaskPilot</span>
-          </div>
-          <h1 className="text-lg font-semibold mb-2">You&apos;re invited to the Customer Portal</h1>
-          <p className="text-muted-foreground text-sm mb-6">
-            Hi {customer.customerName}, you&apos;ve been invited to view your tasks. Create an account with your email{" "}
-            <span className="font-medium text-foreground">{customer.email}</span> to get started.
-          </p>
-          <div className="space-y-3">
-            <Link href={`/signup?redirect=${encodeURIComponent(redirectUrl)}&email=${encodeURIComponent(customer.email)}`} className="block">
-              <Button className="w-full" size="lg">
-                <UserPlus className="mr-2 h-4 w-4" />
-                Create account
-              </Button>
+      <PortalInviteLayout>
+        <InviteStatusIcon
+          icon={<UserPlus className="h-8 w-8" />}
+          tone="primary"
+        />
+        <h1 className="text-2xl font-bold mb-2">
+          You&apos;re invited to the Customer Portal
+        </h1>
+        <p className="text-muted-foreground text-sm mb-6">
+          Hi {customer.customerName}, you&apos;ve been invited to view your tasks.
+          Create an account or sign in with{" "}
+          <span className="font-medium text-foreground">{customer.email}</span> to
+          get started.
+        </p>
+        <div className="space-y-3">
+          <Button className="w-full" size="lg" asChild>
+            <Link
+              href={`/signup?redirect=${encodeURIComponent(redirectUrl)}&email=${encodeURIComponent(customer.email)}&invitation=pending`}
+            >
+              <UserPlus className="mr-2 h-4 w-4" />
+              Create account
             </Link>
-            <Link href={`/login?redirect=${encodeURIComponent(redirectUrl)}`} className="block">
-              <Button variant="outline" className="w-full" size="lg">
-                <LogIn className="mr-2 h-4 w-4" />
-                Already have an account? Sign in
-              </Button>
+          </Button>
+          <Button variant="outline" className="w-full" size="lg" asChild>
+            <Link
+              href={`/login?redirect=${encodeURIComponent(redirectUrl)}&email=${encodeURIComponent(customer.email)}&invitation=pending`}
+            >
+              <LogIn className="mr-2 h-4 w-4" />
+              Sign in to accept
             </Link>
-          </div>
+          </Button>
         </div>
-      </div>
+      </PortalInviteLayout>
+    );
+  }
+
+  // Authenticated: check email match when customer has an email on file
+  let sessionEmail: string | null = user.email?.toLowerCase() ?? null;
+  if (!sessionEmail) {
+    const [profile] = await db
+      .select({ email: profiles.email })
+      .from(profiles)
+      .where(eq(profiles.userId, user.id))
+      .limit(1);
+    sessionEmail = profile?.email?.toLowerCase() ?? null;
+  }
+
+  if (customerEmail && sessionEmail && customerEmail !== sessionEmail) {
+    const switchLoginUrl = `/login?redirect=${encodeURIComponent(redirectUrl)}&email=${encodeURIComponent(customer.email)}&invitation=pending`;
+    return (
+      <PortalInviteLayout>
+        <InviteStatusIcon
+          icon={<AlertCircle className="h-8 w-8" />}
+          tone="danger"
+        />
+        <h1 className="text-2xl font-bold mb-2">Wrong account</h1>
+        <p className="text-muted-foreground text-sm mb-6">
+          This invitation is for{" "}
+          <span className="font-medium text-foreground">{customer.email}</span>.
+          You are signed in as{" "}
+          <span className="font-medium text-foreground">{sessionEmail}</span>.
+          Switch accounts to accept.
+        </p>
+        <div className="space-y-3">
+          <SwitchAccountButton loginHref={switchLoginUrl} className="w-full" />
+          <Button variant="outline" className="w-full" size="lg" asChild>
+            <Link href="/dashboard">Stay signed in</Link>
+          </Button>
+        </div>
+      </PortalInviteLayout>
     );
   }
 

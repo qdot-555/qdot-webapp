@@ -1,23 +1,19 @@
 import { NextResponse } from "next/server";
-import { clearAuthSessionCookie } from "@/lib/auth/cookies";
+import { createSupabaseServer } from "@/lib/supabase/server";
 import { clearWorkspaceCookie } from "@/lib/workspace-middleware";
 
 /**
  * POST /api/auth/logout
  *
- * Invalidates the first-party auth session by clearing the session cookie
- * and the workspace context cookie. Safe to call when no session exists -
- * the call is idempotent.
- *
- * Note: this does NOT touch Supabase session cookies. OAuth/email-password
- * users still rely on `supabase.auth.signOut()` from the client.
+ * Signs out the Supabase session and clears the workspace context cookie.
  */
 export async function POST() {
   try {
-    await clearAuthSessionCookie();
+    const supabase = await createSupabaseServer();
+    await supabase.auth.signOut();
     await clearWorkspaceCookie();
   } catch (err) {
-    console.error("[api/auth/logout] failed to clear cookies", err);
+    console.error("[api/auth/logout] failed to clear session", err);
     return NextResponse.json(
       { ok: false, error: "Failed to clear session" },
       { status: 500 }

@@ -220,8 +220,13 @@ function CreateBoardDialog({
           >
             Cancel
           </Button>
-          <Button onClick={onCreate} disabled={creating || !name.trim()}>
-            {creating ? "Creating…" : "Create board"}
+          <Button
+            onClick={onCreate}
+            disabled={!name.trim()}
+            loading={creating}
+            loadingText="Creating…"
+          >
+            Create board
           </Button>
         </DialogFooter>
       </DialogContent>

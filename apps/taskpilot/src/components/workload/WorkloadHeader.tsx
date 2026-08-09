@@ -14,6 +14,7 @@ export function WorkloadHeader({
   filters,
   isFetching,
   onRefresh,
+  selfScoped = false,
 }: {
   asOf: string | null;
   boardLabel: string;
@@ -21,6 +22,8 @@ export function WorkloadHeader({
   filters: WorkloadFilters;
   isFetching: boolean;
   onRefresh: () => void;
+  /** Members/viewers only see their own assigned workload. */
+  selfScoped?: boolean;
 }) {
   const lastUpdated = asOf ? formatWorkloadTimestamp(asOf) : "Waiting for first load";
   const freshness = asOf ? formatRelativeTimestamp(asOf) : "soon";
@@ -30,7 +33,9 @@ export function WorkloadHeader({
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">Workload Dashboard</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {selfScoped ? "Your workload" : "Workload Dashboard"}
+            </h1>
             {asOf && (
               <Badge variant="outline" className="gap-1">
                 <Clock3 className="h-3.5 w-3.5" />
@@ -40,7 +45,9 @@ export function WorkloadHeader({
             {filters.includeCompleted && <Badge variant="secondary">Completed included</Badge>}
           </div>
           <p className="max-w-3xl text-sm text-muted-foreground">
-            See who is overloaded, what needs attention next, and how workload is changing across this workspace.
+            {selfScoped
+              ? "Track the tasks assigned to you, what’s overdue, and how your load is changing."
+              : "See who is overloaded, what needs attention next, and how workload is changing across this workspace."}
           </p>
         </div>
 

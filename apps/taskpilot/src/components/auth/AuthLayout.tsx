@@ -8,6 +8,8 @@ interface AuthLayoutProps {
   className?: string;
   /** Override default `max-w-md` for wider forms (e.g. onboarding profile) */
   contentClassName?: string;
+  /** Use parent height instead of viewport height (e.g. inside authenticated app shell) */
+  embedded?: boolean;
 }
 
 /** Shared gradient shell for login/signup auth pages */
@@ -38,12 +40,15 @@ export function AuthLayout({
   children,
   className,
   contentClassName,
+  embedded = false,
 }: AuthLayoutProps) {
+  const heightClass = embedded ? "min-h-full" : "min-h-screen";
+
   return (
-    <div className="relative min-h-screen overflow-hidden">
+    <div className={cn("relative overflow-hidden", heightClass)}>
       <AuthGradientBackground />
 
-      <div className="relative z-10 grid min-h-screen grid-cols-1 md:grid-cols-2">
+      <div className={cn("relative z-10 grid grid-cols-1", heightClass, "md:grid-cols-2")}>
         <AuthBrandingPanel />
 
         <div

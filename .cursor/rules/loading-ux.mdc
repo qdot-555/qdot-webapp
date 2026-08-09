@@ -1,0 +1,28 @@
+---
+description: Loading UX — four lanes for routes and async actions
+globs: apps/taskpilot/src/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# Loading UX
+
+Use the four-lane model in `apps/taskpilot/src/components/loading/README.md`.
+
+## Required patterns
+
+1. **New route under an existing segment** — inherits segment `loading.tsx`. New top-level segment must add `loading.tsx` (CI `check-route-loaders` enforces this).
+2. **Query wait** — `AsyncBoundary` + shaped skeleton. Never bare `"Loading…"` text. First load = skeleton; refetch with data = keep content + subtle busy.
+3. **RQ mutation submit** — `MutationButton` or `Button loading` / `loadingText`. Prefer `useAppMutation` in UI (domain hooks in `lib/hooks` may keep `useMutation`).
+4. **Imperative fetch/async** — `useBusyState` + `Button loading` or `LoadingSpinner` (board, auth, notifications, uploads).
+
+## Do not
+
+- Import raw `Loader2` — use `LoadingSpinner`.
+- Import `useMutation` from `@tanstack/react-query` in UI components — use `useAppMutation` or a `lib/hooks` domain hook.
+- Stack overlay + button spinner for the same submit.
+- Use `AuthLoadingOverlay` for workspace/board switch.
+- Close destructive/export dialogs before the async work finishes.
+
+## Empty ≠ loading
+
+Skeleton while loading; domain empty states when settled with no rows; “No matches” for filter misses.

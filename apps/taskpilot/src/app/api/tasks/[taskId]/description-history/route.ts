@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { taskDescriptionAttachment, tasks } from "@/db/schema";
-import { eq, inArray, sql } from "drizzle-orm";
-import { getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+import { taskDescriptionAttachment } from "@/db/schema";
+import { inArray, sql } from "drizzle-orm";
+import { getServerUser } from "@/lib/auth";
+import { getTaskAccessContext } from "@/lib/worklog/server";
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -18,25 +19,9 @@ export async function GET(_req: NextRequest, context: RouteContext) {
 
     const { taskId } = IdParams.parse(await context.params);
 
-    const [task] = await db
-      .select({
-        id: tasks.id,
-        workspaceId: tasks.workspaceId,
-        boardId: tasks.boardId,
-      })
-      .from(tasks)
-      .where(eq(tasks.id, taskId))
-      .limit(1);
-
-    if (!task) {
+    const access = await getTaskAccessContext(taskId, user.id);
+    if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
-    }
-
-    if (task.workspaceId) {
-      const workspace = await validateWorkspaceAccess(user.id, task.workspaceId);
-      if (!workspace) {
-        return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
-      }
     }
 
     const rows = await db.execute(sql`
@@ -64,7 +49,13 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       editorAvatarUrl: r.editor_avatar_url ?? null,
       previousText: r.previous_text != null ? String(r.previous_text) : null,
       nextText: r.next_text != null ? String(r.next_text) : null,
-      attachments: [] as { id: string; fileName: string; downloadUrl: string }[],
+      attachments: [] as {
+        id: string;
+        fileName: string;
+        downloadUrl: string;
+        storageProvider?: string;
+        externalUrl?: string | null;
+      }[],
     }));
 
     const historyIds = history.map((h) => h.id as string).filter(Boolean);
@@ -74,6 +65,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
           id: taskDescriptionAttachment.id,
           descriptionHistoryId: taskDescriptionAttachment.descriptionHistoryId,
           fileName: taskDescriptionAttachment.fileName,
+          storageProvider: taskDescriptionAttachment.storageProvider,
+          externalUrl: taskDescriptionAttachment.externalUrl,
         })
         .from(taskDescriptionAttachment)
         .where(inArray(taskDescriptionAttachment.descriptionHistoryId, historyIds));
@@ -92,6 +85,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
           id: a.id as string,
           fileName: a.fileName,
           downloadUrl: `/api/tasks/${taskId}/description-attachments/${a.id}`,
+          storageProvider: a.storageProvider ?? "supabase",
+          externalUrl: a.externalUrl,
         }));
       }
     }

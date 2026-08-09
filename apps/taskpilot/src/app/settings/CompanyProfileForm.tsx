@@ -1,10 +1,11 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/button"
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,8 +15,14 @@ import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layou
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -37,11 +44,11 @@ import {
   ShieldCheck,
   ShieldAlert,
   Clock3,
-  Loader2,
   Lock,
   Contact,
   Network,
   AlertTriangle,
+  ChevronDown,
 } from "lucide-react";
 import {
   companyProfileSchema,
@@ -53,7 +60,11 @@ import {
 import {
   CompanyIdentityVerificationDetails,
   CompanyIdentityVerificationSummary,
+  CompanyPanVerificationDetails,
+  CompanyPanVerificationSummary,
 } from "@/lib/identity/types";
+import { extractPanFromGstin, gstinMatchesPan } from "@/lib/identity/tax-ids";
+import { normalizePan } from "@/lib/identity/setu-pan";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import { API_ERRORS } from "@/lib/constants";
@@ -95,14 +106,31 @@ const emptyIdentityDetails: CompanyIdentityVerificationDetails = {
   principalAddress: null,
 };
 
+const emptyPanSummary: CompanyPanVerificationSummary = {
+  status: "unverified",
+  provider: null,
+  reference: null,
+  verifiedAt: null,
+  verifiedName: null,
+};
+
+const emptyPanDetails: CompanyPanVerificationDetails = {
+  firstName: null,
+  middleName: null,
+  lastName: null,
+  category: null,
+  aadhaarSeedingStatus: null,
+};
+
 const GSTIN_REGEX =
   /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][A-Z][0-9A-Z]$/;
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 
 const COMPANY_TABS = [
   { value: "about", label: "About", icon: Building2 },
   { value: "contact", label: "Contact & Address", icon: Contact },
-  { value: "subsidiaries", label: "Subsidiaries", icon: Network },
   { value: "branches", label: "Branch Offices", icon: MapPin },
+  { value: "subsidiaries", label: "Subsidiaries", icon: Network },
 ] as const;
 type CompanyTab = (typeof COMPANY_TABS)[number]["value"];
 const COMPANY_TAB_VALUES = COMPANY_TABS.map((t) => t.value) as readonly CompanyTab[];
@@ -116,6 +144,16 @@ type VerifyGstResponse = {
   tradeName: string | null;
   address: string | null;
   gstNumber: string | null;
+};
+
+type VerifyPanResponse = {
+  ok: boolean;
+  error?: string;
+  panVerification: CompanyPanVerificationSummary | null;
+  panVerificationDetails: CompanyPanVerificationDetails | null;
+  panNumber: string | null;
+  companyName: string | null;
+  panConsentGiven: string | null;
 };
 
 function formatVerificationDate(value: string | null): string | null {
@@ -180,17 +218,21 @@ function getVerificationLabel(
 
 /**
  * Rough company-profile completeness (0–100) based on filled fields +
- * identity verification + at least one branch office configured.
+ * GST / PAN verification + at least one branch office configured.
  */
 function computeCompleteness(
   values: CompanyProfileFormValues,
-  isVerified: boolean,
+  isGstVerified: boolean,
+  isPanVerified: boolean,
   officeCount: number
 ): number {
-  const fields: Array<string | null | undefined> = [
+  const panFilled =
+    typeof values.panNumber === "string" &&
+    PAN_REGEX.test(values.panNumber.trim().toUpperCase());
+  const fields: Array<string | null | undefined | boolean> = [
     values.logoUrl,
     values.tagline,
-    values.panNumber,
+    panFilled ? "pan" : "",
     values.businessType,
     values.companyEmail,
     values.companyPhone,
@@ -201,11 +243,12 @@ function computeCompleteness(
   const filled = fields.filter(
     (v) => typeof v === "string" && v.trim().length > 0
   ).length;
-  const verificationWeight = isVerified ? 4 : 0;
+  const gstWeight = isGstVerified ? 2 : 0;
+  const panVerifyWeight = isPanVerified ? 2 : 0;
   const branchWeight = officeCount > 0 ? 2 : 0;
-  const total = fields.length + 4 + 2;
+  const total = fields.length + 2 + 2 + 2;
   return Math.round(
-    ((filled + verificationWeight + branchWeight) / total) * 100
+    ((filled + gstWeight + panVerifyWeight + branchWeight) / total) * 100
   );
 }
 
@@ -295,6 +338,20 @@ export default function CompanyProfileForm() {
   const [verificationError, setVerificationError] = useState<string | null>(
     null
   );
+  const [isStartingPanVerification, setIsStartingPanVerification] =
+    useState<boolean>(false);
+  const [isReVerifyingPan, setIsReVerifyingPan] = useState<boolean>(false);
+  const [panVerification, setPanVerification] =
+    useState<CompanyPanVerificationSummary>(emptyPanSummary);
+  const [panVerificationDetails, setPanVerificationDetails] =
+    useState<CompanyPanVerificationDetails>(emptyPanDetails);
+  const [panVerificationError, setPanVerificationError] = useState<string | null>(
+    null
+  );
+  const [showMissingPanAlert, setShowMissingPanAlert] = useState(false);
+  const [panPrefillHint, setPanPrefillHint] = useState(false);
+  const panInputRef = useRef<HTMLInputElement | null>(null);
+  const didFocusMissingPan = useRef(false);
 
   const [editingOffice, setEditingOffice] = useState<Office | null>(null);
   const [isAddingOffice, setIsAddingOffice] = useState<boolean>(false);
@@ -352,21 +409,37 @@ export default function CompanyProfileForm() {
   const watchedLogoUrl = watch("logoUrl");
   const watchedCompanyName = watch("companyName");
   const watchedGstin = watch("gstNumber");
+  const watchedPan = watch("panNumber");
+  const panConsentGiven = watch("panConsentGiven");
   const watchedValues = watch();
 
   const gstinIsValid = GSTIN_REGEX.test(
     (watchedGstin ?? "").trim().toUpperCase()
   );
+  const panIsValid = PAN_REGEX.test((watchedPan ?? "").trim().toUpperCase());
   const isVerified = identityVerification.status === "verified";
+  const isPanVerified = panVerification.status === "verified";
   const showIdentityInput = !isVerified || isReVerifying;
+  const showPanInput = !isPanVerified || isReVerifyingPan;
+  const panGstMismatch =
+    Boolean(watchedGstin?.trim()) &&
+    Boolean(watchedPan?.trim()) &&
+    !gstinMatchesPan(watchedGstin, watchedPan);
   const headerName =
     verifiedName ||
+    panVerification.verifiedName ||
     (watchedCompanyName && watchedCompanyName.trim().length > 0
       ? watchedCompanyName
       : "Unverified company");
   const completeness = useMemo(
-    () => computeCompleteness(watchedValues, isVerified, offices.length),
-    [watchedValues, isVerified, offices.length]
+    () =>
+      computeCompleteness(
+        watchedValues,
+        isVerified,
+        isPanVerified,
+        offices.length
+      ),
+    [watchedValues, isVerified, isPanVerified, offices.length]
   );
 
   // ---- URL-synced tab state ---------------------------------------------
@@ -405,15 +478,27 @@ export default function CompanyProfileForm() {
     setIdentityVerificationDetails(
       profile.identityVerificationDetails ?? emptyIdentityDetails
     );
+    setPanVerification(profile.panVerification ?? emptyPanSummary);
+    setPanVerificationDetails(
+      profile.panVerificationDetails ?? emptyPanDetails
+    );
     setLogoPreview(profile.logoUrl || "");
     setVerifiedName(
       profile.identityVerification?.status === "verified"
         ? profile.companyName ||
             profile.identityVerification.verifiedName ||
             ""
-        : ""
+        : profile.panVerification?.status === "verified"
+          ? profile.companyName || profile.panVerification.verifiedName || ""
+          : ""
     );
     setVerificationError(null);
+    setPanVerificationError(null);
+    const hasPan =
+      typeof profile.panNumber === "string" &&
+      profile.panNumber.trim().length > 0;
+    setShowMissingPanAlert(!hasPan);
+    setPanPrefillHint(false);
     reset({
       companyName: profile.companyName || "",
       logoUrl: profile.logoUrl || "",
@@ -421,6 +506,8 @@ export default function CompanyProfileForm() {
       tradeName: profile.tradeName || "",
       gstNumber: profile.gstNumber || "",
       panNumber: profile.panNumber || "",
+      panConsentGiven:
+        (profile.panConsentGiven as "true" | "false") || "false",
       address: profile.address || "",
       companyEmail: profile.companyEmail || "",
       companyPhone: profile.companyPhone || "",
@@ -457,18 +544,20 @@ export default function CompanyProfileForm() {
   const onSubmit = async (values: CompanyProfileFormValues) => {
     try {
       // companyName / tradeName / address / gstNumber are server-managed once
-      // identity is verified.  Strip them from the payload when verified so
-      // stale client values can never overwrite the verified copy (the server
-      // does the same defensively).
-      const payload: CompanyProfileFormValues = isVerified
-        ? {
-            ...values,
-            companyName: undefined,
-            tradeName: undefined,
-            address: undefined,
-            gstNumber: undefined,
-          }
-        : values;
+      // GST identity is verified. panNumber is locked once PAN is verified.
+      const payload: CompanyProfileFormValues = {
+        ...values,
+        panNumber: normalizePan(values.panNumber),
+        ...(isVerified
+          ? {
+              companyName: undefined,
+              tradeName: undefined,
+              address: undefined,
+              gstNumber: undefined,
+            }
+          : {}),
+        ...(isPanVerified ? { panNumber: normalizePan(values.panNumber) } : {}),
+      };
 
       const data = await apiClient.patch<{
         ok: boolean;
@@ -533,6 +622,16 @@ export default function CompanyProfileForm() {
       }
       if (data.gstNumber) {
         setValue("gstNumber", data.gstNumber, { shouldValidate: false });
+        const extracted = extractPanFromGstin(data.gstNumber);
+        const currentPan = (watchedPan ?? "").trim();
+        if (extracted && !currentPan && !isPanVerified) {
+          setValue("panNumber", extracted, {
+            shouldValidate: true,
+            shouldDirty: true,
+          });
+          setPanPrefillHint(true);
+          setShowMissingPanAlert(false);
+        }
       }
       setIsReVerifying(false);
       toast.success("GSTIN verified successfully.");
@@ -560,9 +659,68 @@ export default function CompanyProfileForm() {
     }
   };
 
+  const handleStartPanVerification = async () => {
+    setIsStartingPanVerification(true);
+    setPanVerificationError(null);
+    try {
+      const panToVerify = normalizePan(watchedPan ?? "");
+      const data = await apiClient.post<VerifyPanResponse>(
+        API.COMPANY_PROFILE_PAN_VERIFICATION_START,
+        { pan: panToVerify, consent: panConsentGiven === "true" },
+        API_ERRORS.COMPANY_PAN_VERIFICATION_START
+      );
+
+      if (data.panVerification) {
+        setPanVerification(data.panVerification);
+      }
+      if (data.panVerificationDetails) {
+        setPanVerificationDetails(data.panVerificationDetails);
+      }
+      if (data.panNumber) {
+        setValue("panNumber", data.panNumber, { shouldValidate: true });
+      }
+      if (data.panConsentGiven) {
+        setValue(
+          "panConsentGiven",
+          data.panConsentGiven === "true" ? "true" : "false",
+          { shouldValidate: false }
+        );
+      }
+      if (data.companyName && !isVerified) {
+        setVerifiedName(data.companyName);
+        setValue("companyName", data.companyName, { shouldValidate: false });
+      }
+      setIsReVerifyingPan(false);
+      setShowMissingPanAlert(false);
+      setPanPrefillHint(false);
+      toast.success("Company PAN verified successfully.");
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setPanVerificationError(message);
+      toast.error(message);
+      try {
+        const refreshed = await apiClient.get<{
+          ok: boolean;
+          companyProfile: CompanyProfileData;
+        }>(API.COMPANY_PROFILE, API_ERRORS.COMPANY_PROFILE_LOAD);
+        setPanVerification(
+          refreshed.companyProfile.panVerification ?? emptyPanSummary
+        );
+        setPanVerificationDetails(
+          refreshed.companyProfile.panVerificationDetails ?? emptyPanDetails
+        );
+      } catch {
+        // Ignore secondary refresh errors.
+      }
+    } finally {
+      setIsStartingPanVerification(false);
+    }
+  };
+
   const verificationDate = formatVerificationDate(
     identityVerification.verifiedAt
   );
+  const panVerificationDate = formatVerificationDate(panVerification.verifiedAt);
   const registrationDate = formatRegistrationDate(
     identityVerificationDetails.registrationDate
   );
@@ -574,7 +732,69 @@ export default function CompanyProfileForm() {
     identityVerification.status !== "pending" &&
     showIdentityInput;
 
+  const canVerifyPan =
+    panIsValid &&
+    panConsentGiven === "true" &&
+    !isStartingPanVerification &&
+    !isSubmitting &&
+    panVerification.status !== "pending" &&
+    showPanInput &&
+    !panGstMismatch;
+
   const canSave = isDirty && !isSubmitting;
+
+  // Prefill PAN from GSTIN when PAN is empty and not verified.
+  useEffect(() => {
+    if (isPanVerified || !showPanInput) return;
+    const currentPan = (watchedPan ?? "").trim();
+    if (currentPan.length > 0) return;
+    if (!gstinIsValid || !watchedGstin) return;
+    const extracted = extractPanFromGstin(watchedGstin);
+    if (!extracted) return;
+    setValue("panNumber", extracted, { shouldValidate: true, shouldDirty: true });
+    setPanPrefillHint(true);
+    setShowMissingPanAlert(false);
+  }, [
+    watchedGstin,
+    gstinIsValid,
+    watchedPan,
+    isPanVerified,
+    showPanInput,
+    setValue,
+  ]);
+
+  // Prompt + focus for existing profiles missing PAN.
+  useEffect(() => {
+    if (loading || !showMissingPanAlert || didFocusMissingPan.current) return;
+    didFocusMissingPan.current = true;
+    if (activeTab !== "about") {
+      handleTabChange("about");
+    }
+    const timer = window.setTimeout(() => {
+      panInputRef.current?.focus();
+      panInputRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [loading, showMissingPanAlert, activeTab, handleTabChange]);
+
+  useEffect(() => {
+    if (panIsValid) setShowMissingPanAlert(false);
+  }, [panIsValid]);
+
+  const { ref: panRegisterRef, ...panRegisterRest } = register("panNumber", {
+    onChange: (e) => {
+      const next = e.target.value.toUpperCase();
+      if (next !== e.target.value) {
+        setValue("panNumber", next, {
+          shouldValidate: true,
+        });
+      }
+      setPanPrefillHint(false);
+    },
+  });
 
   // Office management handlers
   const handleAddOffice = () => {
@@ -653,9 +873,8 @@ export default function CompanyProfileForm() {
         />
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="h-full">
+      <form onSubmit={handleSubmit(onSubmit)}>
         <StickyFormLayout
-          maxHeight="calc(100vh - 280px)"
           actions={
             <FormActions
               secondaryAction={
@@ -700,11 +919,28 @@ export default function CompanyProfileForm() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3
                     className={`font-semibold text-lg truncate ${
-                      verifiedName ? "" : "text-muted-foreground font-normal"
+                      verifiedName || panVerification.verifiedName
+                        ? ""
+                        : "text-muted-foreground font-normal"
                     }`}
                   >
                     {headerName}
                   </h3>
+                  <Badge
+                    variant={getVerificationBadgeVariant(panVerification.status)}
+                    className="gap-1"
+                  >
+                    {panVerification.status === "verified" ? (
+                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                    ) : panVerification.status === "pending" ? (
+                      <Clock3 className="h-3 w-3" aria-hidden="true" />
+                    ) : panVerification.status === "failed" ? (
+                      <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    PAN {getVerificationLabel(panVerification.status)}
+                  </Badge>
                   <Badge
                     variant={getVerificationBadgeVariant(
                       identityVerification.status
@@ -720,7 +956,7 @@ export default function CompanyProfileForm() {
                     ) : (
                       <Lock className="h-3 w-3" aria-hidden="true" />
                     )}
-                    {getVerificationLabel(identityVerification.status)}
+                    GSTIN {getVerificationLabel(identityVerification.status)}
                   </Badge>
                 </div>
                 {identityVerification.verifiedTradeName && (
@@ -767,9 +1003,251 @@ export default function CompanyProfileForm() {
                 </TabsList>
               </div>
 
-              {/* About Tab: GST-first */}
+              {/* About Tab: PAN required, GST optional */}
               <TabsContent value="about" className="pt-6 space-y-6">
-                {/* Verified identity (only when verified and not re-verifying) */}
+                {showMissingPanAlert && (
+                  <Alert variant="destructive">
+                    <AlertTriangle className="h-4 w-4" />
+                    <AlertTitle>Company PAN is required</AlertTitle>
+                    <AlertDescription>
+                      Add your company PAN to save profile changes. You can
+                      optionally verify it with the Income Tax department via
+                      Setu.
+                    </AlertDescription>
+                  </Alert>
+                )}
+
+                {/* Company PAN — verified state */}
+                {isPanVerified && !isReVerifyingPan && (
+                  <Card className="p-5 space-y-5">
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <ShieldCheck
+                          className="h-5 w-5 text-primary shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <h4 className="font-semibold text-base leading-tight">
+                            Verified company PAN
+                          </h4>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            Verified with the Income Tax department via Setu.
+                            {panVerificationDate
+                              ? ` Verified on ${panVerificationDate}.`
+                              : ""}
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setIsReVerifyingPan(true);
+                          setPanVerificationError(null);
+                        }}
+                        disabled={isSubmitting || isStartingPanVerification}
+                        className="shrink-0"
+                      >
+                        Re-verify
+                      </Button>
+                    </div>
+
+                    <DetailGroup title="Identity">
+                      <DetailRow
+                        label="Legal name"
+                        value={panVerification.verifiedName}
+                      />
+                      <DetailRow label="PAN" value={watchedPan || null} />
+                      <DetailRow
+                        label="Category"
+                        value={panVerificationDetails.category}
+                      />
+                    </DetailGroup>
+
+                    <Collapsible>
+                      <CollapsibleTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="gap-1.5 px-0 text-muted-foreground hover:text-foreground"
+                        >
+                          Verification details
+                          <ChevronDown className="h-4 w-4" aria-hidden />
+                        </Button>
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="pt-4 space-y-5">
+                        <DetailGroup title="Name parts">
+                          <DetailRow
+                            label="First name"
+                            value={panVerificationDetails.firstName}
+                          />
+                          <DetailRow
+                            label="Middle name"
+                            value={panVerificationDetails.middleName}
+                          />
+                          <DetailRow
+                            label="Last name"
+                            value={panVerificationDetails.lastName}
+                          />
+                        </DetailGroup>
+                        <DetailGroup title="Tax metadata">
+                          <DetailRow
+                            label="Aadhaar seeding"
+                            value={
+                              panVerificationDetails.aadhaarSeedingStatus
+                            }
+                          />
+                        </DetailGroup>
+                        <DetailGroup title="Audit">
+                          <div className="md:col-span-2">
+                            <DetailRow
+                              label="Verification reference"
+                              value={panVerification.reference}
+                              breakAll
+                            />
+                          </div>
+                        </DetailGroup>
+                      </CollapsibleContent>
+                    </Collapsible>
+                  </Card>
+                )}
+
+                {/* Company PAN — input / re-verify */}
+                {showPanInput && (
+                  <Card className="p-5 space-y-5">
+                    <div className="flex items-start justify-between gap-3 flex-wrap">
+                      <div className="min-w-0 flex-1">
+                        <h4 className="font-semibold text-base leading-tight">
+                          {isReVerifyingPan
+                            ? "Re-verify company PAN"
+                            : "Company PAN"}
+                        </h4>
+                        <p className="text-sm text-muted-foreground mt-1">
+                          PAN is required for your company profile. Optionally
+                          verify it with Setu to confirm the legal name on
+                          record.
+                        </p>
+                      </div>
+                      {isReVerifyingPan && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setIsReVerifyingPan(false);
+                            setPanVerificationError(null);
+                          }}
+                          disabled={isStartingPanVerification}
+                          className="shrink-0"
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="panNumber">
+                        PAN number <span className="text-destructive">*</span>
+                      </Label>
+                      <div className="flex flex-col sm:flex-row sm:items-stretch gap-3">
+                        <Input
+                          id="panNumber"
+                          placeholder="AAAAA0000A"
+                          {...panRegisterRest}
+                          ref={(el) => {
+                            panRegisterRef(el);
+                            panInputRef.current = el;
+                          }}
+                          disabled={isSubmitting || isStartingPanVerification}
+                          className="uppercase tracking-wider sm:flex-1"
+                          maxLength={10}
+                          aria-invalid={Boolean(errors.panNumber)}
+                        />
+                        <Button
+                          type="button"
+                          onClick={handleStartPanVerification}
+                          disabled={!canVerifyPan}
+                          loading={isStartingPanVerification}
+                          loadingText="Verifying..."
+                          className="sm:shrink-0"
+                        >
+                          {isReVerifyingPan ? "Re-verify PAN" : "Verify PAN"}
+                        </Button>
+                      </div>
+                      {errors.panNumber ? (
+                        <p className="text-xs text-destructive">
+                          {errors.panNumber.message}
+                        </p>
+                      ) : panGstMismatch ? (
+                        <p className="text-xs text-destructive">
+                          PAN does not match the PAN embedded in the GSTIN.
+                        </p>
+                      ) : panPrefillHint ? (
+                        <p className="text-xs text-muted-foreground">
+                          Extracted from GSTIN. Confirm or edit before saving.
+                        </p>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          10 characters, format AAAAA0000A.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-start gap-3 rounded-lg border bg-muted/30 p-3">
+                      <Checkbox
+                        id="panConsent"
+                        checked={panConsentGiven === "true"}
+                        onCheckedChange={(checked) =>
+                          setValue(
+                            "panConsentGiven",
+                            checked === true ? "true" : "false",
+                            { shouldValidate: false, shouldDirty: true }
+                          )
+                        }
+                        disabled={isSubmitting || isStartingPanVerification}
+                        className="mt-0.5"
+                      />
+                      <Label
+                        htmlFor="panConsent"
+                        className="text-sm text-foreground font-normal leading-relaxed cursor-pointer"
+                      >
+                        I consent to TaskPilot sharing this company PAN with
+                        Setu for verification with the Income Tax department.
+                      </Label>
+                    </div>
+
+                    {panVerification.status === "failed" &&
+                      !isStartingPanVerification && (
+                        <div className="flex items-center gap-2 text-sm">
+                          <ShieldAlert
+                            className="h-4 w-4 text-destructive"
+                            aria-hidden="true"
+                          />
+                          <span className="text-destructive">
+                            {panVerificationError ||
+                              "Verification failed. Please try again."}
+                          </span>
+                        </div>
+                      )}
+                    {(isStartingPanVerification ||
+                      panVerification.status === "pending") && (
+                      <div className="flex items-center gap-2 text-sm">
+                        <LoadingSpinner
+                          size="sm"
+                          className="h-4 w-4 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                        <span className="text-muted-foreground">
+                          Verifying with Setu...
+                        </span>
+                      </div>
+                    )}
+                  </Card>
+                )}
+
+                {/* GSTIN verified identity */}
                 {isVerified && !isReVerifying && (
                   <Card className="p-5 space-y-5">
                     <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -780,7 +1258,7 @@ export default function CompanyProfileForm() {
                         />
                         <div className="min-w-0">
                           <h4 className="font-semibold text-base leading-tight">
-                            Verified identity
+                            Verified GSTIN
                           </h4>
                           <p className="text-xs text-muted-foreground mt-1">
                             Auto-filled from your GSTIN via Setu.
@@ -821,6 +1299,10 @@ export default function CompanyProfileForm() {
                         label="GSTIN"
                         value={watchedGstin || null}
                       />
+                      {watchedPan &&
+                        gstinMatchesPan(watchedGstin, watchedPan) && (
+                          <DetailRow label="PAN" value={watchedPan} />
+                        )}
                       <DetailRow
                         label="Document type"
                         value={
@@ -877,7 +1359,7 @@ export default function CompanyProfileForm() {
                   </Card>
                 )}
 
-                {/* Identity input (shown when not verified, or when re-verifying) */}
+                {/* GSTIN input */}
                 {showIdentityInput && (
                   <Card className="p-5 space-y-5">
                     <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -885,12 +1367,12 @@ export default function CompanyProfileForm() {
                         <h4 className="font-semibold text-base leading-tight">
                           {isReVerifying
                             ? "Re-verify your GSTIN"
-                            : "Verify your company"}
+                            : "Verify GSTIN (optional)"}
                         </h4>
                         <p className="text-sm text-muted-foreground mt-1">
-                          Enter your GSTIN. We will verify it with the GST
-                          department via Setu and auto-fill your company name,
-                          trade name, and principal address.
+                          Enter your GSTIN to verify with the GST department via
+                          Setu and auto-fill company name, trade name, and
+                          principal address.
                         </p>
                       </div>
                       {isReVerifying && (
@@ -911,9 +1393,7 @@ export default function CompanyProfileForm() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <Label htmlFor="gstNumber">
-                        GSTIN <span className="text-destructive">*</span>
-                      </Label>
+                      <Label htmlFor="gstNumber">GSTIN</Label>
                       <div className="flex flex-col sm:flex-row sm:items-stretch gap-3">
                         <Input
                           id="gstNumber"
@@ -955,23 +1435,25 @@ export default function CompanyProfileForm() {
                       )}
                     </div>
 
-                    {identityVerification.status === "failed" && !isStartingVerification && (
-                      <div className="flex items-center gap-2 text-sm">
-                        <ShieldAlert
-                          className="h-4 w-4 text-destructive"
-                          aria-hidden="true"
-                        />
-                        <span className="text-destructive">
-                          {verificationError ||
-                            "Verification failed. Please try again."}
-                        </span>
-                      </div>
-                    )}
+                    {identityVerification.status === "failed" &&
+                      !isStartingVerification && (
+                        <div className="flex items-center gap-2 text-sm">
+                          <ShieldAlert
+                            className="h-4 w-4 text-destructive"
+                            aria-hidden="true"
+                          />
+                          <span className="text-destructive">
+                            {verificationError ||
+                              "Verification failed. Please try again."}
+                          </span>
+                        </div>
+                      )}
                     {(isStartingVerification ||
                       identityVerification.status === "pending") && (
                       <div className="flex items-center gap-2 text-sm">
-                        <Loader2
-                          className="h-4 w-4 animate-spin text-muted-foreground"
+                        <LoadingSpinner
+                          size="sm"
+                          className="h-4 w-4 text-muted-foreground"
                           aria-hidden="true"
                         />
                         <span className="text-muted-foreground">
@@ -982,14 +1464,14 @@ export default function CompanyProfileForm() {
                   </Card>
                 )}
 
-                {/* Additional details */}
+                {/* Branding & other */}
                 <Card className="p-5 space-y-5">
                   <div>
                     <h4 className="font-semibold text-base">
-                      Additional details
+                      Branding &amp; other
                     </h4>
                     <p className="text-sm text-muted-foreground mt-1">
-                      Public-facing branding and optional secondary identifiers.
+                      Public-facing branding and business classification.
                     </p>
                   </div>
 
@@ -1018,25 +1500,14 @@ export default function CompanyProfileForm() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="panNumber">PAN number</Label>
-                      <Input
-                        id="panNumber"
-                        placeholder="AAAAA0000A"
-                        {...register("panNumber")}
-                        disabled={isSubmitting}
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="businessType">Business type</Label>
-                      <Input
-                        id="businessType"
-                        placeholder="Software Development"
-                        {...register("businessType")}
-                        disabled={isSubmitting}
-                      />
-                    </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="businessType">Business type</Label>
+                    <Input
+                      id="businessType"
+                      placeholder="Software Development"
+                      {...register("businessType")}
+                      disabled={isSubmitting}
+                    />
                   </div>
                 </Card>
               </TabsContent>

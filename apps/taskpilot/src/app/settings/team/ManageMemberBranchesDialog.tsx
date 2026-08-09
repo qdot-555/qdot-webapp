@@ -32,6 +32,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { fadeInScale, staggerContainer, staggerItem } from "@/lib/animations";
 import { TeamDialogBody, TeamDialogFooter, TeamDialogHeader, teamDialogContentClass } from "./team-ui";
+import { getMemberInitials, getMemberLabel } from "./member-display";
 import { useBranches, type Branch } from "@/lib/hooks/useBranches";
 import {
   useMemberBranches,
@@ -46,8 +47,8 @@ import {
 interface Member {
   id: string;
   userId: string;
-  email: string;
-  displayName?: string;
+  email: string | null;
+  displayName?: string | null;
   role: string;
 }
 
@@ -74,17 +75,6 @@ interface ManageMemberBranchesDialogProps {
   member: Member | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}
-
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-function getInitials(name: string, email: string): string {
-  if (name) {
-    return name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0, 2);
-  }
-  return email.slice(0, 2).toUpperCase();
 }
 
 // ============================================================================
@@ -231,7 +221,7 @@ export default function ManageMemberBranchesDialog({
             <>
               Assign branches to{" "}
               <span className="font-medium text-foreground">
-                {member.displayName || member.email}
+                {getMemberLabel(member.displayName, member.email)}
               </span>
               .
             </>
@@ -243,14 +233,16 @@ export default function ManageMemberBranchesDialog({
         <div className="flex items-center gap-3 rounded-lg bg-muted/50 p-3">
           <Avatar className="h-10 w-10">
             <AvatarFallback className="text-sm font-medium bg-primary/10 text-primary">
-              {getInitials(member.displayName || "", member.email)}
+              {getMemberInitials(member.displayName, member.email)}
             </AvatarFallback>
           </Avatar>
           <div className="min-w-0">
             <p className="font-medium truncate">
-              {member.displayName || member.email.split("@")[0]}
+              {getMemberLabel(member.displayName, member.email)}
             </p>
-            <p className="text-sm text-muted-foreground truncate">{member.email}</p>
+            <p className="text-sm text-muted-foreground truncate">
+              {member.email || "No email on file"}
+            </p>
           </div>
         </div>
 

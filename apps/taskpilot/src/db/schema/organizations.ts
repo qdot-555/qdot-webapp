@@ -75,5 +75,6 @@ export const memberships = pgTable(
     index("m_user_idx").on(t.userId),
     index("idx_memberships_workspace").on(t.workspaceId),
     index("idx_memberships_status").on(t.status),
+    index("idx_memberships_org_status").on(t.orgId, t.status),
   ]
 );

@@ -1,8 +1,8 @@
 "use client";
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import ReportsFilterBar from "@/components/reports/ReportsFilterBar";
 import ReportsKpiCards from "@/components/reports/ReportsKpiCards";
+import { ReportsQueryShell } from "@/components/reports/ReportsQueryShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { REPORTS_DEFAULT_FILTERS } from "@/lib/reports/dashboard";
@@ -11,34 +11,25 @@ import { useCustomersReport } from "@/lib/hooks";
 export default function CustomersReportClient({ orgId }: { orgId: string }) {
   const [filters, setFilters] = useState(REPORTS_DEFAULT_FILTERS);
   const query = useMemo(() => new URLSearchParams({ ...(filters.workspaceId ? { workspaceId: filters.workspaceId } : {}), ...(filters.customerId ? { customerId: filters.customerId } : {}), rangePreset: filters.rangePreset }), [filters]);
-  const { data, isLoading, error } = useCustomersReport({ orgId, query });
+  const { data, isLoading, isFetching, error } = useCustomersReport({ orgId, query });
   const report = data?.data;
   const rows = report?.rows ?? [];
   const open = rows.reduce((a, r) => a + r.openTasks, 0);
   const completed = rows.reduce((a, r) => a + r.completedTasks, 0);
 
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-muted-foreground">Loading customers report...</p>
-      </div>
-    );
-  }
-  if (error || !report) {
-    return (
-      <div className="space-y-4">
-        <ReportsFilterBar filters={filters} onChange={setFilters} />
-        <p className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Could not load customers report."}
-        </p>
-      </div>
-    );
-  }
-
   return (
+    <ReportsQueryShell
+      filters={filters}
+      onChange={setFilters}
+      isLoading={isLoading}
+      isFetching={isFetching}
+      isError={!!error}
+      error={error}
+      hasData={!!report}
+      errorMessage="Could not load customers report."
+    >
+      {report ? (
     <div className="space-y-4" data-tour="reports-customers-content">
-      <ReportsFilterBar filters={filters} onChange={setFilters} />
       <ReportsKpiCards items={[{ label: "Customers", value: rows.length }, { label: "Open tasks", value: open }, { label: "Completed tasks", value: completed }]} />
 
       <Card>
@@ -86,5 +77,7 @@ export default function CustomersReportClient({ orgId }: { orgId: string }) {
         </CardContent>
       </Card>
     </div>
+      ) : null}
+    </ReportsQueryShell>
   );
 }

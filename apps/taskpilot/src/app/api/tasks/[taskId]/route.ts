@@ -2,14 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { boards, columns, tasks } from "@/db/schema";
-import { asc, count, eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+import { canUserViewTask } from "@/lib/tasks/visibility";
+import { getTaskAccessContext } from "@/lib/worklog/server";
 import { insertDelegationHistoryWithAttachments } from "@/lib/delegation";
 import { buildDelegationRelatedChanges, getTaskSnapshotForDelegation } from "@/lib/delegation-related-changes";
 import { insertDescriptionHistoryWithAttachments } from "@/lib/description-history";
 import { isValidDelegationStagingPath } from "@/lib/delegation-storage";
 import { isValidDescriptionStagingPath } from "@/lib/description-storage";
+import { resolveAttachmentForCommit } from "@/lib/storage/commit";
+import type { ResolvedAttachmentRow } from "@/lib/storage/commit";
+import type { StorageScope } from "@/lib/storage/types";
 import {
   notifyNewMentions,
   resolveAndValidateMentions,
@@ -18,6 +23,16 @@ import {
 } from "@/lib/mentions/server";
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
+import { formatDbError, reindexAfterColumnChange } from "@/lib/tasks/move";
+import { syncTaskCustomers, validateTaskCustomerIds } from "@/lib/tasks/customers";
+import {
+  assigneeSetsEqual,
+  diffAssignees,
+  loadAssigneeUserIdsForTask,
+  syncTaskAssignees,
+  validateTaskAssigneeIds,
+} from "@/lib/tasks/assignees";
+import { TASK_ASSIGNEES } from "@/config/task-assignees";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
@@ -25,10 +40,14 @@ const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
 const IdParams = z.object({ taskId: z.string().uuid() });
 
 const delegationAttachmentSchema = z.object({
-  storagePath: z.string().min(1).max(1024),
+  stagingToken: z.string().min(1).max(4096).optional(),
+  // null when provider is Google Drive (client may send null explicitly)
+  storagePath: z.string().min(1).max(1024).nullish(),
   fileName: z.string().min(1).max(512),
   sizeBytes: z.number().int().positive().max(10 * 1024 * 1024),
   contentType: z.string().max(200).optional().nullable(),
+}).refine((v) => Boolean(v.stagingToken || v.storagePath), {
+  message: "stagingToken or storagePath required",
 });
 
 const UpdateBody = z.object({
@@ -37,8 +56,8 @@ const UpdateBody = z.object({
   columnId: z.string().uuid().optional(),
   boardId: z.string().uuid().optional(),
   priority: prioritySchema.optional(),
-  assigneeUserId: z.string().uuid().nullable().optional(),
-  customerId: z.string().uuid().nullable().optional(),
+  assigneeUserIds: z.array(z.string().uuid()).max(TASK_ASSIGNEES.maxPerTask).optional(),
+  customerIds: z.array(z.string().uuid()).max(50).optional(),
   dueDate: z.string().nullable().optional(),
   originalEstimateMinutes: estimateMinutesSchema.nullable().optional(),
   remainingEstimateMinutes: estimateMinutesSchema.nullable().optional(),
@@ -57,8 +76,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       description,
       columnId,
       priority,
-      assigneeUserId,
-      customerId,
+      assigneeUserIds,
+      customerIds,
       dueDate,
       originalEstimateMinutes,
       remainingEstimateMinutes,
@@ -76,7 +95,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       .select({
         boardId: tasks.boardId,
         columnId: tasks.columnId,
-        assigneeUserId: tasks.assigneeUserId,
         workspaceId: tasks.workspaceId,
         orgId: tasks.orgId,
         description: tasks.description,
@@ -100,10 +118,18 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     if (effectiveWorkspaceId) {
       const workspace = await validateWorkspaceAccess(user.id, effectiveWorkspaceId);
       if (!workspace) {
-        return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+        return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
       }
       if (!canWriteInWorkspace(workspace.role)) {
         return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+      }
+      const canView = await canUserViewTask(db, {
+        taskId,
+        userId: user.id,
+        role: workspace.role,
+      });
+      if (!canView) {
+        return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
       }
     }
 
@@ -111,9 +137,20 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     const toColumnId = columnId ?? fromColumnId;
 
     const [fromColumn, toColumn] = await Promise.all([
-      db.select({ columnKind: columns.columnKind }).from(columns).where(eq(columns.id, fromColumnId)).limit(1),
-      db.select({ columnKind: columns.columnKind }).from(columns).where(eq(columns.id, toColumnId)).limit(1),
+      db.select({ columnKind: columns.columnKind, boardId: columns.boardId }).from(columns).where(eq(columns.id, fromColumnId)).limit(1),
+      db.select({ columnKind: columns.columnKind, boardId: columns.boardId }).from(columns).where(eq(columns.id, toColumnId)).limit(1),
     ]);
+
+    if (!toColumn[0]) {
+      return NextResponse.json({ ok: false, error: "Target column not found" }, { status: 400 });
+    }
+    if (toColumn[0].boardId !== boardId) {
+      return NextResponse.json(
+        { ok: false, error: "Column does not belong to this board" },
+        { status: 400 }
+      );
+    }
+
     const fromColumnKind = fromColumn[0]?.columnKind ?? "active";
     const toColumnKind = toColumn[0]?.columnKind ?? "active";
 
@@ -127,23 +164,41 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       }
     }
 
-    const oldAssignee = (current[0].assigneeUserId as string | null) ?? null;
-    const assigneeChanged = assigneeUserId !== undefined && (assigneeUserId ?? null) !== oldAssignee;
-    const newAssignee = assigneeUserId !== undefined ? (assigneeUserId ?? null) : oldAssignee;
+    const oldAssigneeIds = await loadAssigneeUserIdsForTask(db, taskId);
+    const nextAssigneeIds =
+      assigneeUserIds !== undefined ? [...new Set(assigneeUserIds)] : oldAssigneeIds;
+    const assigneesChanged =
+      assigneeUserIds !== undefined && !assigneeSetsEqual(oldAssigneeIds, nextAssigneeIds);
+    const { added: addedAssignees } = assigneesChanged
+      ? diffAssignees(oldAssigneeIds, nextAssigneeIds)
+      : { added: [] as string[] };
 
-    if (assigneeChanged) {
-      if (newAssignee !== null) {
+    if (assigneesChanged) {
+      const assigneeError = await validateTaskAssigneeIds(db, nextAssigneeIds, {
+        orgId: taskOrgId,
+        workspaceId: effectiveWorkspaceId,
+      });
+      if (assigneeError) {
+        return NextResponse.json({ ok: false, error: assigneeError }, { status: 400 });
+      }
+
+      // Reason required only when the set gains someone new
+      if (addedAssignees.length > 0) {
         const r = delegationReason != null ? String(delegationReason).trim() : "";
         if (!r) {
           return NextResponse.json(
-            { ok: false, error: "Delegation reason is required when assigning or reassigning to a user" },
+            {
+              ok: false,
+              error: "Delegation reason is required when adding assignees",
+            },
             { status: 400 }
           );
         }
       }
       const atts = delegationAttachments ?? [];
       for (const att of atts) {
-        if (!isValidDelegationStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
+        if (att.stagingToken) continue;
+        if (!att.storagePath || !isValidDelegationStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
           return NextResponse.json({ ok: false, error: "Invalid delegation attachment path" }, { status: 400 });
         }
       }
@@ -174,12 +229,69 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
 
     if (shouldRecordDescriptionHistory) {
       for (const att of descriptionAttachments) {
-        if (!isValidDescriptionStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
+        if (att.stagingToken) continue;
+        if (!att.storagePath || !isValidDescriptionStagingPath(workspaceSegment, taskId, user.id, att.storagePath)) {
           return NextResponse.json(
             { ok: false, error: "Invalid description attachment path" },
             { status: 400 }
           );
         }
+      }
+    }
+
+    const storageScope: StorageScope = {
+      orgId: taskOrgId,
+      workspaceId: effectiveWorkspaceId ?? "",
+      boardId,
+      taskId,
+      kind: "description",
+      uploaderUserId: user.id,
+    };
+
+    const resolvedDelegationAttachments: ResolvedAttachmentRow[] = [];
+    if (assigneesChanged) {
+      for (const att of delegationAttachments ?? []) {
+        const resolved = await resolveAttachmentForCommit({
+          att,
+          taskId,
+          userId: user.id,
+          kind: "delegation",
+          workspaceSegment,
+          scope: { ...storageScope, kind: "delegation" },
+        });
+        if (!resolved.ok) {
+          return NextResponse.json({ ok: false, error: resolved.error }, { status: 400 });
+        }
+        resolvedDelegationAttachments.push(resolved.row);
+      }
+    }
+
+    const resolvedDescriptionAttachments: ResolvedAttachmentRow[] = [];
+    if (shouldRecordDescriptionHistory) {
+      for (const att of descriptionAttachments) {
+        const resolved = await resolveAttachmentForCommit({
+          att,
+          taskId,
+          userId: user.id,
+          kind: "description",
+          workspaceSegment,
+          scope: { ...storageScope, kind: "description" },
+        });
+        if (!resolved.ok) {
+          return NextResponse.json({ ok: false, error: resolved.error }, { status: 400 });
+        }
+        resolvedDescriptionAttachments.push(resolved.row);
+      }
+    }
+
+    if (customerIds !== undefined) {
+      const customerError = await validateTaskCustomerIds(
+        db,
+        customerIds,
+        effectiveWorkspaceId
+      );
+      if (customerError) {
+        return NextResponse.json({ ok: false, error: customerError }, { status: 400 });
       }
     }
 
@@ -189,8 +301,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       title?: string;
       description?: string | null;
       priority?: "low" | "medium" | "high" | "urgent";
-      assigneeUserId?: string | null;
-      customerId?: string | null;
       dueDate?: Date | null;
       originalEstimateMinutes?: number | null;
       remainingEstimateMinutes?: number | null;
@@ -202,8 +312,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     if (title !== undefined) updateData.title = title;
     if (description !== undefined) updateData.description = sanitizedDescription ?? null;
     if (priority !== undefined) updateData.priority = priority;
-    if (assigneeUserId !== undefined) updateData.assigneeUserId = assigneeUserId ?? null;
-    if (customerId !== undefined) updateData.customerId = customerId ?? null;
     if (dueDate !== undefined) updateData.dueDate = dueDate ? new Date(dueDate) : null;
     if (originalEstimateMinutes !== undefined) {
       updateData.originalEstimateMinutes = originalEstimateMinutes ?? null;
@@ -218,7 +326,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     }
 
     let relatedChanges: Record<string, unknown> | null = null;
-    if (assigneeChanged) {
+    if (assigneesChanged) {
       const snapshot = await getTaskSnapshotForDelegation(taskId);
       if (snapshot) {
         relatedChanges = await buildDelegationRelatedChanges(snapshot, parsed);
@@ -236,27 +344,38 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
           orgId: taskOrgId!,
           workspaceId: effectiveWorkspaceId,
           createdByUserId: user.id,
+          taskId,
         })
       : [];
     let newDescriptionMentionKeys = new Set<string>();
 
-    const needsWriteTx = assigneeChanged || shouldRecordDescriptionHistory;
+    const needsWriteTx =
+      assigneesChanged || shouldRecordDescriptionHistory || customerIds !== undefined;
 
     if (needsWriteTx) {
       await db.transaction(async (tx) => {
         await tx.update(tasks).set(updateData).where(eq(tasks.id, taskId));
-        if (assigneeChanged) {
+        if (customerIds !== undefined) {
+          await syncTaskCustomers(tx, taskId, customerIds);
+        }
+        if (assigneesChanged) {
+          await syncTaskAssignees(tx, taskId, nextAssigneeIds);
           await insertDelegationHistoryWithAttachments(tx, {
             taskId,
-            fromAssigneeUserId: oldAssignee,
-            toAssigneeUserId: newAssignee,
+            fromAssigneeUserIds: oldAssigneeIds,
+            toAssigneeUserIds: nextAssigneeIds,
             delegatedByUserId: user.id,
             reason: trimmedDelegationReason,
             relatedChanges,
-            attachments: (delegationAttachments ?? []).map((a) => ({
+            attachments: resolvedDelegationAttachments.map((a) => ({
               storagePath: a.storagePath,
+              storageProvider: a.storageProvider,
+              storageConnectionId: a.storageConnectionId,
+              externalFileId: a.externalFileId,
+              externalUrl: a.externalUrl,
+              checksum: a.checksum,
               fileName: a.fileName,
-              contentType: a.contentType ?? null,
+              contentType: a.contentType,
               sizeBytes: a.sizeBytes,
             })),
           });
@@ -267,10 +386,15 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
             editedByUserId: user.id,
             previousText: curDesc,
             nextText: nextDesc,
-            attachments: descriptionAttachments.map((a) => ({
+            attachments: resolvedDescriptionAttachments.map((a) => ({
               storagePath: a.storagePath,
+              storageProvider: a.storageProvider,
+              storageConnectionId: a.storageConnectionId,
+              externalFileId: a.externalFileId,
+              externalUrl: a.externalUrl,
+              checksum: a.checksum,
               fileName: a.fileName,
-              contentType: a.contentType ?? null,
+              contentType: a.contentType,
               sizeBytes: a.sizeBytes,
             })),
           });
@@ -305,31 +429,36 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     }
 
     if (toColumnId !== fromColumnId) {
-      const [{ c }] = await db
-        .select({ c: count() })
-        .from(tasks)
-        .where(eq(tasks.columnId, toColumnId));
-      await db.update(tasks).set({ position: Number(c) }).where(eq(tasks.id, taskId));
-
-      const src = await db
-        .select({ id: tasks.id })
-        .from(tasks)
-        .where(eq(tasks.columnId, fromColumnId))
-        .orderBy(asc(tasks.position));
-      for (let i = 0; i < src.length; i++) {
-        await db.update(tasks).set({ position: i }).where(eq(tasks.id, src[i].id));
-      }
+      await reindexAfterColumnChange({
+        boardId,
+        taskId,
+        fromColumnId,
+        toColumnId,
+      });
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, columnId: toColumnId });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
   }
 }
 
 export async function DELETE(_req: NextRequest, context: { params: Promise<{ taskId: string }> }) {
   try {
     const { taskId } = IdParams.parse(await context.params);
+
+    const user = await getServerUser();
+    if (!user) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const access = await getTaskAccessContext(taskId, user.id);
+    if (!access) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+    if (!canWriteInWorkspace(access.workspace?.role ?? "viewer")) {
+      return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
 
     const current = await db
       .select({ columnId: tasks.columnId })
@@ -352,6 +481,6 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ tas
 
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
   }
 }

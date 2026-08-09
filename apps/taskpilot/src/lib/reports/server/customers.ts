@@ -24,14 +24,15 @@ export async function fetchCustomersReport(params: {
       COALESCE(SUM(w.minutes_spent),0)::int AS logged_minutes,
       MAX(COALESCE(w.started_at, t.updated_at))::text AS last_activity_at
     FROM customers cu
-    LEFT JOIN tasks t ON t.customer_id = cu.id
+    LEFT JOIN task_customers tc ON tc.customer_id = cu.id
+    LEFT JOIN tasks t ON t.id = tc.task_id
     LEFT JOIN boards b ON b.id = t.board_id
     LEFT JOIN workspaces ws ON ws.id = b.workspace_id
     LEFT JOIN task_worklogs w ON w.task_id = t.id
     WHERE cu.org_id = ${orgId}::uuid
       ${filters.workspaceId ? sql`AND (ws.id = ${filters.workspaceId}::uuid OR ws.id IS NULL)` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-      ${filters.assigneeUserId ? sql`AND t.assignee_user_id = ${filters.assigneeUserId}::uuid` : sql``}
+      ${filters.assigneeUserId ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)` : sql``}
       ${filters.customerId ? sql`AND cu.id = ${filters.customerId}::uuid` : sql``}
       ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
       AND (t.id IS NULL OR (t.created_at >= ${rangeStartIso}::timestamptz OR t.updated_at >= ${rangeStartIso}::timestamptz))

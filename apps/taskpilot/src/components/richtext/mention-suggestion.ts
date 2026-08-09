@@ -28,8 +28,18 @@ export function createMentionSuggestion(
 
       const reposition = (rect: DOMRect | null | undefined) => {
         if (!popupEl || !rect) return;
-        popupEl.style.top = `${rect.bottom + window.scrollY + 4}px`;
-        popupEl.style.left = `${rect.left + window.scrollX}px`;
+        const gap = 6;
+        const pad = 8;
+        const height = popupEl.offsetHeight || 288;
+        const width = popupEl.offsetWidth || 320;
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const placeAbove = spaceBelow < height + gap && rect.top > spaceBelow;
+        let top = placeAbove ? rect.top - height - gap : rect.bottom + gap;
+        let left = rect.left;
+        top = Math.max(pad, Math.min(top, window.innerHeight - height - pad));
+        left = Math.max(pad, Math.min(left, window.innerWidth - width - pad));
+        popupEl.style.top = `${top}px`;
+        popupEl.style.left = `${left}px`;
       };
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -49,11 +59,16 @@ export function createMentionSuggestion(
             editor: props.editor,
           });
           popupEl = document.createElement("div");
-          popupEl.style.position = "absolute";
-          popupEl.style.zIndex = "60";
+          popupEl.style.position = "fixed";
+          popupEl.style.zIndex = "70";
+          // Radix Sheet/Dialog sets pointer-events:none on body while modal.
+          // Portaled popups inherit that, so clicks/hover die while keyboard still works.
+          popupEl.style.pointerEvents = "auto";
           popupEl.appendChild(component.element);
           document.body.appendChild(popupEl);
           reposition(props.clientRect?.());
+          // Re-measure after mount so flip/clamp uses real popup size.
+          requestAnimationFrame(() => reposition(props.clientRect?.()));
         },
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         onUpdate: (props: any) => {

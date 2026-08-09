@@ -1,8 +1,10 @@
 "use client";
 
-import { Paperclip, UserMinus, UserPlus } from "lucide-react";
+import { UserMinus, UserPlus } from "lucide-react";
 import { formatRelativeTime } from "@/lib/format-relative-time";
-import type { DelegationEntry, DelegationRelatedChangeValue } from "./board-types";
+import { diffAssignees } from "@/lib/tasks/assignees";
+import type { DelegationEntry, DelegationPerson, DelegationRelatedChangeValue } from "./board-types";
+import { AttachmentLink } from "./AttachmentLink";
 
 const RELATED_LABELS: Record<string, string> = {
   title: "Title",
@@ -19,6 +21,11 @@ function formatChangePair(v: DelegationRelatedChangeValue): string {
   return `${from} → ${to}`;
 }
 
+function namesOf(people: DelegationPerson[]): string {
+  if (people.length === 0) return "Unassigned";
+  return people.map((p) => p.displayName ?? "Unknown").join(", ");
+}
+
 export function DelegationHistoryRow({
   entry,
   isLast,
@@ -26,10 +33,22 @@ export function DelegationHistoryRow({
   readonly entry: DelegationEntry;
   readonly isLast: boolean;
 }) {
-  const isInitialAssignment = !entry.fromAssigneeUserId && entry.toAssigneeUserId;
-  const isUnassignment = entry.fromAssigneeUserId && !entry.toAssigneeUserId;
-  const isReassignment = entry.fromAssigneeUserId && entry.toAssigneeUserId;
+  const fromIds = entry.fromAssignees.map((p) => p.userId);
+  const toIds = entry.toAssignees.map((p) => p.userId);
+  const { added, removed } = diffAssignees(fromIds, toIds);
+  const isInitialAssignment = fromIds.length === 0 && toIds.length > 0;
+  const isUnassignment = fromIds.length > 0 && toIds.length === 0;
+  const isClearAndReplace = added.length > 0 && removed.length > 0;
   const relatedKeys = entry.relatedChanges ? Object.keys(entry.relatedChanges) : [];
+
+  const addedNames = entry.toAssignees
+    .filter((p) => added.includes(p.userId))
+    .map((p) => p.displayName ?? "Unknown")
+    .join(", ");
+  const removedNames = entry.fromAssignees
+    .filter((p) => removed.includes(p.userId))
+    .map((p) => p.displayName ?? "Unknown")
+    .join(", ");
 
   return (
     <div className="relative flex gap-3 pb-3">
@@ -37,7 +56,7 @@ export function DelegationHistoryRow({
         <div className="absolute bottom-0 left-[11px] top-6 w-px bg-border" />
       )}
       <div className="relative z-10 mt-1 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border-2 border-background bg-muted">
-        {isUnassignment ? (
+        {isUnassignment || (removed.length > 0 && added.length === 0) ? (
           <UserMinus className="h-3 w-3 text-muted-foreground" />
         ) : (
           <UserPlus className="h-3 w-3 text-primary" />
@@ -51,22 +70,44 @@ export function DelegationHistoryRow({
             <>
               {" "}
               assigned to{" "}
-              <span className="font-medium">{entry.toDisplayName ?? "Unknown"}</span>
-            </>
-          )}
-          {isReassignment && (
-            <>
-              {" "}
-              reassigned from{" "}
-              <span className="font-medium">{entry.fromDisplayName ?? "Unknown"}</span> to{" "}
-              <span className="font-medium">{entry.toDisplayName ?? "Unknown"}</span>
+              <span className="font-medium">{namesOf(entry.toAssignees)}</span>
             </>
           )}
           {isUnassignment && (
             <>
               {" "}
-              unassigned{" "}
-              <span className="font-medium">{entry.fromDisplayName ?? "Unknown"}</span>
+              cleared assignees (
+              <span className="font-medium">{namesOf(entry.fromAssignees)}</span>)
+            </>
+          )}
+          {!isInitialAssignment && !isUnassignment && isClearAndReplace && (
+            <>
+              {" "}
+              updated assignees
+              {addedNames ? (
+                <>
+                  {" "}
+                  — added <span className="font-medium">{addedNames}</span>
+                </>
+              ) : null}
+              {removedNames ? (
+                <>
+                  {" "}
+                  — removed <span className="font-medium">{removedNames}</span>
+                </>
+              ) : null}
+            </>
+          )}
+          {!isInitialAssignment && !isUnassignment && !isClearAndReplace && added.length > 0 && (
+            <>
+              {" "}
+              added <span className="font-medium">{addedNames}</span>
+            </>
+          )}
+          {!isInitialAssignment && !isUnassignment && !isClearAndReplace && removed.length > 0 && (
+            <>
+              {" "}
+              removed <span className="font-medium">{removedNames}</span>
             </>
           )}
         </p>
@@ -95,15 +136,12 @@ export function DelegationHistoryRow({
           <ul className="mt-1.5 space-y-1">
             {entry.attachments.map((att) => (
               <li key={att.id}>
-                <a
-                  href={att.downloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-                >
-                  <Paperclip className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{att.fileName}</span>
-                </a>
+                <AttachmentLink
+                  fileName={att.fileName}
+                  downloadUrl={att.downloadUrl}
+                  storageProvider={att.storageProvider}
+                  externalUrl={att.externalUrl}
+                />
               </li>
             ))}
           </ul>

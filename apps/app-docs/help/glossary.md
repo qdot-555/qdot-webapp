@@ -34,13 +34,13 @@ Hand off a task to someone else with a message; history is kept for context.
 The target date to finish a task. Overdue tasks may be highlighted.
 
 **Member**  
-Standard organization role — can work on boards and tasks with normal edit rights.
+Standard organization role — can work on boards and edit tasks, but only **sees tasks assigned to them**.
 
 **Organization**  
 A company or team workspace shared by multiple users with roles and settings.
 
 **Owner**  
-Highest organization role; full control over settings and membership.
+Highest organization role; full control over settings and membership, and can see **all tasks** on boards.
 
 ## P–W
 
@@ -54,19 +54,19 @@ Urgency label on a task: Low, Medium, High, or Urgent.
 A built-in summary page (tasks, worklog, productivity, etc.) for analysis.
 
 **Task**  
-A single work item on a board with title, details, assignee, and related data.
+A single work item on a board with title, details, assignees (up to five equal co-assignees), and related data.
 
 **Task Bucket**  
 The app area where boards and Kanban columns live.
 
 **Viewer**  
-Organization role with read-only access to much of the workspace.
+Organization role with read-only access; only **sees tasks assigned to them**.
 
 **Worklog**  
 Time recorded against a task (hours, days, or months depending on settings).
 
 **Workload**  
-View showing how tasks are distributed across assignees.
+View of task load by assignee. Owners/admins see the full team; members/viewers see **their own** assigned work.
 
 **Workspace**  
 The container for boards, tasks, and reports you are currently viewing. Switch workspaces with the top-bar switcher.

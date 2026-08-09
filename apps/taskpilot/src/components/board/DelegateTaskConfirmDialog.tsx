@@ -15,20 +15,24 @@ import { Label } from "@/components/ui/label";
 import { API } from "@/lib/api-paths";
 import { toast } from "sonner";
 import { Paperclip, X } from "lucide-react";
+import { StorageUploadHint } from "@/components/board/StorageUploadHint";
 
 export type DelegationUploadedFile = {
-  storagePath: string;
+  stagingToken?: string;
+  storagePath?: string | null;
   fileName: string;
   sizeBytes: number;
   contentType: string | null;
+  provider?: string;
+  fellBackToPlatform?: boolean;
 };
 
 type DelegateTaskConfirmDialogProps = {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly taskId: string;
-  /** Shown in title/description so the user knows who they are delegating to. */
-  readonly delegateToDisplayName?: string | null;
+  /** Names of people being added (shown in title/description). */
+  readonly addedDisplayNames?: string[];
   readonly onConfirm: (payload: {
     reason: string;
     attachments: DelegationUploadedFile[];
@@ -39,7 +43,7 @@ export function DelegateTaskConfirmDialog({
   open,
   onOpenChange,
   taskId,
-  delegateToDisplayName,
+  addedDisplayNames,
   onConfirm,
 }: DelegateTaskConfirmDialogProps) {
   const [reason, setReason] = useState("");
@@ -47,6 +51,11 @@ export function DelegateTaskConfirmDialog({
   const [busy, setBusy] = useState(false);
   const [reasonError, setReasonError] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const addedLabel =
+    addedDisplayNames && addedDisplayNames.length > 0
+      ? addedDisplayNames.join(", ")
+      : null;
 
   useEffect(() => {
     if (open) {
@@ -81,20 +90,29 @@ export function DelegateTaskConfirmDialog({
           ok?: boolean;
           error?: string;
           file?: {
-            storagePath: string;
+            stagingToken?: string;
+            storagePath?: string | null;
             fileName: string;
             sizeBytes: number;
             contentType?: string | null;
+            provider?: string;
+            fellBackToPlatform?: boolean;
           };
         };
         if (!res.ok || !data.ok || !data.file) {
           throw new Error(data.error || "Upload failed");
         }
+        if (data.file.fellBackToPlatform) {
+          toast.message("Couldn't save to Google Drive — saved to TaskPilot Storage instead");
+        }
         attachments.push({
+          stagingToken: data.file.stagingToken,
           storagePath: data.file.storagePath,
           fileName: data.file.fileName,
           sizeBytes: data.file.sizeBytes,
           contentType: data.file.contentType ?? null,
+          provider: data.file.provider,
+          fellBackToPlatform: data.file.fellBackToPlatform,
         });
       }
       await onConfirm({ reason: reason.trim(), attachments });
@@ -111,14 +129,12 @@ export function DelegateTaskConfirmDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {delegateToDisplayName
-              ? `Delegate to ${delegateToDisplayName}`
-              : "Delegation"}
+            {addedLabel ? `Add assignee${addedDisplayNames!.length > 1 ? "s" : ""}: ${addedLabel}` : "Update assignees"}
           </DialogTitle>
           <DialogDescription>
-            {delegateToDisplayName
-              ? `Add a reason for assigning this task to ${delegateToDisplayName}. You can attach supporting files.`
-              : "Add a reason for assigning this task to the selected person. You can attach supporting files."}
+            {addedLabel
+              ? `Add a reason for assigning this task to ${addedLabel}. You can attach supporting files.`
+              : "Add a reason for the assignee change. You can attach supporting files."}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -139,6 +155,7 @@ export function DelegateTaskConfirmDialog({
           </div>
           <div className="space-y-1.5">
             <Label>Attachments</Label>
+            <StorageUploadHint />
             <input
               ref={inputRef}
               type="file"

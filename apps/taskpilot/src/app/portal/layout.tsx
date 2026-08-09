@@ -17,7 +17,7 @@ export default async function PortalLayout({
 
   const normalizedEmail = user.email.toLowerCase().trim();
   const profileRow = await db
-    .select({ displayName: profiles.displayName })
+    .select({ displayName: profiles.displayName, avatarUrl: profiles.avatarUrl })
     .from(profiles)
     .where(eq(profiles.email, normalizedEmail))
     .limit(1)
@@ -45,6 +45,7 @@ export default async function PortalLayout({
             <HeaderActions
               userName={displayName}
               userEmail={user.email}
+              avatarUrl={profileRow?.avatarUrl}
               showWelcome
             />
           </div>

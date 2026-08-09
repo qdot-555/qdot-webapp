@@ -29,7 +29,8 @@ export async function fetchMembersReport(params: {
     FROM memberships m
     LEFT JOIN profiles p ON p.user_id = m.user_id
     LEFT JOIN branch_memberships bm ON bm.membership_id = m.id
-    LEFT JOIN tasks t ON t.assignee_user_id = m.user_id
+    LEFT JOIN task_assignees ta ON ta.user_id = m.user_id
+    LEFT JOIN tasks t ON t.id = ta.task_id
     LEFT JOIN boards b ON b.id = t.board_id
     LEFT JOIN workspaces ws ON ws.id = b.workspace_id
     LEFT JOIN task_worklogs w ON w.author_user_id = m.user_id
@@ -42,7 +43,7 @@ export async function fetchMembersReport(params: {
       ${filters.workspaceId ? sql`AND (ws.id = ${filters.workspaceId}::uuid OR ws.id IS NULL)` : sql``}
       ${filters.assigneeUserId ? sql`AND m.user_id = ${filters.assigneeUserId}::uuid` : sql``}
       ${filters.priority ? sql`AND (t.priority = ${filters.priority} OR t.id IS NULL)` : sql``}
-      ${filters.customerId ? sql`AND (t.customer_id = ${filters.customerId}::uuid OR t.id IS NULL)` : sql``}
+      ${filters.customerId ? sql`AND (t.id IS NULL OR EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid))` : sql``}
       ${filters.boardId ? sql`AND (b.id = ${filters.boardId}::uuid OR b.id IS NULL)` : sql``}
       AND m.status IN ('active','pending')
     GROUP BY m.user_id, m.id, p.display_name, p.email, m.role, m.status

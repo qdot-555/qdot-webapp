@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Archive, ArchiveRestore, Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { HeaderIconButton } from "@/components/layout/HeaderToolbar";
 import {
   DropdownMenu,
@@ -74,6 +75,9 @@ export default function NotificationBell() {
   const [loading, setLoading] = useState(false);
   const [viewArchived, setViewArchived] = useState(false);
   const [hasOpenedDropdown, setHasOpenedDropdown] = useState(false);
+  const [bulkAction, setBulkAction] = useState<"markRead" | "archive" | "unarchive" | null>(
+    null
+  );
 
   const fetchNotifications = useCallback(async (archived: boolean) => {
     const res = await fetch(`/api/notifications?archived=${archived}`);
@@ -133,6 +137,8 @@ export default function NotificationBell() {
   };
 
   const markAllRead = async () => {
+    if (bulkAction) return;
+    setBulkAction("markRead");
     try {
       await fetch("/api/notifications/mark-read", {
         method: "POST",
@@ -145,6 +151,8 @@ export default function NotificationBell() {
       setUnreadCount(0);
     } catch {
       // ignore
+    } finally {
+      setBulkAction(null);
     }
   };
 
@@ -169,6 +177,8 @@ export default function NotificationBell() {
   };
 
   const archiveAll = async () => {
+    if (bulkAction) return;
+    setBulkAction("archive");
     try {
       await fetch("/api/notifications/archive", {
         method: "POST",
@@ -186,6 +196,8 @@ export default function NotificationBell() {
       setUnreadCount(0);
     } catch {
       // ignore
+    } finally {
+      setBulkAction(null);
     }
   };
 
@@ -211,6 +223,8 @@ export default function NotificationBell() {
   };
 
   const unarchiveAll = async () => {
+    if (bulkAction) return;
+    setBulkAction("unarchive");
     try {
       await fetch("/api/notifications/unarchive", {
         method: "POST",
@@ -226,21 +240,34 @@ export default function NotificationBell() {
       setUnreadCount((c) => c + restored.filter((r) => !r.readAt).length);
     } catch {
       // ignore
+    } finally {
+      setBulkAction(null);
     }
   };
 
   const getLink = (n: Notification) => {
-    const meta = n.meta as { boardId?: string; taskId?: string; tab?: string } | null;
+    const meta = n.meta as {
+      boardId?: string;
+      taskId?: string;
+      tab?: string;
+      href?: string;
+      token?: string;
+    } | null;
+
+    if (n.type === "invitation" || n.entityType === "invitation") {
+      if (meta?.href) return meta.href;
+      if (meta?.token) return `/invite/${meta.token}`;
+    }
+
     if (meta?.boardId && meta?.taskId) {
       const tab =
-        meta.tab === "comments" ||
-        meta.tab === "activity" ||
-        meta.tab === "time" ||
-        meta.tab === "details"
+        meta.tab === "comments" || meta.tab === "activity" || meta.tab === "time"
           ? `&tab=${meta.tab}`
-          : n.type === "task_comment" || n.type === "mention_comment"
-            ? "&tab=comments"
-            : "";
+          : meta.tab === "details" || meta.tab === "overview"
+            ? "&tab=overview"
+            : n.type === "task_comment" || n.type === "mention_comment"
+              ? "&tab=comments"
+              : "";
       return `/board/${meta.boardId}?task=${meta.taskId}${tab}`;
     }
     if (meta?.boardId) return `/board/${meta.boardId}`;
@@ -397,7 +424,10 @@ export default function NotificationBell() {
                 variant="ghost"
                 size="sm"
                 className="h-7 text-xs"
-                onClick={markAllRead}
+                onClick={() => void markAllRead()}
+                loading={bulkAction === "markRead"}
+                loadingText="Working…"
+                disabled={Boolean(bulkAction)}
               >
                 Mark all read
               </Button>
@@ -407,7 +437,10 @@ export default function NotificationBell() {
                 variant="ghost"
                 size="sm"
                 className="h-7 text-xs"
-                onClick={archiveAll}
+                onClick={() => void archiveAll()}
+                loading={bulkAction === "archive"}
+                loadingText="Working…"
+                disabled={Boolean(bulkAction)}
               >
                 Archive all
               </Button>
@@ -425,9 +458,7 @@ export default function NotificationBell() {
           </TabsList>
           <TabsContent value="active" className="mt-0 p-0">
             {loading ? (
-              <div className="p-4 text-center text-sm text-muted-foreground">
-                Loading...
-              </div>
+              <LoadingOverlay message="Loading notifications…" size="sm" className="py-6" />
             ) : activeNotifications.length === 0 ? (
               <div className="p-4 text-center text-sm text-muted-foreground space-y-2">
                 <p>No notifications</p>
@@ -443,9 +474,7 @@ export default function NotificationBell() {
           </TabsContent>
           <TabsContent value="archived" className="mt-0 p-0">
             {loading ? (
-              <div className="p-4 text-center text-sm text-muted-foreground">
-                Loading...
-              </div>
+              <LoadingOverlay message="Loading notifications…" size="sm" className="py-6" />
             ) : archivedNotifications.length === 0 ? (
               <div className="p-4 text-center text-sm text-muted-foreground">
                 No archived notifications
@@ -457,7 +486,9 @@ export default function NotificationBell() {
                     variant="ghost"
                     size="sm"
                     className="h-7 text-xs w-full justify-start"
-                    onClick={unarchiveAll}
+                    onClick={() => void unarchiveAll()}
+                    loading={bulkAction === "unarchive"}
+                    loadingText="Working…"
                   >
                     <ArchiveRestore className="h-3.5 w-3.5 mr-2" />
                     Unarchive all

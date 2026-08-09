@@ -16,40 +16,61 @@ export interface BranchAssignment {
   isPrimary: boolean;
 }
 
+export interface InvitationOrganization {
+  id?: string;
+  name: string;
+  slug?: string | null;
+  logoUrl?: string | null;
+  description?: string | null;
+  orgIdentifier?: string | null;
+}
+
 export interface Invitation {
   id: string;
   email: string;
   role: "admin" | "member" | "viewer";
   status: "pending" | "accepted" | "declined" | "expired" | "revoked";
+  /** Present for invitee pending list and org admins so invite links can be opened/copied. */
+  token?: string;
+  invitationUrl?: string;
   expiresAt: string;
   createdAt: string;
   invitedBy?: {
     displayName?: string;
-    email: string;
+    email?: string;
+    avatarUrl?: string;
   };
-  organization?: {
-    name: string;
-    slug: string;
-  };
+  organization?: InvitationOrganization | null;
   branches?: BranchAssignment[];
+}
+
+export interface InvitationViewer {
+  authenticated: boolean;
+  email: string | null;
+  emailMatches: boolean;
+  alreadyMember: boolean;
+  workspaceId: string | null;
+  orgIdentifier: string | null;
 }
 
 export interface InvitationDetails {
   ok: boolean;
+  error?: string;
+  code?: string;
   invitation: Invitation & {
-    organization: {
-      id: string;
-      name: string;
-      slug: string;
-      logoUrl?: string;
-      description?: string;
-    };
+    organization: InvitationOrganization & { id: string; name: string };
     invitedBy?: {
       displayName?: string;
       avatarUrl?: string;
-    };
+    } | null;
     branches: BranchAssignment[];
   };
+  viewer?: InvitationViewer;
+}
+
+export interface PendingInvitationsResponse {
+  ok: boolean;
+  invitations: Invitation[];
 }
 
 export interface BranchAssignmentInput {
@@ -63,6 +84,20 @@ export interface CreateInvitationInput {
   role: "admin" | "member" | "viewer";
   expirationDays?: number;
   branches?: BranchAssignmentInput[];
+}
+
+export class InvitationApiError extends Error {
+  code?: string;
+  status: number;
+  data: Record<string, unknown>;
+
+  constructor(message: string, status: number, data: Record<string, unknown> = {}) {
+    super(message);
+    this.name = "InvitationApiError";
+    this.status = status;
+    this.code = typeof data.code === "string" ? data.code : undefined;
+    this.data = data;
+  }
 }
 
 // ============================================================================
@@ -83,15 +118,18 @@ export const invitationKeys = {
 /**
  * Fetch pending invitations for current user
  */
-export function usePendingInvitations() {
+export function usePendingInvitations(enabled = true) {
   return useQuery({
     queryKey: invitationKeys.pending(),
-    queryFn: async () => {
+    queryFn: async (): Promise<PendingInvitationsResponse> => {
       const res = await fetch("/api/invitations");
-      if (!res.ok) throw new Error("Failed to fetch invitations");
-      return res.json();
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to fetch invitations");
+      return data;
     },
+    enabled,
     staleTime: 1000 * 60 * 2,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -105,10 +143,15 @@ export function useInvitationDetails(token: string | undefined) {
       if (!token) throw new Error("No token provided");
       const res = await fetch(`/api/invitations/${token}`);
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Invitation not found");
+      // Non-pending invites return 410 with invitation payload — still useful for UI
+      if (!res.ok && !data.invitation) {
+        throw new InvitationApiError(
+          data.error || "Invitation not found",
+          res.status,
+          data
+        );
       }
-      return data;
+      return data as InvitationDetails;
     },
     enabled: !!token,
     retry: false,
@@ -153,7 +196,6 @@ export function useCreateInvitation(orgId: string) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: invitationKeys.forOrg(orgId) });
-      // Invalidate organization query to update hasInvitedMembers flag
       queryClient.invalidateQueries({
         queryKey: organizationKeys.detail(orgId),
         refetchType: "all",
@@ -179,16 +221,17 @@ export function useAcceptInvitation() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to accept invitation");
+        throw new InvitationApiError(
+          data.error || "Failed to accept invitation",
+          res.status,
+          data
+        );
       }
       return data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: invitationKeys.all });
       queryClient.invalidateQueries({ queryKey: ["workspaces"] });
-    },
-    onError: (error: Error) => {
-      toast.error(error.message);
     },
   });
 }
@@ -201,12 +244,16 @@ export function useDeclineInvitation() {
 
   return useMutation({
     mutationFn: async (token: string) => {
-      const res = await fetch(`/api/invitations/${token}/decline`, {
+      const res = await fetch("/api/invitations/" + token + "/decline", {
         method: "POST",
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Failed to decline invitation");
+        throw new InvitationApiError(
+          data.error || "Failed to decline invitation",
+          res.status,
+          data
+        );
       }
       return data;
     },
@@ -243,4 +290,3 @@ export function useCancelInvitation(orgId: string) {
     },
   });
 }
-

@@ -7,9 +7,16 @@ import {
   labels,
   tasks,
   taskLabels,
-  comments,
+  taskCustomers,
+  taskAssignees,
 } from "@/db/schema";
-import { copyComments, copyTaskLabels, insertClonedTasks, type TaskRow } from "./helpers";
+import {
+  copyTaskAssignees,
+  copyTaskCustomers,
+  copyTaskLabels,
+  insertClonedTasks,
+  type TaskRow,
+} from "./helpers";
 import type { DbExecutor } from "./db-executor";
 
 export async function cloneBoard(
@@ -49,13 +56,16 @@ export async function cloneBoard(
     .orderBy(asc(columns.position));
 
   const columnMap = new Map<string, string>();
+  const columnKindByNewColumnId = new Map<string, string>();
   for (const c of sourceCols) {
     const newId = randomUUID();
     columnMap.set(c.id, newId);
+    columnKindByNewColumnId.set(newId, c.columnKind);
     await tx.insert(columns).values({
       id: newId,
       boardId: newBoardId,
       name: c.name,
+      columnKind: c.columnKind,
       position: c.position,
       quickAddEnabled: c.quickAddEnabled,
     });
@@ -110,6 +120,7 @@ export async function cloneBoard(
       workspaceId,
       columnMap,
       labelMap,
+      columnKindByNewColumnId,
     });
 
     const oldTaskIds = sourceTasks.map((t) => t.id);
@@ -126,22 +137,24 @@ export async function cloneBoard(
         links: labelLinks.map((r) => ({ taskId: r.taskId, labelId: r.labelId })),
       });
 
-      const commentRows = await tx
-        .select({
-          taskId: comments.taskId,
-          authorUserId: comments.authorUserId,
-          body: comments.body,
-        })
-        .from(comments)
-        .where(inArray(comments.taskId, oldTaskIds));
+      const customerLinks = await tx
+        .select({ taskId: taskCustomers.taskId, customerId: taskCustomers.customerId })
+        .from(taskCustomers)
+        .where(inArray(taskCustomers.taskId, oldTaskIds));
 
-      await copyComments(tx, {
-        rows: commentRows.map((r) => ({
-          taskId: r.taskId,
-          authorUserId: r.authorUserId,
-          body: r.body,
-        })),
+      await copyTaskCustomers(tx, {
         taskMap,
+        links: customerLinks.map((r) => ({ taskId: r.taskId, customerId: r.customerId })),
+      });
+
+      const assigneeLinks = await tx
+        .select({ taskId: taskAssignees.taskId, userId: taskAssignees.userId })
+        .from(taskAssignees)
+        .where(inArray(taskAssignees.taskId, oldTaskIds));
+
+      await copyTaskAssignees(tx, {
+        taskMap,
+        links: assigneeLinks.map((r) => ({ taskId: r.taskId, userId: r.userId })),
       });
     }
   }

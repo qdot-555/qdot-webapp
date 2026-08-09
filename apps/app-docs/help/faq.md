@@ -59,10 +59,15 @@ Click any **task card** on a board. TaskPilot opens a detail panel or page with 
 
 ### PAN verification failed
 
-- Confirm your PAN is saved on your profile.
+- Confirm your PAN is saved on your **personal** profile or **company** profile (whichever you are verifying).
 - Enable the **consent** checkbox if required.
+- For company profiles, ensure the PAN matches the PAN embedded in the GSTIN if both are set.
 - Try again later; the verification service may be temporarily unavailable.
 - Contact your admin if failures continue.
+
+### Company profile asks for PAN
+
+Company PAN is now required. Open **Settings** → **Company / Organization Profile**, enter a valid 10-character PAN on the About tab, then save. Verification with Setu is optional.
 
 ## Getting more help
 

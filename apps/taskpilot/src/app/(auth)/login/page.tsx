@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useCallback, useEffect, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { AlertCircle, ArrowRight, CheckCircle2, Loader2, Mail, Phone } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, Mail, Phone } from "lucide-react";
 import { AuthOAuthButtons } from "@/components/auth/AuthOAuthButtons";
 import { AuthLayout, AuthLayoutFallback } from "@/components/auth/AuthLayout";
 import { PhoneInput } from "@/components/auth/PhoneInput";
@@ -23,15 +23,8 @@ import {
   validatePasswordLogin,
   validateOtp,
 } from "@/lib/validations/form-validation";
+import { normalizePhoneForE164 } from "@/lib/auth/phone";
 import AuthLoadingOverlay, { type AuthLoadingStep } from "@/components/auth/AuthLoadingOverlay";
-import { isMsg91AuthEnabledClient } from "@/lib/auth/feature-flags";
-import {
-  msg91SendOtp,
-  msg91VerifyOtp,
-  msg91RetryOtp,
-  msg91PrewarmWidget,
-  MSG91_CAPTCHA_ELEMENT_ID,
-} from "@/lib/auth/msg91-widget";
 
 type LoginTab = "email" | "mobile";
 type MobileLoginMode = "password" | "otp";
@@ -49,15 +42,6 @@ const initialFormData: LoginFormData = {
   password: "",
   otp: "",
 };
-
-/** Normalize phone to E.164 format for Supabase (e.g. +919876543210) */
-function normalizePhoneForE164(phone: string): string {
-  const digits = phone.replace(/\D/g, "");
-  if (digits.startsWith("91") && digits.length === 12) return `+${digits}`;
-  if (digits.length === 10) return `+91${digits}`;
-  if (!phone.startsWith("+")) return `+${digits}`;
-  return `+${digits}`;
-}
 
 // Form validators configuration for email tab
 const emailValidators: Partial<Record<keyof LoginFormData, FieldConfig>> = {
@@ -106,17 +90,21 @@ function LoginPageContent() {
   const [authError, setAuthError] = useState<AuthError | null>(null);
   const [isAuthSuccess, setIsAuthSuccess] = useState(false);
   const [authLoadingStep, setAuthLoadingStep] = useState<AuthLoadingStep>("authenticating");
-  const useMsg91Auth = isMsg91AuthEnabledClient();
 
   // Check for special messages from signup flow
   const message = searchParams.get("message");
   const errorParam = searchParams.get("error");
   const redirectUrl = searchParams.get("redirect");
   const invitationPending = searchParams.get("invitation") === "pending";
+  const emailFromUrl = searchParams.get("email")?.trim() ?? "";
   const showCheckEmailMessage = message === "check-email";
+  const showPasswordResetMessage = message === "password-reset";
 
   // Check if this is an invitation-related login
-  const isInvitationLogin = invitationPending || (redirectUrl?.includes("/invite/") ?? false);
+  const isInvitationLogin =
+    invitationPending ||
+    (redirectUrl?.includes("/invite/") ?? false) ||
+    (redirectUrl?.includes("/invite-customer-portal") ?? false);
 
   // Form validation hook - validators change based on active tab and mode
   const getMobileValidators = () => {
@@ -136,11 +124,33 @@ function LoginPageContent() {
     reset,
     setErrors,
   } = useFormValidation<LoginFormData>({
-    initialValues: initialFormData,
+    initialValues: {
+      ...initialFormData,
+      email: emailFromUrl,
+    },
     validators: tab === "email" ? emailValidators : getMobileValidators(),
     validateOnChange: false,
     validateOnBlur: true,
   });
+
+  // Prefill invite email and prefer email tab when arriving from an invitation
+  useEffect(() => {
+    if (!emailFromUrl) return;
+    setTab("email");
+    setValue("email", emailFromUrl);
+  }, [emailFromUrl, setValue]);
+
+  const forgotPasswordHref = (() => {
+    const params = new URLSearchParams();
+    if (tab === "email" && formData.email) {
+      params.set("email", String(formData.email).trim());
+    }
+    if (redirectUrl) {
+      params.set("redirect", redirectUrl);
+    }
+    const qs = params.toString();
+    return qs ? `/forgot-password?${qs}` : "/forgot-password";
+  })();
 
   // Clear errors when switching tabs or mobile mode
   useEffect(() => {
@@ -155,30 +165,6 @@ function LoginPageContent() {
       setValue("otp", "");
     }
   }, [tab, mobileLoginMode, setValue]);
-
-  // Pre-load the MSG91 widget the moment the OTP form is shown so that the
-  // captcha (when enabled in the dashboard) renders into the captcha
-  // container *before* the user clicks "Send OTP". Otherwise the captcha
-  // would only inject itself mid-request, which is confusing UX.
-  useEffect(() => {
-    if (
-      !useMsg91Auth ||
-      tab !== "mobile" ||
-      mobileLoginMode !== "otp" ||
-      otpStep !== "phone"
-    ) {
-      return;
-    }
-    let cancelled = false;
-    void msg91PrewarmWidget().then((result) => {
-      if (!cancelled && !result.ok) {
-        console.error("[login] failed to pre-warm MSG91 widget", result.error);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [useMsg91Auth, tab, mobileLoginMode, otpStep]);
 
   // Clear auth error when user starts typing
   const handleChange = useCallback(
@@ -282,6 +268,8 @@ function LoginPageContent() {
 
   /** Drives the post-success loading overlay transitions, then redirects. */
   const finishAuthSuccess = useCallback(() => {
+    // Clear submit spinner in the same turn as the overlay (one primary indicator).
+    setIsLoading(false);
     setIsAuthSuccess(true);
     setAuthLoadingStep("loading-profile");
     toast.success("Signed in successfully!");
@@ -294,11 +282,6 @@ function LoginPageContent() {
     }, 400);
   }, [redirectUrl, router]);
 
-  /** MSG91 identifier convention: digits-only string with country code (no leading "+"). */
-  function toMsg91Identifier(e164Phone: string): string {
-    return e164Phone.replace(/^\+/, "");
-  }
-
   /** Send OTP to phone (step 1 of OTP flow) */
   async function handleSendOtp(e?: React.FormEvent | React.MouseEvent) {
     e?.preventDefault();
@@ -310,38 +293,46 @@ function LoginPageContent() {
       return;
     }
     const phone = normalizePhoneForE164(formData.phone as string);
+    const isResend = otpStep === "otp";
     setIsLoading(true);
     try {
-      if (useMsg91Auth) {
-        const isResend = otpStep === "otp";
-        const result = isResend
-          ? await msg91RetryOtp()
-          : await msg91SendOtp(toMsg91Identifier(phone));
-        if (!result.ok) {
-          setAuthError({
-            type: "generic_error",
-            message: result.error || "Failed to send OTP. Please try again.",
-            field: "phone",
-          });
-          return;
-        }
-        toast.success(isResend ? "OTP resent!" : "OTP sent! Check your phone.");
-        setOtpStep("otp");
-        setValue("otp", "");
-        return;
-      }
+      const response = await fetch("/api/auth/otp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: formData.phone.trim() }),
+      });
+      const data = await response.json().catch(() => ({}));
 
-      const supabase = createSupabaseBrowser();
-      const { error } = await supabase.auth.signInWithOtp({ phone });
-      if (error) {
+      if (response.status === 404 && data?.code === "not_registered") {
         setAuthError({
-          type: "generic_error",
-          message: error.message || "Failed to send OTP. Please try again.",
+          type: "not_registered",
+          message: data.error || "This phone number is not registered.",
           field: "phone",
         });
         return;
       }
-      toast.success("OTP sent! Check your phone.");
+
+      if (response.status === 409 && data?.code === "duplicate_phone") {
+        setAuthError({
+          type: "generic_error",
+          message:
+            data.error ||
+            "This phone number is linked to multiple accounts. Please contact support.",
+          field: "phone",
+        });
+        return;
+      }
+
+      if (!response.ok || !data?.ok) {
+        setAuthError({
+          type: "generic_error",
+          message: data.error || "Failed to send OTP. Please try again.",
+          field: "phone",
+        });
+        return;
+      }
+
+      toast.success(isResend ? "OTP resent!" : "OTP sent! Check your phone.");
       setOtpStep("otp");
       setValue("otp", "");
     } catch {
@@ -368,49 +359,6 @@ function LoginPageContent() {
     const otpToken = (formData.otp as string).trim();
     setIsLoading(true);
     try {
-      if (useMsg91Auth) {
-        const verify = await msg91VerifyOtp(otpToken);
-        if (verify.error || !verify.accessToken) {
-          setAuthError({
-            type: "generic_error",
-            message:
-              verify.error || "Invalid or expired code. Please try again.",
-            field: "otp",
-          });
-          return;
-        }
-
-        const sessionRes = await fetch("/api/auth/msg91/verify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            accessToken: verify.accessToken,
-            identifier: phone,
-          }),
-        });
-        const sessionData = await sessionRes.json().catch(() => ({}));
-        if (!sessionRes.ok || !sessionData?.ok) {
-          if (sessionData?.code === "not_registered") {
-            setAuthError({
-              type: "not_registered",
-              message:
-                sessionData.error || "This phone number is not registered.",
-              field: "phone",
-            });
-            return;
-          }
-          setAuthError({
-            type: "generic_error",
-            message:
-              sessionData?.error ||
-              "Failed to complete sign in. Please try again.",
-          });
-          return;
-        }
-        finishAuthSuccess();
-        return;
-      }
-
       const supabase = createSupabaseBrowser();
       const { data, error } = await supabase.auth.verifyOtp({
         phone,
@@ -425,9 +373,42 @@ function LoginPageContent() {
         });
         return;
       }
-      if (data?.user) {
-        finishAuthSuccess();
+      if (!data?.user) {
+        setAuthError({
+          type: "generic_error",
+          message: "Invalid or expired code. Please try again.",
+          field: "otp",
+        });
+        return;
       }
+
+      const completeRes = await fetch("/api/auth/otp/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: formData.phone.trim() }),
+      });
+      const completeData = await completeRes.json().catch(() => ({}));
+
+      if (!completeRes.ok || !completeData?.ok) {
+        if (completeData?.code === "not_registered") {
+          setAuthError({
+            type: "not_registered",
+            message:
+              completeData.error || "This phone number is not registered.",
+            field: "phone",
+          });
+          return;
+        }
+        setAuthError({
+          type: "generic_error",
+          message:
+            completeData?.error ||
+            "Failed to complete sign in. Please try again.",
+        });
+        return;
+      }
+
+      finishAuthSuccess();
     } catch {
       setAuthError({
         type: "network_error",
@@ -503,19 +484,7 @@ function LoginPageContent() {
 
       // If we have a user (valid credentials), let them in regardless of email confirmation
       if (data?.user) {
-        // Show loading overlay with success state
-        setIsAuthSuccess(true);
-        setAuthLoadingStep("loading-profile");
-        toast.success("Signed in successfully!");
-
-        // Brief delay to show loading state, then redirect
-        setTimeout(() => {
-          setAuthLoadingStep("loading-workspace");
-          setTimeout(() => {
-            setAuthLoadingStep("redirecting");
-            router.push(redirectUrl || "/dashboard");
-          }, 400);
-        }, 400);
+        finishAuthSuccess();
         return;
       }
 
@@ -613,8 +582,26 @@ function LoginPageContent() {
               </div>
             )}
 
+            {/* Password reset success - shown after completing reset flow */}
+            {showPasswordResetMessage && !showCheckEmailMessage && (
+              <div
+                role="alert"
+                className="mb-6 rounded-lg p-4 bg-green-50 border border-green-200 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-200"
+              >
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="h-5 w-5 flex-shrink-0 mt-0.5 text-green-600 dark:text-green-400" />
+                  <div className="space-y-1">
+                    <p className="font-medium">Password reset complete</p>
+                    <p className="text-sm opacity-90">
+                      Your new password is ready. Sign in with it to continue.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Error from URL param - shown when redirected with error */}
-            {errorParam && !showCheckEmailMessage && (
+            {errorParam && !showCheckEmailMessage && !showPasswordResetMessage && (
               <div
                 role="alert"
                 className="mb-6 rounded-lg p-4 bg-red-50 border border-red-200 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-200"
@@ -627,7 +614,10 @@ function LoginPageContent() {
             )}
 
             {/* Invitation Banner - shown when user came from invitation link */}
-            {isInvitationLogin && !showCheckEmailMessage && !errorParam && (
+            {isInvitationLogin &&
+              !showCheckEmailMessage &&
+              !showPasswordResetMessage &&
+              !errorParam && (
               <div
                 role="alert"
                 className="mb-6 rounded-lg p-4 bg-blue-50 border border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-200"
@@ -687,20 +677,6 @@ function LoginPageContent() {
                   `Form has ${Object.values(errors).filter(Boolean).length} errors`}
               </div>
 
-              {/*
-                MSG91 widget renders Google reCAPTCHA inside this element
-                when captcha is enabled for the widget in the MSG91 dashboard.
-                Required whenever the widget is initialised with
-                `exposeMethods: true`. The container must be visible and
-                large enough to host the reCAPTCHA iframe (≥304×78).
-              */}
-              {useMsg91Auth && tab === "mobile" && mobileLoginMode === "otp" && otpStep === "phone" && (
-                <div
-                  id={MSG91_CAPTCHA_ELEMENT_ID}
-                  className="flex min-h-[78px] w-full justify-center"
-                />
-              )}
-
               {/* Auth Error Display - Shows specific error with actionable CTAs */}
               {authError && (
                 <div
@@ -752,10 +728,10 @@ function LoginPageContent() {
                         <div className="flex items-center gap-2 text-sm">
                           <span>Can&apos;t remember your password?</span>
                           <Link
-                            href="/forgot-password"
+                            href={forgotPasswordHref}
                             className="font-semibold text-red-700 dark:text-red-300 hover:underline"
                           >
-                            Reset it here
+                            Forgot password?
                           </Link>
                         </div>
                       )}
@@ -903,7 +879,7 @@ function LoginPageContent() {
                       </button>
                     )}
                     <Link
-                      href="/forgot-password"
+                      href={forgotPasswordHref}
                       className="text-xs text-primary hover:underline font-medium ml-auto"
                     >
                       Forgot password?
@@ -918,17 +894,12 @@ function LoginPageContent() {
                   <Button
                     type="button"
                     className="w-full"
-                    disabled={isLoading || isOAuthLoading !== null}
+                    disabled={isOAuthLoading !== null}
+                    loading={isLoading}
+                    loadingText="Sending code…"
                     onClick={handleSendOtp}
                   >
-                    {isLoading ? (
-                      <span className="flex items-center gap-2">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Sending code...
-                      </span>
-                    ) : (
-                      "Send verification code"
-                    )}
+                    Send verification code
                   </Button>
                   <p className="text-center text-xs text-muted-foreground">
                     <button
@@ -994,18 +965,15 @@ function LoginPageContent() {
                 <Button
                   type="submit"
                   className="w-full"
-                  disabled={isLoading || isOAuthLoading !== null}
+                  disabled={isOAuthLoading !== null}
+                  loading={isLoading}
+                  loadingText={
+                    tab === "mobile" && mobileLoginMode === "otp" ? "Verifying…" : "Signing in…"
+                  }
                 >
-                  {isLoading ? (
-                    <span className="flex items-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      {tab === "mobile" && mobileLoginMode === "otp" ? "Verifying..." : "Signing in..."}
-                    </span>
-                  ) : tab === "mobile" && mobileLoginMode === "otp" && otpStep === "otp" ? (
-                    "Verify & Sign In"
-                  ) : (
-                    "Sign In"
-                  )}
+                  {tab === "mobile" && mobileLoginMode === "otp" && otpStep === "otp"
+                    ? "Verify & Sign In"
+                    : "Sign In"}
                 </Button>
               )}
             </form>

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ChevronDown, LogOut, Settings, Sparkles, User } from "lucide-react";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 interface HeaderActionsProps {
   userName: string;
   userEmail: string;
+  avatarUrl?: string | null;
   /** Show “Welcome, …” in the bar (e.g. customer portal). Default false — dashboard greets on-page. */
   showWelcome?: boolean;
 }
@@ -40,11 +41,14 @@ function getInitials(name: string): string {
 export default function HeaderActions({
   userName,
   userEmail,
+  avatarUrl,
   showWelcome = false,
 }: HeaderActionsProps) {
   const { startTour, canTakeTour } = useProductTour();
   const displayName = formatDisplayName(userName);
   const firstName = displayName.split(/\s+/)[0] || displayName;
+  const photo =
+    avatarUrl && /^https?:\/\/.+/.test(avatarUrl) ? avatarUrl : null;
 
   return (
     <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
@@ -83,6 +87,7 @@ export default function HeaderActions({
             aria-label="Open user menu"
           >
             <Avatar className="h-7 w-7">
+              {photo ? <AvatarImage src={photo} alt="" /> : null}
               <AvatarFallback className="bg-primary/15 text-xs font-semibold text-primary">
                 {getInitials(displayName)}
               </AvatarFallback>

@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { boards, tasks } from "@/db/schema";
+import { tasks } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
 import { cloneTask } from "@/lib/clone";
+import { getTaskAccessContext } from "@/lib/worklog/server";
 
 type RouteContext = { params: Promise<{ taskId: string }> };
 
@@ -15,7 +16,8 @@ const BodySchema = z.object({
 
 /**
  * POST /api/tasks/[taskId]/clone
- * Duplicate task on the same board (comments + labels; no delegation/description history rows).
+ * Duplicate task on the same board. Copies content (description, labels, assignees, customers,
+ * estimate) but starts fresh: no comments, activity/history rows, or worklogs.
  */
 export async function POST(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();
@@ -40,11 +42,18 @@ export async function POST(req: NextRequest, context: RouteContext) {
     );
   }
 
+  const access = await getTaskAccessContext(taskId, user.id);
+  if (!access) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
+  if (!canWriteInWorkspace(access.workspace?.role ?? "viewer")) {
+    return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+  }
+
   const [current] = await db
     .select({
       boardId: tasks.boardId,
       columnId: tasks.columnId,
-      workspaceId: tasks.workspaceId,
       title: tasks.title,
     })
     .from(tasks)
@@ -53,29 +62,6 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
   if (!current) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
-  }
-
-  let effectiveWorkspaceId = current.workspaceId as string | null;
-  if (!effectiveWorkspaceId) {
-    const [b] = await db
-      .select({ workspaceId: boards.workspaceId })
-      .from(boards)
-      .where(eq(boards.id, current.boardId))
-      .limit(1);
-    effectiveWorkspaceId = b?.workspaceId ?? null;
-  }
-
-  if (!effectiveWorkspaceId) {
-    return NextResponse.json({ ok: false, error: "Workspace not found for task" }, { status: 400 });
-  }
-
-  const workspace = await validateWorkspaceAccess(user.id, effectiveWorkspaceId);
-  if (!workspace) {
-    return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
-  }
-
-  if (!canWriteInWorkspace(workspace.role)) {
-    return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
   }
 
   const targetColumnId = parsed.data.columnId ?? current.columnId;

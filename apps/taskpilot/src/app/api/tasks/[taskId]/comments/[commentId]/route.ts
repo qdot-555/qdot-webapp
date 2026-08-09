@@ -71,6 +71,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
           orgId,
           workspaceId: access.task.workspaceId ?? null,
           createdByUserId: user.id,
+          taskId,
         })
       : [];
 

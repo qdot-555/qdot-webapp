@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { Check, ChevronsUpDown, Loader2, MapPin } from "lucide-react";
+import { Check, ChevronsUpDown, MapPin } from "lucide-react";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Badge } from "@/components/ui/badge";
 import {
   Select,
@@ -227,8 +228,7 @@ export function LocationFields({
                 disabled={disabled}
               />
               {isLookingUp && (
-                <Loader2
-                  className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground"
+                <LoadingSpinner size="sm" className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
                   aria-hidden
                 />
               )}

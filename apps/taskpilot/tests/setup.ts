@@ -44,4 +44,3 @@ beforeEach(() => {
     invitations: new Map(),
   };
 });
-

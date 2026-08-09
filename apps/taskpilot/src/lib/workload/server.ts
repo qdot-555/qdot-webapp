@@ -2,6 +2,7 @@ import { db } from "@/data/store";
 import { boards, columns, memberships, profiles, workloadCapacityProfiles, workspaces } from "@/db/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { WorkspaceContext } from "@/lib/auth";
+import { canViewAllTasks } from "@/lib/auth/roles";
 import { getUtcWorkloadBounds } from "@/lib/workload/bucketing";
 import type {
   WorkloadAssigneeRow,
@@ -278,6 +279,8 @@ export async function fetchWorkloadForWorkspace(params: {
   workspace: WorkspaceContext;
   filters: WorkloadFilters;
   now: Date;
+  /** Authenticated viewer — used to self-scope members/viewers. */
+  viewerUserId: string;
 }): Promise<{
   assignees: WorkloadAssigneeRow[];
   summary: {
@@ -329,9 +332,12 @@ export async function fetchWorkloadForWorkspace(params: {
     windowEndUtc: string;
   };
 }> {
-  const { workspace, filters, now } = params;
-  const { boardId, assigneeUserId, priority, includeZeroTaskMembers, includeCompleted, rangePreset, granularity } =
-    filters;
+  const { workspace, filters, now, viewerUserId } = params;
+  const canSeeAll = canViewAllTasks(workspace.role);
+  // Members/viewers are locked to their own assignee slice (cannot inspect peers or unassigned).
+  const assigneeUserId = canSeeAll ? filters.assigneeUserId : viewerUserId;
+  const { boardId, priority, includeCompleted, rangePreset, granularity } = filters;
+  const includeZeroTaskMembers = canSeeAll ? filters.includeZeroTaskMembers : false;
   const { startOfTodayUtc, windowEndUtc } = getUtcWorkloadBounds(now);
   const startOfTodayIso = startOfTodayUtc.toISOString();
   const windowEndIso = windowEndUtc.toISOString();
@@ -342,13 +348,16 @@ export async function fetchWorkloadForWorkspace(params: {
   const intervalSql = granularity === "week" ? sql.raw("'7 days'") : sql.raw("'1 day'");
 
   const boardFilter = boardId ? sql`AND b.id = ${boardId}::uuid` : sql``;
-  const assigneeFilter = assigneeUserId ? sql`AND t.assignee_user_id = ${assigneeUserId}::uuid` : sql``;
+  const assigneeExistsFilter = assigneeUserId
+    ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${assigneeUserId}::uuid)`
+    : sql``;
+  const assigneeJoinFilter = assigneeUserId ? sql`AND ta.user_id = ${assigneeUserId}::uuid` : sql``;
   const priorityFilter = priority ? sql`AND t.priority = ${priority}` : sql``;
   const completionScopeFilter = includeCompleted ? sql`` : sql`AND t.completed_at IS NULL`;
 
   const aggResult = await db.execute<SqlAggRow>(sql`
     SELECT
-      t.assignee_user_id::text AS assignee_user_id,
+      ta.user_id::text AS assignee_user_id,
       COUNT(*)::int AS total_in_scope,
       COUNT(*) FILTER (WHERE t.completed_at IS NULL)::int AS open_total,
       COUNT(*) FILTER (
@@ -375,27 +384,30 @@ export async function fetchWorkloadForWorkspace(params: {
       COUNT(*) FILTER (WHERE t.completed_at IS NULL AND t.priority = 'urgent')::int AS p_urgent
     FROM tasks t
     INNER JOIN boards b ON b.id = t.board_id
+    INNER JOIN task_assignees ta ON ta.task_id = t.id
     WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-      AND t.assignee_user_id IS NOT NULL
       ${boardFilter}
-      ${assigneeFilter}
+      ${assigneeJoinFilter}
       ${priorityFilter}
       ${completionScopeFilter}
-    GROUP BY t.assignee_user_id
+    GROUP BY ta.user_id
   `);
   const aggRows = Array.from(aggResult) as unknown as SqlAggRow[];
 
-  const unassignedResult = await db.execute<{ c: number }>(sql`
-    SELECT COUNT(*) FILTER (WHERE t.completed_at IS NULL)::int AS c
-    FROM tasks t
-    INNER JOIN boards b ON b.id = t.board_id
-    WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-      AND t.assignee_user_id IS NULL
-      ${boardFilter}
-      ${priorityFilter}
-      ${completionScopeFilter}
-  `);
-  const unassignedOpen = Number((Array.from(unassignedResult)[0] as { c: number } | undefined)?.c ?? 0);
+  let unassignedOpen = 0;
+  if (canSeeAll) {
+    const unassignedResult = await db.execute<{ c: number }>(sql`
+      SELECT COUNT(*) FILTER (WHERE t.completed_at IS NULL)::int AS c
+      FROM tasks t
+      INNER JOIN boards b ON b.id = t.board_id
+      WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id)
+        ${boardFilter}
+        ${priorityFilter}
+        ${completionScopeFilter}
+    `);
+    unassignedOpen = Number((Array.from(unassignedResult)[0] as { c: number } | undefined)?.c ?? 0);
+  }
 
   const byUserId = new Map<string, SqlAggRow>();
   for (const row of aggRows) byUserId.set(row.assignee_user_id, row);
@@ -453,7 +465,7 @@ export async function fetchWorkloadForWorkspace(params: {
     SELECT *
     FROM (
       SELECT
-        t.assignee_user_id::text AS assignee_user_id,
+        ta.user_id::text AS assignee_user_id,
         t.id::text AS id,
         t.title AS title,
         b.id::text AS board_id,
@@ -465,7 +477,7 @@ export async function fetchWorkloadForWorkspace(params: {
         t.due_date::text AS due_date,
         t.completed_at::text AS completed_at,
         ROW_NUMBER() OVER (
-          PARTITION BY t.assignee_user_id
+          PARTITION BY ta.user_id
           ORDER BY
             CASE
               WHEN t.completed_at IS NULL AND t.due_date IS NOT NULL AND t.due_date < ${startOfTodayIso}::timestamptz
@@ -480,11 +492,11 @@ export async function fetchWorkloadForWorkspace(params: {
       FROM tasks t
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN columns c ON c.id = t.column_id
-      LEFT JOIN profiles p ON p.user_id = t.assignee_user_id
+      INNER JOIN task_assignees ta ON ta.task_id = t.id
+      LEFT JOIN profiles p ON p.user_id = ta.user_id
       WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-        AND t.assignee_user_id IS NOT NULL
         ${boardFilter}
-        ${assigneeFilter}
+        ${assigneeJoinFilter}
         ${priorityFilter}
         ${completionScopeFilter}
     ) ranked
@@ -570,7 +582,7 @@ export async function fetchWorkloadForWorkspace(params: {
         INNER JOIN boards b ON b.id = t.board_id
         WHERE b.workspace_id = ${workspace.workspaceId}::uuid
           ${boardFilter}
-          ${assigneeFilter}
+          ${assigneeExistsFilter}
           ${priorityFilter}
           AND t.created_at < gs.bucket_start + ${intervalSql}::interval
           AND (t.completed_at IS NULL OR t.completed_at >= gs.bucket_start + ${intervalSql}::interval)
@@ -581,7 +593,7 @@ export async function fetchWorkloadForWorkspace(params: {
         INNER JOIN boards b ON b.id = t.board_id
         WHERE b.workspace_id = ${workspace.workspaceId}::uuid
           ${boardFilter}
-          ${assigneeFilter}
+          ${assigneeExistsFilter}
           ${priorityFilter}
           AND t.created_at < gs.bucket_start + ${intervalSql}::interval
           AND (t.completed_at IS NULL OR t.completed_at >= gs.bucket_start + ${intervalSql}::interval)
@@ -594,7 +606,7 @@ export async function fetchWorkloadForWorkspace(params: {
         INNER JOIN boards b ON b.id = t.board_id
         WHERE b.workspace_id = ${workspace.workspaceId}::uuid
           ${boardFilter}
-          ${assigneeFilter}
+          ${assigneeExistsFilter}
           ${priorityFilter}
           AND t.completed_at IS NOT NULL
           AND t.completed_at >= gs.bucket_start
@@ -606,7 +618,7 @@ export async function fetchWorkloadForWorkspace(params: {
         INNER JOIN boards b ON b.id = t.board_id
         WHERE b.workspace_id = ${workspace.workspaceId}::uuid
           ${boardFilter}
-          ${assigneeFilter}
+          ${assigneeExistsFilter}
           ${priorityFilter}
           AND t.created_at >= gs.bucket_start
           AND t.created_at < gs.bucket_start + ${intervalSql}::interval
@@ -637,7 +649,7 @@ export async function fetchWorkloadForWorkspace(params: {
     INNER JOIN boards b ON b.id = t.board_id
     WHERE b.workspace_id = ${workspace.workspaceId}::uuid
       ${boardFilter}
-      ${assigneeFilter}
+      ${assigneeExistsFilter}
       ${priorityFilter}
       AND w.started_at >= ${rangeStartIso}::timestamptz
       AND w.started_at <= ${timeTrendEndIso}::timestamptz
@@ -661,7 +673,7 @@ export async function fetchWorkloadForWorkspace(params: {
     LEFT JOIN profiles p ON p.user_id = w.author_user_id
     WHERE b.workspace_id = ${workspace.workspaceId}::uuid
       ${boardFilter}
-      ${assigneeFilter}
+      ${assigneeExistsFilter}
       ${priorityFilter}
       AND w.started_at >= ${rangeStartIso}::timestamptz
       AND w.started_at <= ${timeTrendEndIso}::timestamptz
@@ -688,7 +700,7 @@ export async function fetchWorkloadForWorkspace(params: {
         INNER JOIN boards b ON b.id = t.board_id
         WHERE b.workspace_id = ${workspace.workspaceId}::uuid
           ${boardFilter}
-          ${assigneeFilter}
+          ${assigneeExistsFilter}
           ${priorityFilter}
           AND w.started_at >= gs.bucket_start
           AND w.started_at < gs.bucket_start + ${intervalSql}::interval
@@ -722,7 +734,7 @@ export async function fetchWorkloadForWorkspace(params: {
     INNER JOIN boards b ON b.id = t.board_id
     WHERE b.workspace_id = ${workspace.workspaceId}::uuid
       ${boardFilter}
-      ${assigneeFilter}
+      ${assigneeExistsFilter}
       ${priorityFilter}
       AND w.started_at >= ${rangeStartIso}::timestamptz
       AND w.started_at <= ${timeTrendEndIso}::timestamptz
@@ -891,8 +903,8 @@ export async function fetchWorkloadDrilldown(params: {
   const boardFilter = filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``;
   const assigneeFilter =
     assigneeUserId === null
-      ? sql`AND t.assignee_user_id IS NULL`
-      : sql`AND t.assignee_user_id = ${assigneeUserId}::uuid`;
+      ? sql`AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id)`
+      : sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${assigneeUserId}::uuid)`;
   const priorityFilter = filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``;
   const includeCompletedFilter = filters.includeCompleted ? sql`` : sql`AND t.completed_at IS NULL`;
 
@@ -919,7 +931,7 @@ export async function fetchWorkloadDrilldown(params: {
     }
   })();
 
-  const result = await db.execute<SqlDrilldownRow>(sql`
+  const result = await db.execute<Omit<SqlDrilldownRow, "assignee_user_id" | "assignee_display_name" | "assignee_avatar_url">>(sql`
     SELECT
       t.id::text AS id,
       t.title AS title,
@@ -927,16 +939,12 @@ export async function fetchWorkloadDrilldown(params: {
       b.name AS board_name,
       c.id::text AS column_id,
       c.name AS column_name,
-      t.assignee_user_id::text AS assignee_user_id,
-      p.display_name AS assignee_display_name,
-      p.avatar_url AS assignee_avatar_url,
       t.priority::text AS priority,
       t.due_date::text AS due_date,
       t.completed_at::text AS completed_at
     FROM tasks t
     INNER JOIN boards b ON b.id = t.board_id
     INNER JOIN columns c ON c.id = t.column_id
-    LEFT JOIN profiles p ON p.user_id = t.assignee_user_id
     WHERE b.workspace_id = ${workspace.workspaceId}::uuid
       ${boardFilter}
       ${assigneeFilter}
@@ -955,16 +963,29 @@ export async function fetchWorkloadDrilldown(params: {
     LIMIT ${limit}
   `);
 
-  const rows = Array.from(result) as unknown as SqlDrilldownRow[];
-  const first = rows[0];
-  const assignee: WorkloadDrilldownAssignee =
-    assigneeUserId === null
-      ? { userId: null, displayName: "Unassigned", avatarUrl: null }
-      : {
-          userId: assigneeUserId,
-          displayName: first?.assignee_display_name ?? null,
-          avatarUrl: first?.assignee_avatar_url ?? null,
-        };
+  const rows = Array.from(result) as unknown as Omit<
+    SqlDrilldownRow,
+    "assignee_user_id" | "assignee_display_name" | "assignee_avatar_url"
+  >[];
+
+  let assignee: WorkloadDrilldownAssignee;
+  if (assigneeUserId === null) {
+    assignee = { userId: null, displayName: "Unassigned", avatarUrl: null };
+  } else {
+    const [prof] = await db
+      .select({
+        displayName: profiles.displayName,
+        avatarUrl: profiles.avatarUrl,
+      })
+      .from(profiles)
+      .where(eq(profiles.userId, assigneeUserId))
+      .limit(1);
+    assignee = {
+      userId: assigneeUserId,
+      displayName: prof?.displayName ?? null,
+      avatarUrl: prof?.avatarUrl ?? null,
+    };
+  }
 
   return {
     assignee,
@@ -975,8 +996,8 @@ export async function fetchWorkloadDrilldown(params: {
       boardName: row.board_name,
       columnId: row.column_id,
       columnName: row.column_name,
-      assigneeUserId: row.assignee_user_id,
-      assigneeDisplayName: row.assignee_display_name,
+      assigneeUserId: assignee.userId,
+      assigneeDisplayName: assignee.displayName,
       priority: row.priority,
       dueDate: row.due_date,
       completedAt: row.completed_at,

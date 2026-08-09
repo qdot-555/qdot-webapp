@@ -18,6 +18,7 @@ const BodySchema = z.object({
 /**
  * POST /api/boards/[boardId]/clone
  * Duplicate board in the active workspace (columns, workflow, labels; tasks optional, default on).
+ * Cloned tasks start fresh: no comments, activity/history rows, or worklogs are copied.
  */
 export async function POST(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();

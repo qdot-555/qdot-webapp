@@ -12,6 +12,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import HeaderActions from "@/components/HeaderActions";
+import GlobalSearch from "@/components/search/GlobalSearch";
 import { getSettingsPageMeta } from "@/lib/settings-page-meta";
 import { cn } from "@/lib/utils";
 import SettingsSidebar from "./SettingsSidebar";
@@ -20,12 +21,14 @@ interface SettingsLayoutClientProps {
   children: React.ReactNode;
   userName: string;
   userEmail: string;
+  avatarUrl?: string | null;
 }
 
 export default function SettingsLayoutClient({
   children,
   userName,
   userEmail,
+  avatarUrl,
 }: SettingsLayoutClientProps) {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -33,7 +36,9 @@ export default function SettingsLayoutClient({
   const isOverview = pathname === "/settings";
 
   return (
-    <div className="flex h-screen overflow-hidden bg-muted/30">
+    // contain-paint keeps tall `main` content from expanding the document
+    // scrollport (which would show a second window scrollbar beside `main`).
+    <div className="flex h-dvh overflow-hidden contain-paint bg-muted/30">
       {/* Desktop Sidebar */}
       <div className="hidden md:flex md:w-72 md:flex-col md:border-r md:border-sidebar-border md:bg-sidebar">
         <SettingsSidebar />
@@ -102,7 +107,16 @@ export default function SettingsLayoutClient({
               )}
             </div>
 
-            <HeaderActions userName={userName} userEmail={userEmail} showWelcome={false} />
+            <div className="min-w-0 flex-1 px-2 md:max-w-sm">
+              <GlobalSearch />
+            </div>
+
+            <HeaderActions
+              userName={userName}
+              userEmail={userEmail}
+              avatarUrl={avatarUrl}
+              showWelcome={false}
+            />
           </div>
 
           {!isOverview ? (
@@ -121,7 +135,7 @@ export default function SettingsLayoutClient({
           ) : null}
         </header>
 
-        <main className="flex-1 overflow-y-auto">
+        <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
           <div className="mx-auto w-full max-w-6xl px-4 py-5 lg:px-8 lg:py-6">
             {children}
           </div>

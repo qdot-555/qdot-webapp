@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useState, useEffect, useCallback, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2, Mail } from "lucide-react";
+import { Mail } from "lucide-react";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AuthOAuthButtons } from "@/components/auth/AuthOAuthButtons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -285,7 +286,8 @@ function SignupPageContent() {
           toast.success("Account created successfully!");
         }
 
-        // Show loading overlay and redirect to intended destination or onboarding
+        // Overlay owns the wait — clear submit spinner in the same turn.
+        setIsLoading(false);
         setIsAuthSuccess(true);
         setAuthLoadingStep("loading-workspace");
 
@@ -480,7 +482,7 @@ function SignupPageContent() {
                     />
                     {isCheckingEmail && (
                       <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                        <LoadingSpinner size="sm" className="text-muted-foreground" />
                       </div>
                     )}
                   </div>
@@ -604,16 +606,11 @@ function SignupPageContent() {
               <Button
                 type="submit"
                 className="w-full"
-                disabled={isLoading || isCheckingEmail || !agreedToTerms}
+                disabled={isCheckingEmail || !agreedToTerms}
+                loading={isLoading}
+                loadingText="Creating account…"
               >
-                {isLoading ? (
-                  <span className="flex items-center gap-2">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Creating account...
-                  </span>
-                ) : (
-                  "Create Account"
-                )}
+                Create Account
               </Button>
             </form>
 

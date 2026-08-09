@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import { API_ERRORS } from "@/lib/constants";
@@ -35,6 +35,7 @@ export function useTasksReport({ orgId, query }: Options) {
   return useQuery({
     queryKey: reportKeys.tasks(orgId ?? "", query.toString()),
     enabled: !!orgId,
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       apiClient.get<ReportSuccessResponse<TasksReportData>>(
         withQuery(API.ORG_REPORT_TASKS(orgId!), query),
@@ -47,6 +48,7 @@ export function useWorklogReport({ orgId, query }: Options) {
   return useQuery({
     queryKey: reportKeys.worklog(orgId ?? "", query.toString()),
     enabled: !!orgId,
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       apiClient.get<ReportSuccessResponse<WorklogReportData>>(
         withQuery(API.ORG_REPORT_WORKLOG(orgId!), query),
@@ -59,6 +61,7 @@ export function useProductivityReport({ orgId, query }: Options) {
   return useQuery({
     queryKey: reportKeys.productivity(orgId ?? "", query.toString()),
     enabled: !!orgId,
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       apiClient.get<ReportSuccessResponse<ProductivityReportData>>(
         withQuery(API.ORG_REPORT_PRODUCTIVITY(orgId!), query),
@@ -71,6 +74,7 @@ export function useAuditReport({ orgId, query }: Options) {
   return useQuery({
     queryKey: reportKeys.audit(orgId ?? "", query.toString()),
     enabled: !!orgId,
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       apiClient.get<ReportSuccessResponse<AuditReportData>>(
         withQuery(API.ORG_REPORT_AUDIT(orgId!), query),
@@ -83,6 +87,7 @@ export function useCustomersReport({ orgId, query }: Options) {
   return useQuery({
     queryKey: reportKeys.customers(orgId ?? "", query.toString()),
     enabled: !!orgId,
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       apiClient.get<ReportSuccessResponse<CustomersReportData>>(
         withQuery(API.ORG_REPORT_CUSTOMERS(orgId!), query),
@@ -95,6 +100,7 @@ export function useMembersReport({ orgId, query }: Options) {
   return useQuery({
     queryKey: reportKeys.members(orgId ?? "", query.toString()),
     enabled: !!orgId,
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       apiClient.get<ReportSuccessResponse<MembersReportData>>(
         withQuery(API.ORG_REPORT_MEMBERS(orgId!), query),
