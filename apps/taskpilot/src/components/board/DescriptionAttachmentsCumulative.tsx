@@ -114,7 +114,7 @@ export function DescriptionAttachmentsCumulative({
           <li
             key={a.id}
             className={cn(
-              "flex max-w-full items-center gap-2 rounded-md border bg-muted/40 px-2 py-1",
+              "flex max-w-full items-center gap-2 rounded-md border bg-muted/40 px-2 py-1.5",
               removingId === a.id && "opacity-60"
             )}
           >
