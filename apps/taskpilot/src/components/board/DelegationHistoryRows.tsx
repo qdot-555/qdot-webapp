@@ -1,10 +1,22 @@
 "use client";
 
+import { useState } from "react";
 import { UserMinus, UserPlus } from "lucide-react";
 import { formatRelativeTime } from "@/lib/format-relative-time";
 import { diffAssignees } from "@/lib/tasks/assignees";
+import type { PreviewMode } from "@/lib/files/preview";
+import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
 import type { DelegationEntry, DelegationPerson, DelegationRelatedChangeValue } from "./board-types";
 import { AttachmentLink } from "./AttachmentLink";
+
+type PreviewTarget = {
+  fileName: string;
+  downloadUrl: string;
+  previewUrl: string;
+  previewMode: Exclude<PreviewMode, "none">;
+  storageProvider?: string;
+  externalUrl?: string | null;
+};
 
 const RELATED_LABELS: Record<string, string> = {
   title: "Title",
@@ -33,6 +45,7 @@ export function DelegationHistoryRow({
   readonly entry: DelegationEntry;
   readonly isLast: boolean;
 }) {
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
   const fromIds = entry.fromAssignees.map((p) => p.userId);
   const toIds = entry.toAssignees.map((p) => p.userId);
   const { added, removed } = diffAssignees(fromIds, toIds);
@@ -139,8 +152,10 @@ export function DelegationHistoryRow({
                 <AttachmentLink
                   fileName={att.fileName}
                   downloadUrl={att.downloadUrl}
+                  contentType={att.contentType}
                   storageProvider={att.storageProvider}
                   externalUrl={att.externalUrl}
+                  onPreview={setPreview}
                 />
               </li>
             ))}
@@ -153,6 +168,17 @@ export function DelegationHistoryRow({
           {formatRelativeTime(entry.createdAt)}
         </p>
       </div>
+
+      <FilePreviewDialog
+        open={!!preview}
+        onOpenChange={(o) => !o && setPreview(null)}
+        fileName={preview?.fileName ?? ""}
+        previewMode={preview?.previewMode ?? "none"}
+        previewUrl={preview?.previewUrl ?? ""}
+        downloadUrl={preview?.downloadUrl}
+        storageProvider={preview?.storageProvider}
+        externalUrl={preview?.externalUrl}
+      />
     </div>
   );
 }

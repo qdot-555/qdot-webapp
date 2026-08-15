@@ -26,6 +26,11 @@ import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 import { formatDbError, reindexAfterColumnChange } from "@/lib/tasks/move";
 import { syncTaskCustomers, validateTaskCustomerIds } from "@/lib/tasks/customers";
 import {
+  deleteExplorerEntriesForTask,
+  indexAttachmentsAfterCommit,
+  syncExplorerForTaskCustomers,
+} from "@/lib/files/index-writer";
+import {
   assigneeSetsEqual,
   diffAssignees,
   loadAssigneeUserIdsForTask,
@@ -352,15 +357,20 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     const needsWriteTx =
       assigneesChanged || shouldRecordDescriptionHistory || customerIds !== undefined;
 
+    let newDescriptionAttachmentIds: string[] = [];
+    let newDelegationAttachmentIds: string[] = [];
+    let customersSynced: string[] | undefined;
+
     if (needsWriteTx) {
       await db.transaction(async (tx) => {
         await tx.update(tasks).set(updateData).where(eq(tasks.id, taskId));
         if (customerIds !== undefined) {
           await syncTaskCustomers(tx, taskId, customerIds);
+          customersSynced = customerIds;
         }
         if (assigneesChanged) {
           await syncTaskAssignees(tx, taskId, nextAssigneeIds);
-          await insertDelegationHistoryWithAttachments(tx, {
+          const del = await insertDelegationHistoryWithAttachments(tx, {
             taskId,
             fromAssigneeUserIds: oldAssigneeIds,
             toAssigneeUserIds: nextAssigneeIds,
@@ -379,9 +389,10 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
               sizeBytes: a.sizeBytes,
             })),
           });
+          newDelegationAttachmentIds = del.attachmentIds;
         }
         if (shouldRecordDescriptionHistory) {
-          await insertDescriptionHistoryWithAttachments(tx, {
+          const desc = await insertDescriptionHistoryWithAttachments(tx, {
             taskId,
             editedByUserId: user.id,
             previousText: curDesc,
@@ -398,6 +409,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
               sizeBytes: a.sizeBytes,
             })),
           });
+          newDescriptionAttachmentIds = desc.attachmentIds;
         }
         if (shouldSyncDescriptionMentions) {
           newDescriptionMentionKeys = await syncMentions(
@@ -415,6 +427,28 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       });
     } else {
       await db.update(tasks).set(updateData).where(eq(tasks.id, taskId));
+    }
+
+    try {
+      if (newDescriptionAttachmentIds.length > 0) {
+        await indexAttachmentsAfterCommit({
+          taskId,
+          kind: "description",
+          attachmentIds: newDescriptionAttachmentIds,
+        });
+      }
+      if (newDelegationAttachmentIds.length > 0) {
+        await indexAttachmentsAfterCommit({
+          taskId,
+          kind: "delegation",
+          attachmentIds: newDelegationAttachmentIds,
+        });
+      }
+      if (customersSynced !== undefined) {
+        await syncExplorerForTaskCustomers(taskId, customersSynced);
+      }
+    } catch (explorerErr) {
+      console.error("[file-explorer] index after task update failed", explorerErr);
     }
 
     if (newDescriptionMentionKeys.size > 0) {
@@ -467,6 +501,12 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ tas
       .limit(1);
     if (current.length === 0) return NextResponse.json({ ok: true });
     const fromColumnId = current[0].columnId as string;
+
+    try {
+      await deleteExplorerEntriesForTask(taskId);
+    } catch (explorerErr) {
+      console.error("[file-explorer] teardown on task delete failed", explorerErr);
+    }
 
     await db.delete(tasks).where(eq(tasks.id, taskId));
 

@@ -119,9 +119,9 @@ export function BoardToolbar({
   const searchRef = searchInputRef ?? internalSearchRef;
 
   return (
-    <div className="flex flex-col gap-2 border-b bg-background p-4 pb-3 sm:p-6 sm:pb-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
+    <div className="flex flex-col gap-2 border-b bg-background p-3 pb-2.5 sm:px-5 sm:pt-4 sm:pb-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
           {readOnly ? (
             <Link
               href="/portal"
@@ -145,7 +145,7 @@ export function BoardToolbar({
               size="sm"
               onClick={onAddTask}
               data-tour="board-add-task"
-              className="shrink-0 shadow-sm hover:shadow-md transition-shadow"
+              className="shrink-0"
             >
               <Plus className="h-4 w-4 mr-1.5" />
               Add task
@@ -195,7 +195,7 @@ export function BoardToolbar({
             <div
               role="group"
               aria-label="Card density"
-              className="inline-flex h-9 shrink-0 items-center rounded-lg border bg-muted/40 p-0.5 shadow-sm"
+              className="inline-flex h-9 shrink-0 items-center rounded-lg border border-border bg-muted/40 p-0.5"
             >
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -284,13 +284,17 @@ export function BoardToolbar({
       </div>
 
       {showKeyboardHints ? (
-        <p className="hidden text-[11px] text-muted-foreground sm:block">
+        <p className="hidden text-[10px] text-muted-foreground/80 sm:block">
           <span className="sr-only">Keyboard shortcuts: </span>
           Press{" "}
-          <kbd className="rounded border bg-muted px-1 py-0.5 font-mono text-[10px]">/</kbd> to
-          search,{" "}
-          <kbd className="rounded border bg-muted px-1 py-0.5 font-mono text-[10px]">n</kbd> for new
-          task
+          <kbd className="rounded border border-border/60 bg-muted px-1 py-0.5 font-mono text-[10px]">
+            /
+          </kbd>{" "}
+          to search,{" "}
+          <kbd className="rounded border border-border/60 bg-muted px-1 py-0.5 font-mono text-[10px]">
+            n
+          </kbd>{" "}
+          for new task
         </p>
       ) : null}
 

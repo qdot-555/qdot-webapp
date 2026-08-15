@@ -59,7 +59,7 @@ export async function insertDelegationHistoryWithAttachments(
     relatedChanges: Record<string, unknown> | null;
     attachments: DelegationAttachmentRowInput[];
   }
-): Promise<string> {
+): Promise<{ historyId: string; attachmentIds: string[] }> {
   const {
     taskId,
     fromAssigneeUserIds,
@@ -86,22 +86,27 @@ export async function insertDelegationHistoryWithAttachments(
     .returning({ id: taskDelegationHistory.id });
 
   const historyId = row.id;
+  const attachmentIds: string[] = [];
 
   for (const att of attachments) {
-    await tx.insert(taskDelegationAttachment).values({
-      delegationHistoryId: historyId,
-      storagePath: att.storagePath,
-      storageProvider: att.storageProvider ?? "supabase",
-      storageConnectionId: att.storageConnectionId ?? null,
-      externalFileId: att.externalFileId ?? null,
-      externalUrl: att.externalUrl ?? null,
-      checksum: att.checksum ?? null,
-      fileName: att.fileName,
-      contentType: att.contentType,
-      sizeBytes: att.sizeBytes,
-      uploadedByUserId: delegatedByUserId,
-    });
+    const [inserted] = await tx
+      .insert(taskDelegationAttachment)
+      .values({
+        delegationHistoryId: historyId,
+        storagePath: att.storagePath,
+        storageProvider: att.storageProvider ?? "supabase",
+        storageConnectionId: att.storageConnectionId ?? null,
+        externalFileId: att.externalFileId ?? null,
+        externalUrl: att.externalUrl ?? null,
+        checksum: att.checksum ?? null,
+        fileName: att.fileName,
+        contentType: att.contentType,
+        sizeBytes: att.sizeBytes,
+        uploadedByUserId: delegatedByUserId,
+      })
+      .returning({ id: taskDelegationAttachment.id });
+    if (inserted?.id) attachmentIds.push(inserted.id);
   }
 
-  return historyId;
+  return { historyId, attachmentIds };
 }

@@ -369,16 +369,22 @@ export async function listConnectedForHealthCheck(): Promise<DecryptedStorageCon
 export async function getFolderMapEntry(
   connectionId: string,
   scopeType: string,
-  scopeId: string | null
+  scopeId: string | null,
+  scopeKey?: string | null
 ) {
   const conditions = [
     eq(storageFolderMap.connectionId, connectionId),
     eq(storageFolderMap.scopeType, scopeType),
   ];
-  if (scopeId) {
-    conditions.push(eq(storageFolderMap.scopeId, scopeId));
+  if (scopeKey) {
+    conditions.push(eq(storageFolderMap.scopeKey, scopeKey));
   } else {
-    conditions.push(sql`${storageFolderMap.scopeId} IS NULL`);
+    conditions.push(sql`${storageFolderMap.scopeKey} IS NULL`);
+    if (scopeId) {
+      conditions.push(eq(storageFolderMap.scopeId, scopeId));
+    } else {
+      conditions.push(sql`${storageFolderMap.scopeId} IS NULL`);
+    }
   }
   const [row] = await db
     .select()
@@ -392,16 +398,24 @@ export async function upsertFolderMapEntry(input: {
   connectionId: string;
   scopeType: string;
   scopeId: string | null;
+  scopeKey?: string | null;
   externalFolderId: string;
   externalFolderName: string;
 }): Promise<void> {
-  const existing = await getFolderMapEntry(input.connectionId, input.scopeType, input.scopeId);
+  const existing = await getFolderMapEntry(
+    input.connectionId,
+    input.scopeType,
+    input.scopeId,
+    input.scopeKey ?? null
+  );
   if (existing) {
     await db
       .update(storageFolderMap)
       .set({
         externalFolderId: input.externalFolderId,
         externalFolderName: input.externalFolderName,
+        scopeKey: input.scopeKey ?? existing.scopeKey,
+        scopeId: input.scopeId,
       })
       .where(eq(storageFolderMap.id, existing.id));
     return;
@@ -410,6 +424,7 @@ export async function upsertFolderMapEntry(input: {
     connectionId: input.connectionId,
     scopeType: input.scopeType,
     scopeId: input.scopeId,
+    scopeKey: input.scopeKey ?? null,
     externalFolderId: input.externalFolderId,
     externalFolderName: input.externalFolderName,
   });

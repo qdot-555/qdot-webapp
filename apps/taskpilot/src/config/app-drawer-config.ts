@@ -14,9 +14,11 @@ import {
   Building2,
   FileText,
   FileBarChart,
+  FolderOpen,
   type LucideIcon,
 } from "lucide-react";
 import { APP_ROUTES } from "@/lib/app-routes";
+import { FILE_EXPLORER_ENABLED_PUBLIC } from "@/lib/files/feature";
 
 // ============================================================================
 // Types
@@ -115,6 +117,15 @@ export const appDrawerItems: AppDrawerItem[] = [
     href: APP_ROUTES.REPORTS,
     color: appColors.red,
     enabled: true,
+  },
+  {
+    id: "files",
+    name: "Files",
+    description: "Customer files by financial year",
+    icon: FolderOpen,
+    href: APP_ROUTES.FILES,
+    color: appColors.teal,
+    enabled: FILE_EXPLORER_ENABLED_PUBLIC,
   },
   {
     id: "team",

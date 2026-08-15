@@ -24,3 +24,11 @@ export function canAccessOrgReports(role: OrgMembershipRole): boolean {
 export function canViewAllTasks(role: OrgMembershipRole): boolean {
   return role === "owner" || role === "admin";
 }
+
+/**
+ * True if the role may access the org File Explorer (customer → FY → files).
+ * Same gate as org-wide Reports.
+ */
+export function canAccessFileExplorer(role: OrgMembershipRole): boolean {
+  return role === "owner" || role === "admin";
+}

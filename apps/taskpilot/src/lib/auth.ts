@@ -3,9 +3,14 @@ import { cache } from "react";
 import { db } from "@/data/store";
 import { profiles, workspaces, memberships, organizations } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
-import { canAccessOrgReports, canViewAllTasks, type OrgMembershipRole } from "./auth/roles";
+import {
+  canAccessFileExplorer,
+  canAccessOrgReports,
+  canViewAllTasks,
+  type OrgMembershipRole,
+} from "./auth/roles";
 
-export { canAccessOrgReports, canViewAllTasks };
+export { canAccessOrgReports, canAccessFileExplorer, canViewAllTasks };
 export type { OrgMembershipRole };
 
 /**

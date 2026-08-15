@@ -16,7 +16,7 @@ const Params = z.object({
 
 type RouteContext = { params: Promise<{ taskId: string; attachmentId: string }> };
 
-export async function GET(_req: NextRequest, context: RouteContext) {
+export async function GET(req: NextRequest, context: RouteContext) {
   try {
     const user = await getServerUser();
     if (!user) {
@@ -24,6 +24,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     }
 
     const { taskId, attachmentId } = Params.parse(await context.params);
+    const inline = req.nextUrl.searchParams.get("inline") === "1";
 
     const access = await getTaskAccessContext(taskId, user.id);
     if (!access) {
@@ -83,10 +84,22 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       return NextResponse.redirect(download.url);
     }
 
+    const { isInlinePreviewContentType, safeContentTypeForInline } = await import(
+      "@/lib/files/preview"
+    );
+    const wantInline = inline && isInlinePreviewContentType(ref.contentType);
+    const contentType = wantInline
+      ? safeContentTypeForInline(ref.contentType)
+      : download.contentType;
+    const disposition = wantInline
+      ? `inline; filename="${encodeURIComponent(download.fileName || ref.fileName)}"`
+      : `attachment; filename="${encodeURIComponent(download.fileName || ref.fileName)}"`;
+
     const headers = new Headers({
-      "Content-Type": download.contentType,
+      "Content-Type": contentType,
       "Cache-Control": "no-store",
-      "Content-Disposition": `attachment; filename="${encodeURIComponent(download.fileName || ref.fileName)}"`,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Disposition": disposition,
     });
     if (download.contentLength != null) {
       headers.set("Content-Length", String(download.contentLength));

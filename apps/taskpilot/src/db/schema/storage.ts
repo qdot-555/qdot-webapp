@@ -6,7 +6,6 @@ import {
   boolean,
   smallint,
   index,
-  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { organizations } from "./organizations";
@@ -59,14 +58,18 @@ export const storageFolderMap = pgTable(
     connectionId: uuid("connection_id")
       .notNull()
       .references(() => storageConnections.id, { onDelete: "cascade" }),
-    scopeType: text("scope_type").notNull(), // root | workspace | board | staging
+    // root | workspace | board | staging | customers_root | customer | customer_fy
+    scopeType: text("scope_type").notNull(),
     scopeId: uuid("scope_id"),
+    /** Composite scopes e.g. customer_fy = `{customerId}:{fyKey}` */
+    scopeKey: text("scope_key"),
     externalFolderId: text("external_folder_id").notNull(),
     externalFolderName: text("external_folder_name"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("idx_storage_folder_map_connection").on(t.connectionId),
-    uniqueIndex("uq_storage_folder_map_scope").on(t.connectionId, t.scopeType, t.scopeId),
+    // Unique constraint with COALESCE is owned by drizzle/0046_file_explorer.sql
+    index("idx_storage_folder_map_scope_lookup").on(t.connectionId, t.scopeType, t.scopeKey),
   ]
 );

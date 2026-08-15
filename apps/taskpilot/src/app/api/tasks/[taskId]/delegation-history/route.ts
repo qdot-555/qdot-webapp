@@ -123,6 +123,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
         id: string;
         fileName: string;
         downloadUrl: string;
+        contentType?: string | null;
+        sizeBytes?: number;
         storageProvider?: string;
         externalUrl?: string | null;
       }[],
@@ -135,6 +137,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
           id: taskDelegationAttachment.id,
           delegationHistoryId: taskDelegationAttachment.delegationHistoryId,
           fileName: taskDelegationAttachment.fileName,
+          contentType: taskDelegationAttachment.contentType,
+          sizeBytes: taskDelegationAttachment.sizeBytes,
           storageProvider: taskDelegationAttachment.storageProvider,
           externalUrl: taskDelegationAttachment.externalUrl,
         })
@@ -155,6 +159,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
           id: a.id as string,
           fileName: a.fileName,
           downloadUrl: `/api/tasks/${taskId}/delegation-attachments/${a.id}`,
+          contentType: a.contentType,
+          sizeBytes: Number(a.sizeBytes ?? 0),
           storageProvider: a.storageProvider ?? "supabase",
           externalUrl: a.externalUrl,
         }));

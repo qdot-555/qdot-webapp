@@ -4,10 +4,21 @@ import { useState } from "react";
 import { FileText } from "lucide-react";
 import { formatRelativeTime } from "@/lib/format-relative-time";
 import { richTextToPlain } from "@/lib/richtext/serialize";
+import type { PreviewMode } from "@/lib/files/preview";
+import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
 import type { DescriptionHistoryEntry } from "./board-types";
 import { AttachmentLink } from "./AttachmentLink";
 
 const PREVIEW_LEN = 160;
+
+type PreviewTarget = {
+  fileName: string;
+  downloadUrl: string;
+  previewUrl: string;
+  previewMode: Exclude<PreviewMode, "none">;
+  storageProvider?: string;
+  externalUrl?: string | null;
+};
 
 function TextSnippet({ label, text }: { label: string; text: string | null }) {
   const [open, setOpen] = useState(false);
@@ -39,6 +50,8 @@ export function DescriptionHistoryRow({
   readonly entry: DescriptionHistoryEntry;
   readonly isLast: boolean;
 }) {
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
+
   return (
     <div className="relative flex gap-3 pb-3">
       {!isLast && <div className="absolute bottom-0 left-[11px] top-6 w-px bg-border" />}
@@ -60,8 +73,10 @@ export function DescriptionHistoryRow({
                 <AttachmentLink
                   fileName={att.fileName}
                   downloadUrl={att.downloadUrl}
+                  contentType={att.contentType}
                   storageProvider={att.storageProvider}
                   externalUrl={att.externalUrl}
+                  onPreview={setPreview}
                 />
               </li>
             ))}
@@ -74,6 +89,17 @@ export function DescriptionHistoryRow({
           {formatRelativeTime(entry.createdAt)}
         </p>
       </div>
+
+      <FilePreviewDialog
+        open={!!preview}
+        onOpenChange={(o) => !o && setPreview(null)}
+        fileName={preview?.fileName ?? ""}
+        previewMode={preview?.previewMode ?? "none"}
+        previewUrl={preview?.previewUrl ?? ""}
+        downloadUrl={preview?.downloadUrl}
+        storageProvider={preview?.storageProvider}
+        externalUrl={preview?.externalUrl}
+      />
     </div>
   );
 }

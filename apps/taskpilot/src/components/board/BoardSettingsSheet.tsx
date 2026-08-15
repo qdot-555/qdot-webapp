@@ -26,15 +26,6 @@ import { toast } from "sonner";
 type SheetColumn = { id: string; name: string; position: number; quickAddEnabled: boolean };
 type Transition = { fromColumnId: string; toColumnId: string };
 
-const COLUMN_ACCENT = [
-  "bg-primary/60",
-  "bg-blue-500",
-  "bg-emerald-500",
-  "bg-amber-500",
-  "bg-violet-500",
-  "bg-rose-500",
-] as const;
-
 export type BoardSettingsTab = "task-creation" | "move-rules";
 
 export type BoardSettingsSaveResult = {
@@ -436,7 +427,7 @@ export default function BoardSettingsSheet({
                       <p className="text-sm text-muted-foreground">No columns yet.</p>
                     ) : (
                       <ul className="space-y-2.5">
-                        {sortedColumns.map((col, index) => (
+                        {sortedColumns.map((col) => (
                           <li key={col.id} className="flex items-center gap-3">
                             <Checkbox
                               id={`sheet-qa-${col.id}`}
@@ -451,10 +442,7 @@ export default function BoardSettingsSheet({
                               }}
                             />
                             <span
-                              className={cn(
-                                "size-2 shrink-0 rounded-full",
-                                COLUMN_ACCENT[index % COLUMN_ACCENT.length]
-                              )}
+                              className="size-2 shrink-0 rounded-full bg-muted-foreground/40"
                               aria-hidden
                             />
                             <label

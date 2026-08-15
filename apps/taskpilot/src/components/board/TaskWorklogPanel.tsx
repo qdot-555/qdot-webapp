@@ -158,18 +158,13 @@ function TimeProgressHero({ summary }: { readonly summary: TaskTimeSummary }) {
   const hasEstimate = estimate > 0;
   const ratio = hasEstimate ? logged / estimate : 0;
   const isOver = hasEstimate && logged > estimate;
-  const isNear = hasEstimate && !isOver && ratio >= 0.9;
 
   const loggedPercent = hasEstimate ? Math.min(ratio, 1) * 100 : 0;
   const remainingPercent = hasEstimate ? Math.max(100 - loggedPercent, 0) : 0;
   const overByMinutes = isOver ? logged - estimate : 0;
   const percentLabel = hasEstimate ? `${Math.round(ratio * 100)}%` : null;
 
-  const loggedBarColor = isOver
-    ? "bg-red-500"
-    : isNear
-      ? "bg-amber-500"
-      : "bg-emerald-500";
+  const loggedBarColor = isOver ? "bg-destructive/70" : "bg-muted-foreground/45";
 
   return (
     <div className="space-y-3">

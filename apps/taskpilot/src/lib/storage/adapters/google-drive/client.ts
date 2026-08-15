@@ -218,6 +218,72 @@ export async function driveTrashFile(accessToken: string, fileId: string): Promi
   }
 }
 
+/** Create a Drive shortcut pointing at targetFileId inside parentId. */
+export async function driveCreateShortcut(
+  accessToken: string,
+  opts: {
+    name: string;
+    parentId: string;
+    targetFileId: string;
+    appProperties?: Record<string, string>;
+  }
+): Promise<DriveFileMeta> {
+  if (!isValidDriveId(opts.parentId) || !isValidDriveId(opts.targetFileId)) {
+    throw mapGoogleError(400, "invalid id", "Invalid Drive shortcut parent or target id");
+  }
+  return withRetry(async () => {
+    const body: Record<string, unknown> = {
+      name: opts.name,
+      mimeType: "application/vnd.google-apps.shortcut",
+      parents: [opts.parentId],
+      shortcutDetails: { targetId: opts.targetFileId },
+      ...(opts.appProperties ? { appProperties: opts.appProperties } : {}),
+    };
+    const res = await fetch(
+      `${DRIVE_API}/files?supportsAllDrives=true&fields=id,name,mimeType,webViewLink,parents,driveId`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      }
+    );
+    if (!res.ok) {
+      throw mapGoogleError(res.status, await res.text(), "Failed to create Drive shortcut");
+    }
+    return (await res.json()) as DriveFileMeta;
+  });
+}
+
+export async function driveRenameFile(
+  accessToken: string,
+  fileId: string,
+  name: string
+): Promise<DriveFileMeta> {
+  if (!isValidDriveId(fileId)) {
+    throw mapGoogleError(400, "invalid id", "Invalid Drive file id");
+  }
+  return withRetry(async () => {
+    const res = await fetch(
+      `${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,webViewLink,parents,driveId`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name }),
+      }
+    );
+    if (!res.ok) {
+      throw mapGoogleError(res.status, await res.text(), "Failed to rename Drive file");
+    }
+    return (await res.json()) as DriveFileMeta;
+  });
+}
+
 export async function driveListChildren(
   accessToken: string,
   parentId: string,

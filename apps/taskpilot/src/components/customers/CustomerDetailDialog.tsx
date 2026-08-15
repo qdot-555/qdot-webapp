@@ -2,11 +2,14 @@
 
 import { useState, type ComponentType, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { APP_ROUTES } from "@/lib/app-routes";
+import { FILE_EXPLORER_ENABLED_PUBLIC } from "@/lib/files/feature";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import {
   Building2,
   Copy,
+  FolderOpen,
   ListTodo,
   Mail,
   Phone,
@@ -39,6 +42,8 @@ type CustomerDetailDialogProps = {
   onOpenChange: (open: boolean) => void;
   /** Highlight this task in the linked-tasks list when present. */
   currentTaskId?: string | null;
+  /** Show Browse files header icon (owner/admin + feature flag). */
+  canBrowseFiles?: boolean;
 };
 
 function SectionHeading({
@@ -147,6 +152,8 @@ function CustomerDetailBody({
   currentTaskId,
   onNavigateTask,
   onEdit,
+  canBrowseFiles,
+  onBrowseFiles,
 }: {
   customer: CustomerData;
   tasks: CustomerLinkedTask[] | undefined;
@@ -154,6 +161,8 @@ function CustomerDetailBody({
   currentTaskId?: string | null;
   onNavigateTask: (task: CustomerLinkedTask) => void;
   onEdit: () => void;
+  canBrowseFiles?: boolean;
+  onBrowseFiles?: () => void;
 }) {
   const balanceLabel = balanceTypeOptions.find((o) => o.value === customer.balanceType)?.label;
   const showFinancial = Boolean(customer.openingBalance || customer.balanceType);
@@ -189,6 +198,19 @@ function CustomerDetailBody({
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1">
+          {canBrowseFiles ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              onClick={onBrowseFiles}
+              aria-label="Browse customer files"
+              title="Browse files"
+            >
+              <FolderOpen className="h-4 w-4" />
+            </Button>
+          ) : null}
           {customer.phoneNumber ? (
             <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
               <a href={`tel:${customer.phoneNumber}`} aria-label="Call customer">
@@ -343,6 +365,7 @@ export function CustomerDetailDialog({
   open,
   onOpenChange,
   currentTaskId,
+  canBrowseFiles = false,
 }: CustomerDetailDialogProps) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
@@ -405,6 +428,11 @@ export function CustomerDetailDialog({
               currentTaskId={currentTaskId}
               onNavigateTask={handleNavigateTask}
               onEdit={() => setEditOpen(true)}
+              canBrowseFiles={canBrowseFiles && FILE_EXPLORER_ENABLED_PUBLIC}
+              onBrowseFiles={() => {
+                onOpenChange(false);
+                router.push(APP_ROUTES.FILES_CUSTOMER(customer.id));
+              }}
             />
           )}
         </DialogContent>

@@ -35,7 +35,7 @@ export function DroppableColumn({
           : showDisabled
             ? "opacity-60 ring-2 ring-dashed ring-muted-foreground/40 cursor-not-allowed"
             : isOver
-              ? "bg-primary/5 ring-1 ring-inset ring-primary/20"
+              ? "bg-muted/70 ring-1 ring-inset ring-border"
               : ""
       }`}
     >

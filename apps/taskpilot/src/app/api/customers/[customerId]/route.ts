@@ -181,6 +181,18 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Customer not found" }, { status: 404 });
     }
 
+    const { customerHasExplorerEntries } = await import("@/lib/files/index-writer");
+    if (await customerHasExplorerEntries(customerId)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "This customer has files in the File Explorer. Remove task customer links or files before deleting.",
+        },
+        { status: 409 }
+      );
+    }
+
     await db.delete(customers).where(eq(customers.id, customerId));
 
     return NextResponse.json({ ok: true, message: "Customer deleted successfully" });

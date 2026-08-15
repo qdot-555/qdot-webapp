@@ -39,6 +39,7 @@ export default defineConfig({
             { text: 'Customers', link: '/using/customers' },
             { text: 'Profile & security', link: '/using/profile-and-security' },
             { text: 'File storage', link: '/using/storage-integration' },
+            { text: 'Files', link: '/using/files' },
           ],
         },
       ],

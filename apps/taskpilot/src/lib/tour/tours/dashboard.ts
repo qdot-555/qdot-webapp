@@ -33,7 +33,15 @@ export const dashboardTour: TourDefinition = {
       element: '[data-tour="dashboard-quick-actions"]',
       title: "Quick actions",
       description:
-        "Jump straight to Boards, Reports, Team workload, or Settings. These cards are the fastest way to reach each area of TaskPilot.",
+        "Jump straight to Boards, Files (admins), Reports, Team workload, or Settings. These cards are the fastest way to reach each area of TaskPilot.",
+      side: "top",
+    },
+    {
+      id: "dashboard-files",
+      element: '[data-tour="dashboard-files"]',
+      title: "Customer files",
+      description:
+        "Owners and admins can browse uploaded task files by customer and Indian financial year. Open a folder here, or jump in from a task or customer profile.",
       side: "top",
     },
     {

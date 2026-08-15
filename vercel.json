@@ -3,6 +3,6 @@
   "buildCommand": "yarn workspace taskpilot build",
   "outputDirectory": "apps/taskpilot/.next",
   "installCommand": "yarn install",
-  "framework": "nextjs"
+  "framework": "nextjs",
+  "crons": []
 }
-
