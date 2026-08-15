@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUser, getUserContext } from "@/lib/auth";
+import { canManageCustomers } from "@/lib/auth/roles";
 import { db } from "@/data/store";
 import { customers } from "@/db/schema";
-import { eq, and, or, ilike } from "drizzle-orm";
+import { eq, and, isNull, isNotNull } from "drizzle-orm";
 import { createCustomerSchema } from "@/lib/validations";
 import { customerSearchFields } from "@/lib/search/search-fields";
 
@@ -13,6 +14,7 @@ import { customerSearchFields } from "@/lib/search/search-fields";
  * Query parameters:
  * - search: Search by customer name, email, or company name
  * - isActive: Filter by active status (true/false)
+ * - status: "removed" to list removed customers (owner/admin only)
  */
 export async function GET(req: NextRequest) {
   const user = await getServerUser();
@@ -32,9 +34,22 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search");
     const isActiveParam = searchParams.get("isActive");
+    const status = searchParams.get("status");
 
     // Build conditions array
     const conditions = [eq(customers.workspaceId, ctx.activeWorkspace.id)];
+
+    if (status === "removed") {
+      if (!canManageCustomers(ctx.activeWorkspace.role)) {
+        return NextResponse.json(
+          { ok: false, error: "Only owners and admins can view removed customers." },
+          { status: 403 }
+        );
+      }
+      conditions.push(isNotNull(customers.removedAt));
+    } else {
+      conditions.push(isNull(customers.removedAt));
+    }
 
     // Add active filter if specified
     if (isActiveParam !== null) {

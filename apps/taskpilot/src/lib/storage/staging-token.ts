@@ -16,7 +16,7 @@ export interface StagingTokenPayload {
   handle: string;
   taskId: string;
   uploaderUserId: string;
-  kind: "description" | "delegation";
+  kind: "description" | "delegation" | "conversation";
   fileName: string;
   contentType: string;
   sizeBytes: number;

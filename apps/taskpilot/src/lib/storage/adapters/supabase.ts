@@ -20,9 +20,12 @@ export const ATTACHMENTS_BUCKET = "task-delegation-attachments";
 
 const DESCRIPTION_STAGING = "description-staging";
 const DELEGATION_STAGING = "staging";
+const CONVERSATION_STAGING = "conversation-staging";
 
 function stagingSegment(kind: StorageScope["kind"]): string {
-  return kind === "description" ? DESCRIPTION_STAGING : DELEGATION_STAGING;
+  if (kind === "description") return DESCRIPTION_STAGING;
+  if (kind === "conversation") return CONVERSATION_STAGING;
+  return DELEGATION_STAGING;
 }
 
 export function buildSupabaseStagingPath(

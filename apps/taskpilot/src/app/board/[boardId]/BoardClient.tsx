@@ -740,17 +740,18 @@ export default function BoardClient({
 
   const taskIdFromUrl = searchParams.get("task");
   const rawTaskTabFromUrl = searchParams.get("tab");
+  const messageIdFromUrl = searchParams.get("message");
   const taskSheetNavigation = resolveTaskSheetNavigation(rawTaskTabFromUrl);
   const taskTabFromUrl = taskSheetNavigation.tab;
   const [focusCommentsOnOpen, setFocusCommentsOnOpen] = useState(false);
 
-  // Latch focus intent before normalizing ?tab=comments → overview (avoids losing the signal).
+  // Latch focus intent before normalizing ?tab=comments|conversation → overview.
   useEffect(() => {
     if (!taskIdFromUrl) {
       setFocusCommentsOnOpen(false);
       return;
     }
-    if (rawTaskTabFromUrl === "comments") {
+    if (rawTaskTabFromUrl === "comments" || rawTaskTabFromUrl === "conversation") {
       setFocusCommentsOnOpen(true);
       setTaskQueryParam(taskIdFromUrl, "overview");
     }
@@ -759,14 +760,14 @@ export default function BoardClient({
   const handleCommentCountChange = useCallback((taskId: string, count: number) => {
     setItems((prev) =>
       prev.map((task) =>
-        task.id === taskId && (task.commentCount ?? 0) !== count
-          ? { ...task, commentCount: count }
+        task.id === taskId && (task.conversationMessageCount ?? 0) !== count
+          ? { ...task, conversationMessageCount: count }
           : task
       )
     );
     setEditingTask((current) =>
-      current?.id === taskId && (current.commentCount ?? 0) !== count
-        ? { ...current, commentCount: count }
+      current?.id === taskId && (current.conversationMessageCount ?? 0) !== count
+        ? { ...current, conversationMessageCount: count }
         : current
     );
   }, []);
@@ -1385,6 +1386,7 @@ export default function BoardClient({
           canManageWorkspace={canManageWorkflow}
           canAccessFileExplorer={FILE_EXPLORER_ENABLED_PUBLIC && !restrictedToAssigned && Boolean(boardOrgId)}
           onCommentCountChange={handleCommentCountChange}
+          focusMessageId={messageIdFromUrl}
           workflowTransitions={workflowTransitions}
         />
       )}

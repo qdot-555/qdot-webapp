@@ -215,6 +215,12 @@ CREATE POLICY tasks_update ON tasks
 | `Not Found` | 404 | Task doesn't exist |
 | `Validation Error` | 400 | Invalid input data |
 
+## Conversation
+
+Each task has one conversation thread (messages with optional file attachments). Mentions (`@`) notify members. History is kept on edit/delete. Conversation is not copied when a task or board is cloned.
+
+See [API Reference](/technical/api) — Conversation API contract v1 — for the portable JSON contract (web + mobile).
+
 ## Best Practices
 
 1. **Keep titles concise** - Under 100 characters

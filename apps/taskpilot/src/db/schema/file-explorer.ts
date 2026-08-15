@@ -26,7 +26,7 @@ export const fileExplorerEntries = pgTable(
       .references(() => customers.id, { onDelete: "restrict" }),
     fyKey: text("fy_key").notNull(),
     fyLabel: text("fy_label").notNull(),
-    attachmentKind: text("attachment_kind").notNull(), // description | delegation
+    attachmentKind: text("attachment_kind").notNull(), // description | delegation | conversation
     attachmentId: uuid("attachment_id").notNull(),
     taskId: uuid("task_id").notNull(),
     boardId: uuid("board_id").notNull(),

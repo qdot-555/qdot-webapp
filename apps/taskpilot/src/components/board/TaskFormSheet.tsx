@@ -84,7 +84,7 @@ import { DescriptionAttachmentsCumulative } from "@/components/board/Description
 import { StorageUploadHint } from "@/components/board/StorageUploadHint";
 import { TaskActivityTimeline } from "@/components/board/TaskActivityTimeline";
 import { TaskWorklogPanel } from "@/components/board/TaskWorklogPanel";
-import { TaskCommentsPanel } from "@/components/board/TaskCommentsPanel";
+import { TaskConversationPanel } from "@/components/board/TaskConversationPanel";
 import { MentionTextarea } from "@/components/mentions/MentionTextarea";
 import { RichTextEditor } from "@/components/richtext/RichTextEditor";
 import { RichTextContent } from "@/components/richtext/RichTextContent";
@@ -516,11 +516,12 @@ export type TaskFormSheetProps =
       onTaskTimeSummaryChange?: (taskId: string, summary: TaskTimeSummary) => void;
       initialTab?: TaskSheetTab;
       onTaskTabChange?: (tab: TaskSheetTab) => void;
-      /** When true (e.g. deep link from comment notification), scroll/focus comments in Overview. */
+      /** When true (e.g. deep link from conversation notification), scroll/focus conversation in Overview. */
       focusCommentsOnOpen?: boolean;
       onFocusCommentsConsumed?: () => void;
       canManageWorkspace?: boolean;
       onCommentCountChange?: (taskId: string, count: number) => void;
+      focusMessageId?: string | null;
       /** Board workflow edges; empty means unrestricted. */
       workflowTransitions?: TransitionEdge[];
       boardOrgId?: string;
@@ -1419,7 +1420,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       {editRecurrenceNotice}
       {isEdit && editTask ? (
         <div className="border-t border-border/60 pt-5">
-          <TaskCommentsPanel
+          <TaskConversationPanel
             taskId={editTask.id}
             readOnly={readOnly}
             currentUserId={props.currentUserId}
@@ -1430,9 +1431,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               setPendingCommentFocus(false);
               if (isEdit) props.onFocusCommentsConsumed?.();
             }}
-            onCommentCountChange={(count) => {
+            onMessageCountChange={(count) => {
               props.onCommentCountChange?.(editTask.id, count);
             }}
+            focusMessageId={isEdit ? props.focusMessageId : undefined}
           />
         </div>
       ) : null}
@@ -1994,7 +1996,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               <DialogTitle>Duplicate task</DialogTitle>
               <DialogDescription>
                 Copies the description, labels, assignees, customers, and estimate. The new task
-                starts fresh: comments, activity history, and worklogs are not copied.
+                starts fresh: conversation, activity history, and worklogs are not copied.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 py-1">

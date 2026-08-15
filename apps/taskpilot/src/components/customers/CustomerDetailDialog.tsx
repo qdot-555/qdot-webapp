@@ -378,9 +378,10 @@ export function CustomerDetailDialog({
     error,
   } = useCustomer(activeId, { enabled: open && !!customerId });
 
-  const { data: tasks, isLoading: tasksLoading } = useCustomerTasks(activeId, {
+  const { data: linkedTasks, isLoading: tasksLoading } = useCustomerTasks(activeId, {
     enabled: open && !!customerId && !editOpen,
   });
+  const tasks = linkedTasks?.tasks;
 
   const handleNavigateTask = (task: CustomerLinkedTask) => {
     onOpenChange(false);

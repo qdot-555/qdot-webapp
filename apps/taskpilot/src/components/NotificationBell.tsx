@@ -252,6 +252,7 @@ export default function NotificationBell() {
       tab?: string;
       href?: string;
       token?: string;
+      messageId?: string;
     } | null;
 
     if (n.type === "invitation" || n.entityType === "invitation") {
@@ -261,14 +262,24 @@ export default function NotificationBell() {
 
     if (meta?.boardId && meta?.taskId) {
       const tab =
-        meta.tab === "comments" || meta.tab === "activity" || meta.tab === "time"
-          ? `&tab=${meta.tab}`
+        meta.tab === "comments" ||
+        meta.tab === "conversation" ||
+        meta.tab === "activity" ||
+        meta.tab === "time"
+          ? `&tab=${meta.tab === "comments" ? "conversation" : meta.tab}`
           : meta.tab === "details" || meta.tab === "overview"
             ? "&tab=overview"
-            : n.type === "task_comment" || n.type === "mention_comment"
-              ? "&tab=comments"
+            : n.type === "task_comment" ||
+                n.type === "mention_comment" ||
+                n.type === "task_conversation_message" ||
+                n.type === "mention_conversation_message"
+              ? "&tab=conversation"
               : "";
-      return `/board/${meta.boardId}?task=${meta.taskId}${tab}`;
+      const messageQs =
+        typeof meta.messageId === "string" && meta.messageId
+          ? `&message=${meta.messageId}`
+          : "";
+      return `/board/${meta.boardId}?task=${meta.taskId}${tab}${messageQs}`;
     }
     if (meta?.boardId) return `/board/${meta.boardId}`;
     if (n.entityType === "task" && n.entityId && meta?.boardId) {

@@ -10,6 +10,7 @@ export const RICHTEXT_ENABLED =
 export const RICHTEXT_MAX_PLAIN = {
   description: 4000,
   comment: 8000,
+  conversation: 8000,
 } as const;
 
 /** Hard cap on raw HTML length to bound storage regardless of markup. */

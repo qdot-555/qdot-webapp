@@ -36,6 +36,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
         customerName: customers.customerName,
         workspaceId: customers.workspaceId,
         userId: customers.userId,
+        removedAt: customers.removedAt,
       })
       .from(customers)
       .where(
@@ -48,6 +49,13 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
     if (!customer) {
       return NextResponse.json({ ok: false, error: "Customer not found" }, { status: 404 });
+    }
+
+    if (customer.removedAt) {
+      return NextResponse.json(
+        { ok: false, error: "Restore this customer before inviting them to the portal." },
+        { status: 409 }
+      );
     }
 
     if (customer.userId) {

@@ -24,7 +24,7 @@ import {
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 import { formatDbError, reindexAfterColumnChange } from "@/lib/tasks/move";
-import { syncTaskCustomers, validateTaskCustomerIds } from "@/lib/tasks/customers";
+import { syncTaskCustomers, validateTaskCustomerIds, loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import {
   deleteExplorerEntriesForTask,
   indexAttachmentsAfterCommit,
@@ -290,10 +290,12 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     }
 
     if (customerIds !== undefined) {
+      const existingByTask = await loadTaskCustomersByTaskIds(db, [taskId]);
       const customerError = await validateTaskCustomerIds(
         db,
         customerIds,
-        effectiveWorkspaceId
+        effectiveWorkspaceId,
+        { allowRemovedIds: (existingByTask.get(taskId) ?? []).map((c) => c.id) }
       );
       if (customerError) {
         return NextResponse.json({ ok: false, error: customerError }, { status: 400 });

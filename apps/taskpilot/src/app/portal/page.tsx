@@ -3,6 +3,7 @@ import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
 import { tasks, boards, customers, workspaces, taskCustomers } from "@/db/schema";
 import { eq, inArray } from "drizzle-orm";
+import { portalCustomerForUser } from "@/lib/customers/portal";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { LayoutDashboard } from "lucide-react";
@@ -14,7 +15,7 @@ export default async function PortalPage() {
   const myCustomers = await db
     .select({ id: customers.id })
     .from(customers)
-    .where(eq(customers.userId, user.id));
+    .where(portalCustomerForUser(user.id));
 
   if (myCustomers.length === 0) {
     return (

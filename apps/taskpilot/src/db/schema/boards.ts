@@ -179,19 +179,6 @@ export const taskAssignees = pgTable(
   ]
 );
 
-export const comments = pgTable(
-  "comments",
-  {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    taskId: uuid("task_id").notNull(),
-    authorUserId: uuid("author_user_id").notNull(),
-    body: text("body").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }),
-  },
-  (t) => [index("comments_task_idx").on(t.taskId)]
-);
-
 export const notifications = pgTable(
   "notifications",
   {

@@ -6,6 +6,7 @@ import { eq, and, inArray, asc } from "drizzle-orm";
 import BoardClient from "@/app/board/[boardId]/BoardClient";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
+import { portalCustomerForUser } from "@/lib/customers/portal";
 
 type PageContext = { params: Promise<{ boardId: string }> };
 
@@ -18,7 +19,7 @@ export default async function PortalBoardPage(context: PageContext) {
   const myCustomers = await db
     .select({ id: customers.id })
     .from(customers)
-    .where(eq(customers.userId, user.id));
+    .where(portalCustomerForUser(user.id));
 
   if (myCustomers.length === 0) {
     redirect("/portal");

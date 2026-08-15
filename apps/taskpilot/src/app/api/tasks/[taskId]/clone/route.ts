@@ -17,7 +17,7 @@ const BodySchema = z.object({
 /**
  * POST /api/tasks/[taskId]/clone
  * Duplicate task on the same board. Copies content (description, labels, assignees, customers,
- * estimate) but starts fresh: no comments, activity/history rows, or worklogs.
+ * estimate) but starts fresh: no conversation, activity/history rows, or worklogs.
  */
 export async function POST(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();

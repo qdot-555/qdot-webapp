@@ -9,7 +9,7 @@ import { ChevronDown, ChevronRight, History, MessageSquare } from "lucide-react"
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import { richTextToPlain } from "@/lib/richtext/serialize";
-import type { TaskCommentItem } from "@/lib/comments/server";
+import type { ConversationMessageDto } from "@/lib/conversation/server";
 import type { DelegationEntry, DescriptionHistoryEntry } from "./board-types";
 import { DelegationHistoryRow } from "./DelegationHistoryRows";
 import { DescriptionHistoryRow } from "./DescriptionHistoryRows";
@@ -27,12 +27,12 @@ function ActivityListSkeleton() {
 type MergedItem =
   | { kind: "delegation"; id: string; createdAt: string; entry: DelegationEntry }
   | { kind: "description"; id: string; createdAt: string; entry: DescriptionHistoryEntry }
-  | { kind: "comment"; id: string; createdAt: string; comment: TaskCommentItem };
+  | { kind: "message"; id: string; createdAt: string; message: ConversationMessageDto };
 
 function mergeAndSort(
   delegation: DelegationEntry[],
   description: DescriptionHistoryEntry[],
-  comments: TaskCommentItem[]
+  messages: ConversationMessageDto[]
 ): MergedItem[] {
   const items: MergedItem[] = [
     ...delegation.map((entry) => ({
@@ -47,11 +47,11 @@ function mergeAndSort(
       createdAt: entry.createdAt,
       entry,
     })),
-    ...comments.map((comment) => ({
-      kind: "comment" as const,
-      id: comment.id,
-      createdAt: comment.createdAt,
-      comment,
+    ...messages.map((message) => ({
+      kind: "message" as const,
+      id: message.id,
+      createdAt: message.createdAt,
+      message,
     })),
   ];
   items.sort((a, b) => {
@@ -71,14 +71,14 @@ function sortByCreatedAtDesc<T extends { createdAt: string }>(items: T[]): T[] {
 
 const COMMENT_PREVIEW_LEN = 120;
 
-function CommentActivityRow({
-  comment,
+function MessageActivityRow({
+  message,
   isLast,
 }: {
-  readonly comment: TaskCommentItem;
+  readonly message: ConversationMessageDto;
   readonly isLast: boolean;
 }) {
-  const plain = richTextToPlain(comment.body);
+  const plain = message.bodyPlain || richTextToPlain(message.body);
   const preview =
     plain.length > COMMENT_PREVIEW_LEN
       ? `${plain.slice(0, COMMENT_PREVIEW_LEN - 3)}…`
@@ -94,10 +94,10 @@ function CommentActivityRow({
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="text-xs text-muted-foreground">
           <span className="font-medium text-foreground">
-            {comment.authorDisplayName ?? "Someone"}
+            {message.author.displayName ?? "Someone"}
           </span>{" "}
-          commented
-          {comment.updatedAt ? " (edited later)" : ""}
+          posted
+          {message.edited ? " (edited later)" : ""}
         </p>
         <p className="whitespace-pre-wrap text-sm text-foreground/90">{preview || "—"}</p>
       </div>
@@ -105,7 +105,7 @@ function CommentActivityRow({
   );
 }
 
-type ActivityTab = "all" | "delegation" | "description" | "comments";
+type ActivityTab = "all" | "delegation" | "description" | "conversation";
 
 export function TaskActivityTimeline({
   taskId,
@@ -119,41 +119,41 @@ export function TaskActivityTimeline({
   const [activityTab, setActivityTab] = useState<ActivityTab>("all");
   const [delegation, setDelegation] = useState<DelegationEntry[]>([]);
   const [description, setDescription] = useState<DescriptionHistoryEntry[]>([]);
-  const [comments, setComments] = useState<TaskCommentItem[]>([]);
+  const [messages, setMessages] = useState<ConversationMessageDto[]>([]);
   const [loading, setLoading] = useState(false);
   const prevTaskIdRef = useRef(taskId);
   const prevRefreshKeyRef = useRef(refreshKey);
 
   const merged = useMemo(
-    () => mergeAndSort(delegation, description, comments),
-    [delegation, description, comments]
+    () => mergeAndSort(delegation, description, messages),
+    [delegation, description, messages]
   );
   const delegationSorted = useMemo(() => sortByCreatedAtDesc(delegation), [delegation]);
   const descriptionSorted = useMemo(() => sortByCreatedAtDesc(description), [description]);
-  const commentsSorted = useMemo(() => sortByCreatedAtDesc(comments), [comments]);
+  const messagesSorted = useMemo(() => sortByCreatedAtDesc(messages), [messages]);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [delRes, descRes, commentRes] = await Promise.all([
+      const [delRes, descRes, convRes] = await Promise.all([
         apiClient.get<{ ok: boolean; history?: DelegationEntry[] }>(
           API.TASK_DELEGATION_HISTORY(taskId)
         ),
         apiClient.get<{ ok: boolean; history?: DescriptionHistoryEntry[] }>(
           API.TASK_DESCRIPTION_HISTORY(taskId)
         ),
-        fetch(API.TASK_COMMENTS(taskId)).then((r) => r.json() as Promise<{
+        fetch(API.TASK_CONVERSATION_MESSAGES(taskId)).then((r) => r.json() as Promise<{
           ok?: boolean;
-          comments?: TaskCommentItem[];
+          messages?: ConversationMessageDto[];
         }>),
       ]);
       setDelegation(delRes?.history ?? []);
       setDescription(descRes?.history ?? []);
-      setComments(commentRes?.ok ? (commentRes.comments ?? []) : []);
+      setMessages(convRes?.ok ? (convRes.messages ?? []) : []);
     } catch {
       setDelegation([]);
       setDescription([]);
-      setComments([]);
+      setMessages([]);
     } finally {
       setLoading(false);
     }
@@ -164,7 +164,7 @@ export function TaskActivityTimeline({
       prevTaskIdRef.current = taskId;
       setDelegation([]);
       setDescription([]);
-      setComments([]);
+      setMessages([]);
       setExpanded(false);
       setActivityTab("all");
       prevRefreshKeyRef.current = refreshKey;
@@ -195,7 +195,7 @@ export function TaskActivityTimeline({
         <span className="min-w-0 flex-1">
           <span className="block font-medium text-foreground">Activity</span>
           <span className="block text-xs font-normal text-muted-foreground">
-            Delegation, description, and comments
+            Delegation, description, and conversation
           </span>
         </span>
         {merged.length > 0 && (
@@ -244,11 +244,11 @@ export function TaskActivityTimeline({
                     </Badge>
                   ) : null}
                 </TabsTrigger>
-                <TabsTrigger value="comments" className="gap-1 px-2 text-xs sm:text-sm">
-                  <span className="truncate">Comments</span>
-                  {comments.length > 0 ? (
+                <TabsTrigger value="conversation" className="gap-1 px-2 text-xs sm:text-sm">
+                  <span className="truncate">Conversation</span>
+                  {messages.length > 0 ? (
                     <Badge variant="secondary" className="h-4 min-w-[1.125rem] px-1 text-[10px]">
-                      {comments.length}
+                      {messages.length}
                     </Badge>
                   ) : null}
                 </TabsTrigger>
@@ -262,11 +262,11 @@ export function TaskActivityTimeline({
                         <DelegationHistoryRow key={`d-${item.id}`} entry={item.entry} isLast={isLast} />
                       );
                     }
-                    if (item.kind === "comment") {
+                    if (item.kind === "message") {
                       return (
-                        <CommentActivityRow
+                        <MessageActivityRow
                           key={`c-${item.id}`}
-                          comment={item.comment}
+                          message={item.message}
                           isLast={isLast}
                         />
                       );
@@ -311,16 +311,16 @@ export function TaskActivityTimeline({
                   </div>
                 )}
               </TabsContent>
-              <TabsContent value="comments" className="mt-0">
-                {commentsSorted.length === 0 ? (
-                  <p className="py-3 text-center text-xs text-muted-foreground">No comments yet.</p>
+              <TabsContent value="conversation" className="mt-0">
+                {messagesSorted.length === 0 ? (
+                  <p className="py-3 text-center text-xs text-muted-foreground">No messages yet.</p>
                 ) : (
                   <div className="relative space-y-0 pt-1">
-                    {commentsSorted.map((comment, idx) => (
-                      <CommentActivityRow
-                        key={comment.id}
-                        comment={comment}
-                        isLast={idx === commentsSorted.length - 1}
+                    {messagesSorted.map((message, idx) => (
+                      <MessageActivityRow
+                        key={message.id}
+                        message={message}
+                        isLast={idx === messagesSorted.length - 1}
                       />
                     ))}
                   </div>

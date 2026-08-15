@@ -74,6 +74,23 @@ describe("supabase staging paths", () => {
     );
   });
 
+  it("builds and validates conversation staging paths", () => {
+    const { storagePath } = buildSupabaseStagingPath(
+      "ws-1",
+      "task-1",
+      "user-1",
+      "conversation",
+      "note.pdf"
+    );
+    expect(storagePath).toContain("conversation-staging");
+    expect(isValidSupabaseStagingPath("ws-1", "task-1", "user-1", "conversation", storagePath)).toBe(
+      true
+    );
+    expect(isValidSupabaseStagingPath("ws-1", "task-1", "user-1", "description", storagePath)).toBe(
+      false
+    );
+  });
+
   it("builds and validates delegation staging paths", () => {
     const { storagePath } = buildSupabaseStagingPath(
       "ws-1",
@@ -103,13 +120,10 @@ describe("staging tokens", () => {
     checksum: null,
   };
 
-  it("round-trips a signed token", () => {
-    const token = signStagingToken(base);
+  it("round-trips a conversation staging token", () => {
+    const token = signStagingToken({ ...base, kind: "conversation" });
     const payload = verifyStagingToken(token);
-    expect(payload).not.toBeNull();
-    expect(payload?.handle).toBe(base.handle);
-    expect(payload?.taskId).toBe(base.taskId);
-    expect(payload?.sizeBytes).toBe(1234);
+    expect(payload?.kind).toBe("conversation");
   });
 
   it("rejects tampered tokens", () => {

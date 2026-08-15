@@ -147,11 +147,11 @@ export function TaskCard({
     originalEstimateMinutes,
     loggedMinutes,
     worklogCount,
-    commentCount,
+    conversationMessageCount,
   } = task;
   const loggedMinutesValue = loggedMinutes ?? 0;
   const worklogCountValue = worklogCount ?? 0;
-  const commentCountValue = commentCount ?? 0;
+  const conversationCountValue = conversationMessageCount ?? 0;
   const showTimeStrip =
     loggedMinutesValue > 0 ||
     (originalEstimateMinutes != null && originalEstimateMinutes > 0);
@@ -234,7 +234,7 @@ export function TaskCard({
   const hasCompactMeta =
     showPriority ||
     Boolean(customerDisplayLabel) ||
-    commentCountValue > 0 ||
+    conversationCountValue > 0 ||
     Boolean(dueDisplay);
 
   return (
@@ -353,13 +353,13 @@ export function TaskCard({
                   {customerDisplayLabel}
                 </span>
               ) : null}
-              {commentCountValue > 0 ? (
+              {conversationCountValue > 0 ? (
                 <span
                   className="inline-flex shrink-0 items-center gap-0.5 tabular-nums"
-                  title={`${commentCountValue} ${commentCountValue === 1 ? "comment" : "comments"}`}
+                  title={`${conversationCountValue} ${conversationCountValue === 1 ? "message" : "messages"}`}
                 >
                   <MessageSquare className="h-3 w-3" aria-hidden />
-                  <span>{commentCountValue}</span>
+                  <span>{conversationCountValue}</span>
                 </span>
               ) : null}
               {dueDisplay ? (
@@ -424,12 +424,12 @@ export function TaskCard({
                     </span>
                   </MetaChip>
                 ) : null}
-                {commentCountValue > 0 ? (
+                {conversationCountValue > 0 ? (
                   <MetaChip
-                    title={`${commentCountValue} ${commentCountValue === 1 ? "comment" : "comments"}`}
+                    title={`${conversationCountValue} ${conversationCountValue === 1 ? "message" : "messages"}`}
                   >
                     <MessageSquare className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                    <span className="tabular-nums">{commentCountValue}</span>
+                    <span className="tabular-nums">{conversationCountValue}</span>
                   </MetaChip>
                 ) : null}
               </div>

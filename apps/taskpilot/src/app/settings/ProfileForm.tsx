@@ -53,6 +53,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import { ChangePasswordCard } from "@/components/auth/ChangePasswordCard";
+import { MfaTotpEnrollCard } from "@/components/auth/MfaTotpEnrollCard";
 import {
   profileSchema,
   profileFormDefaults,
@@ -880,6 +881,12 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                       Load your profile to manage password settings.
                     </p>
                   )}
+                </ProfileSection>
+                <ProfileSection
+                  title="Two-step verification"
+                  description="Optional authenticator app. Password, phone, and social login still work as the first step."
+                >
+                  <MfaTotpEnrollCard />
                 </ProfileSection>
               </TabsContent>
 

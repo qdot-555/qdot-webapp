@@ -9,6 +9,7 @@ The authentication system provides:
 - **OAuth** with Google and Microsoft
 - **Session management** via secure HTTP-only cookies
 - **Role-based access control** within workspaces
+- **Optional TOTP MFA** via Supabase Auth (authenticator app)
 
 ## Authentication Methods
 
@@ -34,7 +35,43 @@ OAuth flow:
 1. Click "Continue with Google/Microsoft"
 2. Redirected to provider's consent screen
 3. Authorize TaskPilot
-4. Redirected back with session established
+4. Redirected back with session established. If the account has a verified authenticator, the user completes `/login/mfa` before the app.
+
+## Optional MFA (TOTP)
+
+MFA is **optional**. Factors are stored by Supabase Auth (`auth.mfa_factors`) — TaskPilot does not add a custom MFA table. Skip preference for the post-signup prompt is `localStorage` (`taskpilot.mfa.enroll-skipped`), not `user_metadata`.
+
+Inspected via Supabase MCP against project `pdfgxanvedbsslgrtoas` (Auth-native MFA tables already present). Docs: `search_docs` for enroll / challenge / verify / AAL.
+
+| Step | Behavior |
+|------|----------|
+| Enroll | Profile → Security, or skippable prompt after first session. `auth.mfa.enroll` (TOTP) → QR/secret → `challengeAndVerify`. |
+| Login | After password, phone OTP, or OAuth: `getAuthenticatorAssuranceLevel()`. If `aal1` and next is `aal2`, go to `/login/mfa`. |
+| Unenroll | Requires `aal2` (already completed MFA). `auth.mfa.unenroll`. There is no recovery-code store; lost-device recovery is not in-app. |
+| Enforcement | Middleware redirects pages; `getServerUser()` returns `null` (APIs 401) while MFA is pending. First-factor routes under `/login`, `/auth`, `/api/auth`, `/api/signup` stay allowed. |
+
+If enroll fails because MFA is disabled, enable **TOTP** in the Supabase Dashboard: Authentication → MFA. MCP cannot flip that toggle.
+
+Phone OTP on the login screen is a **first factor**. Authenticator TOTP is the **second factor**.
+
+### Manual TOTP checklist
+
+Happy path:
+1. User with no MFA: email, phone OTP, and OAuth reach the dashboard with no challenge.
+2. Enroll TOTP from Profile → Security (QR + code).
+3. Sign out; password login shows `/login/mfa`; wrong code fails; correct code continues.
+4. OAuth user with MFA enrolled hits the challenge after `/auth/callback`.
+5. Skip enroll still allows later enroll from Security.
+6. Unenroll; next login has no challenge.
+7. Invitation `redirect` survives the MFA step.
+8. Phone OTP login is unchanged (not the MFA screen).
+
+Interrupt / recovery (unenrolled leftover must not block retry):
+9. Click Set up, then Skip / close the dialog before verifying — next Set up shows a new QR.
+10. Click Set up, drop the network or refresh before verifying — reopen Security or the prompt and Set up again.
+11. Friendly-name collision (`Authenticator` already exists as unverified) is cleared automatically; the user is not asked to “already have MFA”.
+
+Verified factors are never purged. Lost authenticator after successful enroll is still out of scope (no recovery codes).
 
 ## User Flows
 
@@ -42,8 +79,8 @@ OAuth flow:
 
 ```
 ┌──────────┐    ┌──────────┐    ┌───────────┐    ┌───────────┐
-│  Login   │───▶│ Supabase │───▶│  Profile  │───▶│ Dashboard │
-│   Page   │    │   Auth   │    │   Check   │    │           │
+│  Login   │───▶│ Supabase │───▶│ MFA if    │───▶│ Dashboard │
+│   Page   │    │   Auth   │    │ aal2 needed│    │           │
 └──────────┘    └──────────┘    └───────────┘    └───────────┘
                                       │
                                       ▼ (if no profile)
@@ -55,8 +92,8 @@ OAuth flow:
 ### OAuth Callback Flow
 
 After OAuth authentication:
-1. **Existing user** (has profile) → Redirect to `/dashboard`
-2. **New user** (no profile) → Redirect to `/onboarding`
+1. **Existing user** (has profile) → `/login/mfa` if a verified factor exists, else `/dashboard` (or `next`)
+2. **New user** (no profile) → `/login/mfa` if needed, else `/onboarding`
 
 ## Session Management
 
@@ -113,6 +150,7 @@ export default async function DashboardPage() {
 | `/settings/*` | Authenticated |
 | `/api/*` | Authenticated (most) |
 | `/login` | Public |
+| `/login/mfa` | Session at aal1 (MFA challenge) |
 | `/` | Public |
 
 ## Role-Based Access Control

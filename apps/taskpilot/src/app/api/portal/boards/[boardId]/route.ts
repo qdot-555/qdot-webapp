@@ -5,6 +5,7 @@ import { eq, and, inArray, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
+import { portalCustomerForUser } from "@/lib/customers/portal";
 
 type RouteContext = { params: Promise<{ boardId: string }> };
 
@@ -25,7 +26,7 @@ export async function GET(_req: Request, context: RouteContext) {
     const myCustomers = await db
       .select({ id: customers.id })
       .from(customers)
-      .where(eq(customers.userId, user.id));
+      .where(portalCustomerForUser(user.id));
 
     if (myCustomers.length === 0) {
       return NextResponse.json({ ok: false, error: "No customer profile found" }, { status: 403 });

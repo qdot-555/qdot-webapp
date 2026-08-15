@@ -208,7 +208,9 @@ function mapFileRow(r: {
   const downloadPath =
     r.attachmentKind === "delegation"
       ? API.TASK_DELEGATION_ATTACHMENT(r.taskId, r.attachmentId)
-      : API.TASK_DESCRIPTION_ATTACHMENT(r.taskId, r.attachmentId);
+      : r.attachmentKind === "conversation"
+        ? API.TASK_CONVERSATION_ATTACHMENT(r.taskId, r.attachmentId)
+        : API.TASK_DESCRIPTION_ATTACHMENT(r.taskId, r.attachmentId);
   return {
     id: r.id,
     attachmentKind: r.attachmentKind,

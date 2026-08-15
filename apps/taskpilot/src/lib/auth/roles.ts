@@ -32,3 +32,10 @@ export function canViewAllTasks(role: OrgMembershipRole): boolean {
 export function canAccessFileExplorer(role: OrgMembershipRole): boolean {
   return role === "owner" || role === "admin";
 }
+
+/**
+ * True if the role may remove or restore customers on the account.
+ */
+export function canManageCustomers(role: OrgMembershipRole): boolean {
+  return role === "owner" || role === "admin";
+}

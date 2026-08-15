@@ -1,32 +1,32 @@
 import { db } from "@/data/store";
-import { taskCommentHistory } from "@/db/schema";
+import { taskConversationMessageHistory } from "@/db/schema";
 
 type DbExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-export type CommentHistoryAction = "created" | "edited" | "deleted";
+export type ConversationHistoryAction = "created" | "edited" | "deleted";
 
-export async function insertCommentHistory(
+export async function insertConversationHistory(
   tx: DbExecutor,
   params: {
     taskId: string;
-    commentId: string | null;
+    messageId: string | null;
     editedByUserId: string;
-    action: CommentHistoryAction;
+    action: ConversationHistoryAction;
     previousBody: string | null;
     nextBody: string | null;
   }
 ): Promise<string> {
   const [row] = await tx
-    .insert(taskCommentHistory)
+    .insert(taskConversationMessageHistory)
     .values({
       taskId: params.taskId,
-      commentId: params.commentId,
+      messageId: params.messageId,
       editedByUserId: params.editedByUserId,
       action: params.action,
       previousBody: params.previousBody,
       nextBody: params.nextBody,
     })
-    .returning({ id: taskCommentHistory.id });
+    .returning({ id: taskConversationMessageHistory.id });
 
   return row.id;
 }

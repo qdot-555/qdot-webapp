@@ -105,6 +105,8 @@ export type CustomerData = {
   isActive: boolean;
   userId?: string | null;
   createdByUserId: string;
+  removedAt?: string | null;
+  removedByUserId?: string | null;
   createdAt: string;
   updatedAt: string;
 };

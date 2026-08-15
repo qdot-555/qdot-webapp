@@ -30,7 +30,13 @@ TaskPilot uses PostgreSQL via Supabase with Drizzle ORM for type-safe database a
                                                          │ 1:N
                                                          ▼
                                                   ┌──────────────┐
-                                                  │   comments   │
+                                                  │ conversation │
+                                                  │  messages    │
+                                                  └──────┬───────┘
+                                                         │ 1:N
+                                                         ▼
+                                                  ┌──────────────┐
+                                                  │ attachments  │
                                                   └──────────────┘
 
 ┌──────────────┐         ┌──────────────┐         ┌──────────────┐
@@ -48,7 +54,7 @@ User (auth.users)
 ├── Personal Workspace (workspaces) ────────── Created on direct signup
 │   ├── Boards
 │   │   ├── Columns
-│   │   └── Tasks → Comments
+│   │   └── Tasks → Conversation messages → Attachments
 │   └── Company Profile (optional)
 │
 └── Organization Memberships (memberships) ─── 0:N relationship

@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUser, getUserContext } from "@/lib/auth";
+import { canManageCustomers } from "@/lib/auth/roles";
 import { db } from "@/data/store";
 import { customers } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { updateCustomerSchema } from "@/lib/validations";
 import { customerSearchFields } from "@/lib/search/search-fields";
+import { listOpenCustomerTasks } from "@/lib/customers/open-tasks";
+import { actorDisplayName, postCustomerRemovedNotes } from "@/lib/customers/removal-notes";
 
 type RouteContext = { params: Promise<{ customerId: string }> };
 
@@ -92,7 +95,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   try {
     // Verify customer belongs to workspace
     const existing = await db
-      .select({ id: customers.id })
+      .select({ id: customers.id, removedAt: customers.removedAt })
       .from(customers)
       .where(
         and(
@@ -105,6 +108,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     if (!existing) {
       return NextResponse.json({ ok: false, error: "Customer not found" }, { status: 404 });
+    }
+
+    if (existing.removedAt) {
+      return NextResponse.json(
+        { ok: false, error: "Restore this customer before editing." },
+        { status: 409 }
+      );
     }
 
     // Build update object with only provided fields
@@ -145,7 +155,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
 /**
  * DELETE /api/customers/[customerId]
- * Delete a customer
+ * Soft-remove a customer from the account (owner/admin). Records are kept.
  */
 export async function DELETE(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();
@@ -161,12 +171,22 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
     );
   }
 
+  if (!canManageCustomers(ctx.activeWorkspace.role)) {
+    return NextResponse.json(
+      { ok: false, error: "Only owners and admins can remove customers." },
+      { status: 403 }
+    );
+  }
+
   const { customerId } = await context.params;
 
   try {
-    // Verify customer belongs to workspace
     const existing = await db
-      .select({ id: customers.id })
+      .select({
+        id: customers.id,
+        customerName: customers.customerName,
+        removedAt: customers.removedAt,
+      })
       .from(customers)
       .where(
         and(
@@ -181,23 +201,41 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Customer not found" }, { status: 404 });
     }
 
-    const { customerHasExplorerEntries } = await import("@/lib/files/index-writer");
-    if (await customerHasExplorerEntries(customerId)) {
+    if (existing.removedAt) {
       return NextResponse.json(
-        {
-          ok: false,
-          error:
-            "This customer has files in the File Explorer. Remove task customer links or files before deleting.",
-        },
+        { ok: false, error: "Customer is already removed from the account." },
         { status: 409 }
       );
     }
 
-    await db.delete(customers).where(eq(customers.id, customerId));
+    const { tasks: openTasks } = await listOpenCustomerTasks(db, {
+      customerId,
+      workspaceId: ctx.activeWorkspace.id,
+      limit: 200,
+    });
+    const actorName = await actorDisplayName(user.id, user.email);
 
-    return NextResponse.json({ ok: true, message: "Customer deleted successfully" });
+    const now = new Date();
+    await db
+      .update(customers)
+      .set({
+        removedAt: now,
+        removedByUserId: user.id,
+        userId: null,
+        updatedAt: now,
+      })
+      .where(eq(customers.id, customerId));
+
+    await postCustomerRemovedNotes({
+      openTasks,
+      authorUserId: user.id,
+      customerName: existing.customerName,
+      actorName,
+    });
+
+    return NextResponse.json({ ok: true, message: "Customer removed from the account" });
   } catch (e) {
-    console.error("Error deleting customer:", e);
+    console.error("Error removing customer:", e);
     return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
   }
 }

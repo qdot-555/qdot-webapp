@@ -13,8 +13,8 @@ import type {
   memberships, 
   boards, 
   columns, 
-  tasks, 
-  comments, 
+  tasks,
+  taskConversationMessages, 
   profiles, 
   companyProfiles,
   branches,
@@ -155,11 +155,11 @@ export type Task = typeof tasks.$inferSelect;
 /** Task insert type */
 export type TaskInsert = typeof tasks.$inferInsert;
 
-/** Comment entity from database */
-export type Comment = typeof comments.$inferSelect;
+/** Conversation message entity from database */
+export type ConversationMessage = typeof taskConversationMessages.$inferSelect;
 
-/** Comment insert type */
-export type CommentInsert = typeof comments.$inferInsert;
+/** Conversation message insert type */
+export type ConversationMessageInsert = typeof taskConversationMessages.$inferInsert;
 
 /** Profile entity from database */
 export type Profile = typeof profiles.$inferSelect;

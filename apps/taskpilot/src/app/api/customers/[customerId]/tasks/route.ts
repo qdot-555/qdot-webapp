@@ -3,15 +3,18 @@ import { getServerUser, getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, columns, customers, taskCustomers, tasks } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
+import { listOpenCustomerTasks } from "@/lib/customers/open-tasks";
 
 type RouteContext = { params: Promise<{ customerId: string }> };
 
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
+const OPEN_MAX_LIMIT = 200;
 
 /**
  * GET /api/customers/[customerId]/tasks
- * List recent tasks linked to a customer in the active workspace.
+ * List tasks linked to a customer in the active workspace.
+ * Query: open=true for incomplete tasks; limit (default 10, or 100 when open).
  */
 export async function GET(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();
@@ -28,10 +31,13 @@ export async function GET(req: NextRequest, context: RouteContext) {
   }
 
   const { customerId } = await context.params;
-  const limitParam = Number(req.nextUrl.searchParams.get("limit") ?? DEFAULT_LIMIT);
+  const openOnly = req.nextUrl.searchParams.get("open") === "true";
+  const defaultLimit = openOnly ? 100 : DEFAULT_LIMIT;
+  const maxLimit = openOnly ? OPEN_MAX_LIMIT : MAX_LIMIT;
+  const limitParam = Number(req.nextUrl.searchParams.get("limit") ?? defaultLimit);
   const limit = Number.isFinite(limitParam)
-    ? Math.min(Math.max(1, Math.floor(limitParam)), MAX_LIMIT)
-    : DEFAULT_LIMIT;
+    ? Math.min(Math.max(1, Math.floor(limitParam)), maxLimit)
+    : defaultLimit;
 
   try {
     const customer = await db
@@ -48,6 +54,15 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
     if (!customer) {
       return NextResponse.json({ ok: false, error: "Customer not found" }, { status: 404 });
+    }
+
+    if (openOnly) {
+      const { tasks: openTasks, truncated } = await listOpenCustomerTasks(db, {
+        customerId,
+        workspaceId: ctx.activeWorkspace.id,
+        limit,
+      });
+      return NextResponse.json({ ok: true, tasks: openTasks, truncated });
     }
 
     const rows = await db

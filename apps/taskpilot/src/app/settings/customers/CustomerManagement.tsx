@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -16,8 +16,8 @@ import {
   Phone,
   AlertCircle,
   ExternalLink,
+  RotateCcw,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { APP_ROUTES } from "@/lib/app-routes";
 import { FILE_EXPLORER_ENABLED_PUBLIC } from "@/lib/files/feature";
@@ -49,14 +49,17 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
-import { useCustomers, useDeleteCustomer, customerKeys } from "@/lib/hooks/useCustomers";
+import { useCustomers, useDeleteCustomer, useRestoreCustomer, useCustomerTasks, customerKeys } from "@/lib/hooks/useCustomers";
+import { canManageCustomers } from "@/lib/auth/roles";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
-import { staggerContainer, staggerItem, fadeInUp } from "@/lib/animations";
+import { fadeInUp } from "@/lib/animations";
 import type { CustomerData } from "@/lib/validations";
 import CustomerFormDialog from "./CustomerFormDialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ScrollArea } from "@/components/ui/scroll-area";
 
 // ============================================================================
 // Empty/Loading States
@@ -121,6 +124,14 @@ function EmptyCustomers({ onAddCustomer }: { onAddCustomer: () => void }) {
   );
 }
 
+function EmptyRemovedCustomers() {
+  return (
+    <div className="text-center py-12 text-muted-foreground">
+      No removed customers. Records stay here after an owner or admin removes a customer from the account.
+    </div>
+  );
+}
+
 // ============================================================================
 // Customer Row Component
 // ============================================================================
@@ -130,10 +141,22 @@ interface CustomerRowProps {
   onEdit: (customer: CustomerData) => void;
   onDelete: (customer: CustomerData) => void;
   onInvitePortal: (customer: CustomerData) => void;
+  onRestore?: (customer: CustomerData) => void;
+  canManage: boolean;
+  isRemoved?: boolean;
   isInviting?: boolean;
 }
 
-function CustomerRow({ customer, onEdit, onDelete, onInvitePortal, isInviting }: CustomerRowProps) {
+function CustomerRow({
+  customer,
+  onEdit,
+  onDelete,
+  onInvitePortal,
+  onRestore,
+  canManage,
+  isRemoved,
+  isInviting,
+}: CustomerRowProps) {
   return (
     <TableRow>
       <TableCell>
@@ -183,9 +206,13 @@ function CustomerRow({ customer, onEdit, onDelete, onInvitePortal, isInviting }:
         )}
       </TableCell>
       <TableCell>
-        <Badge variant={customer.isActive ? "default" : "secondary"}>
-          {customer.isActive ? "Active" : "Inactive"}
-        </Badge>
+        {isRemoved ? (
+          <Badge variant="secondary">Removed</Badge>
+        ) : (
+          <Badge variant={customer.isActive ? "default" : "secondary"}>
+            {customer.isActive ? "Active" : "Inactive"}
+          </Badge>
+        )}
       </TableCell>
       <TableCell className="text-right">
         <DropdownMenu>
@@ -195,33 +222,58 @@ function CustomerRow({ customer, onEdit, onDelete, onInvitePortal, isInviting }:
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => onEdit(customer)}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </DropdownMenuItem>
-            {FILE_EXPLORER_ENABLED_PUBLIC ? (
-              <DropdownMenuItem asChild>
-                <Link href={APP_ROUTES.FILES_CUSTOMER(customer.id)}>
-                  <FolderOpen className="mr-2 h-4 w-4" />
-                  Browse files
-                </Link>
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem
-              onClick={() => onInvitePortal(customer)}
-              disabled={!!customer.userId || isInviting}
-            >
-              <ExternalLink className="mr-2 h-4 w-4" />
-              {customer.userId ? "Portal access granted" : "Invite to portal"}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={() => onDelete(customer)}
-              className="text-destructive focus:text-destructive"
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
+            {!isRemoved ? (
+              <>
+                <DropdownMenuItem onClick={() => onEdit(customer)}>
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit
+                </DropdownMenuItem>
+                {FILE_EXPLORER_ENABLED_PUBLIC ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={APP_ROUTES.FILES_CUSTOMER(customer.id)}>
+                      <FolderOpen className="mr-2 h-4 w-4" />
+                      Browse files
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem
+                  onClick={() => onInvitePortal(customer)}
+                  disabled={!!customer.userId || isInviting}
+                >
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  {customer.userId ? "Portal access granted" : "Invite to portal"}
+                </DropdownMenuItem>
+                {canManage ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={() => onDelete(customer)}
+                      className="text-destructive focus:text-destructive"
+                    >
+                      <Trash2 className="mr-2 h-4 w-4" />
+                      Remove from account
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {FILE_EXPLORER_ENABLED_PUBLIC ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={APP_ROUTES.FILES_CUSTOMER(customer.id)}>
+                      <FolderOpen className="mr-2 h-4 w-4" />
+                      Browse files
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
+                {canManage && onRestore ? (
+                  <DropdownMenuItem onClick={() => onRestore(customer)}>
+                    <RotateCcw className="mr-2 h-4 w-4" />
+                    Restore
+                  </DropdownMenuItem>
+                ) : null}
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </TableCell>
@@ -241,23 +293,97 @@ interface DeleteDialogProps {
   isDeleting: boolean;
 }
 
+function groupOpenTasksByBoard(tasks: { id: string; title: string; boardId: string; boardName: string; columnName: string }[]) {
+  const groups: { boardId: string; boardName: string; tasks: typeof tasks }[] = [];
+  const indexByBoard = new Map<string, number>();
+  for (const task of tasks) {
+    const existing = indexByBoard.get(task.boardId);
+    if (existing === undefined) {
+      indexByBoard.set(task.boardId, groups.length);
+      groups.push({ boardId: task.boardId, boardName: task.boardName, tasks: [task] });
+    } else {
+      groups[existing].tasks.push(task);
+    }
+  }
+  return groups;
+}
+
 function DeleteConfirmDialog({ customer, open, onOpenChange, onConfirm, isDeleting }: DeleteDialogProps) {
+  const { data, isLoading } = useCustomerTasks(customer?.id ?? "", {
+    enabled: open && !!customer?.id,
+    open: true,
+    limit: 100,
+  });
+  const openTasks = data?.tasks ?? [];
+  const truncated = data?.truncated ?? false;
+  const grouped = groupOpenTasksByBoard(openTasks);
+  const hasOpenTasks = openTasks.length > 0;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-w-lg sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Delete Customer</DialogTitle>
-          <DialogDescription>
-            Are you sure you want to delete <strong>{customer?.customerName}</strong>?
-            This action cannot be undone.
+          <DialogTitle>Remove customer</DialogTitle>
+          <DialogDescription asChild>
+            <div className="space-y-2 text-sm text-muted-foreground">
+              <p>
+                Remove <strong className="text-foreground">{customer?.customerName}</strong> from this
+                account? Their profile, tasks, and files are kept. You can restore them later. Portal
+                access will be revoked.
+              </p>
+              {hasOpenTasks ? (
+                <p>
+                  This customer still has <strong className="text-foreground">{openTasks.length}{truncated ? "+" : ""} open task{openTasks.length === 1 ? "" : "s"}</strong>.
+                  A conversation note will be added on each of those tasks naming who removed the customer.
+                </p>
+              ) : (
+                !isLoading && <p>There are no open tasks linked to this customer.</p>
+              )}
+            </div>
           </DialogDescription>
         </DialogHeader>
+        {isLoading ? (
+          <p className="text-sm text-muted-foreground">Checking open tasks…</p>
+        ) : hasOpenTasks ? (
+          <ScrollArea className="max-h-64 rounded-md border">
+            <div className="p-3 space-y-4">
+              {grouped.map((group) => (
+                <div key={group.boardId}>
+                  <p className="text-xs font-medium text-muted-foreground mb-1.5">{group.boardName}</p>
+                  <ul className="space-y-1">
+                    {group.tasks.map((task) => (
+                      <li key={task.id}>
+                        <Link
+                          href={`/board/${task.boardId}?task=${task.id}`}
+                          className="text-sm hover:underline"
+                          onClick={() => onOpenChange(false)}
+                        >
+                          {task.title}
+                        </Link>
+                        <span className="text-xs text-muted-foreground"> · {task.columnName}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {truncated ? (
+                <p className="text-xs text-muted-foreground">Showing the first {openTasks.length} open tasks.</p>
+              ) : null}
+            </div>
+          </ScrollArea>
+        ) : null}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isDeleting}>
             Cancel
           </Button>
-          <Button variant="destructive" onClick={onConfirm} loading={isDeleting} loadingText="Deleting customer...">
-            Delete
+          <Button
+            variant="destructive"
+            onClick={onConfirm}
+            disabled={isLoading}
+            loading={isDeleting}
+            loadingText="Removing customer..."
+          >
+            {hasOpenTasks ? "Remove and notify tasks" : "Remove"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -274,6 +400,7 @@ export default function CustomerManagement() {
   const searchParams = useSearchParams();
   const editHandledRef = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [listTab, setListTab] = useState<"active" | "removed">("active");
   const [formDialogOpen, setFormDialogOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerData | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -288,27 +415,32 @@ export default function CustomerManagement() {
   const activeWorkspace = workspaces.find((w) => w.id === data?.activeWorkspaceId);
   const isOrgWorkspace = activeWorkspace?.type === "organization";
   const orgId = activeWorkspace?.orgId;
+  const canManage = canManageCustomers(activeWorkspace?.role ?? "member");
 
-  // Fetch customers
   const { data: customers = [], isLoading: customersLoading } = useCustomers({
     search: searchQuery || undefined,
   });
+  const { data: removedCustomers = [], isLoading: removedLoading } = useCustomers({
+    search: searchQuery || undefined,
+    status: "removed",
+    enabled: canManage && isOrgWorkspace,
+  });
 
-  // Delete mutation
   const deleteCustomer = useDeleteCustomer();
+  const restoreCustomer = useRestoreCustomer();
 
   // Filtered customers based on search
-  const filteredCustomers = useMemo(() => {
-    if (!searchQuery) return customers;
+  const filterBySearch = (list: CustomerData[]) => {
+    if (!searchQuery) return list;
     const query = searchQuery.toLowerCase();
-    return customers.filter(
+    return list.filter(
       (c) =>
         c.customerName.toLowerCase().includes(query) ||
         c.email.toLowerCase().includes(query) ||
         (c.companyName && c.companyName.toLowerCase().includes(query)) ||
         (c.gstin && c.gstin.toLowerCase().includes(query))
     );
-  }, [customers, searchQuery]);
+  };
 
   // Handlers
   const handleAddCustomer = () => {
@@ -333,6 +465,10 @@ export default function CustomerManagement() {
           API.CUSTOMER(editId),
           "Customer not found"
         );
+        if (res.customer?.removedAt) {
+          toast.error("Restore this customer before editing.");
+          return;
+        }
         if (res.customer) {
           handleEditCustomer(res.customer);
         }
@@ -356,6 +492,10 @@ export default function CustomerManagement() {
     setCustomerToDelete(null);
   };
 
+  const handleRestore = async (customer: CustomerData) => {
+    await restoreCustomer.mutateAsync(customer.id);
+  };
+
   const handleInvitePortal = async (customer: CustomerData) => {
     if (customer.userId) return;
     setInvitingCustomerId(customer.id);
@@ -375,6 +515,59 @@ export default function CustomerManagement() {
       setInvitingCustomerId(null);
     }
   };
+
+  function renderCustomerTable(isRemoved: boolean) {
+    const source = filterBySearch(isRemoved ? removedCustomers : customers);
+    const loading = isRemoved ? removedLoading : customersLoading;
+    if (loading) {
+      return <LoadingSkeleton />;
+    }
+    if (source.length === 0) {
+      if (searchQuery) {
+        return (
+          <div className="text-center py-12 text-muted-foreground">
+            No customers found matching{" "}
+            <span className="font-medium text-foreground">&ldquo;{searchQuery}&rdquo;</span>
+          </div>
+        );
+      }
+      return isRemoved ? <EmptyRemovedCustomers /> : <EmptyCustomers onAddCustomer={handleAddCustomer} />;
+    }
+
+    return (
+      <div className="border rounded-lg">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Customer</TableHead>
+              <TableHead>Contact</TableHead>
+              <TableHead>GSTIN</TableHead>
+              <TableHead>Opening Balance</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="w-[50px]"></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <AnimatePresence mode="popLayout">
+              {source.map((customer) => (
+                <CustomerRow
+                  key={customer.id}
+                  customer={customer}
+                  onEdit={handleEditCustomer}
+                  onDelete={handleDeleteClick}
+                  onInvitePortal={handleInvitePortal}
+                  onRestore={handleRestore}
+                  canManage={canManage}
+                  isRemoved={isRemoved}
+                  isInviting={invitingCustomerId === customer.id}
+                />
+              ))}
+            </AnimatePresence>
+          </TableBody>
+        </Table>
+      </div>
+    );
+  }
 
   // Loading state
   if (workspacesLoading) {
@@ -399,53 +592,23 @@ export default function CustomerManagement() {
             className="pl-9"
           />
         </div>
-        <Button onClick={handleAddCustomer}>
+        <Button onClick={handleAddCustomer} disabled={listTab === "removed"}>
           <Plus className="mr-2 h-4 w-4" />
           Add Customer
         </Button>
       </div>
 
-      {/* Customer List */}
-      {customersLoading ? (
-        <LoadingSkeleton />
-      ) : filteredCustomers.length === 0 ? (
-        searchQuery ? (
-          <div className="text-center py-12 text-muted-foreground">
-            No customers found matching{" "}
-            <span className="font-medium text-foreground">&ldquo;{searchQuery}&rdquo;</span>
-          </div>
-        ) : (
-          <EmptyCustomers onAddCustomer={handleAddCustomer} />
-        )
+      {canManage ? (
+        <Tabs value={listTab} onValueChange={(value) => setListTab(value as "active" | "removed")}>
+          <TabsList>
+            <TabsTrigger value="active">Customers</TabsTrigger>
+            <TabsTrigger value="removed">Removed</TabsTrigger>
+          </TabsList>
+          <TabsContent value="active">{renderCustomerTable(false)}</TabsContent>
+          <TabsContent value="removed">{renderCustomerTable(true)}</TabsContent>
+        </Tabs>
       ) : (
-        <div className="border rounded-lg">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Customer</TableHead>
-                <TableHead>Contact</TableHead>
-                <TableHead>GSTIN</TableHead>
-                <TableHead>Opening Balance</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="w-[50px]"></TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              <AnimatePresence mode="popLayout">
-                {filteredCustomers.map((customer) => (
-                  <CustomerRow
-                    key={customer.id}
-                    customer={customer}
-                    onEdit={handleEditCustomer}
-                    onDelete={handleDeleteClick}
-                    onInvitePortal={handleInvitePortal}
-                    isInviting={invitingCustomerId === customer.id}
-                  />
-                ))}
-              </AnimatePresence>
-            </TableBody>
-          </Table>
-        </div>
+        renderCustomerTable(false)
       )}
 
       {/* Form Dialog */}

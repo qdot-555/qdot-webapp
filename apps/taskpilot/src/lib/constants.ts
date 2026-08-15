@@ -77,7 +77,8 @@ export const API_ERRORS = {
   CUSTOMERS_LOAD: "Failed to load customers",
   CUSTOMER_CREATE: "Failed to create customer",
   CUSTOMER_UPDATE: "Failed to update customer",
-  CUSTOMER_DELETE: "Failed to delete customer",
+  CUSTOMER_DELETE: "Failed to remove customer",
+  CUSTOMER_RESTORE: "Failed to restore customer",
 
   // Invitations
   INVITATION_LOAD: "Failed to load invitation",

@@ -6,6 +6,8 @@ import { db } from "@/data/store";
 import {
   boards,
   fileExplorerEntries,
+  taskConversationAttachment,
+  taskConversationMessages,
   taskDelegationAttachment,
   taskDelegationHistory,
   taskDescriptionAttachment,
@@ -19,7 +21,7 @@ import { indianFyLabel, toIndianFy } from "@/lib/fy/indian";
 import { pickCanonicalCustomerId } from "@/lib/files/names";
 import { enqueueFileExplorerOp } from "@/lib/files/outbox";
 
-export type AttachmentKind = "description" | "delegation";
+export type AttachmentKind = "description" | "delegation" | "conversation";
 
 export type AttachmentIndexSource = {
   orgId: string;
@@ -234,6 +236,32 @@ export async function indexAttachmentsAfterCommit(input: {
         customerIds
       );
     }
+  } else if (input.kind === "conversation") {
+    const rows = await db
+      .select()
+      .from(taskConversationAttachment)
+      .where(inArray(taskConversationAttachment.id, input.attachmentIds));
+    for (const row of rows) {
+      await upsertExplorerEntriesForAttachment(
+        {
+          orgId: ctx.orgId,
+          workspaceId: ctx.workspaceId,
+          boardId: ctx.boardId,
+          taskId: input.taskId,
+          attachmentKind: "conversation",
+          attachmentId: row.id,
+          fileName: row.fileName,
+          contentType: row.contentType,
+          sizeBytes: Number(row.sizeBytes ?? 0),
+          storageProvider: row.storageProvider ?? "supabase",
+          externalUrl: row.externalUrl,
+          uploadedAt: row.createdAt,
+          uploadedByUserId: row.uploadedByUserId,
+          driveParentFolderId: input.driveParentByAttachmentId?.get(row.id) ?? null,
+        },
+        customerIds
+      );
+    }
   } else {
     const rows = await db
       .select()
@@ -411,6 +439,38 @@ export async function syncExplorerForTaskCustomers(
           boardId: ctx.boardId,
           taskId,
           attachmentKind: "delegation",
+          attachmentId: att.id,
+          fileName: att.fileName,
+          contentType: att.contentType,
+          sizeBytes: Number(att.sizeBytes ?? 0),
+          storageProvider: att.storageProvider ?? "supabase",
+          externalUrl: att.externalUrl,
+          uploadedAt: att.createdAt,
+          uploadedByUserId: att.uploadedByUserId,
+        },
+        uniqueNext
+      );
+    }
+  }
+
+  const convMsgs = await db
+    .select({ id: taskConversationMessages.id })
+    .from(taskConversationMessages)
+    .where(eq(taskConversationMessages.taskId, taskId));
+  const convIds = convMsgs.map((m) => m.id);
+  if (convIds.length > 0) {
+    const atts = await db
+      .select()
+      .from(taskConversationAttachment)
+      .where(inArray(taskConversationAttachment.messageId, convIds));
+    for (const att of atts) {
+      await upsertExplorerEntriesForAttachment(
+        {
+          orgId: ctx.orgId,
+          workspaceId: ctx.workspaceId,
+          boardId: ctx.boardId,
+          taskId,
+          attachmentKind: "conversation",
           attachmentId: att.id,
           fileName: att.fileName,
           contentType: att.contentType,

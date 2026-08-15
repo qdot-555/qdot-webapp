@@ -36,7 +36,7 @@ export type TaskDTO = {
   remainingEstimateMinutes?: number | null;
   loggedMinutes?: number;
   worklogCount?: number;
-  commentCount?: number;
+  conversationMessageCount?: number;
 };
 
 export type TaskSheetTab = "overview" | "time" | "activity";
