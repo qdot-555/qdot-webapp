@@ -33,6 +33,7 @@ import {
   sumBreakdown,
   topRiskyTasks,
 } from "@/lib/workload/dashboard";
+import { CHART_AXIS, CHART_TOOLTIP_STYLE } from "@/lib/theme";
 import type { WorkloadBucketKey, WorkloadSuccessResponse } from "@/lib/workload/types";
 
 type DrilldownRequest = {
@@ -78,10 +79,10 @@ export function WorkloadCharts({
             <CardContent className="h-[360px]">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={distributionData} layout="vertical" margin={{ top: 8, right: 12, left: 12, bottom: 0 }}>
-                  <CartesianGrid horizontal strokeDasharray="3 3" />
-                  <XAxis type="number" allowDecimals={false} />
-                  <YAxis type="category" dataKey="name" width={120} />
-                  <Tooltip />
+                  <CartesianGrid horizontal strokeDasharray="3 3" stroke={CHART_AXIS.stroke} />
+                  <XAxis type="number" allowDecimals={false} stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                  <YAxis type="category" dataKey="name" width={120} stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                  <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                   <Legend />
                   <Bar
                     dataKey="overdue"
@@ -154,7 +155,7 @@ export function WorkloadCharts({
                         <Cell key={entry.key} fill={URGENCY_COLORS[entry.key as keyof typeof URGENCY_COLORS]} />
                       ))}
                     </Pie>
-                    <Tooltip />
+                    <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                     <Legend />
                   </PieChart>
                 </ResponsiveContainer>
@@ -174,7 +175,7 @@ export function WorkloadCharts({
                         <Cell key={entry.key} fill={PRIORITY_COLORS[entry.key as keyof typeof PRIORITY_COLORS]} />
                       ))}
                     </Pie>
-                    <Tooltip />
+                    <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                     <Legend />
                   </PieChart>
                 </ResponsiveContainer>
@@ -267,16 +268,16 @@ export function WorkloadCharts({
           <CardContent className="h-[360px]">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={data.trendSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="bucketLabel" minTickGap={24} />
-                <YAxis allowDecimals={false} />
-                <Tooltip />
+                <CartesianGrid strokeDasharray="3 3" stroke={CHART_AXIS.stroke} />
+                <XAxis dataKey="bucketLabel" minTickGap={24} stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                <YAxis allowDecimals={false} stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Legend />
-                <Line type="monotone" dataKey="openTasks" stroke="#3b82f6" strokeWidth={2} dot={false} name="Open" />
+                <Line type="monotone" dataKey="openTasks" stroke="var(--chart-1)" strokeWidth={2} dot={false} name="Open" />
                 <Line
                   type="monotone"
                   dataKey="overdueTasks"
-                  stroke="#ef4444"
+                  stroke="var(--destructive)"
                   strokeWidth={2}
                   dot={false}
                   name="Overdue"
@@ -284,7 +285,7 @@ export function WorkloadCharts({
                 <Line
                   type="monotone"
                   dataKey="completedTasks"
-                  stroke="#22c55e"
+                  stroke="var(--chart-2)"
                   strokeWidth={2}
                   dot={false}
                   name="Completed"
@@ -292,7 +293,7 @@ export function WorkloadCharts({
                 <Line
                   type="monotone"
                   dataKey="createdTasks"
-                  stroke="#a855f7"
+                  stroke="var(--chart-4)"
                   strokeWidth={2}
                   dot={false}
                   name="Created"
@@ -314,13 +315,13 @@ export function WorkloadCharts({
           <CardContent className="h-[360px]">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={capacityData} margin={{ top: 8, right: 12, left: 12, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="name" minTickGap={24} />
-                <YAxis allowDecimals={false} />
-                <Tooltip />
+                <CartesianGrid strokeDasharray="3 3" stroke={CHART_AXIS.stroke} />
+                <XAxis dataKey="name" minTickGap={24} stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                <YAxis allowDecimals={false} stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                 <Legend />
-                <Bar dataKey="assignedOpenTasks" fill="#3b82f6" name="Assigned tasks" />
-                <Bar dataKey="effectiveCapacity" fill="#22c55e" name="Capacity" />
+                <Bar dataKey="assignedOpenTasks" fill="var(--chart-1)" name="Assigned tasks" />
+                <Bar dataKey="effectiveCapacity" fill="var(--chart-2)" name="Capacity" />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>

@@ -34,6 +34,7 @@ export const PatchPreferencesSchema = z.object({
       skipBoardIds: z.array(z.string().uuid()),
     })
     .optional(),
+  theme: z.enum(["system", "light", "dark"]).optional(),
 }).strict();
 
 /**

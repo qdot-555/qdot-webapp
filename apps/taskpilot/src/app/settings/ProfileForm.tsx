@@ -37,6 +37,7 @@ import {
 import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layout";
 import { LocationFields } from "@/components/location/LocationFields";
 import { ProfileHero } from "@/components/profile/ProfileHero";
+import { AppearanceSettings } from "@/components/theme/AppearanceSettings";
 import { DEFAULT_COUNTRY } from "@/lib/location/countries";
 import { toast } from "sonner";
 import {
@@ -416,6 +417,7 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
             : "flex flex-col gap-5"
         }
       >
+        <AppearanceSettings />
         <ProfileHero
           email={email}
           verifiedName={verifiedName}

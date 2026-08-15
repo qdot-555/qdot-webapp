@@ -78,7 +78,7 @@ export const accountItems: NavItem[] = [
     href: "/settings/profile",
     icon: User,
     description: "Photo, contact, identity verification, and bank info",
-    keywords: ["avatar", "banner", "pan", "identity", "bank"],
+    keywords: ["avatar", "banner", "pan", "identity", "bank", "appearance", "theme", "dark"],
   },
   {
     title: "Credentials",

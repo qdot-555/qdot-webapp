@@ -16,6 +16,7 @@ import {
 import AppDrawer from "@/components/AppDrawer";
 import NavbarShortcuts from "@/components/NavbarShortcuts";
 import NotificationBell from "@/components/NotificationBell";
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { HeaderToolbarGroup } from "@/components/layout/HeaderToolbar";
 import { useProductTour } from "@/components/tour/ProductTourProvider";
 import { formatDisplayName } from "@/lib/format-display-name";
@@ -60,10 +61,11 @@ export default function HeaderActions({
       )}
 
       <div
-        className="rounded-lg border border-border/70 bg-card/50 p-0.5 shadow-sm"
+        className="flex items-center rounded-lg border border-border/70 bg-card/50 p-0.5 shadow-sm"
         role="group"
-        aria-label="Notifications"
+        aria-label="Theme and notifications"
       >
+        <ThemeToggle />
         <NotificationBell />
       </div>
 

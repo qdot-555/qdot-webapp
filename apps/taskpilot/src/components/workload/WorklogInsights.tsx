@@ -5,6 +5,7 @@ import { Clock3, ListTodo, TimerReset, Users } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { WorkloadSuccessResponse } from "@/lib/workload/types";
 import { formatRelativeTimestamp } from "@/lib/workload/dashboard";
+import { CHART_AXIS, CHART_TOOLTIP_STYLE } from "@/lib/theme";
 import { formatDurationShort, minutesToDecimalHours } from "@/lib/worklog/utils";
 
 const summaryIcons = {
@@ -94,11 +95,11 @@ export function WorklogInsights({ data }: { data: WorkloadSuccessResponse }) {
           <CardContent className="h-[280px]">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={timeTrendData} margin={{ top: 8, right: 12, left: 12, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="bucketLabel" />
-                <YAxis allowDecimals />
-                <Tooltip formatter={formatTooltipHours} />
-                <Line type="monotone" dataKey="hours" stroke="#2563eb" strokeWidth={2} dot={false} name="Logged hours" />
+                <CartesianGrid strokeDasharray="3 3" stroke={CHART_AXIS.stroke} />
+                <XAxis dataKey="bucketLabel" stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                <YAxis allowDecimals stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                <Tooltip formatter={formatTooltipHours} contentStyle={CHART_TOOLTIP_STYLE} />
+                <Line type="monotone" dataKey="hours" stroke="var(--chart-1)" strokeWidth={2} dot={false} name="Logged hours" />
               </LineChart>
             </ResponsiveContainer>
           </CardContent>
@@ -112,11 +113,11 @@ export function WorklogInsights({ data }: { data: WorkloadSuccessResponse }) {
           <CardContent className="h-[280px]">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={timeAssigneeData} layout="vertical" margin={{ top: 8, right: 12, left: 12, bottom: 0 }}>
-                <CartesianGrid horizontal strokeDasharray="3 3" />
-                <XAxis type="number" allowDecimals />
-                <YAxis type="category" dataKey="name" width={120} />
-                <Tooltip formatter={formatTooltipHours} />
-                <Bar dataKey="hours" fill="#0f766e" radius={[0, 6, 6, 0]} name="Logged hours" />
+                <CartesianGrid horizontal strokeDasharray="3 3" stroke={CHART_AXIS.stroke} />
+                <XAxis type="number" allowDecimals stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                <YAxis type="category" dataKey="name" width={120} stroke={CHART_AXIS.stroke} tick={CHART_AXIS.tick} />
+                <Tooltip formatter={formatTooltipHours} contentStyle={CHART_TOOLTIP_STYLE} />
+                <Bar dataKey="hours" fill="var(--chart-2)" radius={[0, 6, 6, 0]} name="Logged hours" />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
