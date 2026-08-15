@@ -4,6 +4,8 @@ import { getServerUser, getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, columns, tasks } from "@/db/schema";
 import { eq, and, asc } from "drizzle-orm";
+import { evaluateColumnDelete, completedAtAfterColumnDelete } from "@/lib/tasks/column-delete-policy";
+import { lockBoard } from "@/lib/tasks/move";
 
 type RouteContext = { params: Promise<{ boardId: string; columnId: string }> };
 
@@ -93,6 +95,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         name: columns.name,
         position: columns.position,
         quickAddEnabled: columns.quickAddEnabled,
+        columnKind: columns.columnKind,
       });
 
     return NextResponse.json({ ok: true, column: updated });
@@ -104,7 +107,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
 /**
  * DELETE /api/boards/[boardId]/columns/[columnId]
- * Delete a column. Tasks in this column are moved to the first remaining column.
+ * Delete a column. Tasks in this column are moved to a remaining column (Done stays Done).
  */
 export async function DELETE(_req: NextRequest, context: RouteContext) {
   const { boardId, columnId } = await context.params;
@@ -115,31 +118,45 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
 
   try {
     const allCols = await db
-      .select({ id: columns.id })
+      .select({
+        id: columns.id,
+        columnKind: columns.columnKind,
+        position: columns.position,
+      })
       .from(columns)
       .where(eq(columns.boardId, boardId))
       .orderBy(asc(columns.position));
 
-    const colIndex = allCols.findIndex((c) => c.id === columnId);
-    if (colIndex < 0) {
-      return NextResponse.json({ ok: false, error: "Column not found" }, { status: 404 });
+    const decision = evaluateColumnDelete(allCols, columnId);
+    if (!decision.ok) {
+      return NextResponse.json({ ok: false, error: decision.error }, { status: decision.status });
     }
 
-    if (allCols.length <= 1) {
-      return NextResponse.json(
-        { ok: false, error: "Cannot delete the last column. Add another column first." },
-        { status: 400 }
-      );
-    }
-
-    const targetColumnId = allCols[colIndex === 0 ? 1 : 0].id;
+    const rehomeColumnId = decision.rehomeColumnId;
 
     await db.transaction(async (tx) => {
-      await tx.update(tasks).set({ columnId: targetColumnId }).where(eq(tasks.columnId, columnId));
+      await lockBoard(tx, boardId);
+      const moved = await tx
+        .select({ id: tasks.id, completedAt: tasks.completedAt })
+        .from(tasks)
+        .where(eq(tasks.columnId, columnId));
+      const now = new Date();
+      for (const task of moved) {
+        const completedAt = completedAtAfterColumnDelete({
+          taskCompletedAt: task.completedAt,
+          fromKind: decision.deletedKind,
+          toKind: decision.rehomeKind,
+          now,
+        });
+        await tx
+          .update(tasks)
+          .set({ columnId: rehomeColumnId, completedAt, updatedAt: now })
+          .where(eq(tasks.id, task.id));
+      }
       await tx.delete(columns).where(eq(columns.id, columnId));
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, rehomeColumnId });
   } catch (e) {
     console.error("Error deleting column:", e);
     return NextResponse.json({ ok: false, error: "Failed to delete column" }, { status: 500 });

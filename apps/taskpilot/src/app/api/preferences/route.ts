@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
  *   // future: theme, notifications, etc.
  * }
  */
-const PatchPreferencesSchema = z.object({
+export const PatchPreferencesSchema = z.object({
   credential_manager: z
     .object({
       nav_layout: z.enum(["sidebar", "dropdown"]).optional(),
@@ -29,7 +29,11 @@ const PatchPreferencesSchema = z.object({
       dashboard_completed: z.boolean().optional(),
     })
     .optional(),
-  // Add more preference groups as needed - schema is extensible
+  board_handoff: z
+    .object({
+      skipBoardIds: z.array(z.string().uuid()),
+    })
+    .optional(),
 }).strict();
 
 /**

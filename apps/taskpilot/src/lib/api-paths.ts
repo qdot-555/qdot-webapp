@@ -22,6 +22,7 @@ export const API = {
   BOARD_WORKFLOW: (boardId: string) => `/api/boards/${boardId}/workflow`,
   TASKS: (boardId: string) => `/api/boards/${boardId}/tasks`,
   TASK: (taskId: string) => `/api/tasks/${taskId}`,
+  TASK_RELOCATE: (taskId: string) => `/api/tasks/${taskId}/relocate`,
   TASK_CLONE: (taskId: string) => `/api/tasks/${taskId}/clone`,
   TASK_DELEGATION_HISTORY: (taskId: string) => `/api/tasks/${taskId}/delegation-history`,
   TASK_DELEGATION_UPLOAD: (taskId: string) => `/api/tasks/${taskId}/delegation-upload`,

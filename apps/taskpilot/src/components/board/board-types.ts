@@ -6,6 +6,7 @@ export type ColumnDTO = {
   id: string;
   name: string;
   position?: number;
+  columnKind?: string;
   /** Show quick-add footer in this column when board allows task creation (default true). */
   quickAddEnabled?: boolean;
 };
@@ -32,6 +33,7 @@ export type TaskDTO = {
   /** ISO timestamps for board sorting */
   createdAt?: string | null;
   updatedAt?: string | null;
+  completedAt?: string | null;
   originalEstimateMinutes?: number | null;
   remainingEstimateMinutes?: number | null;
   loggedMinutes?: number;

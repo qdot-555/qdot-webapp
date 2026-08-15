@@ -46,6 +46,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
         name: columns.name,
         position: columns.position,
         quickAddEnabled: columns.quickAddEnabled,
+        columnKind: columns.columnKind,
       })
       .from(columns)
       .where(eq(columns.boardId, boardId))
@@ -99,6 +100,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
         name: columns.name,
         position: columns.position,
         quickAddEnabled: columns.quickAddEnabled,
+        columnKind: columns.columnKind,
       });
 
     return NextResponse.json({ ok: true, column: inserted }, { status: 201 });

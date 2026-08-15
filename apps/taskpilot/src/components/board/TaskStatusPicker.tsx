@@ -49,19 +49,9 @@ export function TaskStatusPicker({
       role="listbox"
       aria-label="Task status"
       aria-disabled={globallyLocked}
-      className={cn(
-        "relative",
-        "[mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-0.5rem),transparent)]",
-        "sm:[mask-image:none]",
-        className
-      )}
+      className={cn("min-w-0 w-full", className)}
     >
-      <div
-        className={cn(
-          "flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5",
-          "[scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
-        )}
-      >
+      <div className="flex flex-wrap gap-1.5">
         {options.map((option) => {
           const selected = option.id === value;
           const workflowBlocked = Boolean(option.blockedReason);
@@ -89,7 +79,7 @@ export function TaskStatusPicker({
                 onChange(option.id);
               }}
               className={cn(
-                "min-h-8 shrink-0 rounded-md border px-2.5 py-1.5 text-xs transition-colors",
+                "min-h-8 max-w-full rounded-md border px-2.5 py-1.5 text-left text-xs leading-snug transition-colors",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
                 selected
                   ? "border-border bg-muted font-medium text-foreground"
@@ -112,7 +102,7 @@ export function TaskStatusPicker({
           return (
             <Tooltip key={option.id}>
               <TooltipTrigger asChild>
-                <span className="inline-flex shrink-0">{chip}</span>
+                <span className="inline-flex max-w-full">{chip}</span>
               </TooltipTrigger>
               <TooltipContent side="top" id={reasonId}>
                 {option.blockedReason}

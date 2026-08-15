@@ -285,7 +285,8 @@ export function TaskCard({
             <span
               className={cn(
                 "min-w-0 flex-1 text-sm font-medium leading-tight tracking-tight text-foreground",
-                expanded ? "line-clamp-4" : "line-clamp-2"
+                expanded ? "line-clamp-4" : "line-clamp-2",
+                task.completedAt && "text-muted-foreground line-through"
               )}
             >
               {title}

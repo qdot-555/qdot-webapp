@@ -24,6 +24,8 @@ import {
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 import { formatDbError, reindexAfterColumnChange } from "@/lib/tasks/move";
+import { completedAtForTransition } from "@/lib/tasks/completion";
+import { TASK_PATCH_BOARD_ID_ERROR, taskPatchRejectsBoardId } from "@/lib/tasks/relocate-policy";
 import { syncTaskCustomers, validateTaskCustomerIds, loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import {
   deleteExplorerEntriesForTask,
@@ -55,26 +57,39 @@ const delegationAttachmentSchema = z.object({
   message: "stagingToken or storagePath required",
 });
 
-const UpdateBody = z.object({
-  title: z.string().min(1).max(200).optional(),
-  description: z.string().max(RICHTEXT_MAX_HTML).nullable().optional(),
-  columnId: z.string().uuid().optional(),
-  boardId: z.string().uuid().optional(),
-  priority: prioritySchema.optional(),
-  assigneeUserIds: z.array(z.string().uuid()).max(TASK_ASSIGNEES.maxPerTask).optional(),
-  customerIds: z.array(z.string().uuid()).max(50).optional(),
-  dueDate: z.string().nullable().optional(),
-  originalEstimateMinutes: estimateMinutesSchema.nullable().optional(),
-  remainingEstimateMinutes: estimateMinutesSchema.nullable().optional(),
-  delegationReason: z.string().max(2000).optional().nullable(),
-  delegationAttachments: z.array(delegationAttachmentSchema).max(10).optional(),
-  descriptionAttachments: z.array(delegationAttachmentSchema).max(10).optional(),
-});
+const UpdateBody = z
+  .object({
+    title: z.string().min(1).max(200).optional(),
+    description: z.string().max(RICHTEXT_MAX_HTML).nullable().optional(),
+    columnId: z.string().uuid().optional(),
+    boardId: z.string().uuid().optional(),
+    priority: prioritySchema.optional(),
+    assigneeUserIds: z.array(z.string().uuid()).max(TASK_ASSIGNEES.maxPerTask).optional(),
+    customerIds: z.array(z.string().uuid()).max(50).optional(),
+    dueDate: z.string().nullable().optional(),
+    originalEstimateMinutes: estimateMinutesSchema.nullable().optional(),
+    remainingEstimateMinutes: estimateMinutesSchema.nullable().optional(),
+    delegationReason: z.string().max(2000).optional().nullable(),
+    delegationAttachments: z.array(delegationAttachmentSchema).max(10).optional(),
+    descriptionAttachments: z.array(delegationAttachmentSchema).max(10).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.boardId !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["boardId"],
+        message: TASK_PATCH_BOARD_ID_ERROR,
+      });
+    }
+  });
 
 export async function PATCH(req: NextRequest, context: { params: Promise<{ taskId: string }> }) {
   try {
     const { taskId } = IdParams.parse(await context.params);
     const json = await req.json();
+    if (json && typeof json === "object" && taskPatchRejectsBoardId(json as { boardId?: unknown })) {
+      return NextResponse.json({ ok: false, error: TASK_PATCH_BOARD_ID_ERROR }, { status: 400 });
+    }
     const parsed = UpdateBody.parse(json);
     const {
       title,
@@ -103,6 +118,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         workspaceId: tasks.workspaceId,
         orgId: tasks.orgId,
         description: tasks.description,
+        completedAt: tasks.completedAt,
       })
       .from(tasks)
       .where(eq(tasks.id, taskId))
@@ -326,10 +342,12 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     if (remainingEstimateMinutes !== undefined) {
       updateData.remainingEstimateMinutes = remainingEstimateMinutes ?? null;
     }
-    if (toColumnKind === "done" && fromColumnKind !== "done") {
-      updateData.completedAt = new Date();
-    } else if (toColumnKind !== "done" && fromColumnKind === "done") {
-      updateData.completedAt = null;
+    if (toColumnId !== fromColumnId) {
+      updateData.completedAt = completedAtForTransition(
+        fromColumnKind,
+        toColumnKind,
+        current[0].completedAt
+      );
     }
 
     let relatedChanges: Record<string, unknown> | null = null;

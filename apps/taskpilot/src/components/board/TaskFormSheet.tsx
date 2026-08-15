@@ -6,7 +6,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import {
   ChevronDown,
-      Copy,
+  Copy,
+  FolderInput,
   FolderOpen,
   Link2,
   MoreHorizontal,
@@ -111,8 +112,9 @@ import {
   parseDurationInputToMinutes,
 } from "@/lib/worklog/utils";
 import { assigneeSetsEqual, diffAssignees } from "@/lib/tasks/assignees";
+import { isDoneColumnKind } from "@/lib/tasks/completion";
 
-type ColumnLite = { id: string; name: string };
+type ColumnLite = { id: string; name: string; columnKind?: string };
 
 const EMPTY_WORKFLOW_TRANSITIONS: TransitionEdge[] = [];
 
@@ -528,6 +530,7 @@ export type TaskFormSheetProps =
       boardWorkspaceId?: string;
       /** Owner/admin + feature flag; shows Browse files when customers linked. */
       canAccessFileExplorer?: boolean;
+      onMoveToBoard?: () => void;
     };
 
 export function TaskFormSheet(props: TaskFormSheetProps) {
@@ -1101,29 +1104,53 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const hasBlockedStatuses = statusOptions.some((o) => Boolean(o.blockedReason));
 
-  const statusPicker = !readOnly ? (
-    <div className="space-y-1.5">
-      <TaskStatusPicker
-        id={columnFieldId}
-        options={statusOptions}
-        value={statusColumnId}
-        disabled={props.submitting}
-        busy={statusChanging}
-        onChange={(columnId) => void handleStatusPick(columnId)}
-      />
-      {isEdit ? (
-        <p className="text-[10px] text-muted-foreground">
-          {hasBlockedStatuses
-            ? "Only allowed next statuses can be selected."
-            : "Click a status to move the task immediately."}
-        </p>
-      ) : null}
-      {form.formState.errors.columnId && (
-        <p className="text-xs text-red-500">{form.formState.errors.columnId.message}</p>
+  const showMoveToBoard =
+    isEdit &&
+    !readOnly &&
+    Boolean(props.onMoveToBoard) &&
+    (Boolean(editTask?.completedAt) ||
+      isDoneColumnKind(props.columns.find((c) => c.id === statusColumnId)?.columnKind));
+
+  const statusPicker = (
+    <div className="space-y-2">
+      {!readOnly ? (
+        <div className="space-y-1.5">
+          <TaskStatusPicker
+            id={columnFieldId}
+            options={statusOptions}
+            value={statusColumnId}
+            disabled={props.submitting}
+            busy={statusChanging}
+            onChange={(columnId) => void handleStatusPick(columnId)}
+          />
+          {isEdit ? (
+            <p className="text-[10px] text-muted-foreground">
+              {hasBlockedStatuses
+                ? "Only allowed next statuses can be selected."
+                : "Click a status to move the task immediately."}
+            </p>
+          ) : null}
+          {form.formState.errors.columnId && (
+            <p className="text-xs text-red-500">{form.formState.errors.columnId.message}</p>
+          )}
+        </div>
+      ) : (
+        <StatusChip label={formColumnName} />
       )}
+      {showMoveToBoard ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="w-full"
+          disabled={props.submitting}
+          onClick={() => props.onMoveToBoard?.()}
+        >
+          <FolderInput className="h-4 w-4" />
+          Move to another board
+        </Button>
+      ) : null}
     </div>
-  ) : (
-    <StatusChip label={formColumnName} />
   );
 
   const overviewRail = (
@@ -1455,7 +1482,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4 lg:min-w-0">
         {overviewMainColumn}
       </div>
-      <aside className="shrink-0 border-t px-4 py-4 lg:w-[340px] lg:overflow-y-auto lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5">
+      <aside className="min-w-0 shrink-0 overflow-x-hidden border-t px-4 py-4 lg:w-[340px] lg:overflow-y-auto lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5">
         {overviewRail}
       </aside>
     </div>
@@ -1813,6 +1840,15 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                           <Copy className="h-4 w-4" />
                           Duplicate
                         </DropdownMenuItem>
+                        {showMoveToBoard ? (
+                          <DropdownMenuItem
+                            disabled={props.submitting}
+                            onClick={() => props.onMoveToBoard?.()}
+                          >
+                            <FolderInput className="h-4 w-4" />
+                            Move to board…
+                          </DropdownMenuItem>
+                        ) : null}
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
                           variant="destructive"
@@ -1824,7 +1860,18 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
-                    <div className="flex w-full gap-2 sm:w-auto sm:justify-end">
+                    <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
+                      {showMoveToBoard ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={props.submitting}
+                          onClick={() => props.onMoveToBoard?.()}
+                        >
+                          <FolderInput className="h-4 w-4" />
+                          Move to board
+                        </Button>
+                      ) : null}
                       <Button
                         type="button"
                         variant="outline"

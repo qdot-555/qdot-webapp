@@ -110,6 +110,7 @@ export default async function BoardPage(context: {
       name: columns.name,
       position: columns.position,
       quickAddEnabled: columns.quickAddEnabled,
+      columnKind: columns.columnKind,
     })
     .from(columns)
     .where(eq(columns.boardId, boardId))
@@ -156,6 +157,7 @@ export default async function BoardPage(context: {
       remainingEstimateMinutes: tasks.remainingEstimateMinutes,
       createdAt: tasks.createdAt,
       updatedAt: tasks.updatedAt,
+      completedAt: tasks.completedAt,
       recurrenceType: tasks.recurrenceType,
       recurrenceConfig: tasks.recurrenceConfig,
       recurrenceTemplateId: tasks.recurrenceTemplateId,
@@ -192,6 +194,7 @@ export default async function BoardPage(context: {
     conversationMessageCount: Number(t.conversationMessageCount ?? 0),
     createdAt: t.createdAt?.toISOString() ?? null,
     updatedAt: t.updatedAt?.toISOString() ?? null,
+    completedAt: t.completedAt?.toISOString() ?? null,
     recurrenceType: t.recurrenceType ?? null,
     recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
     recurrenceTemplateId: t.recurrenceTemplateId ?? null,

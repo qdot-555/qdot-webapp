@@ -43,6 +43,7 @@ export default async function PortalBoardPage(context: PageContext) {
       name: columns.name,
       position: columns.position,
       quickAddEnabled: columns.quickAddEnabled,
+      columnKind: columns.columnKind,
     })
     .from(columns)
     .where(eq(columns.boardId, boardId))
@@ -72,6 +73,7 @@ export default async function PortalBoardPage(context: PageContext) {
             dueDate: tasks.dueDate,
             createdAt: tasks.createdAt,
             updatedAt: tasks.updatedAt,
+            completedAt: tasks.completedAt,
           })
           .from(tasks)
           .where(inArray(tasks.id, taskIdList))
@@ -95,6 +97,7 @@ export default async function PortalBoardPage(context: PageContext) {
     dueDate: t.dueDate?.toISOString() ?? null,
     createdAt: t.createdAt?.toISOString() ?? null,
     updatedAt: t.updatedAt?.toISOString() ?? null,
+    completedAt: t.completedAt?.toISOString() ?? null,
   }));
 
   return (

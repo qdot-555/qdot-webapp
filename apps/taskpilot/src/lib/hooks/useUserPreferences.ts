@@ -28,18 +28,24 @@ export interface ProductTourPreferences {
   dashboard_completed?: boolean;
 }
 
+export interface BoardHandoffPreferences {
+  skipBoardIds?: string[];
+}
+
 /** Full preferences structure - extensible for future customizations */
 export interface UserPreferences {
   credential_manager?: CredentialManagerPreferences;
   /** App IDs pinned as shortcuts in the navbar */
   app_shortcuts?: string[];
   product_tour?: ProductTourPreferences;
+  board_handoff?: BoardHandoffPreferences;
 }
 
 export interface PatchPreferencesInput {
   credential_manager?: Partial<CredentialManagerPreferences>;
   app_shortcuts?: string[];
   product_tour?: Partial<ProductTourPreferences>;
+  board_handoff?: BoardHandoffPreferences;
 }
 
 // ============================================================================
@@ -106,7 +112,7 @@ export function useUpdateUserPreferences() {
     },
     onMutate: async (arg: MutateArg) => {
       const { patch } = normalizeMutateArg(arg);
-      if (patch.app_shortcuts === undefined && patch.product_tour === undefined) {
+      if (patch.app_shortcuts === undefined && patch.product_tour === undefined && patch.board_handoff === undefined) {
         return undefined;
       }
 
@@ -117,6 +123,14 @@ export function useUpdateUserPreferences() {
       queryClient.setQueryData<UserPreferences>(userPreferencesKeys.all, (old) => ({
         ...(old ?? {}),
         ...(patch.app_shortcuts !== undefined ? { app_shortcuts: patch.app_shortcuts } : {}),
+        ...(patch.board_handoff !== undefined
+          ? {
+              board_handoff: {
+                ...(old?.board_handoff ?? {}),
+                ...patch.board_handoff,
+              },
+            }
+          : {}),
         ...(patch.product_tour !== undefined
           ? {
               product_tour: {
