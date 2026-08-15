@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { History, Paperclip, Pencil, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
+import { History, Paperclip, Pencil, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { RichTextContent } from "@/components/richtext/RichTextContent";
 import { RICHTEXT_ENABLED } from "@/lib/richtext/feature";
 import { AttachmentLink } from "@/components/board/AttachmentLink";
 import { FilePreviewDialog } from "@/components/files/FilePreviewDialog";
+import { StorageUploadHint } from "@/components/board/StorageUploadHint";
 import { cn } from "@/lib/utils";
 
 function ConversationListSkeleton() {
@@ -137,6 +138,24 @@ type PendingFile = {
   contentType: string | null;
 };
 
+function filesFromDataTransfer(dt: DataTransfer): File[] {
+  const fromList = Array.from(dt.files ?? []);
+  if (fromList.length > 0) return fromList.filter((f) => f.size > 0);
+  const fromItems: File[] = [];
+  for (const item of Array.from(dt.items ?? [])) {
+    if (item.kind === "file") {
+      const file = item.getAsFile();
+      if (file && file.size > 0) fromItems.push(file);
+    }
+  }
+  return fromItems;
+}
+
+function isFileDrag(dt: DataTransfer | null): boolean {
+  if (!dt) return false;
+  return Array.from(dt.types).includes("Files");
+}
+
 async function uploadConversationFile(taskId: string, file: File): Promise<PendingFile> {
   const fd = new FormData();
   fd.append("file", file);
@@ -195,6 +214,8 @@ export function TaskConversationPanel({
   const [draft, setDraft] = useState("");
   const [posting, setPosting] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const [fileDragActive, setFileDragActive] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -217,6 +238,7 @@ export function TaskConversationPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const didAutoFocusRef = useRef(false);
   const dropRef = useRef<HTMLDivElement>(null);
+  const fileDragDepthRef = useRef(0);
 
   const onCountRef = useRef(onMessageCountChange);
   const onAutoFocusConsumedRef = useRef(onAutoFocusConsumed);
@@ -344,15 +366,57 @@ export function TaskConversationPanel({
   };
 
   const onPickFiles = async (files: FileList | File[]) => {
-    const list = Array.from(files);
-    for (const file of list) {
-      try {
-        const uploaded = await uploadConversationFile(taskId, file);
-        setPendingFiles((prev) => [...prev, uploaded]);
-      } catch (e: unknown) {
-        toast.error(e instanceof Error ? e.message : `Failed to attach ${file.name}`);
+    const list = Array.from(files).filter((f) => f.size > 0);
+    if (list.length === 0) return;
+    setAttaching(true);
+    try {
+      for (const file of list) {
+        try {
+          const uploaded = await uploadConversationFile(taskId, file);
+          setPendingFiles((prev) => [...prev, uploaded]);
+        } catch (e: unknown) {
+          toast.error(e instanceof Error ? e.message : `Failed to attach ${file.name}`);
+        }
       }
+    } finally {
+      setAttaching(false);
     }
+  };
+
+  const clearFileDrag = () => {
+    fileDragDepthRef.current = 0;
+    setFileDragActive(false);
+  };
+
+  const onComposerDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!isFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fileDragDepthRef.current += 1;
+    setFileDragActive(true);
+  };
+
+  const onComposerDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!isFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "copy";
+  };
+
+  const onComposerDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!isFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fileDragDepthRef.current = Math.max(0, fileDragDepthRef.current - 1);
+    if (fileDragDepthRef.current === 0) setFileDragActive(false);
+  };
+
+  const onComposerDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    clearFileDrag();
+    const dropped = filesFromDataTransfer(e.dataTransfer);
+    if (dropped.length > 0) void onPickFiles(dropped);
   };
 
   const saveEdit = async (messageId: string) => {
@@ -408,7 +472,7 @@ export function TaskConversationPanel({
     !readOnly && currentUserId && (m.author.id === currentUserId || canManageWorkspace);
 
   return (
-    <section ref={sectionRef} className="flex min-h-0 flex-col space-y-3" aria-label="Conversation">
+    <section ref={sectionRef} className="flex flex-col gap-3" aria-label="Conversation">
       {showSectionLabel ? (
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <TaskSheetSectionLabel>Conversation</TaskSheetSectionLabel>
@@ -418,7 +482,7 @@ export function TaskConversationPanel({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 space-y-3">
+      <div className="max-h-[min(22rem,45vh)] min-h-0 space-y-3 overflow-y-auto overscroll-contain pr-1">
         {hasMoreBefore ? (
           <div className="flex justify-center">
             <Button
@@ -627,15 +691,29 @@ export function TaskConversationPanel({
       {!readOnly ? (
         <div
           ref={dropRef}
-          className="sticky bottom-0 space-y-2 rounded-lg bg-muted/40 p-3"
-          onDragOver={(e) => {
-            e.preventDefault();
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            if (e.dataTransfer.files.length) void onPickFiles(e.dataTransfer.files);
-          }}
+          className={cn(
+            "relative z-0 shrink-0 space-y-2 rounded-lg border border-dashed bg-muted/40 p-3",
+            fileDragActive && "border-primary bg-primary/5"
+          )}
+          onDragEnter={onComposerDragEnter}
+          onDragOver={onComposerDragOver}
+          onDragLeave={onComposerDragLeave}
+          onDrop={onComposerDrop}
+          onDragEnterCapture={onComposerDragEnter}
+          onDragOverCapture={onComposerDragOver}
+          onDropCapture={onComposerDrop}
         >
+          {fileDragActive ? (
+            <div
+              className="absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-background/85 text-sm font-medium text-primary"
+              aria-hidden
+            >
+              <span className="inline-flex items-center gap-2">
+                <Upload className="h-4 w-4" />
+                Drop files to attach
+              </span>
+            </div>
+          ) : null}
           <MessageBody
             rootRef={composerRootRef}
             placeholder="Write a message… @mention or attach a file"
@@ -664,11 +742,11 @@ export function TaskConversationPanel({
               ))}
             </ul>
           ) : null}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               ref={fileInputRef}
               type="file"
-              className="hidden"
+              className="sr-only"
               multiple
               onChange={(e) => {
                 if (e.target.files) void onPickFiles(e.target.files);
@@ -679,22 +757,31 @@ export function TaskConversationPanel({
               type="button"
               variant="outline"
               size="sm"
+              className="h-8 gap-1.5"
+              disabled={attaching || posting}
+              loading={attaching}
+              loadingText="Attaching…"
               onClick={() => fileInputRef.current?.click()}
             >
-              <Paperclip className="mr-1 h-3.5 w-3.5" />
-              Attach
+              <Paperclip className="h-3.5 w-3.5" />
+              Attach files
             </Button>
             <Button
               type="button"
               size="sm"
-              disabled={!canSend || posting}
+              className="h-8"
+              disabled={!canSend || posting || attaching}
               loading={posting}
               loadingText="Sending…"
               onClick={() => void postMessage()}
             >
               Send
             </Button>
+            <span className="text-xs text-muted-foreground">
+              Or drag and drop files here
+            </span>
           </div>
+          <StorageUploadHint />
         </div>
       ) : null}
 

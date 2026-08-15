@@ -531,6 +531,17 @@ export type TaskFormSheetProps =
     };
 
 export function TaskFormSheet(props: TaskFormSheetProps) {
+  // #region agent log
+  useEffect(() => {
+    const mode = props.mode;
+    const open = props.open;
+    const taskId = props.mode === "edit" ? props.task.id : "create";
+    fetch('http://127.0.0.1:7598/ingest/bced565c-1b37-4e8f-beee-7124fe48b7f9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7d9490'},body:JSON.stringify({sessionId:'7d9490',runId:'pre-fix',hypothesisId:'H4',location:'TaskFormSheet.tsx:mount',message:'TaskFormSheet mounted',data:{mode,open,taskId},timestamp:Date.now()})}).catch(()=>{});
+    return () => {
+      fetch('http://127.0.0.1:7598/ingest/bced565c-1b37-4e8f-beee-7124fe48b7f9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7d9490'},body:JSON.stringify({sessionId:'7d9490',runId:'pre-fix',hypothesisId:'H4',location:'TaskFormSheet.tsx:unmount',message:'TaskFormSheet unmounted',data:{mode,taskId},timestamp:Date.now()})}).catch(()=>{});
+    };
+  }, []);
+  // #endregion
   const router = useRouter();
   const form = useForm<TaskFormValues>({
     resolver: zodResolver(TaskFormSchema),

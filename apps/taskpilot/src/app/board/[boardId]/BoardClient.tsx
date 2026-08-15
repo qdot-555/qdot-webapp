@@ -703,6 +703,9 @@ export default function BoardClient({
 
   const openTaskSheet = useCallback(
     (task: TaskDTO, tab?: TaskSheetTab) => {
+      // #region agent log
+      fetch('http://127.0.0.1:7598/ingest/bced565c-1b37-4e8f-beee-7124fe48b7f9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7d9490'},body:JSON.stringify({sessionId:'7d9490',runId:'pre-fix',hypothesisId:'H1',location:'BoardClient.tsx:openTaskSheet',message:'openTaskSheet called',data:{taskId:task.id,tab:tab??null,stack:new Error().stack?.split('\n').slice(0,8)},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       setEditingTask(task);
       setTaskQueryParam(task.id, tab ?? null);
     },
@@ -752,6 +755,9 @@ export default function BoardClient({
       return;
     }
     if (rawTaskTabFromUrl === "comments" || rawTaskTabFromUrl === "conversation") {
+      // #region agent log
+      fetch('http://127.0.0.1:7598/ingest/bced565c-1b37-4e8f-beee-7124fe48b7f9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7d9490'},body:JSON.stringify({sessionId:'7d9490',runId:'pre-fix',hypothesisId:'H2',location:'BoardClient.tsx:tabRewrite',message:'rewriting conversation/comments tab to overview',data:{taskIdFromUrl,rawTaskTabFromUrl},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       setFocusCommentsOnOpen(true);
       setTaskQueryParam(taskIdFromUrl, "overview");
     }
@@ -784,6 +790,9 @@ export default function BoardClient({
     if (!taskIdFromUrl) return;
     const task = items.find((t) => t.id === taskIdFromUrl);
     if (task) {
+      // #region agent log
+      fetch('http://127.0.0.1:7598/ingest/bced565c-1b37-4e8f-beee-7124fe48b7f9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7d9490'},body:JSON.stringify({sessionId:'7d9490',runId:'pre-fix',hypothesisId:'H1',location:'BoardClient.tsx:urlSyncEffect',message:'URL sync setEditingTask',data:{taskIdFromUrl,itemCount:items.length},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       setEditingTask(task);
       return;
     }

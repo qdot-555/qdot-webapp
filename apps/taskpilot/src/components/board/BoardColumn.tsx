@@ -332,7 +332,12 @@ export function BoardColumn({
               <TaskCard
                 key={t.id}
                 task={t}
-                onClick={() => onOpenTask(t)}
+                onClick={() => {
+                  // #region agent log
+                  fetch('http://127.0.0.1:7598/ingest/bced565c-1b37-4e8f-beee-7124fe48b7f9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'7d9490'},body:JSON.stringify({sessionId:'7d9490',runId:'pre-fix',hypothesisId:'H3',location:'BoardColumn.tsx:onClick',message:'task card click',data:{taskId:t.id},timestamp:Date.now()})}).catch(()=>{});
+                  // #endregion
+                  onOpenTask(t);
+                }}
                 dragDisabled={readOnly || sortBlocksDrag}
                 isMoveSaving={persistingMoveTaskId === t.id}
                 expanded={isTaskExpanded(t.id)}
