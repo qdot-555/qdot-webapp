@@ -35,6 +35,7 @@ export interface Invitation {
   invitationUrl?: string;
   expiresAt: string;
   createdAt: string;
+  archivedAt?: string | null;
   invitedBy?: {
     displayName?: string;
     email?: string;
@@ -161,12 +162,13 @@ export function useInvitationDetails(token: string | undefined) {
 /**
  * Fetch invitations for an organization
  */
-export function useOrganizationInvitations(orgId: string | undefined) {
+export function useOrganizationInvitations(orgId: string | undefined, archived = false) {
   return useQuery({
-    queryKey: invitationKeys.forOrg(orgId || ""),
+    queryKey: [...invitationKeys.forOrg(orgId || ""), archived],
     queryFn: async () => {
-      if (!orgId) return { ok: false, invitations: [] };
-      const res = await fetch(`/api/organizations/${orgId}/invitations`);
+      if (!orgId) return { ok: false, invitations: [], counts: { active: 0, archived: 0 } };
+      const params = archived ? "?archived=true" : "";
+      const res = await fetch(`/api/organizations/${orgId}/invitations${params}`);
       if (!res.ok) throw new Error("Failed to fetch invitations");
       return res.json();
     },
@@ -284,6 +286,52 @@ export function useCancelInvitation(orgId: string) {
       queryClient.invalidateQueries({ queryKey: invitationKeys.forOrg(orgId) });
       queryClient.invalidateQueries({ queryKey: organizationKeys.invitations(orgId) });
       toast.success("Invitation cancelled");
+    },
+    onError: (error: Error) => {
+      toast.error(error.message);
+    },
+  });
+}
+
+export type UpdateInvitationAction = "extend" | "resend" | "archive" | "unarchive";
+
+export interface UpdateInvitationInput {
+  invitationId: string;
+  action: UpdateInvitationAction;
+  expirationDays?: number;
+}
+
+/**
+ * Extend invitation expiry or resend an expired invitation
+ */
+export function useUpdateInvitation(orgId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ invitationId, action, expirationDays }: UpdateInvitationInput) => {
+      const res = await fetch(`/api/organizations/${orgId}/invitations/${invitationId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, expirationDays }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to update invitation");
+      }
+      return data;
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: invitationKeys.forOrg(orgId) });
+      queryClient.invalidateQueries({ queryKey: invitationKeys.all });
+      toast.success(
+        variables.action === "resend"
+          ? "Invitation resent"
+          : variables.action === "archive"
+            ? "Invitation archived"
+            : variables.action === "unarchive"
+              ? "Invitation restored"
+              : "Expiry updated"
+      );
     },
     onError: (error: Error) => {
       toast.error(error.message);

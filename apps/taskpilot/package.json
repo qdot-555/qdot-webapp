@@ -31,6 +31,7 @@
     "db:apply-task-conversation": "tsx scripts/apply-migration-0048.ts",
     "db:apply-done-columns": "tsx scripts/apply-migration-0049.ts",
     "db:apply-todo-columns": "tsx scripts/apply-migration-0050.ts",
+    "db:apply-invitation-archive": "tsx scripts/apply-migration-0051.ts",
     "files:backfill-all": "tsx scripts/backfill-file-explorer.ts"
   },
   "dependencies": {

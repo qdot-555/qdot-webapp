@@ -57,7 +57,7 @@ import type {
   TaskSheetTab,
   TaskTimeSummary,
 } from "@/components/board/board-types";
-import { resolveTaskSheetNavigation } from "@/components/board/task-sheet-navigation";
+import { resolveTaskSheetNavigation, isTaskFullWindowView } from "@/components/board/task-sheet-navigation";
 import {
   BOARD_SORT_DEFAULT,
   BOARD_SORT_KINDS,
@@ -863,15 +863,22 @@ export default function BoardClient({
   const boardIsEmpty = items.length === 0;
 
   const setTaskQueryParam = useCallback(
-    (taskId: string | null, tab?: TaskSheetTab | null) => {
+    (
+      taskId: string | null,
+      tab?: TaskSheetTab | null,
+      view?: "full" | null
+    ) => {
       const params = new URLSearchParams(searchParams.toString());
       if (taskId) params.set("task", taskId);
       else {
         params.delete("task");
         params.delete("tab");
+        params.delete("view");
       }
       if (taskId && tab) params.set("tab", tab);
       else if (taskId && tab === null) params.delete("tab");
+      if (taskId && view === "full") params.set("view", "full");
+      else if (taskId && view === null) params.delete("view");
       const q = params.toString();
       router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
     },
@@ -882,7 +889,7 @@ export default function BoardClient({
     (task: TaskDTO, tab?: TaskSheetTab) => {
       pendingTaskIdRef.current = task.id;
       setEditingTask(task);
-      setTaskQueryParam(task.id, tab ?? null);
+      setTaskQueryParam(task.id, tab ?? null, null);
     },
     [setTaskQueryParam]
   );
@@ -934,6 +941,7 @@ export default function BoardClient({
   const taskIdFromUrl = searchParams.get("task");
   const rawTaskTabFromUrl = searchParams.get("tab");
   const messageIdFromUrl = searchParams.get("message");
+  const taskFullWindow = isTaskFullWindowView(searchParams.get("view"));
   const taskSheetNavigation = resolveTaskSheetNavigation(rawTaskTabFromUrl);
   const taskTabFromUrl = taskSheetNavigation.tab;
   const [focusCommentsOnOpen, setFocusCommentsOnOpen] = useState(false);
@@ -968,6 +976,13 @@ export default function BoardClient({
   const handleTaskTabChange = useCallback(
     (tab: TaskSheetTab) => {
       if (editingTask) setTaskQueryParam(editingTask.id, tab);
+    },
+    [editingTask, setTaskQueryParam]
+  );
+
+  const handleTaskFullWindowChange = useCallback(
+    (full: boolean) => {
+      if (editingTask) setTaskQueryParam(editingTask.id, undefined, full ? "full" : null);
     },
     [editingTask, setTaskQueryParam]
   );
@@ -1634,9 +1649,15 @@ export default function BoardClient({
           onStatusChange={handleStatusChange}
           onTaskDeleted={(id) => setItems((prev) => prev.filter((t) => t.id !== id))}
           onAfterMutate={() => router.refresh()}
-          onTaskCloned={(newTaskId) => setPendingScrollTaskId(newTaskId)}
+          onTaskCloned={(newTaskId) => {
+            pendingTaskIdRef.current = newTaskId;
+            setPendingScrollTaskId(newTaskId);
+            setTaskQueryParam(newTaskId, null, "full");
+          }}
           onTaskTimeSummaryChange={handleTaskTimeSummaryChange}
           initialTab={taskTabFromUrl}
+          fullWindow={taskFullWindow}
+          onFullWindowChange={handleTaskFullWindowChange}
           focusCommentsOnOpen={focusCommentsOnOpen}
           onFocusCommentsConsumed={() => setFocusCommentsOnOpen(false)}
           onTaskTabChange={handleTaskTabChange}

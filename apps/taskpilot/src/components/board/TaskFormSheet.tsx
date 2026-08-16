@@ -10,6 +10,8 @@ import {
   FolderInput,
   FolderOpen,
   Link2,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
   Paperclip,
   Pencil,
@@ -512,12 +514,15 @@ export type TaskFormSheetProps =
       /** Applies status (column) change immediately — not part of form Save. */
       onStatusChange: (task: TaskDTO, columnId: string) => Promise<void>;
       onTaskDeleted?: (taskId: string) => void;
-      /** Called after a successful duplicate (new task id). */
+      /** Called after a successful duplicate so the board can open the new task. */
       onTaskCloned?: (newTaskId: string) => void;
       onAfterMutate?: () => void;
       onTaskTimeSummaryChange?: (taskId: string, summary: TaskTimeSummary) => void;
       initialTab?: TaskSheetTab;
       onTaskTabChange?: (tab: TaskSheetTab) => void;
+      /** When true, the edit sheet fills the viewport. */
+      fullWindow?: boolean;
+      onFullWindowChange?: (full: boolean) => void;
       /** When true (e.g. deep link from conversation notification), scroll/focus conversation in Overview. */
       focusCommentsOnOpen?: boolean;
       onFocusCommentsConsumed?: () => void;
@@ -562,7 +567,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const [statusChanging, setStatusChanging] = useState(false);
   const statusChangingRef = useRef(false);
   const [dupTitle, setDupTitle] = useState("");
-  const [dupColumnId, setDupColumnId] = useState("");
   const [dupSubmitting, setDupSubmitting] = useState(false);
   const [delegationAddedNames, setDelegationAddedNames] = useState<string[]>([]);
   const [descriptionDraftFiles, setDescriptionDraftFiles] = useState<DescriptionDraftFile[]>([]);
@@ -575,6 +579,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const isEdit = props.mode === "edit";
   const editTask = isEdit ? props.task : null;
   const readOnly = isEdit && props.readOnly;
+  const fullWindow = isEdit && Boolean(props.fullWindow);
   const canCreateCustomer =
     !readOnly &&
     (props.canCreateCustomer ??
@@ -667,8 +672,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   useEffect(() => {
     if (!duplicateDialogOpen || !editTask) return;
     setDupTitle(`${editTask.title} (Copy)`);
-    setDupColumnId(editTask.columnId);
-  }, [duplicateDialogOpen, editTask?.id, editTask?.title, editTask?.columnId]);
+  }, [duplicateDialogOpen, editTask?.id, editTask?.title]);
 
   // Autofocus title only when creating — edit mode keeps the idle pencil affordance visible.
   useEffect(() => {
@@ -835,7 +839,11 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const copyTaskLink = () => {
     if (!isEdit || !editTask) return;
     const boardId = props.boardId;
-    const url = `${window.location.origin}/board/${boardId}?task=${editTask.id}`;
+    const params = new URLSearchParams();
+    params.set("task", editTask.id);
+    if (activeTab && activeTab !== "overview") params.set("tab", activeTab);
+    if (fullWindow) params.set("view", "full");
+    const url = `${window.location.origin}/board/${boardId}?${params.toString()}`;
     void navigator.clipboard.writeText(url).then(
       () => toast.success("Link copied"),
       () => toast.error("Could not copy link")
@@ -1482,7 +1490,11 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4 lg:min-w-0">
         {overviewMainColumn}
       </div>
-      <aside className="min-w-0 shrink-0 overflow-x-hidden border-t px-4 py-4 lg:w-[340px] lg:overflow-y-auto lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5">
+      <aside className={cn(
+        "min-w-0 shrink-0 overflow-x-hidden border-t px-4 py-4 lg:overflow-y-auto lg:border-l lg:border-t-0 lg:bg-muted/20 lg:px-5",
+        "lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:lg:transition-none",
+        fullWindow ? "lg:w-[380px]" : "lg:w-[340px]"
+      )}>
         {overviewRail}
       </aside>
     </div>
@@ -1524,7 +1536,13 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           side="right"
           className={cn(
             "flex h-full w-full flex-col gap-0 border-l p-0",
-            isCreate ? "lg:max-w-3xl" : "lg:max-w-4xl",
+            "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:duration-0 motion-reduce:transition-none",
+            "[transition-property:max-width,width]",
+            isCreate
+              ? "lg:max-w-3xl"
+              : fullWindow
+                ? "max-w-[100vw] sm:max-w-[100vw] lg:max-w-[100vw]"
+                : "lg:max-w-4xl",
             "[&>button]:top-3.5"
           )}
         >
@@ -1574,16 +1592,38 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 )}
               </div>
               {isEdit && editTask ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 shrink-0 gap-1.5 text-muted-foreground"
-                  onClick={copyTaskLink}
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                  Copy link
-                </Button>
+                <div className="flex shrink-0 flex-wrap items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 gap-1.5 text-muted-foreground"
+                    onClick={copyTaskLink}
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    Copy link
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 gap-1.5 text-muted-foreground"
+                    aria-label={fullWindow ? "Back to board" : "Open task in full window"}
+                    onClick={() => props.onFullWindowChange?.(!fullWindow)}
+                  >
+                    {fullWindow ? (
+                      <>
+                        <Minimize2 className="h-3.5 w-3.5" />
+                        Back to board
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="h-3.5 w-3.5" />
+                        Full window
+                      </>
+                    )}
+                  </Button>
+                </div>
               ) : null}
             </div>
           </SheetHeader>
@@ -2042,8 +2082,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             <DialogHeader>
               <DialogTitle>Duplicate task</DialogTitle>
               <DialogDescription>
-                Copies the description, labels, assignees, customers, and estimate. The new task
-                starts fresh: conversation, activity history, and worklogs are not copied.
+                Copies the description, labels, assignees, customers, and estimate. The copy
+                starts in To Do and opens in full window so you can edit it. Conversation,
+                activity history, and worklogs are not copied.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 py-1">
@@ -2057,25 +2098,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   disabled={dupSubmitting}
                   autoComplete="off"
                 />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="dup-task-column">Column</Label>
-                <Select
-                  value={dupColumnId}
-                  onValueChange={setDupColumnId}
-                  disabled={dupSubmitting}
-                >
-                  <SelectTrigger id="dup-task-column">
-                    <SelectValue placeholder="Column" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {props.columns.map((col) => (
-                      <SelectItem key={col.id} value={col.id}>
-                        {col.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
               </div>
             </div>
             <DialogFooter className="gap-2 sm:gap-0">
@@ -2091,7 +2113,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 type="button"
                 loading={dupSubmitting}
                 loadingText="Duplicating…"
-                disabled={!dupTitle.trim() || !dupColumnId}
+                disabled={!dupTitle.trim()}
                 onClick={async () => {
                   if (!editTask) return;
                   const title = dupTitle.trim();
@@ -2104,11 +2126,11 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     const res = await fetch(API.TASK_CLONE(editTask.id), {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ title, columnId: dupColumnId }),
+                      body: JSON.stringify({ title }),
                     });
                     const data = await res.json();
                     if (!res.ok || !data.ok) throw new Error(data.error || "Failed to duplicate");
-                    toast.success("Task duplicated");
+                    toast.success("Task duplicated — opened for editing");
                     setDuplicateDialogOpen(false);
                     props.onOpenChange(false);
                     props.onAfterMutate?.();

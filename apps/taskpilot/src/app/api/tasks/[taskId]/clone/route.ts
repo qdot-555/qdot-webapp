@@ -4,20 +4,20 @@ import { tasks } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
-import { cloneTask } from "@/lib/clone";
+import { cloneTask, CLONE_TASK_NO_TODO_COLUMN } from "@/lib/clone";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 
 type RouteContext = { params: Promise<{ taskId: string }> };
 
 const BodySchema = z.object({
-  columnId: z.string().uuid().optional(),
   title: z.string().min(1).max(200).optional(),
 });
 
 /**
  * POST /api/tasks/[taskId]/clone
- * Duplicate task on the same board. Copies content (description, labels, assignees, customers,
- * estimate) but starts fresh: no conversation, activity/history rows, or worklogs.
+ * Duplicate task on the same board into To Do. Copies content (description, labels, assignees,
+ * customers, estimate) but starts fresh: no conversation, activity/history rows, or worklogs.
+ * Client-supplied column ids are ignored.
  */
 export async function POST(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();
@@ -52,8 +52,6 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
   const [current] = await db
     .select({
-      boardId: tasks.boardId,
-      columnId: tasks.columnId,
       title: tasks.title,
     })
     .from(tasks)
@@ -64,14 +62,12 @@ export async function POST(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
-  const targetColumnId = parsed.data.columnId ?? current.columnId;
   const title = parsed.data.title?.trim() || `${current.title} (Copy)`;
 
   try {
     const { newTaskId } = await db.transaction(async (tx) =>
       cloneTask(tx, {
         sourceTaskId: taskId,
-        targetColumnId,
         title,
       })
     );
@@ -79,9 +75,8 @@ export async function POST(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: true, taskId: newTaskId }, { status: 201 });
   } catch (e) {
     console.error("clone task:", e);
-    return NextResponse.json(
-      { ok: false, error: e instanceof Error ? e.message : "Failed to clone task" },
-      { status: 500 }
-    );
+    const message = e instanceof Error ? e.message : "Failed to clone task";
+    const status = message === CLONE_TASK_NO_TODO_COLUMN ? 400 : 500;
+    return NextResponse.json({ ok: false, error: message }, { status });
   }
 }

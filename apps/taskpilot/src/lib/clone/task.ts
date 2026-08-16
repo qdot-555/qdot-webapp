@@ -1,6 +1,10 @@
 import { and, count, eq } from "drizzle-orm";
 import { boards, columns, tasks, taskLabels, taskCustomers, taskAssignees } from "@/db/schema";
 import {
+  pickDefaultBacklogColumn,
+  type ColumnKindRow,
+} from "@/lib/tasks/completion";
+import {
   completedAtForColumnKind,
   copyTaskAssignees,
   copyTaskCustomers,
@@ -8,15 +12,24 @@ import {
 } from "./helpers";
 import type { DbExecutor } from "./db-executor";
 
+export const CLONE_TASK_NO_TODO_COLUMN =
+  "This board has no To Do column. Add one before duplicating a task.";
+
+/** Duplicated tasks always land in the board's lowest-position To Do (backlog) column. */
+export function resolveCloneDestinationColumn<T extends ColumnKindRow>(columnRows: T[]): T {
+  const dest = pickDefaultBacklogColumn(columnRows);
+  if (!dest) throw new Error(CLONE_TASK_NO_TODO_COLUMN);
+  return dest;
+}
+
 export async function cloneTask(
   tx: DbExecutor,
   args: {
     sourceTaskId: string;
-    targetColumnId: string;
     title: string;
   }
 ): Promise<{ newTaskId: string }> {
-  const { sourceTaskId, targetColumnId, title } = args;
+  const { sourceTaskId, title } = args;
 
   const [source] = await tx
     .select()
@@ -32,17 +45,21 @@ export async function cloneTask(
     .limit(1);
   if (!boardRow) throw new Error("cloneTask: board not found");
 
-  const [col] = await tx
-    .select({ id: columns.id, columnKind: columns.columnKind })
+  const boardColumns = await tx
+    .select({
+      id: columns.id,
+      columnKind: columns.columnKind,
+      position: columns.position,
+    })
     .from(columns)
-    .where(and(eq(columns.id, targetColumnId), eq(columns.boardId, source.boardId)))
-    .limit(1);
-  if (!col) throw new Error("cloneTask: target column not on same board");
+    .where(eq(columns.boardId, source.boardId));
+
+  const col = resolveCloneDestinationColumn(boardColumns);
 
   const [{ c }] = await tx
     .select({ c: count() })
     .from(tasks)
-    .where(and(eq(tasks.boardId, source.boardId), eq(tasks.columnId, targetColumnId)));
+    .where(and(eq(tasks.boardId, source.boardId), eq(tasks.columnId, col.id)));
 
   const isInstance = source.recurrenceTemplateId != null;
   const recurrenceType = isInstance ? null : source.recurrenceType;
@@ -55,7 +72,7 @@ export async function cloneTask(
       boardId: source.boardId,
       orgId: source.orgId,
       workspaceId: source.workspaceId,
-      columnId: targetColumnId,
+      columnId: col.id,
       title,
       description: source.description,
       priority: source.priority,

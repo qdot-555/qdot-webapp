@@ -16,6 +16,12 @@ import { randomBytes } from "crypto";
  */
 export const INVITATION_EXPIRY_DAYS = 7;
 
+/** Minimum days from now when extending or resending an invitation */
+export const MIN_INVITATION_EXPIRY_DAYS = 1;
+
+/** Maximum days from now when creating, extending, or resending an invitation */
+export const MAX_INVITATION_EXPIRY_DAYS = 30;
+
 /**
  * Token byte length (32 bytes = 256 bits of entropy)
  */
@@ -272,7 +278,7 @@ export function canAcceptInvitation(status: InvitationStatus, expiresAt: Date): 
  * @returns True if the invitation can be revoked
  */
 export function canRevokeInvitation(status: InvitationStatus): boolean {
-  // Can only revoke pending invitations
+  // Can only revoke pending invitations (including time-expired pending)
   return status === "pending";
 }
 
@@ -291,5 +297,29 @@ export function getEffectiveInvitationStatus(
     return "expired";
   }
   return status;
+}
+
+/**
+ * Admins can extend expiry while the invite is still pending in the database,
+ * including when the current expiresAt is in the past.
+ */
+export function canExtendInvitation(status: InvitationStatus): boolean {
+  return status === "pending";
+}
+
+/**
+ * Admins can resend when the invite is effectively expired.
+ */
+export function canResendInvitation(status: InvitationStatus, expiresAt: Date): boolean {
+  return getEffectiveInvitationStatus(status, expiresAt) === "expired";
+}
+
+export function canArchiveInvitation(status: InvitationStatus, archivedAt: Date | null | undefined): boolean {
+  if (archivedAt) return false;
+  return status === "pending" || status === "expired";
+}
+
+export function canUnarchiveInvitation(archivedAt: Date | null | undefined): boolean {
+  return archivedAt != null;
 }
 

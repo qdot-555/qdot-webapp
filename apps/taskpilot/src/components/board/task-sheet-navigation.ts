@@ -23,3 +23,7 @@ export function resolveTaskSheetNavigation(
   }
   return { tab: "overview", focusComments: false };
 }
+
+export function isTaskFullWindowView(raw: string | null | undefined): boolean {
+  return raw === "full";
+}
