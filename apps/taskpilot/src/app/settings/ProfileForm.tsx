@@ -38,6 +38,7 @@ import { StickyFormLayout, FormActions } from "@/components/ui/sticky-form-layou
 import { LocationFields } from "@/components/location/LocationFields";
 import { ProfileHero } from "@/components/profile/ProfileHero";
 import { AppearanceSettings } from "@/components/theme/AppearanceSettings";
+import { cn } from "@/lib/utils";
 import { DEFAULT_COUNTRY } from "@/lib/location/countries";
 import { toast } from "sonner";
 import {
@@ -167,9 +168,14 @@ interface ProfileFormProps {
    * body scrolls. Parent must use flex column + min-h-0 + a height cap.
    */
   fillParent?: boolean;
+  /** Cover photo spans the full content width (standalone profile). */
+  fullBleedHero?: boolean;
 }
 
-export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
+export default function ProfileForm({
+  fillParent = false,
+  fullBleedHero = false,
+}: ProfileFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -413,7 +419,10 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
       <div
         className={
           fillParent
-            ? "flex h-full min-h-0 flex-col gap-4"
+            ? cn(
+                "flex h-full min-h-0 flex-col",
+                fullBleedHero ? "gap-0" : "gap-4"
+              )
             : "flex flex-col gap-4"
         }
       >
@@ -425,6 +434,7 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
           avatarUrl={watchedAvatarUrl}
           bannerUrl={watchedBannerUrl}
           disabled={isSubmitting}
+          fullBleed={fullBleedHero}
           onAvatarChange={(url) =>
             setValue("avatarUrl", url, { shouldDirty: false })
           }
@@ -435,7 +445,14 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
 
         <form
           onSubmit={handleSubmit(onSubmit)}
-          className={fillParent ? "flex min-h-0 flex-1 flex-col" : undefined}
+          className={
+            fillParent
+              ? cn(
+                  "flex min-h-0 flex-1 flex-col",
+                  fullBleedHero && "px-4 pt-4 sm:px-6 lg:px-8 xl:px-10"
+                )
+              : undefined
+          }
         >
           <StickyFormLayout
             fillParent={fillParent}

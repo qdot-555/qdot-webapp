@@ -44,6 +44,8 @@ type ProfileHeroProps = {
   avatarUrl: string;
   bannerUrl: string;
   disabled?: boolean;
+  /** Stretch cover to the full content width (no side inset / rounded card). */
+  fullBleed?: boolean;
   onAvatarChange: (url: string) => void;
   onBannerChange: (url: string) => void;
 };
@@ -121,6 +123,7 @@ export function ProfileHero({
   avatarUrl,
   bannerUrl,
   disabled = false,
+  fullBleed = false,
   onAvatarChange,
   onBannerChange,
 }: ProfileHeroProps) {
@@ -249,12 +252,18 @@ export function ProfileHero({
       />
 
       <section
-        className="overflow-hidden rounded-xl border border-border/80 bg-card/40"
+        className={cn(
+          "overflow-hidden bg-card/40",
+          fullBleed
+            ? "w-full border-y border-border/80"
+            : "rounded-xl border border-border/80"
+        )}
         aria-label="Profile overview"
       >
         <div
           className={cn(
-            "group/banner relative h-[72px] overflow-hidden sm:h-[88px]",
+            "group/banner relative w-full overflow-hidden",
+            fullBleed ? "h-[128px] sm:h-[168px]" : "h-[72px] sm:h-[88px]",
             !bannerUrl &&
               "bg-gradient-to-br from-primary/25 via-primary/10 to-muted"
           )}
@@ -346,7 +355,14 @@ export function ProfileHero({
           ) : null}
         </div>
 
-        <div className="relative px-4 pb-3 pt-0 sm:px-5 sm:pb-3.5">
+        <div
+          className={cn(
+            "relative pb-3 pt-0 sm:pb-3.5",
+            fullBleed
+              ? "px-4 sm:px-6 lg:px-8 xl:px-10"
+              : "px-4 sm:px-5"
+          )}
+        >
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end sm:gap-4">
             <div className="group/avatar relative z-10 -mt-7 shrink-0 self-start sm:-mt-8">
               <div className="relative">
