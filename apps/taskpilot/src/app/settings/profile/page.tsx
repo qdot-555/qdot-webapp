@@ -8,8 +8,9 @@ export default function ProfileSettingsPage() {
       icon={User}
       title="Personal Profile"
       description="Photo, contact, identity, and payment details"
-      maxWidth="lg"
+      maxWidth="full"
       variant="plain"
+      className="space-y-4"
     >
       <ProfileForm />
     </SettingsPageLayout>

@@ -413,11 +413,10 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
       <div
         className={
           fillParent
-            ? "flex h-full min-h-0 flex-col gap-5"
-            : "flex flex-col gap-5"
+            ? "flex h-full min-h-0 flex-col gap-4"
+            : "flex flex-col gap-4"
         }
       >
-        <AppearanceSettings />
         <ProfileHero
           email={email}
           verifiedName={verifiedName}
@@ -469,7 +468,7 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
               )
             }
           >
-            <div className="space-y-5">
+            <div className="space-y-4">
               {/* Tabbed Interface */}
               <Tabs
                 value={activeTab}
@@ -482,7 +481,7 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                     <TabsTrigger
                       key={value}
                       value={value}
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:text-primary data-[state=active]:font-semibold gap-2 px-4 pb-2 whitespace-nowrap"
+                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:text-primary data-[state=active]:font-semibold gap-2 px-3 pb-2 whitespace-nowrap sm:px-4"
                     >
                       <Icon className="h-4 w-4" aria-hidden="true" />
                       {label}
@@ -491,13 +490,15 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                 </TabsList>
               </div>
 
-              {/* About Tab: Role → Bio → Contact → Location → Identity */}
-              <TabsContent value="about" className="pt-5 space-y-6">
+              {/* About Tab — two columns on large screens to use horizontal space */}
+              <TabsContent value="about" className="pt-4">
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start lg:gap-5">
+                  <div className="space-y-4">
                 <ProfileSection
                   title="Role"
                   description="How you appear to teammates across boards and mentions."
                 >
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <Label htmlFor="jobTitle">Job title</Label>
                       <Input
@@ -530,42 +531,10 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                 </ProfileSection>
 
                 <ProfileSection
-                  title="Bio"
-                  description="A short introduction shown with your profile."
-                >
-                  <div className="space-y-1.5">
-                    <Label htmlFor="bio">About you</Label>
-                    <Textarea
-                      id="bio"
-                      placeholder="A few sentences about your role or focus…"
-                      rows={3}
-                      maxLength={500}
-                      {...register("bio")}
-                      disabled={isSubmitting}
-                    />
-                    <div className="flex items-center justify-between gap-2">
-                      {errors.bio ? (
-                        <p className="text-xs text-destructive">
-                          {errors.bio.message}
-                        </p>
-                      ) : (
-                        <span />
-                      )}
-                      <p
-                        className="text-xs text-muted-foreground tabular-nums"
-                        aria-live="polite"
-                      >
-                        {watchedBio.length}/500
-                      </p>
-                    </div>
-                  </div>
-                </ProfileSection>
-
-                <ProfileSection
                   title="Contact"
                   description="How we and your organization can reach you."
                 >
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <Label htmlFor="phoneNumber">Mobile number</Label>
                       <Input
@@ -600,6 +569,40 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                 </ProfileSection>
 
                 <ProfileSection
+                  title="Bio"
+                  description="A short introduction shown with your profile."
+                >
+                  <div className="space-y-1.5">
+                    <Label htmlFor="bio">About you</Label>
+                    <Textarea
+                      id="bio"
+                      placeholder="A few sentences about your role or focus…"
+                      rows={4}
+                      maxLength={500}
+                      {...register("bio")}
+                      disabled={isSubmitting}
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      {errors.bio ? (
+                        <p className="text-xs text-destructive">
+                          {errors.bio.message}
+                        </p>
+                      ) : (
+                        <span />
+                      )}
+                      <p
+                        className="text-xs text-muted-foreground tabular-nums"
+                        aria-live="polite"
+                      >
+                        {watchedBio.length}/500
+                      </p>
+                    </div>
+                  </div>
+                </ProfileSection>
+                  </div>
+
+                  <div className="space-y-4">
+                <ProfileSection
                   title="Location"
                   description="Address and PIN. Enter your PIN to auto-fill city and state."
                 >
@@ -608,7 +611,7 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                     <Textarea
                       id="address"
                       placeholder="Enter your address"
-                      rows={3}
+                      rows={2}
                       {...register("address")}
                       disabled={isSubmitting}
                     />
@@ -869,9 +872,14 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                     )}
                   </ProfileSection>
                 )}
+                  </div>
+                </div>
               </TabsContent>
 
-              <TabsContent value="security" className="pt-5 space-y-6">
+              <TabsContent value="security" className="pt-4">
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start lg:gap-5">
+                  <div className="space-y-4">
+                <AppearanceSettings />
                 <ProfileSection
                   title="Password"
                   description="Change your password while signed in. If you forgot it, use Reset by email from the form below."
@@ -884,21 +892,25 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                     </p>
                   )}
                 </ProfileSection>
+                  </div>
+                  <div className="space-y-4">
                 <ProfileSection
                   title="Two-step verification"
                   description="Optional authenticator app. Password, phone, and social login still work as the first step."
                 >
                   <MfaTotpEnrollCard />
                 </ProfileSection>
+                  </div>
+                </div>
               </TabsContent>
 
               {/* Bank Details Tab */}
-              <TabsContent value="bank" className="pt-5">
+              <TabsContent value="bank" className="pt-4">
                 <ProfileSection
                   title="Bank account"
                   description="Used for payroll and reimbursements. Account numbers are stored securely."
                 >
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="bankAccountNumber">
                       Bank account number
@@ -977,9 +989,28 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                       </p>
                     )}
                   </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="ifscCode">IFSC code</Label>
+                    <Input
+                      id="ifscCode"
+                      placeholder="Enter IFSC code"
+                      {...register("ifscCode")}
+                      disabled={isSubmitting}
+                      className="uppercase"
+                      maxLength={11}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      11 characters, format SBIN0001234.
+                    </p>
+                    {errors.ifscCode && (
+                      <p className="text-xs text-destructive">
+                        {errors.ifscCode.message}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="accountType">Account type</Label>
                     <Select
@@ -1046,36 +1077,17 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                     )}
                   </div>
                 </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="ifscCode">IFSC code</Label>
-                  <Input
-                    id="ifscCode"
-                    placeholder="Enter IFSC code"
-                    {...register("ifscCode")}
-                    disabled={isSubmitting}
-                    className="uppercase"
-                    maxLength={11}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    11 characters, format SBIN0001234.
-                  </p>
-                  {errors.ifscCode && (
-                    <p className="text-xs text-destructive">
-                      {errors.ifscCode.message}
-                    </p>
-                  )}
-                </div>
                 </ProfileSection>
               </TabsContent>
 
               {/* Other Details Tab */}
-              <TabsContent value="other" className="pt-6 space-y-3">
-                <p className="text-sm text-muted-foreground mb-4">
+              <TabsContent value="other" className="pt-4">
+                <p className="mb-4 text-sm text-muted-foreground">
                   Statutory compliance sections are coming soon. You&apos;ll
                   manage PF, ESI, and related details here.
                 </p>
 
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {STATUTORY_ITEMS.map((item) => (
                   <Card
                     key={item.title}
@@ -1099,6 +1111,7 @@ export default function ProfileForm({ fillParent = false }: ProfileFormProps) {
                     </div>
                   </Card>
                 ))}
+                </div>
               </TabsContent>
 
               {/* Payroll Details Tab */}
@@ -1183,12 +1196,12 @@ function ProfileSection({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-xl border border-border/80 bg-card/40 p-5 sm:p-6 space-y-5">
+    <section className="space-y-4 rounded-xl border border-border/80 bg-card/40 p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h4 className="font-semibold text-base leading-tight">{title}</h4>
+          <h4 className="text-sm font-semibold leading-tight">{title}</h4>
           {description ? (
-            <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
           ) : null}
         </div>
         {action ? <div className="shrink-0">{action}</div> : null}

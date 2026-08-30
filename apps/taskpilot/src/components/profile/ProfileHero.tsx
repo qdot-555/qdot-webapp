@@ -249,12 +249,12 @@ export function ProfileHero({
       />
 
       <section
-        className="rounded-xl border border-border/80 bg-card/40"
+        className="overflow-hidden rounded-xl border border-border/80 bg-card/40"
         aria-label="Profile overview"
       >
         <div
           className={cn(
-            "group/banner relative h-[140px] overflow-hidden rounded-t-xl sm:h-[180px]",
+            "group/banner relative h-[72px] overflow-hidden sm:h-[88px]",
             !bannerUrl &&
               "bg-gradient-to-br from-primary/25 via-primary/10 to-muted"
           )}
@@ -267,19 +267,18 @@ export function ProfileHero({
               className="absolute inset-0 h-full w-full object-cover"
             />
           ) : (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-muted-foreground">
-              <ImagePlus className="h-8 w-8" aria-hidden />
-              <span className="text-sm font-medium">Cover photo</span>
+            <div className="absolute inset-0 flex items-center justify-center gap-2 text-muted-foreground">
+              <ImagePlus className="h-4 w-4" aria-hidden />
+              <span className="text-xs font-medium">Cover photo</span>
             </div>
           )}
 
-          {/* Hover / keyboard overlay — opens file picker */}
           <button
             type="button"
             disabled={inputsDisabled}
             onClick={() => openFilePicker("banner")}
             className={cn(
-              "absolute inset-0 z-[1] flex flex-col items-center justify-center gap-1.5",
+              "absolute inset-0 z-[1] flex flex-col items-center justify-center gap-1",
               "bg-black/45 text-white opacity-0 transition-opacity",
               "hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none",
               "group-hover/banner:opacity-100",
@@ -287,17 +286,13 @@ export function ProfileHero({
             )}
             aria-label={bannerUrl ? "Change cover photo" : "Add cover photo"}
           >
-            <Camera className="h-7 w-7" aria-hidden />
-            <span className="text-sm font-medium">
+            <Camera className="h-5 w-5" aria-hidden />
+            <span className="text-xs font-medium">
               {bannerUrl ? "Change cover" : "Add cover photo"}
-            </span>
-            <span className="text-xs text-white/80">
-              JPG, PNG or WebP · up to 5 MB
             </span>
           </button>
 
-          {/* Always-visible menu control (top-right) */}
-          <div className="absolute right-3 top-3 z-[2]">
+          <div className="absolute right-2.5 top-2.5 z-[2]">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -305,10 +300,10 @@ export function ProfileHero({
                   size="icon"
                   variant="secondary"
                   disabled={inputsDisabled}
-                  className="h-8 w-8 rounded-full border border-border/60 bg-background/90 shadow-sm backdrop-blur-sm hover:bg-background"
+                  className="h-7 w-7 rounded-full border border-border/60 bg-background/90 shadow-sm backdrop-blur-sm hover:bg-background"
                   aria-label="Cover photo options"
                 >
-                  <Camera className="h-4 w-4" aria-hidden />
+                  <Camera className="h-3.5 w-3.5" aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
@@ -342,7 +337,7 @@ export function ProfileHero({
 
           {busyKind === "banner" ? (
             <div
-              className="absolute inset-0 z-10 flex items-center justify-center rounded-t-xl bg-background/50"
+              className="absolute inset-0 z-10 flex items-center justify-center bg-background/50"
               aria-busy
               aria-label="Updating cover photo"
             >
@@ -351,30 +346,29 @@ export function ProfileHero({
           ) : null}
         </div>
 
-        <div className="relative px-4 pb-4 pt-0 sm:px-5 sm:pb-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-4">
-            <div className="group/avatar relative z-10 -mt-12 shrink-0 self-start sm:-mt-14">
+        <div className="relative px-4 pb-3 pt-0 sm:px-5 sm:pb-3.5">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end sm:gap-4">
+            <div className="group/avatar relative z-10 -mt-7 shrink-0 self-start sm:-mt-8">
               <div className="relative">
-                <Avatar className="h-24 w-24 border-4 border-background shadow-md ring-1 ring-border/60 sm:h-28 sm:w-28">
+                <Avatar className="h-14 w-14 border-[3px] border-background shadow-sm ring-1 ring-border/60 sm:h-16 sm:w-16">
                   {avatarUrl ? (
                     <AvatarImage src={avatarUrl} alt="Profile photo" />
                   ) : null}
-                  <AvatarFallback className="bg-primary/10 text-xl text-primary">
+                  <AvatarFallback className="bg-primary/10 text-sm text-primary">
                     {verifiedName ? (
                       getInitials(verifiedName)
                     ) : (
-                      <User className="h-8 w-8" aria-hidden />
+                      <User className="h-5 w-5" aria-hidden />
                     )}
                   </AvatarFallback>
                 </Avatar>
 
-                {/* Hover overlay on avatar */}
                 <button
                   type="button"
                   disabled={inputsDisabled}
                   onClick={() => openFilePicker("avatar")}
                   className={cn(
-                    "absolute inset-1 z-[1] flex items-center justify-center rounded-full",
+                    "absolute inset-0.5 z-[1] flex items-center justify-center rounded-full",
                     "bg-black/45 text-white opacity-0 transition-opacity",
                     "hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none",
                     "group-hover/avatar:opacity-100",
@@ -384,10 +378,9 @@ export function ProfileHero({
                     avatarUrl ? "Change profile photo" : "Add profile photo"
                   }
                 >
-                  <Camera className="h-6 w-6" aria-hidden />
+                  <Camera className="h-4 w-4" aria-hidden />
                 </button>
 
-                {/* Camera menu button pinned bottom-right */}
                 <div className="absolute -bottom-0.5 -right-0.5 z-[2]">
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -396,7 +389,7 @@ export function ProfileHero({
                         size="icon"
                         variant="secondary"
                         disabled={inputsDisabled}
-                        className="h-8 w-8 rounded-full border-2 border-background bg-background shadow-md hover:bg-muted"
+                        className="h-7 w-7 rounded-full border-2 border-background bg-background shadow-sm hover:bg-muted"
                         aria-label="Profile photo options"
                       >
                         <Camera className="h-3.5 w-3.5" aria-hidden />
@@ -443,11 +436,12 @@ export function ProfileHero({
               </div>
             </div>
 
-            <div className="min-w-0 flex-1 space-y-2 pt-1 sm:pb-1">
+            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-end sm:justify-between sm:gap-6 sm:pb-0.5">
+              <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h3
                   className={cn(
-                    "truncate text-lg font-semibold leading-tight",
+                    "truncate text-base font-semibold leading-tight",
                     !isVerified && "font-medium text-muted-foreground"
                   )}
                 >
@@ -470,23 +464,23 @@ export function ProfileHero({
                 </Badge>
               </div>
 
-              {!isVerified ? (
-                <p className="text-xs text-muted-foreground">
-                  Verify your PAN in the About tab to confirm your legal name.
-                </p>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                <p className="min-w-0 truncate">{email || "—"}</p>
+                {!isVerified ? (
+                  <p className="text-xs">
+                    Verify PAN in About to confirm your legal name.
+                  </p>
+                ) : null}
+              </div>
+              </div>
 
-              <p className="truncate text-sm text-muted-foreground">
-                {email || "—"}
-              </p>
-
-              <div className="flex items-center gap-3 pt-0.5">
+              <div className="flex w-full max-w-md items-center gap-2.5 sm:w-64 lg:w-80">
                 <Progress
                   value={completeness}
-                  className="h-1.5 max-w-[220px] flex-1"
+                  className="h-1.5 flex-1"
                   aria-label="Profile completeness"
                 />
-                <span className="tabular-nums text-xs text-muted-foreground">
+                <span className="shrink-0 tabular-nums text-xs text-muted-foreground">
                   {completeness}% complete
                 </span>
               </div>

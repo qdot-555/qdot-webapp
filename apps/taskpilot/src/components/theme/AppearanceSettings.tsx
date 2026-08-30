@@ -29,15 +29,14 @@ export function AppearanceSettings({ className }: { className?: string }) {
   return (
     <section
       id="appearance"
-      className={cn("rounded-xl border border-border/80 bg-card p-4 shadow-sm", className)}
+      className={cn("rounded-xl border border-border/80 bg-card/40 p-4", className)}
     >
       <h3 className="text-sm font-semibold">Appearance</h3>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Follow your device, or lock light or dark. The header icon switches light and dark; choose
-        System here to follow the OS again.
+      <p className="mt-0.5 text-sm text-muted-foreground">
+        Follow your device, or lock light or dark.
       </p>
       <RadioGroup
-        className="mt-4 grid gap-2 sm:grid-cols-3"
+        className="mt-3 grid gap-2 sm:grid-cols-3"
         value={value}
         onValueChange={(next) => {
           if (isAppTheme(next)) applyTheme(next);
@@ -52,7 +51,7 @@ export function AppearanceSettings({ className }: { className?: string }) {
               key={option.value}
               htmlFor={`theme-${option.value}`}
               className={cn(
-                "flex cursor-pointer items-center gap-3 rounded-lg border border-border/80 px-3 py-2.5",
+                "flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/80 px-3 py-2",
                 "hover:bg-accent/50 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5"
               )}
             >
