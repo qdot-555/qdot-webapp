@@ -12,6 +12,9 @@ import {
   MoreHorizontal,
   RefreshCw,
   Link2,
+  CalendarClock,
+  Archive,
+  ArchiveRestore,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -24,16 +27,22 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { staggerContainer, staggerItem } from "@/lib/animations";
 import {
   useOrganizationInvitations,
   useCancelInvitation,
+  useUpdateInvitation,
   type Invitation,
+  type UpdateInvitationAction,
 } from "@/lib/hooks/useInvitations";
 import { useOrganization } from "@/lib/hooks/useWorkspaces";
 import InviteMemberDialog from "./InviteMemberDialog";
 import { toast } from "sonner";
 import {
+  TeamDialogBody,
   TeamDialogFooter,
   TeamDialogHeader,
   TeamEmptyState,
@@ -60,15 +69,31 @@ const statusConfig: Record<string, { label: string; className: string }> = {
   revoked: { label: "Revoked", className: "bg-muted text-muted-foreground" },
 };
 
-function InvitationRow({ invitation, onCancel, onCopyLink }: {
+function InvitationRow({
+  invitation,
+  isArchivedView,
+  onCancel,
+  onCopyLink,
+  onExtend,
+  onResend,
+  onArchive,
+  onUnarchive,
+}: {
   invitation: Invitation;
+  isArchivedView: boolean;
   onCancel: (inv: Invitation) => void;
   onCopyLink: (inv: Invitation) => void;
+  onExtend: (inv: Invitation) => void;
+  onResend: (inv: Invitation) => void;
+  onArchive: (inv: Invitation) => void;
+  onUnarchive: (inv: Invitation) => void;
 }) {
   const status = statusConfig[invitation.status] || statusConfig.pending;
   const isPending = invitation.status === "pending";
   const expiresAt = new Date(invitation.expiresAt);
-  const isExpired = expiresAt < new Date();
+  const isExpired = expiresAt < new Date() || invitation.status === "expired";
+  const canArchive = (isPending || invitation.status === "expired") && !invitation.archivedAt;
+  const showActions = isPending || invitation.status === "expired" || isArchivedView;
 
   return (
     <motion.div variants={staggerItem}>
@@ -81,7 +106,7 @@ function InvitationRow({ invitation, onCancel, onCopyLink }: {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="truncate font-medium">{invitation.email}</span>
-                <Badge variant="outline" className={cn("shrink-0", status.className)}>
+                <Badge variant="outline" className={cn("shrink-0", isExpired && isPending ? statusConfig.expired.className : status.className)}>
                   {isExpired && isPending ? "Expired" : status.label}
                 </Badge>
                 <Badge variant="secondary" className="shrink-0 capitalize">
@@ -93,13 +118,15 @@ function InvitationRow({ invitation, onCancel, onCopyLink }: {
                 <span>
                   {isPending && !isExpired
                     ? `Expires ${formatDistanceToNow(expiresAt, { addSuffix: true })}`
-                    : `Sent ${format(new Date(invitation.createdAt), "MMM d, yyyy")}`}
+                    : isExpired
+                      ? `Expired ${format(expiresAt, "MMM d, yyyy")}`
+                      : `Sent ${format(new Date(invitation.createdAt), "MMM d, yyyy")}`}
                 </span>
               </div>
             </div>
           </div>
 
-          {isPending && !isExpired && (
+          {showActions && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -112,17 +139,48 @@ function InvitationRow({ invitation, onCancel, onCopyLink }: {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => onCopyLink(invitation)}>
-                  <Copy className="mr-2 h-4 w-4" />
-                  Copy invite link
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => onCancel(invitation)}
-                  className="text-destructive focus:text-destructive"
-                >
-                  <X className="mr-2 h-4 w-4" />
-                  Revoke invitation
-                </DropdownMenuItem>
+                {isArchivedView ? (
+                  <DropdownMenuItem onClick={() => onUnarchive(invitation)}>
+                    <ArchiveRestore className="mr-2 h-4 w-4" />
+                    Restore invitation
+                  </DropdownMenuItem>
+                ) : (
+                  <>
+                    {isPending && !isExpired && (
+                      <>
+                        <DropdownMenuItem onClick={() => onCopyLink(invitation)}>
+                          <Copy className="mr-2 h-4 w-4" />
+                          Copy invite link
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => onExtend(invitation)}>
+                          <CalendarClock className="mr-2 h-4 w-4" />
+                          Extend expiry
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                    {isExpired && (
+                      <DropdownMenuItem onClick={() => onResend(invitation)}>
+                        <RefreshCw className="mr-2 h-4 w-4" />
+                        Resend invitation
+                      </DropdownMenuItem>
+                    )}
+                    {canArchive && (
+                      <DropdownMenuItem onClick={() => onArchive(invitation)}>
+                        <Archive className="mr-2 h-4 w-4" />
+                        Archive invitation
+                      </DropdownMenuItem>
+                    )}
+                    {isPending && (
+                      <DropdownMenuItem
+                        onClick={() => onCancel(invitation)}
+                        className="text-destructive focus:text-destructive"
+                      >
+                        <X className="mr-2 h-4 w-4" />
+                        Revoke invitation
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -158,14 +216,23 @@ interface InvitationsTabProps {
 export default function InvitationsTab({ orgId }: InvitationsTabProps) {
   const [showInviteDialog, setShowInviteDialog] = useState(false);
   const [invitationToCancel, setInvitationToCancel] = useState<Invitation | null>(null);
+  const [updateTarget, setUpdateTarget] = useState<{
+    invitation: Invitation;
+    action: UpdateInvitationAction;
+  } | null>(null);
+  const [expirationDays, setExpirationDays] = useState(7);
   const [copiedOrgLink, setCopiedOrgLink] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
 
-  const { data, isLoading, refetch } = useOrganizationInvitations(orgId);
+  const { data, isLoading, refetch } = useOrganizationInvitations(orgId, showArchived);
   const { data: orgData } = useOrganization(orgId);
   const cancelInvitation = useCancelInvitation(orgId);
+  const updateInvitation = useUpdateInvitation(orgId);
 
   const invitations: Invitation[] = data?.invitations || [];
   const pendingInvitations = invitations.filter((i) => i.status === "pending");
+  const activeCount = data?.counts?.active ?? invitations.length;
+  const archivedCount = data?.counts?.archived ?? 0;
   const deepLink = orgData?.organization?.deepLink;
   const deepLinkUrl =
     typeof window !== "undefined" && deepLink
@@ -198,6 +265,29 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
     setInvitationToCancel(null);
   };
 
+  const openUpdateDialog = (invitation: Invitation, action: UpdateInvitationAction) => {
+    setExpirationDays(7);
+    setUpdateTarget({ invitation, action });
+  };
+
+  const handleUpdate = async () => {
+    if (!updateTarget) return;
+    const days = Math.min(30, Math.max(1, Math.round(Number(expirationDays)) || 7));
+    await updateInvitation.mutateAsync({
+      invitationId: updateTarget.invitation.id,
+      action: updateTarget.action,
+      expirationDays: days,
+    });
+    setUpdateTarget(null);
+  };
+
+  const handleArchiveToggle = async (invitation: Invitation, action: "archive" | "unarchive") => {
+    await updateInvitation.mutateAsync({
+      invitationId: invitation.id,
+      action,
+    });
+  };
+
   if (isLoading) {
     return <InvitationsSkeleton />;
   }
@@ -206,9 +296,11 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
     <div className="space-y-4">
       <TeamToolbar
         meta={
-          invitations.length === 0
+          activeCount + archivedCount === 0
             ? "Send email invites or share your organization link with existing users."
-            : `${pendingInvitations.length} pending · ${invitations.length} total invitation${invitations.length !== 1 ? "s" : ""}`
+            : showArchived
+              ? `${archivedCount} archived invitation${archivedCount !== 1 ? "s" : ""}`
+              : `${pendingInvitations.length} pending · ${activeCount} active`
         }
         actions={
           <>
@@ -223,6 +315,15 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
           </>
         }
       >
+        <Tabs
+          value={showArchived ? "archived" : "active"}
+          onValueChange={(v) => setShowArchived(v === "archived")}
+        >
+          <TabsList>
+            <TabsTrigger value="active">Active ({activeCount})</TabsTrigger>
+            <TabsTrigger value="archived">Archived ({archivedCount})</TabsTrigger>
+          </TabsList>
+        </Tabs>
         {deepLinkUrl ? (
           <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
             <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -241,14 +342,20 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
 
       {invitations.length === 0 ? (
         <TeamEmptyState
-          icon={Mail}
-          title="No invitations yet"
-          description="Invite team members by email. They'll receive a link to join and can be assigned to branches before they accept."
+          icon={showArchived ? Archive : Mail}
+          title={showArchived ? "No archived invitations" : "No invitations yet"}
+          description={
+            showArchived
+              ? "Accepted invitations are archived automatically. You can also archive pending invites from the Active list."
+              : "Invite team members by email. They'll receive a link to join and can be assigned to branches before they accept."
+          }
           action={
-            <Button onClick={() => setShowInviteDialog(true)}>
-              <Plus className="mr-2 h-4 w-4" />
-              Invite member
-            </Button>
+            showArchived ? undefined : (
+              <Button onClick={() => setShowInviteDialog(true)}>
+                <Plus className="mr-2 h-4 w-4" />
+                Invite member
+              </Button>
+            )
           }
         />
       ) : (
@@ -262,8 +369,13 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
             <InvitationRow
               key={invitation.id}
               invitation={invitation}
+              isArchivedView={showArchived}
               onCancel={setInvitationToCancel}
               onCopyLink={handleCopyLink}
+              onExtend={(inv) => openUpdateDialog(inv, "extend")}
+              onResend={(inv) => openUpdateDialog(inv, "resend")}
+              onArchive={(inv) => void handleArchiveToggle(inv, "archive")}
+              onUnarchive={(inv) => void handleArchiveToggle(inv, "unarchive")}
             />
           ))}
         </motion.div>
@@ -301,6 +413,56 @@ export default function InvitationsTab({ orgId }: InvitationsTabProps) {
               loadingText="Revoking..."
             >
               Revoke invitation
+            </Button>
+          </TeamDialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!updateTarget} onOpenChange={() => setUpdateTarget(null)}>
+        <DialogContent className={teamDialogContentClass}>
+          <TeamDialogHeader
+            icon={updateTarget?.action === "resend" ? RefreshCw : CalendarClock}
+            title={updateTarget?.action === "resend" ? "Resend invitation" : "Extend expiry"}
+            description={
+              updateTarget?.action === "resend" ? (
+                <>
+                  Send a new invite link to{" "}
+                  <span className="font-medium text-foreground">{updateTarget?.invitation.email}</span>
+                  . The previous link will stop working.
+                </>
+              ) : (
+                <>
+                  Set a new expiry for{" "}
+                  <span className="font-medium text-foreground">{updateTarget?.invitation.email}</span>
+                  . The existing invite link stays the same. They will not get another email.
+                </>
+              )
+            }
+          />
+          <TeamDialogBody>
+            <div className="space-y-2">
+              <Label htmlFor="invitation-expiration-days">Valid for (days)</Label>
+              <Input
+                id="invitation-expiration-days"
+                type="number"
+                min={1}
+                max={30}
+                value={expirationDays}
+                onChange={(e) => setExpirationDays(Number(e.target.value))}
+              />
+              <p className="text-xs text-muted-foreground">Between 1 and 30 days from now.</p>
+            </div>
+          </TeamDialogBody>
+          <TeamDialogFooter>
+            <Button variant="outline" onClick={() => setUpdateTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleUpdate}
+              loading={updateInvitation.isPending}
+              loadingText={updateTarget?.action === "resend" ? "Resending..." : "Saving..."}
+            >
+              {updateTarget?.action === "resend" ? "Resend invitation" : "Save expiry"}
             </Button>
           </TeamDialogFooter>
         </DialogContent>

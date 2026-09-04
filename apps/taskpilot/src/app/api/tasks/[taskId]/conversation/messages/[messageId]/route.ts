@@ -2,16 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { db } from "@/data/store";
-import { comments } from "@/db/schema";
+import { taskConversationMessages } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
-import { insertCommentHistory } from "@/lib/comment-history";
+import { insertConversationHistory } from "@/lib/conversation/history";
 import {
-  assertCanDeleteComment,
+  assertCanDeleteMessage,
   assertCanWrite,
-  assertCommentAuthor,
+  assertMessageAuthor,
   getTaskAccessContext,
-  listTaskComments,
-} from "@/lib/comments/server";
+  listConversationMessages,
+} from "@/lib/conversation/server";
 import {
   clearMentionsForSource,
   notifyNewMentions,
@@ -20,10 +20,12 @@ import {
 } from "@/lib/mentions/server";
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
+import { deleteExplorerEntriesForAttachment } from "@/lib/files/index-writer";
+import { taskConversationAttachment } from "@/db/schema";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
-  commentId: z.string().uuid(),
+  messageId: z.string().uuid(),
 });
 
 const PatchBody = z
@@ -32,7 +34,7 @@ const PatchBody = z
   })
   .strict();
 
-type RouteContext = { params: Promise<{ taskId: string; commentId: string }> };
+type RouteContext = { params: Promise<{ taskId: string; messageId: string }> };
 
 export async function PATCH(req: NextRequest, context: RouteContext) {
   try {
@@ -41,7 +43,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    const { taskId, commentId } = ParamsSchema.parse(await context.params);
+    const { taskId, messageId } = ParamsSchema.parse(await context.params);
     const parsed = PatchBody.parse(await req.json());
     const access = await getTaskAccessContext(taskId, user.id);
     if (!access) {
@@ -51,13 +53,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
-    const author = await assertCommentAuthor(commentId, user.id);
+    const author = await assertMessageAuthor(messageId, user.id);
     if (!author || author.taskId !== taskId) {
-      return NextResponse.json({ ok: false, error: "Comment not found" }, { status: 404 });
+      return NextResponse.json({ ok: false, error: "Message not found" }, { status: 404 });
     }
 
     const prepared = prepareRichText(parsed.body, {
-      maxPlain: RICHTEXT_MAX_PLAIN.comment,
+      maxPlain: RICHTEXT_MAX_PLAIN.conversation,
       required: true,
     });
     if (!prepared.ok) {
@@ -76,9 +78,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       : [];
 
     const newMentionKeys = await db.transaction(async (tx) => {
-      await insertCommentHistory(tx, {
+      await insertConversationHistory(tx, {
         taskId,
-        commentId,
+        messageId,
         editedByUserId: user.id,
         action: "edited",
         previousBody: author.body,
@@ -86,16 +88,16 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       });
 
       await tx
-        .update(comments)
+        .update(taskConversationMessages)
         .set({ body, updatedAt: new Date() })
-        .where(eq(comments.id, commentId));
+        .where(eq(taskConversationMessages.id, messageId));
 
       if (orgId) {
         return syncMentions(
           tx,
           {
-            sourceType: "comment",
-            sourceId: commentId,
+            sourceType: "conversation_message",
+            sourceId: messageId,
             taskId,
             orgId,
             createdByUserId: user.id,
@@ -110,16 +112,16 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       await notifyNewMentions({
         resolved: resolvedMentions,
         newKeys: newMentionKeys,
-        sourceType: "comment",
+        sourceType: "conversation_message",
         taskId,
         boardId: access.task.boardId,
-        commentId,
+        messageId,
         actorUserId: user.id,
       });
     }
 
-    const commentList = await listTaskComments(taskId);
-    return NextResponse.json({ ok: true, comments: commentList });
+    const listed = await listConversationMessages(taskId, {});
+    return NextResponse.json({ ok: true, messages: listed.messages });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
   }
@@ -132,7 +134,7 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    const { taskId, commentId } = ParamsSchema.parse(await context.params);
+    const { taskId, messageId } = ParamsSchema.parse(await context.params);
     const access = await getTaskAccessContext(taskId, user.id);
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
@@ -141,27 +143,43 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
-    const deletable = await assertCanDeleteComment(commentId, user.id, access);
+    const deletable = await assertCanDeleteMessage(messageId, user.id, access);
     if (!deletable || deletable.taskId !== taskId) {
-      return NextResponse.json({ ok: false, error: "Comment not found" }, { status: 404 });
+      return NextResponse.json({ ok: false, error: "Message not found" }, { status: 404 });
     }
 
+    const atts = await db
+      .select({ id: taskConversationAttachment.id })
+      .from(taskConversationAttachment)
+      .where(eq(taskConversationAttachment.messageId, messageId));
+
     await db.transaction(async (tx) => {
-      await insertCommentHistory(tx, {
+      await insertConversationHistory(tx, {
         taskId,
-        commentId,
+        messageId,
         editedByUserId: user.id,
         action: "deleted",
         previousBody: deletable.body,
         nextBody: null,
       });
 
-      await clearMentionsForSource(tx, "comment", commentId);
-      await tx.delete(comments).where(eq(comments.id, commentId));
+      await clearMentionsForSource(tx, "conversation_message", messageId);
+      await tx.delete(taskConversationMessages).where(eq(taskConversationMessages.id, messageId));
     });
 
-    const commentList = await listTaskComments(taskId);
-    return NextResponse.json({ ok: true, comments: commentList });
+    for (const att of atts) {
+      try {
+        await deleteExplorerEntriesForAttachment({
+          attachmentKind: "conversation",
+          attachmentId: att.id,
+        });
+      } catch (explorerErr) {
+        console.error("[file-explorer] delete conversation attachment index failed", explorerErr);
+      }
+    }
+
+    const listed = await listConversationMessages(taskId, {});
+    return NextResponse.json({ ok: true, messages: listed.messages });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
   }

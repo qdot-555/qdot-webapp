@@ -41,6 +41,11 @@ import {
 import BoardSettingsSheet, { type BoardSettingsSaveResult } from "@/components/board/BoardSettingsSheet";
 import { BoardToolbar, type BoardFilterChip } from "@/components/board/BoardToolbar";
 import { DuplicateBoardDialog } from "@/components/board/DuplicateBoardDialog";
+import {
+  RelocateCompletedTaskDialog,
+  fetchWorkspaceBoards,
+  type RelocateBoardOption,
+} from "@/components/board/RelocateCompletedTaskDialog";
 import { BoardColumn } from "@/components/board/BoardColumn";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
@@ -52,7 +57,7 @@ import type {
   TaskSheetTab,
   TaskTimeSummary,
 } from "@/components/board/board-types";
-import { resolveTaskSheetNavigation } from "@/components/board/task-sheet-navigation";
+import { resolveTaskSheetNavigation, isTaskFullWindowView } from "@/components/board/task-sheet-navigation";
 import {
   BOARD_SORT_DEFAULT,
   BOARD_SORT_KINDS,
@@ -71,6 +76,16 @@ import {
 } from "@/lib/board-card-density";
 import { parseDurationInputToMinutes } from "@/lib/worklog/utils";
 import { evaluateColumnTransition } from "@/lib/workflow-rules";
+import {
+  isDoneColumnKind,
+  isBacklogColumnKind,
+  completedAtForTransition,
+  pickDefaultDoneColumn,
+} from "@/lib/tasks/completion";
+import { LAST_DONE_COLUMN_DELETE_ERROR, LAST_TODO_COLUMN_DELETE_ERROR } from "@/lib/tasks/column-delete-policy";
+import { countEligibleHandoffBoards, shouldOfferBoardHandoff } from "@/lib/tasks/handoff-prompt";
+import { API } from "@/lib/api-paths";
+import { useUpdateUserPreferences, useUserPreferences } from "@/lib/hooks/useUserPreferences";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -184,6 +199,7 @@ export default function BoardClient({
   const [openCreate, setOpenCreate] = useState(false);
   const [createSheetColumnId, setCreateSheetColumnId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
+  const pendingTaskIdRef = useRef<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [openAddColumn, setOpenAddColumn] = useState(false);
   const [addColumnName, setAddColumnName] = useState("");
@@ -195,6 +211,14 @@ export default function BoardClient({
   const [renamingBoard, setRenamingBoard] = useState(false);
   const [deletingColumnId, setDeletingColumnId] = useState<string | null>(null);
   const [duplicateBoardOpen, setDuplicateBoardOpen] = useState(false);
+  const [relocateTask, setRelocateTask] = useState<TaskDTO | null>(null);
+  const [relocateBoards, setRelocateBoards] = useState<RelocateBoardOption[]>([]);
+  const [relocateBoardsLoading, setRelocateBoardsLoading] = useState(false);
+  const [relocateSubmitting, setRelocateSubmitting] = useState(false);
+  const [skipHandoffChecked, setSkipHandoffChecked] = useState(false);
+  const { data: userPreferences } = useUserPreferences({ enabled: !readOnly });
+  const updateUserPreferences = useUpdateUserPreferences();
+  const skipHandoffBoardIds = userPreferences?.board_handoff?.skipBoardIds ?? [];
   const [pendingScrollTaskId, setPendingScrollTaskId] = useState<string | null>(null);
   const [deleteColumnDialog, setDeleteColumnDialog] = useState<{
     columnId: string;
@@ -387,6 +411,160 @@ export default function BoardClient({
     fetchWorkflow();
   }, [boardId, readOnly]);
 
+  const lastDoneColumnId = useMemo(() => {
+    const done = cols.filter((c) => isDoneColumnKind(c.columnKind));
+    return done.length === 1 ? done[0].id : null;
+  }, [cols]);
+  const lastTodoColumnId = useMemo(() => {
+    const todo = cols.filter((c) => isBacklogColumnKind(c.columnKind));
+    return todo.length === 1 ? todo[0].id : null;
+  }, [cols]);
+
+  const loadRelocateBoards = useCallback(async () => {
+    setRelocateBoardsLoading(true);
+    try {
+      const list = await fetchWorkspaceBoards();
+      setRelocateBoards(list);
+      return list;
+    } catch {
+      setRelocateBoards([]);
+      return [] as RelocateBoardOption[];
+    } finally {
+      setRelocateBoardsLoading(false);
+    }
+  }, []);
+
+  const persistSkipHandoff = useCallback(() => {
+    if (!skipHandoffChecked) return;
+    const next = Array.from(new Set([...skipHandoffBoardIds, boardId]));
+    updateUserPreferences.mutate({
+      patch: { board_handoff: { skipBoardIds: next } },
+      silent: true,
+    });
+  }, [boardId, skipHandoffBoardIds, skipHandoffChecked, updateUserPreferences]);
+
+  const offerDoneHandoff = useCallback(
+    async (task: TaskDTO, fromColumnId: string, toColumnId: string, persistSucceeded: boolean) => {
+      const fromKind = cols.find((c) => c.id === fromColumnId)?.columnKind;
+      const toKind = cols.find((c) => c.id === toColumnId)?.columnKind;
+      const enteredDone =
+        persistSucceeded &&
+        !readOnly &&
+        !isDoneColumnKind(fromKind) &&
+        isDoneColumnKind(toKind);
+
+      if (!enteredDone) return false;
+
+      if (skipHandoffBoardIds.includes(boardId)) {
+        toast.success("Marked as done.");
+        return true;
+      }
+
+      let otherCount = 0;
+      if (!readOnly) {
+        const list = await loadRelocateBoards();
+        otherCount = countEligibleHandoffBoards(list, boardId);
+      }
+      if (
+        !shouldOfferBoardHandoff({
+          persistSucceeded,
+          readOnly,
+          fromKind,
+          toKind,
+          otherEligibleBoardCount: otherCount,
+          skipBoardIds: skipHandoffBoardIds,
+          currentBoardId: boardId,
+        })
+      ) {
+        toast.success("Marked as done.");
+        return true;
+      }
+      toast.success("Marked as done.", {
+        duration: 8000,
+        cancel: { label: "Keep here", onClick: () => undefined },
+        action: {
+          label: "Move to another board",
+          onClick: () => {
+            setSkipHandoffChecked(false);
+            setRelocateTask(task);
+          },
+        },
+      });
+      return true;
+    },
+    [boardId, cols, loadRelocateBoards, readOnly, skipHandoffBoardIds]
+  );
+
+  const runRelocate = useCallback(
+    async (task: TaskDTO, targetBoardId: string, toColumnId?: string) => {
+      setRelocateSubmitting(true);
+      try {
+        const res = await fetch(API.TASK_RELOCATE(task.id), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targetBoardId, toColumnId }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "Failed to move task");
+        setItems((prev) => prev.filter((t) => t.id !== task.id));
+        pendingTaskIdRef.current = null;
+        setEditingTask(null);
+        setRelocateTask(null);
+        const targetName =
+          relocateBoards.find((b) => b.id === targetBoardId)?.name ?? "the other board";
+        toast.success(`Moved to ${targetName}`, {
+          duration: 8000,
+          description: (
+            <Link href={`/board/${targetBoardId}?task=${task.id}`} className="underline">
+              Open on {targetName}
+            </Link>
+          ),
+          action: {
+            label: "Undo",
+            onClick: () => {
+              const done = pickDefaultDoneColumn(
+                cols.map((c) => ({
+                  id: c.id,
+                  columnKind: c.columnKind ?? "active",
+                  position: c.position ?? 0,
+                }))
+              );
+              const sourcePath = `/board/${boardId}`;
+              void fetch(API.TASK_RELOCATE(task.id), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  targetBoardId: boardId,
+                  toColumnId: done?.id,
+                }),
+              }).then(async (undoRes) => {
+                const undoData = await undoRes.json().catch(() => ({}));
+                if (!undoRes.ok || !undoData.ok) {
+                  toast.error(undoData.error || "Failed to undo");
+                  return;
+                }
+                toast.success("Restored to this board");
+                if (window.location.pathname.startsWith(sourcePath)) {
+                  router.refresh();
+                } else {
+                  router.push(`/board/${boardId}?task=${task.id}`);
+                }
+              });
+            },
+          },
+        });
+        router.refresh();
+        return true;
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Failed to move task");
+        return false;
+      } finally {
+        setRelocateSubmitting(false);
+      }
+    },
+    [boardId, cols, editingTask?.id, relocateBoards, router]
+  );
+
   function canMoveTo(fromColumnId: string, toColumnId: string): boolean {
     return evaluateColumnTransition(fromColumnId, toColumnId, workflowTransitions)
       .allowed;
@@ -410,7 +588,6 @@ export default function BoardClient({
         title: values.title,
         description: values.description || null,
         columnId: values.columnId,
-        boardId,
         priority: values.priority ?? "medium",
         assigneeUserIds: values.assigneeUserIds ?? [],
         customerIds: values.customerIds ?? [],
@@ -686,15 +863,22 @@ export default function BoardClient({
   const boardIsEmpty = items.length === 0;
 
   const setTaskQueryParam = useCallback(
-    (taskId: string | null, tab?: TaskSheetTab | null) => {
+    (
+      taskId: string | null,
+      tab?: TaskSheetTab | null,
+      view?: "full" | null
+    ) => {
       const params = new URLSearchParams(searchParams.toString());
       if (taskId) params.set("task", taskId);
       else {
         params.delete("task");
         params.delete("tab");
+        params.delete("view");
       }
       if (taskId && tab) params.set("tab", tab);
       else if (taskId && tab === null) params.delete("tab");
+      if (taskId && view === "full") params.set("view", "full");
+      else if (taskId && view === null) params.delete("view");
       const q = params.toString();
       router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
     },
@@ -703,19 +887,22 @@ export default function BoardClient({
 
   const openTaskSheet = useCallback(
     (task: TaskDTO, tab?: TaskSheetTab) => {
+      pendingTaskIdRef.current = task.id;
       setEditingTask(task);
-      setTaskQueryParam(task.id, tab ?? null);
+      setTaskQueryParam(task.id, tab ?? null, null);
     },
     [setTaskQueryParam]
   );
 
   const closeTaskSheet = useCallback(() => {
+    pendingTaskIdRef.current = null;
     setEditingTask(null);
     setTaskQueryParam(null);
   }, [setTaskQueryParam]);
 
   const handleStatusChange = useCallback(
     async (task: TaskDTO, columnId: string) => {
+      const fromColumnId = task.columnId;
       const res = await fetch(`/api/tasks/${task.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -725,32 +912,47 @@ export default function BoardClient({
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update status");
 
       const nextColumnId = (data.columnId as string | undefined) ?? columnId;
+      const toKind = cols.find((c) => c.id === nextColumnId)?.columnKind;
+      const completedAt = isDoneColumnKind(toKind)
+        ? (task.completedAt ?? new Date().toISOString())
+        : null;
       const columnName = cols.find((c) => c.id === nextColumnId)?.name ?? "status";
 
       setItems((prev) =>
-        prev.map((t) => (t.id === task.id ? { ...t, columnId: nextColumnId } : t))
+        prev.map((t) =>
+          t.id === task.id ? { ...t, columnId: nextColumnId, completedAt } : t
+        )
       );
       setEditingTask((cur) =>
-        cur?.id === task.id ? { ...cur, columnId: nextColumnId } : cur
+        cur?.id === task.id ? { ...cur, columnId: nextColumnId, completedAt } : cur
       );
-      toast.success(`Moved to ${columnName}`);
+      const enteredDone =
+        !isDoneColumnKind(cols.find((c) => c.id === fromColumnId)?.columnKind) &&
+        isDoneColumnKind(toKind);
+      if (enteredDone) {
+        void offerDoneHandoff(task, fromColumnId, nextColumnId, true);
+      } else {
+        toast.success(`Moved to ${columnName}`);
+      }
     },
-    [cols]
+    [cols, offerDoneHandoff]
   );
 
   const taskIdFromUrl = searchParams.get("task");
   const rawTaskTabFromUrl = searchParams.get("tab");
+  const messageIdFromUrl = searchParams.get("message");
+  const taskFullWindow = isTaskFullWindowView(searchParams.get("view"));
   const taskSheetNavigation = resolveTaskSheetNavigation(rawTaskTabFromUrl);
   const taskTabFromUrl = taskSheetNavigation.tab;
   const [focusCommentsOnOpen, setFocusCommentsOnOpen] = useState(false);
 
-  // Latch focus intent before normalizing ?tab=comments → overview (avoids losing the signal).
+  // Latch focus intent before normalizing ?tab=comments|conversation → overview.
   useEffect(() => {
     if (!taskIdFromUrl) {
       setFocusCommentsOnOpen(false);
       return;
     }
-    if (rawTaskTabFromUrl === "comments") {
+    if (rawTaskTabFromUrl === "comments" || rawTaskTabFromUrl === "conversation") {
       setFocusCommentsOnOpen(true);
       setTaskQueryParam(taskIdFromUrl, "overview");
     }
@@ -759,14 +961,14 @@ export default function BoardClient({
   const handleCommentCountChange = useCallback((taskId: string, count: number) => {
     setItems((prev) =>
       prev.map((task) =>
-        task.id === taskId && (task.commentCount ?? 0) !== count
-          ? { ...task, commentCount: count }
+        task.id === taskId && (task.conversationMessageCount ?? 0) !== count
+          ? { ...task, conversationMessageCount: count }
           : task
       )
     );
     setEditingTask((current) =>
-      current?.id === taskId && (current.commentCount ?? 0) !== count
-        ? { ...current, commentCount: count }
+      current?.id === taskId && (current.conversationMessageCount ?? 0) !== count
+        ? { ...current, conversationMessageCount: count }
         : current
     );
   }, []);
@@ -778,12 +980,23 @@ export default function BoardClient({
     [editingTask, setTaskQueryParam]
   );
 
+  const handleTaskFullWindowChange = useCallback(
+    (full: boolean) => {
+      if (editingTask) setTaskQueryParam(editingTask.id, undefined, full ? "full" : null);
+    },
+    [editingTask, setTaskQueryParam]
+  );
+
   const deepLinkToastShownRef = useRef<string | null>(null);
   useEffect(() => {
     if (!taskIdFromUrl) return;
+    if (pendingTaskIdRef.current && pendingTaskIdRef.current !== taskIdFromUrl) {
+      return;
+    }
     const task = items.find((t) => t.id === taskIdFromUrl);
     if (task) {
-      setEditingTask(task);
+      pendingTaskIdRef.current = null;
+      setEditingTask((cur) => (cur?.id === task.id ? cur : task));
       return;
     }
     // Task not in the loaded set (e.g. restricted user linked to someone else's task).
@@ -841,15 +1054,18 @@ export default function BoardClient({
   }, [cols, filteredItems, columnSortKinds]);
 
   const sensors = useSensors(
-    // Mouse: whole card is draggable; a <5px movement stays a click (opens the task).
     useSensor(MouseSensor, { activationConstraint: { distance: readOnly ? 999999 : 5 } }),
-    // Touch: long-press to drag so quick swipes still scroll the column.
     useSensor(TouchSensor, {
       activationConstraint: readOnly
         ? { delay: 100000, tolerance: 0 }
         : { delay: 220, tolerance: 8 },
     }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: readOnly
+        ? { start: [], cancel: ["Escape"], end: [] }
+        : undefined,
+    })
   );
 
   async function persistMove(
@@ -899,7 +1115,29 @@ export default function BoardClient({
               continue;
             }
             if (move.fromColumnId !== move.toColumnId) {
-              toast.success("Task moved", { duration: 2000 });
+              const movedTask = move.previousItems.find((t) => t.id === id);
+              const toKind = cols.find((c) => c.id === move.toColumnId)?.columnKind;
+              const fromKind = cols.find((c) => c.id === move.fromColumnId)?.columnKind;
+              const enteredDone = !isDoneColumnKind(fromKind) && isDoneColumnKind(toKind);
+              if (movedTask) {
+                setItems((prev) =>
+                  prev.map((t) =>
+                    t.id === id
+                      ? {
+                          ...t,
+                          completedAt: isDoneColumnKind(toKind)
+                            ? (t.completedAt ?? new Date().toISOString())
+                            : null,
+                        }
+                      : t
+                  )
+                );
+              }
+              if (enteredDone && movedTask) {
+                void offerDoneHandoff(movedTask, move.fromColumnId, move.toColumnId, true);
+              } else {
+                toast.success("Task moved", { duration: 2000 });
+              }
             }
           } catch {
             allOk = false;
@@ -977,9 +1215,23 @@ export default function BoardClient({
       const res = await fetch(`/api/boards/${boardId}/columns/${columnId}`, { method: "DELETE" });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delete");
-      const targetColId = cols.find((col) => col.id !== columnId)?.id;
+      const targetColId =
+        (data.rehomeColumnId as string | undefined) ??
+        cols.find((col) => col.id !== columnId)?.id;
+      const rehomeKind = cols.find((c) => c.id === targetColId)?.columnKind;
+      const deletedKind = cols.find((c) => c.id === columnId)?.columnKind;
       if (targetColId) {
-        setItems((prev) => prev.map((t) => (t.columnId === columnId ? { ...t, columnId: targetColId } : t)));
+        setItems((prev) =>
+          prev.map((t) => {
+            if (t.columnId !== columnId) return t;
+            const completedAt = isDoneColumnKind(rehomeKind)
+              ? (t.completedAt ?? new Date().toISOString())
+              : isDoneColumnKind(deletedKind)
+                ? null
+                : t.completedAt;
+            return { ...t, columnId: targetColId, completedAt };
+          })
+        );
       }
       setCols((prev) => prev.filter((col) => col.id !== columnId));
       toast.success("Column deleted");
@@ -1075,15 +1327,22 @@ export default function BoardClient({
         return;
       }
 
+      const fromKind = cols.find((c) => c.id === fromColumnId)?.columnKind;
+      const toKind = cols.find((c) => c.id === toColumnId)?.columnKind;
+      const moved = items.find((t) => t.id === active.id);
+      if (!moved) return;
+      const nextCompleted = completedAtForTransition(fromKind, toKind, moved.completedAt);
+      const completedAtIso = nextCompleted ? nextCompleted.toISOString() : null;
+
       const targetList = grouped[toColumnId] ?? [];
       const overIndex = targetList.findIndex((t) => t.id === over.id);
       const insertIndex = overIndex >= 0 ? overIndex : targetList.length;
 
-      const newItems = items.map((t) => (t.id === active.id ? { ...t, columnId: toColumnId } : t));
+      const newItems = items.map((t) =>
+        t.id === active.id ? { ...t, columnId: toColumnId, completedAt: completedAtIso } : t
+      );
       const after = (grouped[toColumnId] ?? []).slice();
-      const moved = items.find((t) => t.id === active.id);
-      if (!moved) return;
-      after.splice(insertIndex, 0, { ...moved, columnId: toColumnId });
+      after.splice(insertIndex, 0, { ...moved, columnId: toColumnId, completedAt: completedAtIso });
       after.forEach((t, i) => {
         const idx = newItems.findIndex((z) => z.id === t.id);
         if (idx >= 0) newItems[idx] = { ...newItems[idx], position: i, columnId: toColumnId };
@@ -1249,6 +1508,20 @@ export default function BoardClient({
                   setRenameColumnName(c.name);
                 }}
                 onDelete={() => openDeleteColumnDialog(c.id, c.name)}
+                deleteDisabled={
+                  cols.length <= 1 ||
+                  (lastDoneColumnId !== null && c.id === lastDoneColumnId) ||
+                  (lastTodoColumnId !== null && c.id === lastTodoColumnId)
+                }
+                deleteDisabledReason={
+                  cols.length <= 1
+                    ? "Cannot delete the last column. Add another column first."
+                    : lastDoneColumnId === c.id
+                      ? LAST_DONE_COLUMN_DELETE_ERROR
+                      : lastTodoColumnId === c.id
+                        ? LAST_TODO_COLUMN_DELETE_ERROR
+                        : undefined
+                }
                 onQuickAddChange={(value) =>
                   setQuickAddByColumn((prev) => ({ ...prev, [c.id]: value }))
                 }
@@ -1376,16 +1649,28 @@ export default function BoardClient({
           onStatusChange={handleStatusChange}
           onTaskDeleted={(id) => setItems((prev) => prev.filter((t) => t.id !== id))}
           onAfterMutate={() => router.refresh()}
-          onTaskCloned={(newTaskId) => setPendingScrollTaskId(newTaskId)}
+          onTaskCloned={(newTaskId) => {
+            pendingTaskIdRef.current = newTaskId;
+            setPendingScrollTaskId(newTaskId);
+            setTaskQueryParam(newTaskId, null, "full");
+          }}
           onTaskTimeSummaryChange={handleTaskTimeSummaryChange}
           initialTab={taskTabFromUrl}
+          fullWindow={taskFullWindow}
+          onFullWindowChange={handleTaskFullWindowChange}
           focusCommentsOnOpen={focusCommentsOnOpen}
           onFocusCommentsConsumed={() => setFocusCommentsOnOpen(false)}
           onTaskTabChange={handleTaskTabChange}
           canManageWorkspace={canManageWorkflow}
           canAccessFileExplorer={FILE_EXPLORER_ENABLED_PUBLIC && !restrictedToAssigned && Boolean(boardOrgId)}
           onCommentCountChange={handleCommentCountChange}
+          focusMessageId={messageIdFromUrl}
           workflowTransitions={workflowTransitions}
+          onMoveToBoard={() => {
+            setSkipHandoffChecked(false);
+            void loadRelocateBoards();
+            setRelocateTask(editingTask);
+          }}
         />
       )}
 
@@ -1585,6 +1870,33 @@ export default function BoardClient({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {!readOnly && (
+        <RelocateCompletedTaskDialog
+          open={relocateTask !== null}
+          onOpenChange={(next) => {
+            if (!next) {
+              persistSkipHandoff();
+              setRelocateTask(null);
+            }
+          }}
+          taskTitle={relocateTask?.title ?? "This task"}
+          currentBoardId={boardId}
+          boards={relocateBoards}
+          boardsLoading={relocateBoardsLoading}
+          submitting={relocateSubmitting}
+          skipFuture={skipHandoffChecked}
+          onSkipFutureChange={setSkipHandoffChecked}
+          onStay={() => {
+            persistSkipHandoff();
+            setRelocateTask(null);
+          }}
+          onMove={(targetBoardId, toColumnId) => {
+            persistSkipHandoff();
+            if (relocateTask) void runRelocate(relocateTask, targetBoardId, toColumnId);
+          }}
+        />
+      )}
 
       {!readOnly && (
         <DuplicateBoardDialog

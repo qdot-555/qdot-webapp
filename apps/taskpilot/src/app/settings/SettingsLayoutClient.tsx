@@ -120,9 +120,9 @@ export default function SettingsLayoutClient({
           </div>
 
           {!isOverview ? (
-            <div className="border-t border-border/60 pb-4 pt-3">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
-                <h1 className="text-lg font-semibold tracking-tight">
+            <div className="border-t border-border/60 pb-3 pt-2.5">
+              <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+                <h1 className="text-base font-semibold tracking-tight sm:text-lg">
                   {pageMeta.title}
                 </h1>
                 {pageMeta.description ? (
@@ -136,7 +136,7 @@ export default function SettingsLayoutClient({
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
-          <div className="mx-auto w-full max-w-6xl px-4 py-5 lg:px-8 lg:py-6">
+          <div className="w-full px-4 py-4 lg:px-8 xl:px-10 lg:py-5">
             {children}
           </div>
         </main>

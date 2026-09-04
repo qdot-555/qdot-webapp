@@ -68,7 +68,7 @@ export async function startOrResumeBackfill(orgId: string): Promise<{ phase: str
 }
 
 type AttRow = {
-  kind: "description" | "delegation";
+  kind: "description" | "delegation" | "conversation";
   id: string;
   taskId: string;
   fileName: string;
@@ -169,6 +169,49 @@ async function fetchNextDelegationBatch(orgId: string, cursorId: string | null):
   }));
 }
 
+async function fetchNextConversationBatch(orgId: string, cursorId: string | null): Promise<AttRow[]> {
+  const result = await db.execute<Record<string, unknown>>(sql`
+    SELECT
+      a.id::text AS id,
+      m.task_id::text AS task_id,
+      a.file_name AS file_name,
+      a.content_type AS content_type,
+      a.size_bytes AS size_bytes,
+      a.storage_provider AS storage_provider,
+      a.external_url AS external_url,
+      a.created_at AS uploaded_at,
+      a.uploaded_by_user_id::text AS uploaded_by_user_id,
+      t.board_id::text AS board_id,
+      b.workspace_id::text AS workspace_id,
+      w.org_id::text AS org_id
+    FROM task_conversation_attachment a
+    INNER JOIN task_conversation_messages m ON m.id = a.message_id
+    INNER JOIN tasks t ON t.id = m.task_id
+    INNER JOIN boards b ON b.id = t.board_id
+    INNER JOIN workspaces w ON w.id = b.workspace_id
+    WHERE w.org_id = ${orgId}::uuid
+      AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id)
+      ${cursorId ? sql`AND a.id > ${cursorId}::uuid` : sql``}
+    ORDER BY a.id ASC
+    LIMIT ${INDEX_BATCH}
+  `);
+  return (Array.from(result) as unknown as Array<Record<string, unknown>>).map((r) => ({
+    kind: "conversation" as const,
+    id: String(r.id),
+    taskId: String(r.task_id),
+    fileName: String(r.file_name),
+    contentType: (r.content_type as string) ?? null,
+    sizeBytes: Number(r.size_bytes ?? 0),
+    storageProvider: String(r.storage_provider ?? "supabase"),
+    externalUrl: (r.external_url as string) ?? null,
+    uploadedAt: new Date(String(r.uploaded_at)),
+    uploadedByUserId: (r.uploaded_by_user_id as string) ?? null,
+    boardId: String(r.board_id),
+    workspaceId: String(r.workspace_id),
+    orgId: String(r.org_id),
+  }));
+}
+
 async function customerIdsForTask(taskId: string): Promise<string[]> {
   const rows = await db
     .select({ customerId: taskCustomers.customerId })
@@ -239,7 +282,55 @@ export async function advanceBackfillForOrg(orgId: string): Promise<{
     }
 
     // delegation
-    const batch = await fetchNextDelegationBatch(orgId, cursorId);
+    if (cursorKind === "delegation") {
+      const batch = await fetchNextDelegationBatch(orgId, cursorId);
+      if (batch.length === 0) {
+        await db
+          .update(fileExplorerBackfillCheckpoint)
+          .set({
+            cursorKind: "conversation",
+            cursorId: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(fileExplorerBackfillCheckpoint.orgId, orgId));
+        return { phase: "index", indexed, remapped };
+      }
+      for (const att of batch) {
+        const customers = await customerIdsForTask(att.taskId);
+        await upsertExplorerEntriesForAttachment(
+          {
+            orgId: att.orgId,
+            workspaceId: att.workspaceId,
+            boardId: att.boardId,
+            taskId: att.taskId,
+            attachmentKind: att.kind,
+            attachmentId: att.id,
+            fileName: att.fileName,
+            contentType: att.contentType,
+            sizeBytes: att.sizeBytes,
+            storageProvider: att.storageProvider,
+            externalUrl: att.externalUrl,
+            uploadedAt: att.uploadedAt,
+            uploadedByUserId: att.uploadedByUserId,
+          },
+          customers
+        );
+        indexed++;
+      }
+      await db
+        .update(fileExplorerBackfillCheckpoint)
+        .set({
+          cursorKind: "delegation",
+          cursorId: batch[batch.length - 1]!.id,
+          stats: { ...stats, indexed, remapped },
+          updatedAt: new Date(),
+        })
+        .where(eq(fileExplorerBackfillCheckpoint.orgId, orgId));
+      return { phase: "index", indexed, remapped };
+    }
+
+    // conversation
+    const batch = await fetchNextConversationBatch(orgId, cursorId);
     if (batch.length === 0) {
       const conn = await getActiveStorageConnection(orgId);
       const nextPhase = conn?.provider === "google_drive" && conn.enabled ? "drive_remap" : "done";
@@ -280,7 +371,7 @@ export async function advanceBackfillForOrg(orgId: string): Promise<{
     await db
       .update(fileExplorerBackfillCheckpoint)
       .set({
-        cursorKind: "delegation",
+        cursorKind: "conversation",
         cursorId: batch[batch.length - 1]!.id,
         stats: { ...stats, indexed, remapped },
         updatedAt: new Date(),

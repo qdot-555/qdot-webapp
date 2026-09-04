@@ -49,6 +49,8 @@ type BoardColumnProps = {
   onSortChange: (kind: BoardSortKind) => void;
   onRename: () => void;
   onDelete: () => void;
+  deleteDisabled?: boolean;
+  deleteDisabledReason?: string;
   onQuickAddChange: (value: string) => void;
   onQuickAddSubmit: () => void;
   onOpenFullForm: () => void;
@@ -84,6 +86,8 @@ export function BoardColumn({
   onSortChange,
   onRename,
   onDelete,
+  deleteDisabled = false,
+  deleteDisabledReason,
   onQuickAddChange,
   onQuickAddSubmit,
   onOpenFullForm,
@@ -166,7 +170,8 @@ export function BoardColumn({
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant="destructive"
-                    disabled={deletingColumnId !== null}
+                    disabled={deletingColumnId !== null || deleteDisabled}
+                    title={deleteDisabled ? deleteDisabledReason : undefined}
                     onClick={onDelete}
                   >
                     {deletingColumnId === c.id ? (
@@ -181,6 +186,11 @@ export function BoardColumn({
                       </>
                     )}
                   </DropdownMenuItem>
+                  {deleteDisabled && deleteDisabledReason ? (
+                    <p className="px-2 pb-1.5 text-[10px] leading-snug text-muted-foreground">
+                      {deleteDisabledReason}
+                    </p>
+                  ) : null}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}

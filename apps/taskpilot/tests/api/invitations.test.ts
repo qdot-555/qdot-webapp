@@ -1,4 +1,14 @@
 import { describe, it, expect } from "vitest";
+import {
+  canExtendInvitation,
+  canResendInvitation,
+  canArchiveInvitation,
+  canUnarchiveInvitation,
+  getEffectiveInvitationStatus,
+  calculateExpirationDate,
+  MIN_INVITATION_EXPIRY_DAYS,
+  MAX_INVITATION_EXPIRY_DAYS,
+} from "@/lib/invitation-tokens";
 
 /**
  * Invitation System Tests
@@ -262,6 +272,66 @@ describe("Invitation System", () => {
     it("blocks invitations over the limit", () => {
       expect(isRateLimited(15)).toBe(true);
     });
+  });
+});
+
+describe("Invitation extend and resend rules", () => {
+  it("allows extending pending invitations", () => {
+    expect(canExtendInvitation("pending")).toBe(true);
+  });
+
+  it("rejects extending accepted or revoked invitations", () => {
+    expect(canExtendInvitation("accepted")).toBe(false);
+    expect(canExtendInvitation("revoked")).toBe(false);
+    expect(canExtendInvitation("declined")).toBe(false);
+  });
+
+  it("allows resending time-expired pending invitations", () => {
+    const past = new Date(Date.now() - 60_000);
+    expect(canResendInvitation("pending", past)).toBe(true);
+    expect(getEffectiveInvitationStatus("pending", past)).toBe("expired");
+  });
+
+  it("allows resending stored expired invitations", () => {
+    expect(canResendInvitation("expired", new Date())).toBe(true);
+  });
+
+  it("rejects resending invitations that are still valid", () => {
+    const future = new Date(Date.now() + 86_400_000);
+    expect(canResendInvitation("pending", future)).toBe(false);
+  });
+
+  it("rejects resending accepted invitations", () => {
+    const past = new Date(Date.now() - 60_000);
+    expect(canResendInvitation("accepted", past)).toBe(false);
+  });
+
+  it("calculates expiration within allowed bounds helpers", () => {
+    const expires = calculateExpirationDate(14);
+    const days = Math.ceil((expires.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+    expect(days).toBe(14);
+    expect(MIN_INVITATION_EXPIRY_DAYS).toBe(1);
+    expect(MAX_INVITATION_EXPIRY_DAYS).toBe(30);
+  });
+});
+
+describe("Invitation archive rules", () => {
+  it("allows archiving pending invitations that are not already archived", () => {
+    expect(canArchiveInvitation("pending", null)).toBe(true);
+    expect(canArchiveInvitation("expired", null)).toBe(true);
+  });
+
+  it("rejects archiving accepted invitations (they are archived on accept)", () => {
+    expect(canArchiveInvitation("accepted", null)).toBe(false);
+  });
+
+  it("rejects archiving an already archived invitation", () => {
+    expect(canArchiveInvitation("pending", new Date())).toBe(false);
+  });
+
+  it("allows unarchiving when archivedAt is set", () => {
+    expect(canUnarchiveInvitation(new Date())).toBe(true);
+    expect(canUnarchiveInvitation(null)).toBe(false);
   });
 });
 

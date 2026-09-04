@@ -24,6 +24,7 @@ import {
   validateOtp,
 } from "@/lib/validations/form-validation";
 import { normalizePhoneForE164 } from "@/lib/auth/phone";
+import { mfaChallengePath, sessionNeedsMfaChallenge } from "@/lib/auth/mfa";
 import AuthLoadingOverlay, { type AuthLoadingStep } from "@/components/auth/AuthLoadingOverlay";
 
 type LoginTab = "email" | "mobile";
@@ -267,7 +268,14 @@ function LoginPageContent() {
   }
 
   /** Drives the post-success loading overlay transitions, then redirects. */
-  const finishAuthSuccess = useCallback(() => {
+  const finishAuthSuccess = useCallback(async () => {
+    const supabase = createSupabaseBrowser();
+    if (await sessionNeedsMfaChallenge(supabase)) {
+      setIsLoading(false);
+      router.push(mfaChallengePath(redirectUrl || "/dashboard"));
+      return;
+    }
+
     // Clear submit spinner in the same turn as the overlay (one primary indicator).
     setIsLoading(false);
     setIsAuthSuccess(true);
@@ -408,7 +416,7 @@ function LoginPageContent() {
         return;
       }
 
-      finishAuthSuccess();
+      void finishAuthSuccess();
     } catch {
       setAuthError({
         type: "network_error",

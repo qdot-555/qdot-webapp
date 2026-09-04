@@ -9,6 +9,7 @@ import {
   canViewAllTasks,
   type OrgMembershipRole,
 } from "./auth/roles";
+import { sessionNeedsMfaChallenge } from "./auth/mfa";
 
 export { canAccessOrgReports, canAccessFileExplorer, canViewAllTasks };
 export type { OrgMembershipRole };
@@ -125,11 +126,15 @@ export async function getServerUser(): Promise<AppUser | null> {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (user?.email && user?.id) {
-    return { id: user.id, email: user.email };
+  if (!user?.email || !user?.id) {
+    return null;
   }
 
-  return null;
+  if (await sessionNeedsMfaChallenge(supabase)) {
+    return null;
+  }
+
+  return { id: user.id, email: user.email };
 }
 
 /**

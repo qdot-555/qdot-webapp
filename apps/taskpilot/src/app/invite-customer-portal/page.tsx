@@ -132,12 +132,13 @@ export default async function InviteCustomerPortalPage({
       userId: customers.userId,
       customerName: customers.customerName,
       email: customers.email,
+      removedAt: customers.removedAt,
     })
     .from(customers)
     .where(eq(customers.id, invite.customerId))
     .limit(1);
 
-  if (!customer) {
+  if (!customer || customer.removedAt) {
     return (
       <PortalInviteLayout>
         <InviteStatusIcon

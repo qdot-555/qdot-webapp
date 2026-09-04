@@ -216,6 +216,7 @@ export async function POST(
         status: "accepted",
         acceptedByUserId: user.id,
         acceptedAt: new Date(),
+        archivedAt: new Date(),
       })
       .where(eq(invitations.id, inv.id));
 

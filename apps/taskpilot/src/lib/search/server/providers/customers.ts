@@ -1,4 +1,4 @@
-import { and, eq, ilike, or } from "drizzle-orm";
+import { and, eq, ilike, or, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
 import { customers } from "@/db/schema";
 import { MIN_SEARCH_QUERY_LENGTH } from "@/lib/search/constants";
@@ -67,6 +67,7 @@ export const customerSearchProvider: SearchProvider = {
         and(
           scopeCondition,
           eq(customers.isActive, true),
+          isNull(customers.removedAt),
           buildCustomerSearchCondition(query)
         )
       )

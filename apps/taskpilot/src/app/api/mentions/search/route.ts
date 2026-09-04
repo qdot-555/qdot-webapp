@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, eq, ilike, inArray, or, sql, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
 import { customers, memberships, profiles, taskAssignees } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
-import { getTaskAccessContext } from "@/lib/comments/server";
+import { getTaskAccessContext } from "@/lib/worklog/server";
 
 const QuerySchema = z.object({
   taskId: z.string().uuid(),
@@ -108,7 +108,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (wantTypes.has("customer") && (workspaceId || orgId)) {
-      const customerConditions = [eq(customers.isActive, true)];
+      const customerConditions = [eq(customers.isActive, true), isNull(customers.removedAt)];
       if (workspaceId) customerConditions.push(eq(customers.workspaceId, workspaceId));
       else if (orgId) customerConditions.push(eq(customers.orgId, orgId));
       if (parsed.q) {

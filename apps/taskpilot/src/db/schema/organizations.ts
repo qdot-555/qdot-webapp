@@ -46,6 +46,7 @@ export const invitations = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
   },
   (t) => [
     index("idx_invitations_org").on(t.orgId),
@@ -53,6 +54,7 @@ export const invitations = pgTable(
     uniqueIndex("idx_invitations_token").on(t.token),
     index("idx_invitations_status").on(t.status),
     index("idx_invitations_expires").on(t.expiresAt),
+    index("idx_invitations_org_archived").on(t.orgId, t.archivedAt),
   ]
 );
 

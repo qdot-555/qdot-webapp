@@ -6,6 +6,7 @@ import { eq, and, inArray, asc } from "drizzle-orm";
 import BoardClient from "@/app/board/[boardId]/BoardClient";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
+import { portalCustomerForUser } from "@/lib/customers/portal";
 
 type PageContext = { params: Promise<{ boardId: string }> };
 
@@ -18,7 +19,7 @@ export default async function PortalBoardPage(context: PageContext) {
   const myCustomers = await db
     .select({ id: customers.id })
     .from(customers)
-    .where(eq(customers.userId, user.id));
+    .where(portalCustomerForUser(user.id));
 
   if (myCustomers.length === 0) {
     redirect("/portal");
@@ -42,6 +43,7 @@ export default async function PortalBoardPage(context: PageContext) {
       name: columns.name,
       position: columns.position,
       quickAddEnabled: columns.quickAddEnabled,
+      columnKind: columns.columnKind,
     })
     .from(columns)
     .where(eq(columns.boardId, boardId))
@@ -71,6 +73,7 @@ export default async function PortalBoardPage(context: PageContext) {
             dueDate: tasks.dueDate,
             createdAt: tasks.createdAt,
             updatedAt: tasks.updatedAt,
+            completedAt: tasks.completedAt,
           })
           .from(tasks)
           .where(inArray(tasks.id, taskIdList))
@@ -94,6 +97,7 @@ export default async function PortalBoardPage(context: PageContext) {
     dueDate: t.dueDate?.toISOString() ?? null,
     createdAt: t.createdAt?.toISOString() ?? null,
     updatedAt: t.updatedAt?.toISOString() ?? null,
+    completedAt: t.completedAt?.toISOString() ?? null,
   }));
 
   return (

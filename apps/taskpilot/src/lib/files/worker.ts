@@ -5,6 +5,7 @@
 import { db } from "@/data/store";
 import {
   fileExplorerEntries,
+  taskConversationAttachment,
   taskDelegationAttachment,
   taskDescriptionAttachment,
 } from "@/db/schema";
@@ -43,6 +44,22 @@ async function loadExternalFileId(
       })
       .from(taskDescriptionAttachment)
       .where(eq(taskDescriptionAttachment.id, attachmentId))
+      .limit(1);
+    return {
+      externalFileId: row?.externalFileId ?? null,
+      fileName: row?.fileName ?? "file",
+      connectionId: row?.connectionId ?? null,
+    };
+  }
+  if (kind === "conversation") {
+    const [row] = await db
+      .select({
+        externalFileId: taskConversationAttachment.externalFileId,
+        fileName: taskConversationAttachment.fileName,
+        connectionId: taskConversationAttachment.storageConnectionId,
+      })
+      .from(taskConversationAttachment)
+      .where(eq(taskConversationAttachment.id, attachmentId))
       .limit(1);
     return {
       externalFileId: row?.externalFileId ?? null,
@@ -248,7 +265,7 @@ async function processJob(job: ClaimedOutboxJob): Promise<void> {
       workspaceId,
       boardId,
       taskId,
-      kind: attachmentKind as "description" | "delegation",
+      kind: attachmentKind as "description" | "delegation" | "conversation",
       uploaderUserId: "",
     };
     const boardFolder = await resolveBoardFolder(conn, scope);

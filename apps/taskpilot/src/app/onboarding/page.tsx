@@ -45,6 +45,7 @@ import {
 } from "@/lib/location/validate-location";
 import { DEFAULT_COUNTRY } from "@/lib/location/countries";
 import { LocationFields } from "@/components/location/LocationFields";
+import { OptionalMfaEnrollPrompt } from "@/components/auth/OptionalMfaEnrollPrompt";
 import type { ProfileData } from "@/lib/validations/profile";
 import { cn } from "@/lib/utils";
 
@@ -402,6 +403,8 @@ export default function OnboardingPage() {
   }
 
   return (
+    <>
+    <OptionalMfaEnrollPrompt />
     <AuthLayout
       embedded
       className={
@@ -767,5 +770,6 @@ export default function OnboardingPage() {
         )}
       </Card>
     </AuthLayout>
+    </>
   );
 }

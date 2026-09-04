@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { organizations, memberships, invitations, profiles, branches, invitationBranches, notifications } from "@/db/schema";
-import { eq, and, or, sql } from "drizzle-orm";
+import { eq, and, or, sql, isNull, isNotNull } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import {
   generateInvitationToken,
@@ -76,12 +76,23 @@ export async function GET(
       );
     }
 
-    // Get optional status filter
+    // Get optional status / archive filters (default: hide archived, including accepted)
     const url = new URL(req.url);
     const statusFilter = url.searchParams.get("status");
+    const showArchived = url.searchParams.get("archived") === "true";
 
-    // Build query
-    let query = db
+    const conditions = [
+      eq(invitations.orgId, orgId),
+      showArchived ? isNotNull(invitations.archivedAt) : isNull(invitations.archivedAt),
+    ];
+
+    if (statusFilter && ["pending", "accepted", "declined", "expired", "revoked"].includes(statusFilter)) {
+      conditions.push(
+        eq(invitations.status, statusFilter as typeof invitations.status.enumValues[number])
+      );
+    }
+
+    const query = db
       .select({
         id: invitations.id,
         email: invitations.email,
@@ -91,21 +102,21 @@ export async function GET(
         expiresAt: invitations.expiresAt,
         createdAt: invitations.createdAt,
         invitedByUserId: invitations.invitedByUserId,
+        archivedAt: invitations.archivedAt,
       })
       .from(invitations)
-      .where(eq(invitations.orgId, orgId))
-      .$dynamic();
-
-    if (statusFilter && ["pending", "accepted", "declined", "expired", "revoked"].includes(statusFilter)) {
-      query = query.where(
-        and(
-          eq(invitations.orgId, orgId),
-          eq(invitations.status, statusFilter as typeof invitations.status.enumValues[number])
-        )
-      );
-    }
+      .where(and(...conditions));
 
     const invitationList = await query.orderBy(invitations.createdAt);
+
+    const [activeCountRow] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(invitations)
+      .where(and(eq(invitations.orgId, orgId), isNull(invitations.archivedAt)));
+    const [archivedCountRow] = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(invitations)
+      .where(and(eq(invitations.orgId, orgId), isNotNull(invitations.archivedAt)));
 
     // Get inviter profiles
     const inviterIds = [...new Set(invitationList.map((i) => i.invitedByUserId))];
@@ -158,6 +169,11 @@ export async function GET(
 
     return NextResponse.json({
       ok: true,
+      archived: showArchived,
+      counts: {
+        active: Number(activeCountRow?.count || 0),
+        archived: Number(archivedCountRow?.count || 0),
+      },
       invitations: invitationList.map((inv) => ({
         id: inv.id,
         email: inv.email,
@@ -167,6 +183,7 @@ export async function GET(
         invitationUrl: generateInvitationUrl(inv.token),
         expiresAt: inv.expiresAt?.toISOString(),
         createdAt: inv.createdAt?.toISOString(),
+        archivedAt: inv.archivedAt?.toISOString() ?? null,
         invitedBy: inviterMap.get(inv.invitedByUserId) || null,
         branches: branchAssignmentsMap.get(inv.id) || [],
       })),

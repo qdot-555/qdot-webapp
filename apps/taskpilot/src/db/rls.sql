@@ -24,7 +24,9 @@ BEGIN
         'boards',
         'columns',
         'tasks',
-        'comments',
+        'task_conversation_messages',
+        'task_conversation_message_history',
+        'task_conversation_attachment',
         'audit_log',
         'profiles',
         'company_profiles',
@@ -210,7 +212,9 @@ ALTER TABLE public.invitations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.boards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.columns ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.task_conversation_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.task_conversation_message_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.task_conversation_attachment ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.company_profiles ENABLE ROW LEVEL SECURITY;
@@ -522,16 +526,14 @@ CREATE POLICY tasks_delete ON public.tasks
   );
 
 -- ============================================================================
--- SECTION 11: COMMENTS POLICIES
+-- SECTION 11: CONVERSATION POLICIES
 -- ============================================================================
 
--- SELECT: Via assignee-scoped task visibility
-CREATE POLICY comments_select ON public.comments
+CREATE POLICY conversation_messages_select ON public.task_conversation_messages
   FOR SELECT
   USING (can_view_task(task_id));
 
--- INSERT: Via task write access
-CREATE POLICY comments_insert ON public.comments
+CREATE POLICY conversation_messages_insert ON public.task_conversation_messages
   FOR INSERT
   WITH CHECK (
     EXISTS(
@@ -541,14 +543,12 @@ CREATE POLICY comments_insert ON public.comments
     )
   );
 
--- UPDATE: Only author can update their comments
-CREATE POLICY comments_update ON public.comments
+CREATE POLICY conversation_messages_update ON public.task_conversation_messages
   FOR UPDATE
   USING (author_user_id = auth.uid())
   WITH CHECK (author_user_id = auth.uid());
 
--- DELETE: Author or workspace admin can delete
-CREATE POLICY comments_delete ON public.comments
+CREATE POLICY conversation_messages_delete ON public.task_conversation_messages
   FOR DELETE
   USING (
     author_user_id = auth.uid()
@@ -556,6 +556,47 @@ CREATE POLICY comments_delete ON public.comments
       SELECT 1 FROM public.tasks t
       WHERE t.id = task_id
       AND can_manage_workspace(t.workspace_id)
+    )
+  );
+
+CREATE POLICY conversation_history_select ON public.task_conversation_message_history
+  FOR SELECT
+  USING (can_view_task(task_id));
+
+CREATE POLICY conversation_history_insert ON public.task_conversation_message_history
+  FOR INSERT
+  WITH CHECK (can_view_task(task_id));
+
+CREATE POLICY conversation_attachment_select ON public.task_conversation_attachment
+  FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.task_conversation_messages m
+      WHERE m.id = message_id AND can_view_task(m.task_id)
+    )
+  );
+
+CREATE POLICY conversation_attachment_insert ON public.task_conversation_attachment
+  FOR INSERT
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.task_conversation_messages m
+      INNER JOIN public.tasks t ON t.id = m.task_id
+      WHERE m.id = message_id AND can_write_workspace(t.workspace_id)
+    )
+  );
+
+CREATE POLICY conversation_attachment_delete ON public.task_conversation_attachment
+  FOR DELETE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.task_conversation_messages m
+      INNER JOIN public.tasks t ON t.id = m.task_id
+      WHERE m.id = message_id
+        AND (
+          m.author_user_id = auth.uid()
+          OR can_manage_workspace(t.workspace_id)
+        )
     )
   );
 

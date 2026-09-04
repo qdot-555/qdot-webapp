@@ -1,2 +1,6 @@
 export { cloneBoard } from "./board";
-export { cloneTask } from "./task";
+export {
+  cloneTask,
+  resolveCloneDestinationColumn,
+  CLONE_TASK_NO_TODO_COLUMN,
+} from "./task";

@@ -3,8 +3,8 @@ import { sql } from "drizzle-orm";
 import { tasks } from "./boards";
 
 /**
- * Indexed record of @mentions found in task descriptions and comments.
- * The canonical mention text lives inline in tasks.description / comments.body
+ * Indexed record of @mentions found in task descriptions and conversation messages.
+ * The canonical mention text lives inline in tasks.description / message body
  * as tokens (see src/lib/mentions/token.ts); this table powers notifications,
  * dedup, and "where am I mentioned" style lookups.
  */
@@ -16,9 +16,9 @@ export const mentions = pgTable(
     taskId: uuid("task_id")
       .notNull()
       .references(() => tasks.id, { onDelete: "cascade" }),
-    /** "task_description" | "comment" */
+    /** "task_description" | "conversation_message" */
     sourceType: text("source_type").notNull(),
-    /** taskId for descriptions, commentId for comments */
+    /** taskId for descriptions, messageId for conversation messages */
     sourceId: uuid("source_id").notNull(),
     /** "member" | "customer" */
     mentionedType: text("mentioned_type").notNull(),

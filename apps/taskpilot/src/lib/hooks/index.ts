@@ -8,7 +8,7 @@ export { useFormValidation, type FieldConfig, type FieldState, type UseFormValid
 export { useEmailAvailability } from "./useEmailAvailability";
 export { useBranches, useCreateBranch, useUpdateBranch, useDeleteBranch, useBranchDetails, branchKeys, type Branch, type CreateBranchInput, type UpdateBranchInput } from "./useBranches";
 export { useMemberBranches, useAddMemberBranches, useUpdateMemberBranches, useRemoveMemberBranches, memberBranchKeys, type MemberBranchAssignment, type AddBranchInput, type UpdateBranchesInput } from "./useMemberBranches";
-export { useCustomers, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, customerKeys } from "./useCustomers";
+export { useCustomers, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, useRestoreCustomer, customerKeys } from "./useCustomers";
 export {
   useCredentials,
   useCredentialTypes,

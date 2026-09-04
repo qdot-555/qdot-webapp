@@ -70,9 +70,9 @@ When you **add** someone as an assignee on an existing task, you leave a short *
 
 Removing assignees from the picker applies immediately without a handoff note.
 
-## Comments
+## Conversation
 
-Use **comments** to discuss the task without changing its main description. Comment history helps new assignees catch up.
+Use **Conversation** on a task to discuss work, @mention people, and attach files. Message history is kept when someone edits or deletes a post. Conversation is not copied when you duplicate a task.
 
 ## Attachments
 

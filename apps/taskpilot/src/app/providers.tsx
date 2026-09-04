@@ -2,9 +2,11 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
-import { Toaster } from "sonner";
+import { ThemeProvider } from "next-themes";
 import { ProductTourProvider } from "@/components/tour/ProductTourProvider";
 import { NavigationProgress } from "@/components/loading";
+import { ThemeSync } from "@/components/theme/ThemeSync";
+import { ThemedToaster } from "@/components/theme/ThemedToaster";
 
 function makeQueryClient() {
   return new QueryClient({
@@ -36,18 +38,17 @@ function getQueryClient() {
 }
 
 export default function Providers({ children }: { readonly children: React.ReactNode }) {
-  // NOTE: Avoid useState when initializing the query client if you don't
-  //       have a suspense boundary between this and the code that may
-  //       suspend because React will throw away the client on the initial
-  //       render if it suspends and there is no boundary
   const queryClient = getQueryClient();
 
   return (
     <QueryClientProvider client={queryClient}>
-      <NavigationProgress />
-      <ProductTourProvider>{children}</ProductTourProvider>
-      <Toaster richColors position="top-center" closeButton />
-      <ReactQueryDevtools initialIsOpen={false} />
+      <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+        <ThemeSync />
+        <NavigationProgress />
+        <ProductTourProvider>{children}</ProductTourProvider>
+        <ThemedToaster />
+        <ReactQueryDevtools initialIsOpen={false} />
+      </ThemeProvider>
     </QueryClientProvider>
   );
 }

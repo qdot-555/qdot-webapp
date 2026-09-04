@@ -8,6 +8,7 @@ import {
   organizationItems,
   type NavItem,
 } from "@/config/settings-navigation";
+import { AppearanceSettings } from "@/components/theme/AppearanceSettings";
 
 const QUICK_START = organizationItems.slice(0, 3);
 
@@ -29,6 +30,8 @@ export default function SettingsPage() {
           </p>
         </div>
       </section>
+
+      <AppearanceSettings />
 
       {/* Quick start */}
       <section>

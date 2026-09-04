@@ -6,7 +6,7 @@ import {
   validateWorkspaceAccess,
 } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks, taskWorklogs, comments } from "@/db/schema";
+import { boards, columns, tasks, taskWorklogs, taskConversationMessages } from "@/db/schema";
 import { eq, asc, sql } from "drizzle-orm";
 import BoardClient from "./BoardClient";
 import BoardAccessDenied from "@/components/access/BoardAccessDenied";
@@ -110,6 +110,7 @@ export default async function BoardPage(context: {
       name: columns.name,
       position: columns.position,
       quickAddEnabled: columns.quickAddEnabled,
+      columnKind: columns.columnKind,
     })
     .from(columns)
     .where(eq(columns.boardId, boardId))
@@ -125,14 +126,16 @@ export default async function BoardPage(context: {
     .groupBy(taskWorklogs.taskId)
     .as("task_worklog_summary");
 
-  const taskCommentSummary = db
+  const taskConversationSummary = db
     .select({
-      taskId: comments.taskId,
-      commentCount: sql<number>`count(${comments.id})::int`.as("comment_count"),
+      taskId: taskConversationMessages.taskId,
+      conversationMessageCount: sql<number>`count(${taskConversationMessages.id})::int`.as(
+        "conversation_message_count"
+      ),
     })
-    .from(comments)
-    .groupBy(comments.taskId)
-    .as("task_comment_summary");
+    .from(taskConversationMessages)
+    .groupBy(taskConversationMessages.taskId)
+    .as("task_conversation_summary");
 
   const restrictedToAssigned = !canViewAllTasks(boardWorkspace.role);
   const taskVisibilityWhere = restrictTasksWhere({
@@ -154,16 +157,17 @@ export default async function BoardPage(context: {
       remainingEstimateMinutes: tasks.remainingEstimateMinutes,
       createdAt: tasks.createdAt,
       updatedAt: tasks.updatedAt,
+      completedAt: tasks.completedAt,
       recurrenceType: tasks.recurrenceType,
       recurrenceConfig: tasks.recurrenceConfig,
       recurrenceTemplateId: tasks.recurrenceTemplateId,
       loggedMinutes: taskWorklogSummary.loggedMinutes,
       worklogCount: taskWorklogSummary.worklogCount,
-      commentCount: taskCommentSummary.commentCount,
+      conversationMessageCount: taskConversationSummary.conversationMessageCount,
     })
     .from(tasks)
     .leftJoin(taskWorklogSummary, eq(taskWorklogSummary.taskId, tasks.id))
-    .leftJoin(taskCommentSummary, eq(taskCommentSummary.taskId, tasks.id))
+    .leftJoin(taskConversationSummary, eq(taskConversationSummary.taskId, tasks.id))
     .where(taskVisibilityWhere)
     .orderBy(asc(tasks.position));
 
@@ -187,9 +191,10 @@ export default async function BoardPage(context: {
     remainingEstimateMinutes: t.remainingEstimateMinutes ?? null,
     loggedMinutes: Number(t.loggedMinutes ?? 0),
     worklogCount: Number(t.worklogCount ?? 0),
-    commentCount: Number(t.commentCount ?? 0),
+    conversationMessageCount: Number(t.conversationMessageCount ?? 0),
     createdAt: t.createdAt?.toISOString() ?? null,
     updatedAt: t.updatedAt?.toISOString() ?? null,
+    completedAt: t.completedAt?.toISOString() ?? null,
     recurrenceType: t.recurrenceType ?? null,
     recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
     recurrenceTemplateId: t.recurrenceTemplateId ?? null,

@@ -12,7 +12,7 @@ import {
   boards,
   columns,
   tasks,
-  comments,
+  taskConversationMessages,
   auditLog,
   companyProfiles,
   profiles
@@ -330,11 +330,11 @@ export async function DELETE(
     // ========================================================================
 
     await db.transaction(async (tx) => {
-      // 3.1: Delete comments (depends on tasks)
+      // 3.1: Delete conversation messages (depends on tasks)
       await tx
-        .delete(comments)
+        .delete(taskConversationMessages)
         .where(
-          sql`${comments.taskId} IN (
+          sql`${taskConversationMessages.taskId} IN (
             SELECT id FROM ${tasks} WHERE ${tasks.orgId} = ${orgId}
           )`
         );

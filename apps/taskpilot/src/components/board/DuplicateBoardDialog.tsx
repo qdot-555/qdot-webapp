@@ -120,7 +120,7 @@ export function DuplicateBoardDialog({
               <span className="font-medium">Include tasks</span>
               <span className="block text-muted-foreground text-xs mt-0.5">
                 Copies task titles, descriptions, assignees, due dates, labels, customers, estimates,
-                and recurrence. Tasks start fresh: comments, activity history, and worklogs are not
+                and recurrence. Tasks start fresh: conversation, activity history, and worklogs are not
                 copied. Uncheck for structure only.
               </span>
             </span>

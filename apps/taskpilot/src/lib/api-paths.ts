@@ -22,6 +22,7 @@ export const API = {
   BOARD_WORKFLOW: (boardId: string) => `/api/boards/${boardId}/workflow`,
   TASKS: (boardId: string) => `/api/boards/${boardId}/tasks`,
   TASK: (taskId: string) => `/api/tasks/${taskId}`,
+  TASK_RELOCATE: (taskId: string) => `/api/tasks/${taskId}/relocate`,
   TASK_CLONE: (taskId: string) => `/api/tasks/${taskId}/clone`,
   TASK_DELEGATION_HISTORY: (taskId: string) => `/api/tasks/${taskId}/delegation-history`,
   TASK_DELEGATION_UPLOAD: (taskId: string) => `/api/tasks/${taskId}/delegation-upload`,
@@ -33,13 +34,15 @@ export const API = {
     `/api/tasks/${taskId}/description-attachments/${attachmentId}`,
   TASK_WORKLOGS: (taskId: string) => `/api/tasks/${taskId}/worklogs`,
   TASK_WORKLOG: (taskId: string, worklogId: string) => `/api/tasks/${taskId}/worklogs/${worklogId}`,
-  TASK_COMMENTS: (taskId: string) => `/api/tasks/${taskId}/comments`,
-  TASK_COMMENT: (taskId: string, commentId: string) =>
-    `/api/tasks/${taskId}/comments/${commentId}`,
-  TASK_COMMENT_HISTORY: (taskId: string, commentId?: string) =>
-    commentId
-      ? `/api/tasks/${taskId}/comment-history?commentId=${commentId}`
-      : `/api/tasks/${taskId}/comment-history`,
+  TASK_CONVERSATION_MESSAGES: (taskId: string) =>
+    `/api/tasks/${taskId}/conversation/messages`,
+  TASK_CONVERSATION_MESSAGE: (taskId: string, messageId: string) =>
+    `/api/tasks/${taskId}/conversation/messages/${messageId}`,
+  TASK_CONVERSATION_MESSAGE_HISTORY: (taskId: string, messageId: string) =>
+    `/api/tasks/${taskId}/conversation/messages/${messageId}/history`,
+  TASK_CONVERSATION_UPLOAD: (taskId: string) => `/api/tasks/${taskId}/conversation/upload`,
+  TASK_CONVERSATION_ATTACHMENT: (taskId: string, attachmentId: string) =>
+    `/api/tasks/${taskId}/conversation/attachments/${attachmentId}`,
   WORKSPACES: "/api/workspaces",
   WORKSPACE_SWITCH: (workspaceId: string) => `/api/workspaces/${workspaceId}/switch`,
   WORKSPACE_MEMBERS: (workspaceId: string) => `/api/workspaces/${workspaceId}/members`,
@@ -86,6 +89,7 @@ export const API = {
   COLUMN: (boardId: string, columnId: string) => `/api/boards/${boardId}/columns/${columnId}`,
   CUSTOMERS: "/api/customers",
   CUSTOMER: (customerId: string) => `/api/customers/${customerId}`,
+  CUSTOMER_RESTORE: (customerId: string) => `/api/customers/${customerId}/restore`,
   CUSTOMER_TASKS: (customerId: string) => `/api/customers/${customerId}/tasks`,
   SEARCH: (params: { q: string; types?: string; limit?: number }) => {
     const sp = new URLSearchParams({ q: params.q });

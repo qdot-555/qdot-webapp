@@ -54,7 +54,7 @@ export function AuthLayout({
         <div
           className={cn(
             "relative flex flex-col items-center justify-center p-6 sm:p-8",
-            "md:bg-gradient-to-l md:from-white/75 md:via-white/88 md:to-white/40 md:backdrop-blur-[2px]",
+            "md:bg-gradient-to-l md:from-background/90 md:via-background/80 md:to-background/40 md:backdrop-blur-[2px]",
             className
           )}
         >
@@ -96,7 +96,7 @@ export function AuthLayoutFallback() {
           </div>
         </div>
 
-        <div className="flex flex-col items-center justify-center p-6 sm:p-8 md:bg-gradient-to-l md:from-white/75 md:via-white/88 md:to-white/40">
+        <div className="flex flex-col items-center justify-center p-6 sm:p-8 md:bg-gradient-to-l md:from-background/90 md:via-background/80 md:to-background/40">
           <div className="mb-6 flex gap-2 md:hidden">
             <div className="h-7 w-7 rounded bg-white/30 animate-pulse" />
             <div className="h-6 w-24 rounded bg-white/30 animate-pulse" />

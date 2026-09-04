@@ -12,10 +12,10 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { API } from "@/lib/api-paths";
 import { RichTextContent } from "@/components/richtext/RichTextContent";
 
-export type CommentHistoryEntry = {
+export type ConversationHistoryEntry = {
   id: string;
   taskId: string;
-  commentId: string | null;
+  messageId: string | null;
   editedByUserId: string;
   action: string;
   previousBody: string | null;
@@ -39,18 +39,18 @@ function actionLabel(action: string): string {
   return action;
 }
 
-export function CommentHistoryDialog({
+export function ConversationHistoryDialog({
   open,
   onOpenChange,
   taskId,
-  commentId,
+  messageId,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly taskId: string;
-  readonly commentId: string;
+  readonly messageId: string;
 }) {
-  const [history, setHistory] = useState<CommentHistoryEntry[]>([]);
+  const [history, setHistory] = useState<ConversationHistoryEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,7 +58,7 @@ export function CommentHistoryDialog({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(API.TASK_COMMENT_HISTORY(taskId, commentId));
+      const res = await fetch(API.TASK_CONVERSATION_MESSAGE_HISTORY(taskId, messageId));
       const data = await res.json();
       if (!res.ok || !data.ok) {
         setError(data.error ?? "Failed to load history");
@@ -72,7 +72,7 @@ export function CommentHistoryDialog({
     } finally {
       setLoading(false);
     }
-  }, [taskId, commentId]);
+  }, [taskId, messageId]);
 
   useEffect(() => {
     if (open) void load();
@@ -82,8 +82,8 @@ export function CommentHistoryDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[min(80vh,32rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Comment history</DialogTitle>
-          <DialogDescription>Revisions and actions for this comment.</DialogDescription>
+          <DialogTitle>Message history</DialogTitle>
+          <DialogDescription>Revisions and actions for this message.</DialogDescription>
         </DialogHeader>
         {loading ? (
           <div className="flex justify-center py-8">
@@ -110,7 +110,7 @@ export function CommentHistoryDialog({
                 {h.nextBody ? (
                   <RichTextContent value={h.nextBody} className="text-sm" />
                 ) : h.action === "deleted" && h.previousBody ? (
-                  <p className="text-xs italic text-muted-foreground">Comment removed</p>
+                  <p className="text-xs italic text-muted-foreground">Message removed</p>
                 ) : null}
               </li>
             ))}

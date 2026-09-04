@@ -1,10 +1,12 @@
 import { db } from "@/data/store";
-import { tasks } from "@/db/schema";
-import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { columns, tasks } from "@/db/schema";
+import { completedAtForTransition } from "@/lib/tasks/completion";
+import { lockBoardIdsInOrder } from "@/lib/tasks/relocate-policy";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-function isRetryableDbError(e: unknown): boolean {
+export function isRetryableDbError(e: unknown): boolean {
   const cause =
     e instanceof Error && e.cause instanceof Error
       ? e.cause.message
@@ -28,7 +30,7 @@ export function formatDbError(e: unknown): string {
   return cause ? `${e.message} (${cause})` : e.message;
 }
 
-async function applyPositions(tx: Tx, orderedIds: string[]) {
+export async function applyPositions(tx: Tx, orderedIds: string[]) {
   if (orderedIds.length === 0) return;
   const values = sql.join(
     orderedIds.map((id, i) => sql`(${id}::uuid, ${i})`),
@@ -42,9 +44,15 @@ async function applyPositions(tx: Tx, orderedIds: string[]) {
   `);
 }
 
-async function lockBoard(tx: Tx, boardId: string) {
+export async function lockBoard(tx: Tx, boardId: string) {
   // Serialize position updates per board to avoid deadlocks from concurrent reindexes.
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${boardId}::text))`);
+}
+
+export async function lockBoardsInOrder(tx: Tx, boardIdA: string, boardIdB: string) {
+  const [first, second] = lockBoardIdsInOrder(boardIdA, boardIdB);
+  await lockBoard(tx, first);
+  if (second !== first) await lockBoard(tx, second);
 }
 
 /**
@@ -67,7 +75,11 @@ export async function moveTaskToColumn(params: {
         await lockBoard(tx, boardId);
 
         const [current] = await tx
-          .select({ columnId: tasks.columnId, boardId: tasks.boardId })
+          .select({
+            columnId: tasks.columnId,
+            boardId: tasks.boardId,
+            completedAt: tasks.completedAt,
+          })
           .from(tasks)
           .where(eq(tasks.id, taskId))
           .limit(1);
@@ -95,9 +107,20 @@ export async function moveTaskToColumn(params: {
           return;
         }
 
+        const kindRows = await tx
+          .select({ id: columns.id, columnKind: columns.columnKind })
+          .from(columns)
+          .where(inArray(columns.id, [fromColumnId, toColumnId]));
+        const kindById = new Map(kindRows.map((r) => [r.id, r.columnKind]));
+        const completedAt = completedAtForTransition(
+          kindById.get(fromColumnId),
+          kindById.get(toColumnId),
+          current.completedAt
+        );
+
         await tx
           .update(tasks)
-          .set({ columnId: toColumnId, updatedAt: new Date() })
+          .set({ columnId: toColumnId, completedAt, updatedAt: new Date() })
           .where(eq(tasks.id, taskId));
 
         const src = await tx

@@ -9,6 +9,7 @@ import {
   isPasswordResetPath,
   safeInternalPath,
 } from "@/lib/auth/safe-redirect";
+import { resolvePostAuthPath, sessionNeedsMfaChallenge } from "@/lib/auth/mfa";
 
 /**
  * OAuth / PKCE callback handler for Supabase Auth.
@@ -117,20 +118,44 @@ export async function GET(request: NextRequest) {
             await setWorkspaceCookie(result.workspace.id);
           }
 
-          return NextResponse.redirect(`${origin}/onboarding`);
+          const needsMfa = await sessionNeedsMfaChallenge(supabase);
+          const dest = resolvePostAuthPath({
+            needsMfaChallenge: needsMfa,
+            isPasswordRecovery: false,
+            intendedPath: "/onboarding",
+          });
+          return NextResponse.redirect(`${origin}${dest}`);
         }
 
         if (existingProfile[0].activeWorkspaceId) {
           await setWorkspaceCookie(existingProfile[0].activeWorkspaceId);
         }
 
-        return NextResponse.redirect(`${origin}${next}`);
+        const needsMfa = await sessionNeedsMfaChallenge(supabase);
+        const dest = resolvePostAuthPath({
+          needsMfaChallenge: needsMfa,
+          isPasswordRecovery: false,
+          intendedPath: next,
+        });
+        return NextResponse.redirect(`${origin}${dest}`);
       } catch (dbError) {
         console.error("Database error during OAuth callback:", dbError);
-        return NextResponse.redirect(`${origin}${next}`);
+        const needsMfa = await sessionNeedsMfaChallenge(supabase);
+        const dest = resolvePostAuthPath({
+          needsMfaChallenge: needsMfa,
+          isPasswordRecovery: false,
+          intendedPath: next,
+        });
+        return NextResponse.redirect(`${origin}${dest}`);
       }
     }
   }
 
-  return NextResponse.redirect(`${origin}${next}`);
+  const needsMfa = await sessionNeedsMfaChallenge(supabase);
+  const dest = resolvePostAuthPath({
+    needsMfaChallenge: needsMfa,
+    isPasswordRecovery: false,
+    intendedPath: next,
+  });
+  return NextResponse.redirect(`${origin}${dest}`);
 }

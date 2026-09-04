@@ -11,17 +11,26 @@ export type TaskCustomerLite = {
 /**
  * Validate customers exist and belong to the board workspace.
  * Returns an error message, or null when valid.
+ *
+ * `allowRemovedIds` keeps existing task links when a customer was later
+ * removed from the account. New links to removed customers are rejected.
  */
 export async function validateTaskCustomerIds(
   db: DbExecutor,
   customerIds: string[],
-  boardWorkspaceId: string | null
+  boardWorkspaceId: string | null,
+  options?: { allowRemovedIds?: Iterable<string> }
 ): Promise<string | null> {
   if (customerIds.length === 0) return null;
 
   const uniqueIds = [...new Set(customerIds)];
+  const allowRemoved = new Set(options?.allowRemovedIds ?? []);
   const rows = await db
-    .select({ id: customers.id, workspaceId: customers.workspaceId })
+    .select({
+      id: customers.id,
+      workspaceId: customers.workspaceId,
+      removedAt: customers.removedAt,
+    })
     .from(customers)
     .where(inArray(customers.id, uniqueIds));
 
@@ -29,6 +38,9 @@ export async function validateTaskCustomerIds(
     return "One or more customers were not found";
   }
   for (const row of rows) {
+    if (row.removedAt && !allowRemoved.has(row.id)) {
+      return "Cannot link a customer that was removed from the account";
+    }
     if (row.workspaceId !== boardWorkspaceId) {
       return "Customer not found or does not belong to this board's workspace";
     }

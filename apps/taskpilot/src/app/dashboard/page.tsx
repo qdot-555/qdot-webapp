@@ -18,6 +18,7 @@ import { getDashboardGreeting } from "@/lib/dashboard-greeting";
 import DashboardQuickActionCard from "@/components/dashboard/DashboardQuickActionCard";
 import DashboardBoardsSection from "@/components/dashboard/DashboardBoardsSection";
 import PendingInvitationsBanner from "@/components/invitations/PendingInvitationsBanner";
+import { OptionalMfaEnrollPrompt } from "@/components/auth/OptionalMfaEnrollPrompt";
 import { Button } from "@/components/ui/button";
 
 export default async function DashboardPage() {
@@ -86,6 +87,7 @@ export default async function DashboardPage() {
       </header>
 
       <PendingInvitationsBanner />
+      <OptionalMfaEnrollPrompt />
 
       {profileIncomplete && (
         <div

@@ -7,13 +7,12 @@ export type TaskSheetNavigation = {
 
 /**
  * Maps URL / notification tab values onto the current sheet tabs.
- * Legacy `comments` opens Overview and signals scroll/focus on the comments section.
- * Legacy `details` maps to Overview with no focus intent.
+ * `conversation` and legacy `comments` open Overview and focus the conversation.
  */
 export function resolveTaskSheetNavigation(
   raw: string | null | undefined
 ): TaskSheetNavigation {
-  if (raw === "comments") {
+  if (raw === "comments" || raw === "conversation") {
     return { tab: "overview", focusComments: true };
   }
   if (raw === "details") {
@@ -23,4 +22,8 @@ export function resolveTaskSheetNavigation(
     return { tab: raw, focusComments: false };
   }
   return { tab: "overview", focusComments: false };
+}
+
+export function isTaskFullWindowView(raw: string | null | undefined): boolean {
+  return raw === "full";
 }

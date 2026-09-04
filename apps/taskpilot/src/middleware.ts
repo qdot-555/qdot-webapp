@@ -1,11 +1,17 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  isMfaChallengeExemptPath,
+  mfaChallengePath,
+  sessionNeedsMfaChallengeFromLevels,
+} from "@/lib/auth/mfa";
 
 /**
  * App middleware — refreshes the Supabase SSR session on each request.
  *
- * Non-blocking: route-level access checks remain the responsibility of pages
- * and API handlers via getServerUser() / getUserContext().
+ * Non-blocking except optional MFA: if a verified factor exists and the
+ * session is still aal1, send the user to the TOTP challenge (APIs get 401).
+ * Other route-level access checks remain in pages/API handlers via getServerUser().
  */
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -35,7 +41,40 @@ export async function middleware(request: NextRequest) {
   // supabase.auth.getUser(). A simple mistake could make it very hard to debug
   // issues with users being randomly logged out.
 
-  await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (user) {
+    const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    const needsMfa = sessionNeedsMfaChallengeFromLevels(
+      aal?.currentLevel,
+      aal?.nextLevel
+    );
+    const pathname = request.nextUrl.pathname;
+
+    if (needsMfa && !isMfaChallengeExemptPath(pathname)) {
+      const withCookies = (response: NextResponse) => {
+        supabaseResponse.cookies.getAll().forEach((cookie) => {
+          response.cookies.set(cookie.name, cookie.value);
+        });
+        return response;
+      };
+
+      if (pathname.startsWith("/api/")) {
+        return withCookies(
+          NextResponse.json(
+            { ok: false, error: "MFA required" },
+            { status: 401 }
+          )
+        );
+      }
+
+      const intended = `${pathname}${request.nextUrl.search}`;
+      const redirectUrl = new URL(mfaChallengePath(intended), request.url);
+      return withCookies(NextResponse.redirect(redirectUrl));
+    }
+  }
 
   return supabaseResponse;
 }

@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
 import { customers, memberships, mentions, notifications, taskAssignees, tasks } from "@/db/schema";
 import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
@@ -8,7 +8,7 @@ import { isLikelyHtml, richTextToPlain } from "@/lib/richtext/serialize";
 
 type DbExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-export type MentionSourceType = "task_description" | "comment";
+export type MentionSourceType = "task_description" | "conversation_message";
 
 export type ResolvedMention = MentionEntity & {
   /** Auth user id to notify (member id, or customer's linked portal user). null if none. */
@@ -81,6 +81,7 @@ export async function resolveAndValidateMentions(
     const conditions = [
       eq(customers.orgId, ctx.orgId),
       eq(customers.isActive, true),
+      isNull(customers.removedAt),
       inArray(customers.id, customerIds),
     ];
     if (ctx.workspaceId) conditions.push(eq(customers.workspaceId, ctx.workspaceId));
@@ -183,12 +184,12 @@ export async function notifyNewMentions(params: {
   sourceType: MentionSourceType;
   taskId: string;
   boardId: string;
-  commentId?: string | null;
+  messageId?: string | null;
   actorUserId: string;
-  /** Recipients to skip (e.g. assignee who already gets a task_comment notice). */
+  /** Recipients to skip (e.g. assignee who already gets a conversation notice). */
   excludeUserIds?: Iterable<string>;
 }): Promise<void> {
-  const { resolved, newKeys, sourceType, taskId, boardId, commentId, actorUserId } = params;
+  const { resolved, newKeys, sourceType, taskId, boardId, messageId, actorUserId } = params;
   const excluded = new Set(params.excludeUserIds ?? []);
 
   const [taskMeta] = await db
@@ -198,8 +199,9 @@ export async function notifyNewMentions(params: {
     .limit(1);
   const taskTitle = taskMeta?.title ?? "Task";
 
-  const type = sourceType === "comment" ? "mention_comment" : "mention_description";
-  const tab = sourceType === "comment" ? "comments" : "overview";
+  const type =
+    sourceType === "conversation_message" ? "mention_conversation_message" : "mention_description";
+  const tab = sourceType === "conversation_message" ? "conversation" : "overview";
 
   const recipients = new Set<string>();
   for (const m of resolved) {
@@ -216,11 +218,16 @@ export async function notifyNewMentions(params: {
         recipientUserId,
         type,
         title:
-          sourceType === "comment"
-            ? `You were mentioned in a comment on ${taskTitle}`
+          sourceType === "conversation_message"
+            ? `You were mentioned in a conversation on ${taskTitle}`
             : `You were mentioned on ${taskTitle}`,
         body: null,
-        meta: { boardId, taskId, tab, ...(commentId ? { commentId } : {}) },
+        meta: {
+          boardId,
+          taskId,
+          tab,
+          ...(messageId ? { messageId } : {}),
+        },
         entityType: "task",
         entityId: taskId,
       });

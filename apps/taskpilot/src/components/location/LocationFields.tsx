@@ -175,7 +175,7 @@ export function LocationFields({
   });
 
   return (
-    <div className={cn("space-y-4", className)}>
+    <div className={cn("grid grid-cols-1 gap-4 sm:grid-cols-2", className)}>
       <FormField
         id="country"
         label="Country"

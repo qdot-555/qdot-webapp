@@ -3,6 +3,7 @@ import { db } from "@/data/store";
 import { tasks, boards, customers, workspaces, taskCustomers } from "@/db/schema";
 import { eq, inArray } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import { portalCustomerForUser } from "@/lib/customers/portal";
 
 /**
  * GET /api/portal/boards
@@ -19,7 +20,7 @@ export async function GET() {
     const myCustomers = await db
       .select({ id: customers.id })
       .from(customers)
-      .where(eq(customers.userId, user.id));
+      .where(portalCustomerForUser(user.id));
 
     if (myCustomers.length === 0) {
       return NextResponse.json({

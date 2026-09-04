@@ -709,6 +709,63 @@ export async function POST(req: NextRequest) {
 }
 ```
 
+## Conversation API contract v1
+
+Per-task conversation (replaces comments). Web and a future mobile app share these JSON routes. There is no `/api/v1` prefix; this document is the versioned contract.
+
+Auth: same as the rest of TaskPilot. The web app uses HTTP-only Supabase session cookies via `getServerUser()`. Mobile should use the same Supabase session the product already uses (cookie or Bearer if the client library attaches it). Do not scrape RSC or `?tab=` query params.
+
+Realtime is not in this cut. Clients may poll `GET .../messages?updatedSince=<ISO>`. A future channel may be `task:{taskId}:conversation`.
+
+### Endpoints
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/tasks/:taskId/conversation/messages` | Query: `limit` (default/max 50), `before`, `after` (opaque cursors), `updatedSince` |
+| POST | `/api/tasks/:taskId/conversation/messages` | JSON `{ body, attachments? }`. Optional `Idempotency-Key` header. Empty `body` allowed if attachments present. |
+| PATCH | `/api/tasks/:taskId/conversation/messages/:messageId` | Author only. `{ body }` |
+| DELETE | `/api/tasks/:taskId/conversation/messages/:messageId` | Author or workspace manager |
+| GET | `/api/tasks/:taskId/conversation/messages/:messageId/history` | Revisions |
+| POST | `/api/tasks/:taskId/conversation/upload` | `multipart/form-data` field `file` → staging token |
+| GET | `/api/tasks/:taskId/conversation/attachments/:attachmentId` | Download; `?inline=1` for previewable types |
+| DELETE | `/api/tasks/:taskId/conversation/attachments/:attachmentId` | Remove file |
+
+Cursors are keyset on `(createdAt, id)`, base64url of `ISO|uuid`. Default list returns the **latest** page in chronological (ascending) order. Use `before` to load older messages.
+
+### Message DTO
+
+```json
+{
+  "id": "uuid",
+  "taskId": "uuid",
+  "author": { "id": "uuid", "displayName": "Ada", "avatarUrl": null },
+  "body": "<p>sanitized HTML rich text</p>",
+  "bodyPlain": "plain excerpt",
+  "createdAt": "2026-08-15T10:00:00.000Z",
+  "updatedAt": null,
+  "edited": false,
+  "attachments": [
+    {
+      "id": "uuid",
+      "fileName": "spec.pdf",
+      "contentType": "application/pdf",
+      "sizeBytes": 12000,
+      "downloadUrl": "/api/tasks/{taskId}/conversation/attachments/{id}"
+    }
+  ]
+}
+```
+
+`body` is server-sanitized HTML (same pipeline as task descriptions). Mobile should render HTML with the same allowlist or display `bodyPlain`. Prefix `downloadUrl` with the API origin.
+
+Limits: rich-text plain max 8000 / HTML max 50000; attachment MIME and size follow `src/lib/storage/policy`.
+
+Errors: `{ "ok": false, "error": "..." }` with 401 / 403 / 404 / 400 as elsewhere.
+
+### Mobile vs web-only
+
+Mobile must implement list/create/edit/delete/download. Sticky composer, bubbles, and `?tab=conversation` deep links are web UX. Mobile deep link: `taskId` + `messageId`.
+
 ## Related Documentation
 
 - [Architecture](/technical/architecture) - System overview

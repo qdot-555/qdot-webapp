@@ -5,7 +5,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, ApiError } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import { API_ERRORS } from "@/lib/constants";
 
@@ -28,18 +28,29 @@ export interface ProductTourPreferences {
   dashboard_completed?: boolean;
 }
 
+export interface BoardHandoffPreferences {
+  skipBoardIds?: string[];
+}
+
+export type AppThemePreference = "system" | "light" | "dark";
+
 /** Full preferences structure - extensible for future customizations */
 export interface UserPreferences {
   credential_manager?: CredentialManagerPreferences;
   /** App IDs pinned as shortcuts in the navbar */
   app_shortcuts?: string[];
   product_tour?: ProductTourPreferences;
+  board_handoff?: BoardHandoffPreferences;
+  /** Color theme. Omit to follow OS / next-themes default. */
+  theme?: AppThemePreference;
 }
 
 export interface PatchPreferencesInput {
   credential_manager?: Partial<CredentialManagerPreferences>;
   app_shortcuts?: string[];
   product_tour?: Partial<ProductTourPreferences>;
+  board_handoff?: BoardHandoffPreferences;
+  theme?: AppThemePreference;
 }
 
 // ============================================================================
@@ -57,7 +68,10 @@ export const userPreferencesKeys = {
 /**
  * Fetch user preferences
  */
-export function useUserPreferences(options?: { enabled?: boolean }) {
+export function useUserPreferences(options?: {
+  enabled?: boolean;
+  retry?: boolean | number | ((failureCount: number, error: Error) => boolean);
+}) {
   return useQuery({
     queryKey: userPreferencesKeys.all,
     queryFn: async () => {
@@ -69,6 +83,7 @@ export function useUserPreferences(options?: { enabled?: boolean }) {
     },
     staleTime: 1000 * 60 * 5, // 5 minutes
     enabled: options?.enabled ?? true,
+    retry: options?.retry,
   });
 }
 
@@ -106,7 +121,12 @@ export function useUpdateUserPreferences() {
     },
     onMutate: async (arg: MutateArg) => {
       const { patch } = normalizeMutateArg(arg);
-      if (patch.app_shortcuts === undefined && patch.product_tour === undefined) {
+      if (
+        patch.app_shortcuts === undefined &&
+        patch.product_tour === undefined &&
+        patch.board_handoff === undefined &&
+        patch.theme === undefined
+      ) {
         return undefined;
       }
 
@@ -116,7 +136,16 @@ export function useUpdateUserPreferences() {
 
       queryClient.setQueryData<UserPreferences>(userPreferencesKeys.all, (old) => ({
         ...(old ?? {}),
+        ...(patch.theme !== undefined ? { theme: patch.theme } : {}),
         ...(patch.app_shortcuts !== undefined ? { app_shortcuts: patch.app_shortcuts } : {}),
+        ...(patch.board_handoff !== undefined
+          ? {
+              board_handoff: {
+                ...(old?.board_handoff ?? {}),
+                ...patch.board_handoff,
+              },
+            }
+          : {}),
         ...(patch.product_tour !== undefined
           ? {
               product_tour: {
@@ -141,9 +170,17 @@ export function useUpdateUserPreferences() {
       queryClient.setQueryData(userPreferencesKeys.all, preferences);
       if (!silent) toast.success("Preferences saved");
     },
-    onError: (error: Error, _arg, context) => {
+    onError: (error: Error, arg, context) => {
       if (context?.previous !== undefined) {
         queryClient.setQueryData(userPreferencesKeys.all, context.previous);
+      }
+      const { silent } = normalizeMutateArg(arg);
+      if (
+        silent &&
+        error instanceof ApiError &&
+        (error.status === 401 || error.status === 403)
+      ) {
+        return;
       }
       toast.error(error.message);
     },

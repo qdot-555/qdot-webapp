@@ -20,14 +20,14 @@ export type CustomerLinkedTask = {
   boardId: string;
   boardName: string;
   columnName: string;
-  dueDate: string | null;
-  updatedAt: string;
+  dueDate?: string | null;
+  updatedAt?: string;
 };
 
 export const customerKeys = {
   all: ["customers"] as const,
   lists: () => [...customerKeys.all, "list"] as const,
-  list: (orgId: string, filters?: { search?: string; isActive?: boolean }) =>
+  list: (orgId: string, filters?: { search?: string; isActive?: boolean; status?: "removed" }) =>
     [...customerKeys.lists(), orgId, filters] as const,
   details: () => [...customerKeys.all, "detail"] as const,
   detail: (customerId: string) => [...customerKeys.details(), customerId] as const,
@@ -41,13 +41,20 @@ export const customerKeys = {
 /**
  * Fetch all customers for the current workspace
  */
-export function useCustomers(options?: { search?: string; isActive?: boolean; enabled?: boolean }) {
+export function useCustomers(options?: {
+  search?: string;
+  isActive?: boolean;
+  status?: "removed";
+  enabled?: boolean;
+}) {
+  const { enabled, ...filters } = options ?? {};
   return useQuery({
-    queryKey: customerKeys.list("current", options),
+    queryKey: customerKeys.list("current", filters),
     queryFn: async () => {
       const params = new URLSearchParams();
       if (options?.search) params.set("search", options.search);
       if (options?.isActive !== undefined) params.set("isActive", String(options.isActive));
+      if (options?.status) params.set("status", options.status);
       const qs = params.toString();
       const data = await apiClient.get<{ customers: CustomerData[] }>(
         `${API.CUSTOMERS}${qs ? `?${qs}` : ""}`,
@@ -56,7 +63,7 @@ export function useCustomers(options?: { search?: string; isActive?: boolean; en
       return data.customers;
     },
     staleTime: 1000 * 60 * 2, // 2 minutes
-    enabled: options?.enabled !== false,
+    enabled: enabled !== false,
   });
 }
 
@@ -80,16 +87,22 @@ export function useCustomer(customerId: string, options?: { enabled?: boolean })
 /**
  * Fetch recent tasks linked to a customer
  */
-export function useCustomerTasks(customerId: string, options?: { enabled?: boolean; limit?: number }) {
-  const limit = options?.limit ?? 10;
+export function useCustomerTasks(
+  customerId: string,
+  options?: { enabled?: boolean; limit?: number; open?: boolean }
+) {
+  const limit = options?.limit ?? (options?.open ? 100 : 10);
   return useQuery({
-    queryKey: [...customerKeys.tasks(customerId), limit] as const,
+    queryKey: [...customerKeys.tasks(customerId), { limit, open: options?.open }] as const,
     queryFn: async () => {
-      const data = await apiClient.get<{ tasks: CustomerLinkedTask[] }>(
-        `${API.CUSTOMER_TASKS(customerId)}?limit=${limit}`,
+      const params = new URLSearchParams();
+      params.set("limit", String(limit));
+      if (options?.open) params.set("open", "true");
+      const data = await apiClient.get<{ tasks: CustomerLinkedTask[]; truncated?: boolean }>(
+        `${API.CUSTOMER_TASKS(customerId)}?${params.toString()}`,
         API_ERRORS.CUSTOMERS_LOAD
       );
-      return data.tasks;
+      return { tasks: data.tasks, truncated: data.truncated ?? false };
     },
     enabled: !!customerId && options?.enabled !== false,
     staleTime: 1000 * 60,
@@ -160,10 +173,35 @@ export function useDeleteCustomer() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: customerKeys.lists() });
-      toast.success("Customer deleted successfully");
+      toast.success("Customer removed from the account");
     },
     onError: (error: Error) => {
-      toast.error(error.message || "Failed to delete customer");
+      toast.error(error.message || "Failed to remove customer");
+    },
+  });
+}
+
+/**
+ * Restore a soft-removed customer
+ */
+export function useRestoreCustomer() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const data = await apiClient.post<{ customer: CustomerData }>(
+        API.CUSTOMER_RESTORE(id),
+        {},
+        API_ERRORS.CUSTOMER_RESTORE
+      );
+      return data.customer;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: customerKeys.lists() });
+      toast.success("Customer restored");
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || "Failed to restore customer");
     },
   });
 }

@@ -5,7 +5,7 @@
 
 export type StorageProviderId = "supabase" | "google_drive";
 
-export type StorageAttachmentKind = "description" | "delegation";
+export type StorageAttachmentKind = "description" | "delegation" | "conversation";
 
 export interface StorageScope {
   orgId: string | null;
