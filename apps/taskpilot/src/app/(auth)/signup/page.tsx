@@ -34,6 +34,7 @@ import { DEFAULT_COUNTRY } from "@/lib/location/countries";
 import { LocationFields } from "@/components/location/LocationFields";
 import { OptionalFormSection } from "@/components/onboarding/OptionalFormSection";
 import AuthLoadingOverlay, { type AuthLoadingStep } from "@/components/auth/AuthLoadingOverlay";
+import { ThemeToggleCorner } from "@/components/theme/ThemeToggleCorner";
 
 interface SignupFormData {
   name: string;
@@ -338,7 +339,7 @@ function SignupPageContent() {
 
       <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
       {/* Branding Area */}
-      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-200 p-8 text-white md:bg-gradient-to-r md:from-indigo-950 md:via-indigo-700 md:via-45% md:to-violet-100">
+      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-200 p-8 text-white md:bg-gradient-to-r md:from-indigo-950 md:via-indigo-700 md:via-45% md:to-violet-100 dark:from-slate-950 dark:via-indigo-950 dark:to-violet-950 dark:md:from-slate-950 dark:md:via-indigo-950 dark:md:to-violet-950">
         <div className="max-w-md space-y-4">
           <div className="flex items-center gap-3">
             <Image src="/globe.svg" alt="Company logo" width={32} height={32} className="invert" />
@@ -355,7 +356,8 @@ function SignupPageContent() {
       </div>
 
       {/* Signup Form Area */}
-      <div className="flex items-center justify-center p-6 overflow-y-auto">
+      <div className="relative flex items-center justify-center p-6 overflow-y-auto">
+        <ThemeToggleCorner />
         <Card className="w-full max-w-lg">
           <CardHeader>
             <CardTitle>Create Account</CardTitle>
@@ -632,7 +634,7 @@ function SignupPageContent() {
 function SignupPageFallback() {
   return (
     <div className="min-h-screen grid grid-cols-1 md:grid-cols-2">
-      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-200 p-8 text-white md:bg-gradient-to-r md:from-indigo-950 md:via-indigo-700 md:via-45% md:to-violet-100">
+      <div className="relative hidden md:flex items-center justify-center bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-200 p-8 text-white md:bg-gradient-to-r md:from-indigo-950 md:via-indigo-700 md:via-45% md:to-violet-100 dark:from-slate-950 dark:via-indigo-950 dark:to-violet-950 dark:md:from-slate-950 dark:md:via-indigo-950 dark:md:to-violet-950">
         <div className="max-w-md space-y-4">
           <div className="flex items-center gap-3">
             <div className="h-8 w-8 rounded bg-white/20 animate-pulse" />

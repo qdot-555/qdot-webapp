@@ -62,7 +62,7 @@ export default function AboutPage() {
   };
 
   return (
-    <div className="max-w-xl mx-auto p-6 h-full bg-gradient-to-b from-primary/[0.04] to-background min-h-screen">
+    <div className="max-w-xl mx-auto p-6 h-full bg-app-gradient min-h-screen">
       <h1 className="text-2xl font-bold mb-4 text-primary">About</h1>
 
       <StickyFormLayout

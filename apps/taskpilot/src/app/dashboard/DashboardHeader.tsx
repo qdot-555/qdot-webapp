@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { LayoutGrid } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
+import BackButton from "@/components/layout/BackButton";
 import GlobalSearch from "@/components/search/GlobalSearch";
 import WorkspaceSwitcher from "@/components/workspace/WorkspaceSwitcher";
+import { resolveBackFallback } from "@/lib/back-navigation";
 import { cn } from "@/lib/utils";
 
 interface DashboardHeaderProps {
@@ -22,12 +25,17 @@ export default function DashboardHeader({
   avatarUrl,
 }: DashboardHeaderProps) {
   const appName = process.env.NEXT_PUBLIC_APP_NAME || "TaskPilot";
+  const pathname = usePathname();
+  // Null on the home screen, where there is nothing to go back to.
+  const backFallback = resolveBackFallback(pathname);
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-primary/20 bg-background/85 shadow-sm backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
       <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-primary/30 via-primary/10 to-transparent" />
       <div className="flex h-[3.25rem] items-center justify-between gap-3 px-4 lg:px-6">
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+          {backFallback && <BackButton fallbackHref={backFallback} />}
+
           <Link
             href="/dashboard"
             data-tour="dashboard-brand"

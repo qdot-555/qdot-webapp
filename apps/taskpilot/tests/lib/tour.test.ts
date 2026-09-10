@@ -53,7 +53,7 @@ describe("tour registry", () => {
   });
 
   it("looks up tours by id", () => {
-    expect(getTourById("dashboard")?.steps.length).toBe(11);
+    expect(getTourById("dashboard")?.steps.length).toBe(12);
     expect(getTourById("unknown")).toBeNull();
   });
 });

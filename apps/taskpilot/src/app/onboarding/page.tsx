@@ -164,7 +164,7 @@ function ChecklistItem({
         className={cn(
           "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ring-1",
           status === "done" &&
-            "bg-green-500/10 ring-green-500/25 text-green-600",
+            "bg-green-500/10 ring-green-500/25 text-green-600 dark:text-green-400",
           status === "current" &&
             "bg-primary/10 ring-primary/20 text-primary",
           status === "pending" &&
@@ -745,7 +745,7 @@ export default function OnboardingPage() {
             </div>
             <CardHeader className="text-center pb-2">
               <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-green-500/10 ring-2 ring-green-500/20">
-                <CheckCircle2 className="h-8 w-8 text-green-600" aria-hidden />
+                <CheckCircle2 className="h-8 w-8 text-green-600 dark:text-green-400" aria-hidden />
               </div>
               <CardTitle className="text-2xl font-semibold tracking-tight">
                 You&apos;re all set!

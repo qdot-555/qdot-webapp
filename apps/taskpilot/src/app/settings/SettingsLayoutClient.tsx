@@ -12,7 +12,9 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import HeaderActions from "@/components/HeaderActions";
+import BackButton from "@/components/layout/BackButton";
 import GlobalSearch from "@/components/search/GlobalSearch";
+import { resolveBackFallback } from "@/lib/back-navigation";
 import { getSettingsPageMeta } from "@/lib/settings-page-meta";
 import { cn } from "@/lib/utils";
 import SettingsSidebar from "./SettingsSidebar";
@@ -34,6 +36,7 @@ export default function SettingsLayoutClient({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pageMeta = getSettingsPageMeta(pathname);
   const isOverview = pathname === "/settings";
+  const backFallback = resolveBackFallback(pathname);
 
   return (
     // contain-paint keeps tall `main` content from expanding the document
@@ -68,6 +71,8 @@ export default function SettingsLayoutClient({
               >
                 <Menu className="h-5 w-5" />
               </Button>
+
+              {backFallback && <BackButton fallbackHref={backFallback} />}
 
               {!isOverview ? (
                 <nav

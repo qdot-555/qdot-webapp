@@ -195,14 +195,16 @@ export const operationsItems: NavItem[] = [
   },
 ];
 
-/** Links out to main-app reporting views */
+/**
+ * Links across to main-app reporting views. These are in-app routes, so they
+ * navigate in place — `external` is only for links that leave the app.
+ */
 export const insightsItems: NavItem[] = [
   {
     title: "Reports hub",
     href: APP_ROUTES.REPORTS,
     icon: FileBarChart,
     description: "Operational reports and analytics catalog",
-    external: true,
     keywords: ["analytics", "reports"],
   },
   {
@@ -210,7 +212,6 @@ export const insightsItems: NavItem[] = [
     href: APP_ROUTES.WORKLOAD,
     icon: BarChart3,
     description: "Capacity, assignments, and workload trends",
-    external: true,
     keywords: ["capacity", "workload"],
   },
 ];

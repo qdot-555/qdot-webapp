@@ -19,6 +19,11 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
+    // The UI tests drive real components through `userEvent`, which types a
+    // character at a time and waits for React in between. A dozen of those files
+    // running at once on a laptop takes longer than the 5s default allows, and a
+    // suite that fails on how busy the machine is tells you nothing.
+    testTimeout: 15_000,
     include: ["tests/**/*.test.ts"],
     setupFiles: ["./tests/setup.ts"],
     coverage: {

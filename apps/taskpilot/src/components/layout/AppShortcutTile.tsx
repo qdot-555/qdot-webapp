@@ -23,11 +23,14 @@ export function AppShortcutTile({
   const accent = app.color ?? "bg-primary/10 text-primary";
 
   const tileClass = cn(
-    "relative flex shrink-0 items-center justify-center rounded-lg transition-all",
+    "relative flex shrink-0 items-center justify-center rounded-lg",
+    "transition-all duration-200 ease-out active:scale-95",
     "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
     accent,
-    variant === "navbar" && "h-9 w-9 hover:scale-105 hover:brightness-[1.03]",
-    variant === "drawer" && "h-12 w-12 rounded-full hover:scale-110",
+    variant === "navbar" &&
+      "h-9 w-9 hover:-translate-y-0.5 hover:scale-105 hover:shadow-elevation-2 hover:brightness-[1.03]",
+    variant === "drawer" &&
+      "h-12 w-12 rounded-full hover:-translate-y-0.5 hover:scale-110 hover:shadow-elevation-2",
     active &&
       "ring-2 ring-primary/50 ring-offset-1 ring-offset-background shadow-sm brightness-[1.05]"
   );

@@ -74,7 +74,7 @@ export function FormField({
         {/* Success indicator */}
         {showSuccessState && (
           <CheckCircle2
-            className="h-3.5 w-3.5 text-green-600 ml-1"
+            className="h-3.5 w-3.5 text-green-600 dark:text-green-400 ml-1"
             aria-label="Valid"
           />
         )}

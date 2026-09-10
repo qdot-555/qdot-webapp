@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AuthBrandingPanel, AuthMobileHeader } from "@/components/auth/AuthBrandingPanel";
+import { ThemeToggleCorner } from "@/components/theme/ThemeToggleCorner";
 import { cn } from "@/lib/utils";
 
 interface AuthLayoutProps {
@@ -18,7 +19,7 @@ function AuthGradientBackground() {
     <>
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-200 md:bg-gradient-to-r md:from-indigo-950 md:via-indigo-700 md:via-45% md:to-violet-100"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-200 md:bg-gradient-to-r md:from-indigo-950 md:via-indigo-700 md:via-45% md:to-violet-100 dark:from-slate-950 dark:via-indigo-950 dark:to-violet-950 dark:md:from-slate-950 dark:md:via-indigo-950 dark:md:to-violet-950"
       />
       <div
         aria-hidden
@@ -58,6 +59,11 @@ export function AuthLayout({
             className
           )}
         >
+          {/* Signed-out pages have no app header, so the theme switch lives in
+              the corner of the form column instead. Embedded use (onboarding)
+              sits inside the authenticated shell, which already has one. */}
+          {!embedded && <ThemeToggleCorner />}
+
           <div className={cn("w-full max-w-md", contentClassName)}>
             <AuthMobileHeader />
             {children}

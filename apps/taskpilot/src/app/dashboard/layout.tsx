@@ -14,7 +14,10 @@ export default async function DashboardLayout({
   if (!user) redirect("/login");
 
   const profileRow = await db
-    .select({ displayName: profiles.displayName, avatarUrl: profiles.avatarUrl })
+    .select({
+      displayName: profiles.displayName,
+      avatarUrl: profiles.avatarUrl,
+    })
     .from(profiles)
     .where(eq(profiles.userId, user.id))
     .limit(1)
@@ -23,7 +26,7 @@ export default async function DashboardLayout({
   const displayName = profileRow?.displayName || user.email;
 
   return (
-    <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background">
+    <div className="flex min-h-screen flex-col bg-app-gradient">
       {/* Top Navigation Bar */}
       <DashboardHeader
         userName={displayName}
@@ -36,4 +39,3 @@ export default async function DashboardLayout({
     </div>
   );
 }
-

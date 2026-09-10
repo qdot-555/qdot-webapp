@@ -29,7 +29,7 @@ export default async function FilesLayout({ children }: { children: React.ReactN
 
   if (!FILE_EXPLORER_ENABLED) {
     return (
-      <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background">
+      <div className="flex min-h-screen flex-col bg-app-gradient">
         {header}
         <div className="p-6">
           <AccessDenied
@@ -46,7 +46,7 @@ export default async function FilesLayout({ children }: { children: React.ReactN
   const org = await getOrgContext();
   if (!org?.orgId) {
     return (
-      <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background">
+      <div className="flex min-h-screen flex-col bg-app-gradient">
         {header}
         <div className="p-6">
           <AccessDenied
@@ -63,7 +63,7 @@ export default async function FilesLayout({ children }: { children: React.ReactN
 
   if (!canAccessFileExplorer(org.role)) {
     return (
-      <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background">
+      <div className="flex min-h-screen flex-col bg-app-gradient">
         {header}
         <div className="p-6">
           <AccessDenied
@@ -78,7 +78,7 @@ export default async function FilesLayout({ children }: { children: React.ReactN
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background">
+    <div className="flex min-h-screen flex-col bg-app-gradient">
       {header}
       <main className="flex-1">{children}</main>
     </div>

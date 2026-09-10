@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
-  ArrowLeft,
   ChevronDown,
   ExternalLink,
   LayoutGrid,
@@ -130,16 +129,8 @@ export default function SettingsSidebar({ className, onNavigate }: SettingsSideb
         className
       )}
     >
-      {/* Back + brand */}
+      {/* Brand. Going back is the header's Back control, not a link here. */}
       <div className="border-b border-sidebar-border px-4 py-4">
-        <Link
-          href="/dashboard"
-          onClick={handleLinkClick}
-          className="mb-4 inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Back to app
-        </Link>
         <div className="flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
             <LayoutGrid className="h-4 w-4 text-primary" aria-hidden="true" />

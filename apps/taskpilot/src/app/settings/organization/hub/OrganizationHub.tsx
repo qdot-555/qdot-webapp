@@ -89,7 +89,7 @@ function SetupProgress({ orgId }: { orgId: string }) {
           <div>
             <CardTitle className="flex items-center gap-2">
               {isSetupComplete ? (
-                <CheckCircle2 className="h-5 w-5 text-green-600" />
+                <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
               ) : (
                 <Settings className="h-5 w-5" />
               )}
@@ -134,7 +134,7 @@ function SetupProgress({ orgId }: { orgId: string }) {
               >
                 <div className="flex-shrink-0 mt-0.5">
                   {task.completed ? (
-                    <CheckCircle2 className="h-5 w-5 text-green-600" />
+                    <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
                   ) : (
                     <Circle className="h-5 w-5 text-muted-foreground" />
                   )}

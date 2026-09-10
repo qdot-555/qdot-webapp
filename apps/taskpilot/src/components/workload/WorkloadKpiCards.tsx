@@ -24,8 +24,10 @@ export function WorkloadKpiCards({ data }: { data: WorkloadSuccessResponse }) {
             key={card.key}
             className={cn(
               "overflow-hidden border-primary/15",
-              card.tone === "danger" && "border-red-200 bg-red-50/50",
-              card.tone === "warning" && "border-amber-200 bg-amber-50/50",
+              card.tone === "danger" &&
+                "border-red-200 bg-red-50/50 dark:border-red-500/30 dark:bg-red-500/10",
+              card.tone === "warning" &&
+                "border-amber-200 bg-amber-50/50 dark:border-amber-500/30 dark:bg-amber-500/10",
               !card.tone && "bg-primary/[0.03]"
             )}
           >

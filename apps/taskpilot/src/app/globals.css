@@ -8,6 +8,10 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-inter);
   --font-mono: var(--font-geist-mono);
+  /* Display face for headings and numeric emphasis in the catalogue and shop;
+     falls back to the body font wherever Plus Jakarta has not loaded. */
+  --font-display: var(--font-plus-jakarta), var(--font-inter), ui-sans-serif, sans-serif;
+  --shadow-elevated: var(--elevation-2);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -77,6 +81,15 @@
   --sidebar-accent-foreground: oklch(0.424 0.199 265.638);
   --sidebar-border: oklch(0.91 0.02 254);
   --sidebar-ring: oklch(0.623 0.214 259.815);
+
+  /* Elevation ramp — tinted with the brand hue so shadows read as depth rather
+     than as dirty grey. Used by the catalogue and shop surfaces. */
+  --elevation-1: 0 1px 2px oklch(0.35 0.08 264 / 0.06),
+    0 1px 3px oklch(0.35 0.08 264 / 0.05);
+  --elevation-2: 0 2px 4px oklch(0.35 0.08 264 / 0.05),
+    0 6px 16px -4px oklch(0.35 0.08 264 / 0.1);
+  --elevation-3: 0 4px 8px oklch(0.35 0.08 264 / 0.06),
+    0 16px 32px -8px oklch(0.35 0.08 264 / 0.14);
 }
 
 .dark {
@@ -112,6 +125,11 @@
   --sidebar-accent-foreground: oklch(0.96 0.02 264);
   --sidebar-border: oklch(0.45 0.03 264 / 38%);
   --sidebar-ring: oklch(0.68 0.18 264);
+
+  /* Shadows carry less weight on dark surfaces; lean on deeper blacks. */
+  --elevation-1: 0 1px 2px oklch(0 0 0 / 0.4);
+  --elevation-2: 0 2px 4px oklch(0 0 0 / 0.35), 0 6px 16px -4px oklch(0 0 0 / 0.5);
+  --elevation-3: 0 4px 8px oklch(0 0 0 / 0.4), 0 16px 32px -8px oklch(0 0 0 / 0.6);
 }
 
 @layer base {
@@ -349,4 +367,50 @@
   padding: 0.1rem 0.3rem;
   border-radius: 0.25rem;
   font-size: 0.9em;
+}
+
+@layer utilities {
+  /* Soft branded page backdrop — two faint primary washes instead of a flat
+     fill. Used by the catalogue and shop page shells. */
+  .bg-app-gradient {
+    background-image:
+      radial-gradient(
+        62rem 32rem at 12% -8%,
+        color-mix(in srgb, var(--primary) 9%, transparent),
+        transparent
+      ),
+      radial-gradient(
+        50rem 28rem at 96% 4%,
+        color-mix(in srgb, var(--chart-1) 11%, transparent),
+        transparent
+      );
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+  }
+
+  /* The same washes read as almost nothing against a dark canvas, so they are
+     mixed stronger there. */
+  .dark .bg-app-gradient {
+    background-image:
+      radial-gradient(
+        62rem 32rem at 12% -8%,
+        color-mix(in srgb, var(--primary) 16%, transparent),
+        transparent
+      ),
+      radial-gradient(
+        50rem 28rem at 96% 4%,
+        color-mix(in srgb, var(--chart-1) 12%, transparent),
+        transparent
+      );
+  }
+
+  .shadow-elevation-1 {
+    box-shadow: var(--elevation-1);
+  }
+  .shadow-elevation-2 {
+    box-shadow: var(--elevation-2);
+  }
+  .shadow-elevation-3 {
+    box-shadow: var(--elevation-3);
+  }
 }

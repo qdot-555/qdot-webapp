@@ -26,7 +26,7 @@ export default async function PortalLayout({
   const displayName = profileRow?.displayName || user.email;
 
   return (
-    <div className="flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background">
+    <div className="flex min-h-screen flex-col bg-app-gradient">
       <header className="sticky top-0 z-40 w-full border-b border-primary/15 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
         <div className="flex h-14 items-center justify-between px-4 lg:px-6">
           <div className="flex items-center gap-2">

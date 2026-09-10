@@ -251,7 +251,7 @@ function TeamStep({
         <CardContent className="space-y-4">
           {invitedCount > 0 && (
             <Alert>
-              <CheckCircle2 className="h-4 w-4 text-green-600" />
+              <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
               <AlertDescription>
                 You&apos;ve invited {invitedCount} team {invitedCount === 1 ? "member" : "members"}!
               </AlertDescription>
@@ -364,7 +364,7 @@ function StructureStep({
             <LoadingOverlay message="Loading branches..." size="lg" />
           ) : hasBranches ? (
             <Alert>
-              <CheckCircle2 className="h-4 w-4 text-green-600" />
+              <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
               <AlertDescription>
                 Great! You&apos;ve created {branches.length} {branches.length === 1 ? "branch" : "branches"}.
                 You can now proceed to invite team members.
@@ -388,7 +388,7 @@ function StructureStep({
                     key={branch.id}
                     className="flex items-center gap-2 rounded-md border p-2 bg-muted/50"
                   >
-                    <CheckCircle2 className="h-4 w-4 text-green-600" />
+                    <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
                     <Building2 className="h-4 w-4 text-muted-foreground" />
                     <span className="text-sm font-medium">{branch.name}</span>
                     <Badge variant="outline" className="text-xs ml-auto">
@@ -576,7 +576,7 @@ function CompleteStep({ orgName }: { orgName: string }) {
           </CardHeader>
           <CardContent className="space-y-3 text-left">
             <div className="flex items-start gap-3">
-              <CheckCircle2 className="h-5 w-5 text-green-600 mt-0.5" />
+              <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400 mt-0.5" />
               <div>
                 <div className="font-medium text-sm">Create Your First Board</div>
                 <div className="text-xs text-muted-foreground">
@@ -585,7 +585,7 @@ function CompleteStep({ orgName }: { orgName: string }) {
               </div>
             </div>
             <div className="flex items-start gap-3">
-              <CheckCircle2 className="h-5 w-5 text-green-600 mt-0.5" />
+              <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400 mt-0.5" />
               <div>
                 <div className="font-medium text-sm">Wait for Team Members</div>
                 <div className="text-xs text-muted-foreground">
@@ -594,7 +594,7 @@ function CompleteStep({ orgName }: { orgName: string }) {
               </div>
             </div>
             <div className="flex items-start gap-3">
-              <CheckCircle2 className="h-5 w-5 text-green-600 mt-0.5" />
+              <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400 mt-0.5" />
               <div>
                 <div className="font-medium text-sm">Explore Settings</div>
                 <div className="text-xs text-muted-foreground">
