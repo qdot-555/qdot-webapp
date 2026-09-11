@@ -36,7 +36,7 @@ export default async function AuthenticatedAppShell({
   return (
     <div
       className={cn(
-        "flex min-h-screen flex-col bg-gradient-to-b from-primary/[0.04] to-background",
+        "flex min-h-screen flex-col bg-app-gradient",
         className
       )}
     >

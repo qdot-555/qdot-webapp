@@ -236,7 +236,7 @@ export function LocationFields({
             {lastFilledPin && india && (
               <Badge
                 variant="secondary"
-                className="gap-1 font-normal text-green-800 bg-green-500/10 border-green-500/20"
+                className="gap-1 font-normal text-green-800 dark:text-green-300 bg-green-500/10 border-green-500/20"
               >
                 <MapPin className="h-3 w-3" aria-hidden />
                 Filled from PIN {lastFilledPin}

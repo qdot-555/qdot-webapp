@@ -181,7 +181,7 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
 
             {invalidRows.length > 0 && (
               <div className="flex items-center gap-2 p-3 rounded-md bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900">
-                <AlertTriangle className="h-4 w-4 text-amber-600" />
+                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                 <span className="text-sm text-amber-800 dark:text-amber-200">
                   {invalidRows.length} row{invalidRows.length !== 1 ? "s" : ""} will be skipped due to validation errors.
                 </span>

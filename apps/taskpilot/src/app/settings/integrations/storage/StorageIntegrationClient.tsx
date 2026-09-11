@@ -314,7 +314,7 @@ export function StorageIntegrationClient() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <CheckCircle2 className="h-5 w-5 text-green-600" />
+              <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
               TaskPilot Storage (default)
             </CardTitle>
             <CardDescription>

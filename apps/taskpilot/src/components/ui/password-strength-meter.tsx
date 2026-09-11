@@ -58,10 +58,10 @@ export function PasswordStrengthMeter({
             <span
               className={cn(
                 "font-medium capitalize",
-                strength.label === "weak" && "text-red-600",
-                strength.label === "fair" && "text-yellow-600",
-                strength.label === "good" && "text-blue-600",
-                strength.label === "strong" && "text-green-600"
+                strength.label === "weak" && "text-red-600 dark:text-red-400",
+                strength.label === "fair" && "text-yellow-600 dark:text-yellow-400",
+                strength.label === "good" && "text-blue-600 dark:text-blue-400",
+                strength.label === "strong" && "text-green-600 dark:text-green-400"
               )}
             >
               {strength.label}
@@ -95,7 +95,7 @@ export function PasswordStrengthMeter({
                 key={key}
                 className={cn(
                   "flex items-center gap-1.5 transition-colors",
-                  met ? "text-green-600" : "text-muted-foreground"
+                  met ? "text-green-600 dark:text-green-400" : "text-muted-foreground"
                 )}
               >
                 {met ? (

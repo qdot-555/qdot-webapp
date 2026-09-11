@@ -31,9 +31,9 @@ export const dashboardTour: TourDefinition = {
     {
       id: "dashboard-quick-actions",
       element: '[data-tour="dashboard-quick-actions"]',
-      title: "Quick actions",
+      title: "Your apps",
       description:
-        "Jump straight to Boards, Files (admins), Reports, Team workload, or Settings. These cards are the fastest way to reach each area of TaskPilot.",
+        "Every part of TaskPilot as a tile — boards, reports, workload, team, files, and more. This grid mirrors the apps menu in the header.",
       side: "top",
     },
     {
@@ -47,9 +47,9 @@ export const dashboardTour: TourDefinition = {
     {
       id: "dashboard-boards-quick",
       element: '[data-tour="dashboard-boards-quick"]',
-      title: "Open your boards",
+      title: "Task Bucket",
       description:
-        "Open Kanban boards from here. Pick a recent board below, or scroll down to create a new one.",
+        "Open your Kanban boards from here. Pick a recent board below, or scroll down to create a new one.",
       side: "top",
     },
     {

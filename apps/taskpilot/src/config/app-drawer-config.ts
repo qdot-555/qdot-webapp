@@ -6,10 +6,12 @@
  */
 
 import {
+  BookOpen,
   ClipboardList,
   LayoutDashboard,
   Settings,
   BarChart3,
+  Store,
   Users,
   Building2,
   FileText,
@@ -64,6 +66,7 @@ export interface AppDrawerSection {
 
 export const appColors = {
   blue: "bg-blue-100 text-blue-600 dark:bg-blue-950 dark:text-blue-400",
+  cyan: "bg-cyan-100 text-cyan-600 dark:bg-cyan-950 dark:text-cyan-400",
   green: "bg-green-100 text-green-600 dark:bg-green-950 dark:text-green-400",
   orange: "bg-orange-100 text-orange-600 dark:bg-orange-950 dark:text-orange-400",
   purple: "bg-purple-100 text-purple-600 dark:bg-purple-950 dark:text-purple-400",
@@ -161,6 +164,28 @@ export const appDrawerItems: AppDrawerItem[] = [
     icon: Settings,
     href: "/settings",
     color: appColors.indigo,
+    enabled: true,
+  },
+  {
+    // Straight to the shop. The Marketplace has nothing else in it now that the
+    // catalogue is its own app, so a hub in between was a click for nothing.
+    id: "marketplace",
+    name: "Marketplace",
+    description: "The shop your buyers browse",
+    icon: Store,
+    href: "/marketplace/shop",
+    color: appColors.orange,
+    enabled: true,
+  },
+  {
+    // Products & Services is a module inside here, not an app of its own, so the
+    // drawer lists the Catalogue and you pick the module from there.
+    id: "catalogue",
+    name: "Catalogue",
+    description: "Everything you sell — items with HSN, tax and totals",
+    icon: BookOpen,
+    href: "/catalogue",
+    color: appColors.cyan,
     enabled: true,
   },
   // Future apps can be added here:

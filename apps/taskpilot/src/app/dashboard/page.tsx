@@ -1,11 +1,14 @@
 import Link from "next/link";
 import {
+  AlertCircle,
+  BookOpen,
+  Building2,
   FileBarChart,
   FolderOpen,
   LayoutGrid,
   Settings,
+  Store,
   Users,
-  AlertCircle,
 } from "lucide-react";
 import { canAccessFileExplorer, getOrgContext, getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
@@ -23,6 +26,8 @@ import { Button } from "@/components/ui/button";
 
 export default async function DashboardPage() {
   const [ctx, org] = await Promise.all([getUserContext(), getOrgContext()]);
+  // Files is gated on the feature flag and the viewer's role, so the tile only
+  // appears for someone who could open it.
   const role = org?.role ?? ctx?.activeWorkspace?.role ?? null;
   const showFiles =
     FILE_EXPLORER_ENABLED &&
@@ -74,16 +79,29 @@ export default async function DashboardPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 lg:py-8">
-      <header className="mb-8" data-tour="dashboard-greeting">
-        <p className="text-sm font-medium text-primary">{greeting}</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
-          {firstName}
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm text-muted-foreground sm:text-base">
-          {workspaceLabel
-            ? `Here’s what’s happening in ${workspaceLabel}.`
-            : "Choose a workspace to get started, or open a quick action below."}
-        </p>
+      <header
+        className="mb-8 rounded-2xl border bg-card/70 p-5 shadow-elevation-1 backdrop-blur-sm sm:p-6"
+        data-tour="dashboard-greeting"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-primary">{greeting}</p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+              {firstName}
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground sm:text-base">
+              {workspaceLabel
+                ? `Here’s what’s happening in ${workspaceLabel}.`
+                : "Choose a workspace to get started, or open one of your apps below."}
+            </p>
+          </div>
+          {workspaceLabel && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
+              <Building2 className="h-3.5 w-3.5" aria-hidden />
+              {workspaceLabel}
+            </span>
+          )}
+        </div>
       </header>
 
       <PendingInvitationsBanner />
@@ -113,24 +131,17 @@ export default async function DashboardPage() {
         </div>
       )}
 
+      {/* Every app one click from the home screen. The header's apps menu lists
+          the same set for the pages that have no tiles of their own. */}
       <section
         aria-labelledby="dashboard-quick-actions"
         className="mb-10"
         data-tour="dashboard-quick-actions"
       >
-        <h2
-          id="dashboard-quick-actions"
-          className="sr-only"
-        >
+        <h2 id="dashboard-quick-actions" className="sr-only">
           Quick actions
         </h2>
-        <div
-          className={
-            showFiles
-              ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
-              : "grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-          }
-        >
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <DashboardQuickActionCard
             href="/board"
             title="Boards"
@@ -166,6 +177,18 @@ export default async function DashboardPage() {
             data-tour="dashboard-workload"
           />
           <DashboardQuickActionCard
+            href="/catalogue"
+            title="Catalogue"
+            description="Everything you sell, with HSN codes, tax and totals."
+            icon={BookOpen}
+          />
+          <DashboardQuickActionCard
+            href="/marketplace/shop"
+            title="Marketplace"
+            description="The shop your buyers browse, stocked from the items you promoted."
+            icon={Store}
+          />
+          <DashboardQuickActionCard
             href="/settings"
             title="Settings"
             description="Profile, team invites, organization hub, and workspace preferences."
@@ -177,7 +200,12 @@ export default async function DashboardPage() {
       {ctx?.activeWorkspace ? (
         <DashboardBoardsSection boards={workspaceBoards} />
       ) : (
-        <section className="rounded-xl border border-dashed bg-muted/30 p-8 text-center">
+        // Carries the boards anchor too, so the guided tour has something to
+        // point at before a workspace is picked.
+        <section
+          className="rounded-2xl border border-dashed bg-muted/30 p-8 text-center"
+          data-tour="dashboard-boards"
+        >
           <p className="text-sm text-muted-foreground">
             Select a workspace from the header to view and create boards.
           </p>

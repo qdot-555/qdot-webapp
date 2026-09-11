@@ -49,7 +49,7 @@ function PersonalWorkspaceMessage({
   hasOrganization: boolean;
 }) {
   return (
-    <div className="rounded-xl border border-dashed border-amber-300/60 bg-amber-50/50 px-6 py-12 text-center dark:bg-amber-950/10 sm:px-10">
+    <div className="rounded-xl border border-dashed border-amber-300/60 bg-amber-50/50 px-6 py-12 text-center dark:border-amber-500/30 dark:bg-amber-950/10 sm:px-10">
       <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/30">
         <AlertCircle className="h-6 w-6 text-amber-600 dark:text-amber-400" />
       </div>

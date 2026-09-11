@@ -26,7 +26,7 @@ export function OnboardingStepIndicator({
   if (variant === "success") {
     return (
       <div className={cn("space-y-2", className)} aria-label="Setup complete">
-        <p className="text-center text-sm font-medium text-green-700">
+        <p className="text-center text-sm font-medium text-green-700 dark:text-green-400">
           Setup complete
         </p>
         <Progress value={100} className="h-1.5" />
