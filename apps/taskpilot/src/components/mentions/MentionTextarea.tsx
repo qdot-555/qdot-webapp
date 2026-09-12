@@ -91,6 +91,7 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, MentionTextareaPr
         return;
       }
       let cancelled = false;
+      setOpen(true);
       setLoading(true);
       const handle = setTimeout(async () => {
         try {
@@ -100,12 +101,10 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, MentionTextareaPr
           setCustomers(c);
           const first = [...m, ...c][0];
           setActiveId(first ? first.id : null);
-          setOpen(m.length + c.length > 0);
         } catch {
           if (!cancelled) {
             setMembers([]);
             setCustomers([]);
-            setOpen(false);
           }
         } finally {
           if (!cancelled) setLoading(false);

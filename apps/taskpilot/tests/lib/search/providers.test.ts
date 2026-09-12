@@ -90,13 +90,14 @@ describe("detectMatchedField", () => {
 
 describe("getSearchProviders", () => {
   it("returns requested providers only", () => {
-    const providers = getSearchProviders(["customer"]);
-    expect(providers).toHaveLength(1);
-    expect(providers[0].meta.type).toBe("customer");
+    const providers = getSearchProviders(["customer", "task", "board"]);
+    expect(providers).toHaveLength(3);
+    expect(providers.map((p) => p.meta.type)).toEqual(["customer", "task", "board"]);
   });
 
   it("ignores unknown types", () => {
-    const providers = getSearchProviders(["customer", "task" as "customer"]);
+    const providers = getSearchProviders(["customer", "invalid_type" as any]);
     expect(providers).toHaveLength(1);
+    expect(providers[0].meta.type).toBe("customer");
   });
 });

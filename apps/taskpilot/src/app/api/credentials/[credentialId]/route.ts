@@ -4,6 +4,7 @@ import { credentialEntries, credentialCustomValues, credentialCustomColumns, cre
 import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { encryptPassword, decryptPassword } from "@/lib/credential-crypto";
+import { logAuditEvent } from "@/lib/audit/log";
 import { z } from "zod";
 
 type RouteContext = { params: Promise<{ credentialId: string }> };
@@ -168,6 +169,15 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       }
     }
 
+    logAuditEvent({
+      orgId: entry.orgId,
+      actorUserId: user.id,
+      action: "credential.updated",
+      entityType: "credential",
+      entityId: credentialId,
+      meta: { companyName: updated.companyName },
+    }).catch(() => {});
+
     return NextResponse.json({ ok: true, credential: { ...updated, hasPassword: !!updated.passwordEncrypted } });
   } catch (error) {
     console.error("Error updating credential:", error);
@@ -194,6 +204,15 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
 
     // Delete entry (custom values are cascade deleted via FK)
     await db.delete(credentialEntries).where(eq(credentialEntries.id, credentialId));
+
+    logAuditEvent({
+      orgId: entry.orgId,
+      actorUserId: user.id,
+      action: "credential.deleted",
+      entityType: "credential",
+      entityId: credentialId,
+      meta: { companyName: entry.companyName },
+    }).catch(() => {});
 
     return NextResponse.json({ ok: true, message: "Credential deleted successfully" });
   } catch (error) {

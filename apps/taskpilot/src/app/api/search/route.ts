@@ -6,11 +6,11 @@ import type { SearchEntityType } from "@/lib/search/types";
 
 const QuerySchema = z.object({
   q: z.string().trim().max(100).optional().default(""),
-  types: z.string().optional().default("customer,member"),
+  types: z.string().optional().default("task,board,customer,member"),
   limit: z.coerce.number().int().min(1).max(10).optional().default(5),
 });
 
-const VALID_TYPES = new Set<SearchEntityType>(["customer", "member"]);
+const VALID_TYPES = new Set<SearchEntityType>(["task", "board", "customer", "member"]);
 
 function parseTypes(typesParam: string): SearchEntityType[] {
   return typesParam

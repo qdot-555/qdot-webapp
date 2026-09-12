@@ -7,7 +7,7 @@ export default function OrganizationSettingsPage() {
     <SettingsPageLayout
       icon={Building2}
       title="Company / Organization Profile"
-      description="Manage your company or organization details including registration numbers, addresses, and branch information"
+      description="Legal identity, GST/TDS statutory details, company features, addresses, and branches"
       maxWidth="lg"
       variant="plain"
     >

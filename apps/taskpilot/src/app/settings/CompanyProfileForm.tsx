@@ -49,6 +49,8 @@ import {
   Network,
   AlertTriangle,
   ChevronDown,
+  Shield,
+  Settings2,
 } from "lucide-react";
 import {
   companyProfileSchema,
@@ -77,6 +79,8 @@ import {
   type Office,
   type OfficeContact,
 } from "@/lib/hooks/useOfficeBranches";
+import { CompanyStatutoryPanel } from "./company/CompanyStatutoryPanel";
+import { CompanyFeaturesPanel } from "./company/CompanyFeaturesPanel";
 
 interface OfficeFormData {
   name: string;
@@ -129,6 +133,8 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const COMPANY_TABS = [
   { value: "about", label: "About", icon: Building2 },
   { value: "contact", label: "Contact & Address", icon: Contact },
+  { value: "statutory", label: "Statutory", icon: Shield },
+  { value: "features", label: "Features", icon: Settings2 },
   { value: "branches", label: "Branch Offices", icon: MapPin },
   { value: "subsidiaries", label: "Subsidiaries", icon: Network },
 ] as const;
@@ -365,6 +371,7 @@ export default function CompanyProfileForm() {
     null
   );
   const [confirmCancelOpen, setConfirmCancelOpen] = useState<boolean>(false);
+  const [companyProfileId, setCompanyProfileId] = useState<string>("");
 
   const { data: workspaceData } = useWorkspaces();
   const workspaces = workspaceData?.workspaces || [];
@@ -472,6 +479,7 @@ export default function CompanyProfileForm() {
   }, [watchedLogoUrl]);
 
   const applyProfile = (profile: CompanyProfileData) => {
+    setCompanyProfileId(profile.id || "");
     setIdentityVerification(
       profile.identityVerification ?? emptyIdentitySummary
     );
@@ -742,6 +750,10 @@ export default function CompanyProfileForm() {
     !panGstMismatch;
 
   const canSave = isDirty && !isSubmitting;
+  const showProfileFormActions =
+    activeTab === "about" ||
+    activeTab === "contact" ||
+    activeTab === "subsidiaries";
 
   // Prefill PAN from GSTIN when PAN is empty and not verified.
   useEffect(() => {
@@ -873,31 +885,45 @@ export default function CompanyProfileForm() {
         />
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)}>
+      <form
+        onSubmit={(e) => {
+          if (!showProfileFormActions) {
+            e.preventDefault();
+            return;
+          }
+          void handleSubmit(onSubmit)(e);
+        }}
+      >
         <StickyFormLayout
+          showActionsBorder={showProfileFormActions}
+          actionsClassName={
+            showProfileFormActions ? undefined : "hidden border-0 p-0 m-0 h-0 overflow-hidden"
+          }
           actions={
-            <FormActions
-              secondaryAction={
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleCancel}
-                  disabled={isSubmitting}
-                >
-                  Cancel
-                </Button>
-              }
-              primaryAction={
-                <Button
-                  type="submit"
-                  loading={isSubmitting}
-                  loadingText="Saving changes..."
-                  disabled={!canSave}
-                >
-                  Save Changes
-                </Button>
-              }
-            />
+            showProfileFormActions ? (
+              <FormActions
+                secondaryAction={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleCancel}
+                    disabled={isSubmitting}
+                  >
+                    Cancel
+                  </Button>
+                }
+                primaryAction={
+                  <Button
+                    type="submit"
+                    loading={isSubmitting}
+                    loadingText="Saving changes..."
+                    disabled={!canSave}
+                  >
+                    Save Changes
+                  </Button>
+                }
+              />
+            ) : null
           }
         >
           <div className="space-y-6">
@@ -1618,6 +1644,18 @@ export default function CompanyProfileForm() {
                     </div>
                   </div>
                 </Card>
+              </TabsContent>
+
+              <TabsContent value="statutory" className="pt-6">
+                <CompanyStatutoryPanel
+                  hasCompanyProfile={Boolean(companyProfileId)}
+                />
+              </TabsContent>
+
+              <TabsContent value="features" className="pt-6">
+                <CompanyFeaturesPanel
+                  hasCompanyProfile={Boolean(companyProfileId)}
+                />
               </TabsContent>
 
               {/* Subsidiaries tab */}

@@ -11,6 +11,7 @@ import {
 import { eq, and, desc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { encryptPassword } from "@/lib/credential-crypto";
+import { logAuditEvent } from "@/lib/audit/log";
 import { z } from "zod";
 
 // Phone number validation regex - allows digits, spaces, hyphens, parentheses, and optional leading +
@@ -237,6 +238,15 @@ export async function POST(req: NextRequest) {
         await db.insert(credentialCustomValues).values(legacyInserts);
       }
     }
+
+    logAuditEvent({
+      orgId,
+      actorUserId: user.id,
+      action: "credential.created",
+      entityType: "credential",
+      entityId: newEntry.id,
+      meta: { companyName: newEntry.companyName },
+    }).catch(() => {});
 
     return NextResponse.json({
       ok: true,

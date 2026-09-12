@@ -56,3 +56,12 @@ export {
   type UpdateCustomerInput,
 } from "./customer";
 
+export {
+  companyFeaturesSchema,
+  companyStatutorySchema,
+  gstRegistrationSchema,
+  type CompanyFeaturesFormValues,
+  type CompanyStatutoryFormValues,
+  type GstRegistrationFormValues,
+} from "./company-statutory";
+

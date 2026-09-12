@@ -6,6 +6,7 @@ import { customers } from "@/db/schema";
 import { eq, and, or, isNull, isNotNull, ilike, sql } from "drizzle-orm";
 import { createCustomerSchema } from "@/lib/validations";
 import { customerSearchFields } from "@/lib/search/search-fields";
+import { logAuditEvent } from "@/lib/audit/log";
 
 /**
  * GET /api/customers
@@ -196,6 +197,18 @@ export async function POST(req: NextRequest) {
         updatedAt: now,
       })
       .returning();
+
+    if (inserted[0]) {
+      logAuditEvent({
+        orgId: ctx.activeWorkspace.orgId,
+        workspaceId: ctx.activeWorkspace.id,
+        actorUserId: user.id,
+        action: "customer.created",
+        entityType: "customer",
+        entityId: inserted[0].id,
+        meta: { customerName: inserted[0].customerName, companyName: inserted[0].companyName },
+      }).catch(() => {});
+    }
 
     return NextResponse.json({ ok: true, customer: inserted[0] }, { status: 201 });
   } catch (e) {

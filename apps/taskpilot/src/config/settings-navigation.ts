@@ -108,8 +108,8 @@ export const organizationItems: NavItem[] = [
     title: "Company Profile",
     href: APP_ROUTES.ORG_COMPANY_PROFILE,
     icon: Building2,
-    description: "Legal name, registration, addresses, and branch details",
-    keywords: ["company", "business", "gst"],
+    description: "Legal name, GST/PAN, statutory tax details, and company features",
+    keywords: ["company", "business", "gst", "tds", "tcs", "msme", "cin", "features"],
   },
   {
     title: "Organization Structure",

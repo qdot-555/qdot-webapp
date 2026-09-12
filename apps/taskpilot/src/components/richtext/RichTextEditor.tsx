@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Bold, Italic, List, ListOrdered } from "lucide-react";
@@ -105,13 +105,15 @@ export function RichTextEditor({
   onSubmitShortcut,
   ariaLabel,
 }: RichTextEditorProps) {
+  const lastEmittedRef = useRef(toEditorHtml(value));
+
   const editor = useEditor({
     immediatelyRender: false,
     editable: !readOnly,
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
       ...(mentionsEnabled
-        ? [MentionNode.configure({ suggestion: createMentionSuggestion(search) })]
+        ? [MentionNode.configure({ suggestion: createMentionSuggestion(search) as any })]
         : []),
     ],
     content: toEditorHtml(value),
@@ -133,7 +135,9 @@ export function RichTextEditor({
       },
     },
     onUpdate: ({ editor: ed }) => {
-      onChange(ed.isEmpty ? "" : ed.getHTML());
+      const html = ed.isEmpty ? "" : ed.getHTML();
+      lastEmittedRef.current = html;
+      onChange(html);
     },
   });
 
@@ -142,15 +146,18 @@ export function RichTextEditor({
     editor?.setEditable(!readOnly);
   }, [editor, readOnly]);
 
-  // Sync external value changes (e.g. switching tasks / resetting the form)
-  // without disrupting the caret while the user types.
+  // Apply external value changes only (task switch, form reset, clear after send).
+  // Skip when value matches what we last emitted so mention inserts aren't clobbered
+  // by HTML normalization differences while the editor is focused.
   useEffect(() => {
     if (!editor) return;
     const next = toEditorHtml(value);
+    if (next === lastEmittedRef.current) return;
     const current = editor.isEmpty ? "" : editor.getHTML();
     if (next !== current) {
       editor.commands.setContent(next, { emitUpdate: false });
     }
+    lastEmittedRef.current = next;
   }, [editor, value]);
 
   if (!editor) {

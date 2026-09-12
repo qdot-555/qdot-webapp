@@ -4,6 +4,7 @@ import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 
+import { isMentionPopupTarget } from "@/lib/mentions/popup"
 import { cn } from "@/lib/utils"
 
 function Dialog({
@@ -51,6 +52,8 @@ function DialogContent({
   overlayClassName,
   children,
   showCloseButton = true,
+  onInteractOutside,
+  onPointerDownOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -66,6 +69,14 @@ function DialogContent({
           className
         )}
         {...props}
+        onInteractOutside={(e) => {
+          if (isMentionPopupTarget(e.target)) e.preventDefault()
+          onInteractOutside?.(e)
+        }}
+        onPointerDownOutside={(e) => {
+          if (isMentionPopupTarget(e.target)) e.preventDefault()
+          onPointerDownOutside?.(e)
+        }}
       >
         {children}
         {showCloseButton && (
