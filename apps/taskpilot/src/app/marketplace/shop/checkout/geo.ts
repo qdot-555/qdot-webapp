@@ -39,6 +39,34 @@ export interface PincodePlace {
   areas: string[];
 }
 
+/**
+ * The two services this calls, in env so neither host is welded into the code.
+ *
+ * `NEXT_PUBLIC_` because this runs in the buyer's browser — which is also why
+ * neither takes a key. Both default to what they have always been, so leaving
+ * them unset changes nothing. Nominatim in particular asks that heavy users run
+ * their own mirror, and that is the change this makes possible.
+ */
+/**
+ * A configured base URL, ready for a path or a query to be appended.
+ *
+ * The trailing slash goes because both calls below add their own separator: a
+ * value written as ".../pincode/" would ask for "//560001", which India Post
+ * answers with a 404. Whoever sets the variable should not have to know that.
+ */
+function base(configured: string | undefined, fallback: string): string {
+  return (configured?.trim() || fallback).replace(/\/+$/, "");
+}
+
+const PINCODE_API = base(
+  process.env.NEXT_PUBLIC_POSTAL_PINCODE_API_URL,
+  "https://api.postalpincode.in/pincode"
+);
+const REVERSE_GEOCODE_API = base(
+  process.env.NEXT_PUBLIC_REVERSE_GEOCODE_API_URL,
+  "https://nominatim.openstreetmap.org/reverse"
+);
+
 /** Lookups are a convenience; nobody should wait long for one. */
 const TIMEOUT_MS = 8000;
 
@@ -67,7 +95,7 @@ export async function lookupPincode(
   if (!/^[1-9][0-9]{5}$/.test(pin)) return null;
 
   try {
-    const response = await fetchImpl(`https://api.postalpincode.in/pincode/${pin}`, {
+    const response = await fetchImpl(`${PINCODE_API}/${pin}`, {
       signal: timeout(),
     });
     if (!response.ok) return null;
@@ -146,7 +174,7 @@ export async function reverseGeocode(
 
   try {
     const response = await fetchImpl(
-      `https://nominatim.openstreetmap.org/reverse?${query.toString()}`,
+      `${REVERSE_GEOCODE_API}?${query.toString()}`,
       { signal: timeout(), headers: { Accept: "application/json" } }
     );
     if (!response.ok) return null;

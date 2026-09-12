@@ -89,6 +89,17 @@ export function useItems(): GoodsServiceRecord[] {
   return useSyncExternalStore(subscribe, liveSnapshot, serverSnapshot);
 }
 
+/**
+ * The same list, read outside React.
+ *
+ * For code that has to look at the catalogue without rendering it — the
+ * assistant, which checks a name is free before it offers to add an item and
+ * needs the whole list to write one back.
+ */
+export function readLiveItems(): GoodsServiceRecord[] {
+  return liveSnapshot();
+}
+
 /** What the Deleted tab shows, newest deletion first. */
 export function useDeletedItems(): GoodsServiceRecord[] {
   const deleted = useSyncExternalStore(subscribe, deletedSnapshot, serverSnapshot);

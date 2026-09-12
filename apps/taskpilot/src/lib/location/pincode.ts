@@ -32,8 +32,20 @@ interface VercelPincodeResponse {
   data?: VercelPincodeOffice[];
 }
 
-const VERCEL_PIN_API_BASE =
-  "https://postal-pincode-api.vercel.app/api/v1/pincode";
+/**
+ * The PIN code directory this looks up, read on the server.
+ *
+ * In env because it is somebody else's free service: it has gone down before,
+ * and swapping the host — for a mirror, or for a paid one — should not need a
+ * release. The default is what it has always called, so an unset value behaves
+ * exactly as before.
+ */
+const PIN_API_BASE = (
+  process.env.PINCODE_API_BASE_URL?.trim() ||
+  "https://postal-pincode-api.vercel.app/api/v1/pincode"
+  // The PIN is appended with a slash below, so a value written with one on the
+  // end would ask for "//560001" rather than for the PIN.
+).replace(/\/+$/, "");
 
 /** Title-case ALL CAPS district/state labels from upstream APIs. */
 export function formatLocationLabel(value: string): string {
@@ -108,7 +120,7 @@ export async function fetchIndianPinCode(
   const trimmed = pinCode.trim();
   if (!/^\d{6}$/.test(trimmed)) return null;
 
-  const res = await fetch(`${VERCEL_PIN_API_BASE}/${trimmed}`, {
+  const res = await fetch(`${PIN_API_BASE}/${trimmed}`, {
     headers: { Accept: "application/json" },
     next: { revalidate: 60 * 60 * 24 },
   });

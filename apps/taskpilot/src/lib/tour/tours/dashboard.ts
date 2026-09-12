@@ -17,7 +17,15 @@ export const dashboardTour: TourDefinition = {
       element: '[data-tour="dashboard-greeting"]',
       title: "Your dashboard home",
       description:
-        "This page greets you by name and summarizes your active workspace — your starting point each time you sign in.",
+        "This page greets you by name and shows the workspace you are in. Every app lives in the apps menu at the top right, so this screen stays clear for the one thing below.",
+      side: "bottom",
+    },
+    {
+      id: "dashboard-assistant",
+      element: '[data-tour="dashboard-assistant"]',
+      title: "Ask, or just say what you want",
+      description:
+        "Ask a question about TaskPilot and get the answer with a link to the page that does it — or tell it to do something: “create a board called Site Work”, “invite ravi@example.com as admin”, “add a product called Cement Bag at ₹450, hsn 2523, 18% gst”. It shows exactly what it will do, and what it could not work out, and waits for you to confirm. You can attach a screenshot, a bill or a text file to ask about it; the file is read for the answer and kept nowhere.",
       side: "bottom",
     },
     {
@@ -27,54 +35,6 @@ export const dashboardTour: TourDefinition = {
       description:
         "Workspaces keep each team's boards and data separate. Switch here when you belong to more than one workspace.",
       side: "bottom",
-    },
-    {
-      id: "dashboard-quick-actions",
-      element: '[data-tour="dashboard-quick-actions"]',
-      title: "Your apps",
-      description:
-        "Every part of TaskPilot as a tile — boards, reports, workload, team, files, and more. This grid mirrors the apps menu in the header.",
-      side: "top",
-    },
-    {
-      id: "dashboard-files",
-      element: '[data-tour="dashboard-files"]',
-      title: "Customer files",
-      description:
-        "Owners and admins can browse uploaded task files by customer and Indian financial year. Open a folder here, or jump in from a task or customer profile.",
-      side: "top",
-    },
-    {
-      id: "dashboard-boards-quick",
-      element: '[data-tour="dashboard-boards-quick"]',
-      title: "Task Bucket",
-      description:
-        "Open your Kanban boards from here. Pick a recent board below, or scroll down to create a new one.",
-      side: "top",
-    },
-    {
-      id: "dashboard-reports",
-      element: '[data-tour="dashboard-reports"]',
-      title: "Reports & analytics",
-      description:
-        "Track team workload, productivity, audit trails, and more. Start here when you need insight into how work is flowing.",
-      side: "top",
-    },
-    {
-      id: "dashboard-workload",
-      element: '[data-tour="dashboard-workload"]',
-      title: "Team workload",
-      description:
-        "See who is carrying what and drill into open tasks by assignee — helpful for balancing work across the team.",
-      side: "top",
-    },
-    {
-      id: "dashboard-boards",
-      element: '[data-tour="dashboard-boards"]',
-      title: "Your boards",
-      description:
-        "Recent boards appear here for one-click access. If you are just getting started, use New board to create your first Kanban board.",
-      side: "top",
     },
     {
       id: "dashboard-notifications",

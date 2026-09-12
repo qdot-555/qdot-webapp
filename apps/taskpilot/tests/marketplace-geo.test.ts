@@ -262,3 +262,49 @@ describe("locateAddress", () => {
     await expect(locateAddress(impl)).rejects.toThrow(/blocked/i);
   });
 });
+
+describe("the hosts these lookups call", () => {
+  /**
+   * The env is read once when the module loads, so each of these needs its own
+   * copy of it rather than the one imported at the top of this file.
+   */
+  async function reload() {
+    vi.resetModules();
+    return import("@/app/marketplace/shop/checkout/geo");
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("calls the configured hosts instead of the defaults", async () => {
+    vi.stubEnv("NEXT_PUBLIC_POSTAL_PINCODE_API_URL", "https://pins.example/api");
+    vi.stubEnv("NEXT_PUBLIC_REVERSE_GEOCODE_API_URL", "https://maps.example/reverse");
+    const geo = await reload();
+
+    const pins = fetcher({ "pins.example": { body: BENGALURU } });
+    await geo.lookupPincode("560001", pins.impl);
+    expect(pins.calls[0]).toBe("https://pins.example/api/560001");
+
+    const maps = fetcher({ "maps.example": { body: {} } });
+    await geo.reverseGeocode({ latitude: 12.97, longitude: 77.59 }, maps.impl);
+    expect(maps.calls[0]).toContain("https://maps.example/reverse?format=jsonv2");
+  });
+
+  it("does not double the slash when a host is configured with one on the end", async () => {
+    // A URL is nearly always pasted with its trailing slash, and "//560001" is a
+    // 404 rather than a PIN code.
+    vi.stubEnv("NEXT_PUBLIC_POSTAL_PINCODE_API_URL", "https://pins.example/api/");
+    vi.stubEnv("NEXT_PUBLIC_REVERSE_GEOCODE_API_URL", "https://maps.example/reverse/");
+    const geo = await reload();
+
+    const pins = fetcher({ "pins.example": { body: BENGALURU } });
+    await geo.lookupPincode("560001", pins.impl);
+    expect(pins.calls[0]).toBe("https://pins.example/api/560001");
+
+    const maps = fetcher({ "maps.example": { body: {} } });
+    await geo.reverseGeocode({ latitude: 12.97, longitude: 77.59 }, maps.impl);
+    expect(maps.calls[0]).toContain("https://maps.example/reverse?format=jsonv2");
+  });
+});
