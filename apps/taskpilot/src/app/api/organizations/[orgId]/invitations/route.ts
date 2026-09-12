@@ -12,6 +12,7 @@ import {
   MAX_INVITATIONS_PER_ORG_PER_HOUR,
 } from "@/lib/invitation-tokens";
 import { sendInvitationEmail } from "@/lib/email";
+import { logAuditEvent } from "@/lib/audit/log";
 
 type RouteContext = {
   params: Promise<{ orgId: string }>;
@@ -478,6 +479,15 @@ export async function POST(
         console.error("Failed to create invitation notification:", err);
       }
     }
+
+    logAuditEvent({
+      orgId,
+      actorUserId: user.id,
+      action: "member.invited",
+      entityType: "invitation",
+      entityId: invitation.id,
+      meta: { email: invitation.email, role: invitation.role, organizationName },
+    }).catch(() => {});
 
     return NextResponse.json({
       ok: true,

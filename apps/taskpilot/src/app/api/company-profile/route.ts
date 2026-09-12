@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getServerUser } from "@/lib/auth";
+import { getServerUser, getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { companyProfiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -311,9 +311,22 @@ export async function GET() {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
+  const ctx = await getUserContext();
+  const orgId = ctx?.activeWorkspace?.orgId;
+  if (!orgId) {
+    return NextResponse.json(
+      { ok: false, error: "Active organization workspace required" },
+      { status: 400 }
+    );
+  }
+
   try {
     const row = (
-      await db.select(companySelectFields).from(companyProfiles).limit(1)
+      await db
+        .select(companySelectFields)
+        .from(companyProfiles)
+        .where(eq(companyProfiles.orgId, orgId))
+        .limit(1)
     )[0] as CompanyRow | undefined;
 
     const companyProfile = row
@@ -329,6 +342,22 @@ export async function PATCH(req: NextRequest) {
   const user = await getServerUser();
   if (!user?.email) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const ctx = await getUserContext();
+  const orgId = ctx?.activeWorkspace?.orgId;
+  if (!orgId) {
+    return NextResponse.json(
+      { ok: false, error: "Active organization workspace required" },
+      { status: 400 }
+    );
+  }
+
+  if (!canManageWorkspace(ctx.activeWorkspace.role)) {
+    return NextResponse.json(
+      { ok: false, error: "Admin access required" },
+      { status: 403 }
+    );
   }
 
   let json: unknown;
@@ -347,7 +376,11 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const existing = (
-      await db.select(companySelectFields).from(companyProfiles).limit(1)
+      await db
+        .select(companySelectFields)
+        .from(companyProfiles)
+        .where(eq(companyProfiles.orgId, orgId))
+        .limit(1)
     )[0] as CompanyRow | undefined;
 
     const isGstVerified = existing?.identityVerificationStatus === "verified";
@@ -465,7 +498,7 @@ export async function PATCH(req: NextRequest) {
       await db
         .insert(companyProfiles)
         .values({
-          orgId: "00000000-0000-0000-0000-000000000000",
+          orgId,
           companyName: updateData.companyName,
           tradeName: updateData.tradeName,
           gstNumber: updateData.gstNumber,

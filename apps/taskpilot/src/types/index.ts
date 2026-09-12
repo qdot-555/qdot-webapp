@@ -17,6 +17,10 @@ import type {
   taskConversationMessages, 
   profiles, 
   companyProfiles,
+  companyGstRegistrations,
+  companyMsmeHistory,
+  companyCreditDaysHistory,
+  companyPriceLevels,
   branches,
   branchMemberships,
   invitations,
@@ -172,6 +176,21 @@ export type CompanyProfile = typeof companyProfiles.$inferSelect;
 
 /** Company profile insert type */
 export type CompanyProfileInsert = typeof companyProfiles.$inferInsert;
+
+/** Company GST registration entity from database */
+export type CompanyGstRegistration = typeof companyGstRegistrations.$inferSelect;
+
+/** Company GST registration insert type */
+export type CompanyGstRegistrationInsert = typeof companyGstRegistrations.$inferInsert;
+
+/** MSME history entity */
+export type CompanyMsmeHistory = typeof companyMsmeHistory.$inferSelect;
+
+/** Credit days history entity */
+export type CompanyCreditDaysHistory = typeof companyCreditDaysHistory.$inferSelect;
+
+/** Price level entity */
+export type CompanyPriceLevel = typeof companyPriceLevels.$inferSelect;
 
 /** Branch entity from database */
 export type Branch = typeof branches.$inferSelect;

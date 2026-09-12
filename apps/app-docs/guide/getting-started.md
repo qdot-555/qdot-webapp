@@ -25,7 +25,8 @@ If you were **invited to an organization**, you may land directly in that compan
 After login you typically see:
 
 - **Top bar** — Workspace switcher, notifications, and your profile menu.
-- **App drawer** (grid icon) — Shortcuts to Task Bucket, Dashboard, Workload, Reports, Team, Organization, and Settings.
+- **App drawer** (grid icon) — Shortcuts to Task Bucket, Dashboard, Workload, Reports, Team, Organization, and Settings. **Team** and **Organization** open Organization Settings; **Settings** is for your personal account.
+- **Workspace switcher** — Switch personal vs organization workspaces. Each organization row has a settings gear to open **that** organization’s settings without switching your active workspace.
 - **Dashboard** — Summary cards and lists of tasks that need attention.
 
 ## Open your first board

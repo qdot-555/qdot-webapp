@@ -1,4 +1,14 @@
-import { pgTable, uuid, text, timestamp, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  uuid,
+  text,
+  timestamp,
+  jsonb,
+  index,
+  uniqueIndex,
+  integer,
+  date,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { signupSourceEnum } from "./enums";
 
@@ -28,6 +38,8 @@ export const profiles = pgTable(
     ifscCode: text("ifsc_code"),
     accountType: text("account_type"),
     accountHolderType: text("account_holder_type"),
+    uanNumber: text("uan_number"),
+    esiNumber: text("esi_number"),
     identityVerificationStatus: text("identity_verification_status").default("unverified"),
     identityVerificationProvider: text("identity_verification_provider"),
     identityVerificationReference: text("identity_verification_reference"),
@@ -90,6 +102,21 @@ export const companyProfiles = pgTable(
     panVerifiedName: text("pan_verified_name"),
     panVerifiedMetadata: jsonb("pan_verified_metadata"),
     panConsentGiven: text("pan_consent_given").default("false"),
+    /** Corporate Identification Number (India). */
+    cinNumber: text("cin_number"),
+    /** MSME / Udyam registration number. */
+    msmeRegistrationNumber: text("msme_registration_number"),
+    msmeRegistrationType: text("msme_registration_type"),
+    /** Credit days allowed for micro & small parties (MSME compliance). */
+    msmeCreditDays: integer("msme_credit_days").default(45),
+    /** Feature toggles (GST/TDS/TCS/VAT/Excise/Service Tax, etc.). */
+    companyFeatures: jsonb("company_features").default({}),
+    gstRateDetails: jsonb("gst_rate_details").default({}),
+    tdsDetails: jsonb("tds_details").default({}),
+    tcsDetails: jsonb("tcs_details").default({}),
+    vatDetails: jsonb("vat_details").default({}),
+    exciseDetails: jsonb("excise_details").default({}),
+    serviceTaxDetails: jsonb("service_tax_details").default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -101,5 +128,93 @@ export const companyProfiles = pgTable(
       t.identityVerificationStatus
     ),
     index("idx_company_profiles_pan_verification_status").on(t.panVerificationStatus),
+  ]
+);
+
+/** GST registrations for a company (one org/company may have multiple GSTINs). */
+export const companyGstRegistrations = pgTable(
+  "company_gst_registrations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id"),
+    companyProfileId: uuid("company_profile_id").notNull(),
+    state: text("state").notNull(),
+    registrationType: text("registration_type").notNull().default("Regular"),
+    assesseeOfOtherTerritory: text("assessee_of_other_territory").default("false"),
+    gstin: text("gstin"),
+    gstr1Periodicity: text("gstr1_periodicity").default("Monthly"),
+    registrationStatus: text("registration_status").default("Active"),
+    gstUsername: text("gst_username"),
+    modeOfFiling: text("mode_of_filing").default("Not Applicable"),
+    eInvoiceApplicable: text("e_invoice_applicable").default("false"),
+    eWayBillApplicable: text("e_way_bill_applicable").default("false"),
+    eWayBillApplicableFrom: date("e_way_bill_applicable_from"),
+    eWayBillIntrastate: text("e_way_bill_intrastate").default("false"),
+    isPrimary: text("is_primary").default("false"),
+    deactivatedFrom: date("deactivated_from"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_company_gst_registrations_profile").on(t.companyProfileId),
+    index("idx_company_gst_registrations_org").on(t.orgId),
+    index("idx_company_gst_registrations_gstin").on(t.gstin),
+  ]
+);
+
+/** MSME / Udyam registration change history (audit for CA compliance). */
+export const companyMsmeHistory = pgTable(
+  "company_msme_history",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id"),
+    companyProfileId: uuid("company_profile_id").notNull(),
+    registrationNumber: text("registration_number"),
+    registrationType: text("registration_type"),
+    effectiveFrom: date("effective_from").notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_company_msme_history_profile").on(t.companyProfileId),
+    index("idx_company_msme_history_org").on(t.orgId),
+  ]
+);
+
+/** Credit days for micro & small parties — history (MSME payment rules). */
+export const companyCreditDaysHistory = pgTable(
+  "company_credit_days_history",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id"),
+    companyProfileId: uuid("company_profile_id").notNull(),
+    creditDays: integer("credit_days").notNull(),
+    effectiveFrom: date("effective_from").notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_company_credit_days_history_profile").on(t.companyProfileId),
+    index("idx_company_credit_days_history_org").on(t.orgId),
+  ]
+);
+
+/** Price levels (when multiple price levels are enabled). */
+export const companyPriceLevels = pgTable(
+  "company_price_levels",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id"),
+    companyProfileId: uuid("company_profile_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    isDefault: text("is_default").default("false"),
+    sortOrder: integer("sort_order").default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_company_price_levels_profile").on(t.companyProfileId),
+    index("idx_company_price_levels_org").on(t.orgId),
   ]
 );

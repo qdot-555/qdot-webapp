@@ -182,7 +182,7 @@ apps/taskpilot/
 │   │   ├── ratelimit.ts        # Rate limiting
 │   │   └── utils.ts            # General utilities
 │   │
-│   ├── middleware.ts           # Next.js middleware
+│   ├── proxy.ts                # Next.js proxy (session refresh)
 │   └── types/                  # TypeScript types
 │
 ├── tests/                      # Test Files
@@ -274,7 +274,7 @@ apps/taskpilot/
 1. Browser Request
        │
        ▼
-2. Next.js Middleware (src/middleware.ts)
+2. Next.js Proxy (src/proxy.ts)
    • Refresh Supabase session
    • Extract user from JWT
        │

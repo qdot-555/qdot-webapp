@@ -107,7 +107,7 @@ import { MultiCustomerPicker } from "@/components/customers/MultiCustomerPicker"
 import { MultiAssigneePicker } from "@/components/board/MultiAssigneePicker";
 import { TaskCustomersSection } from "@/components/customers/TaskCustomersSection";
 import { CustomerDetailDialog } from "@/components/customers/CustomerDetailDialog";
-import CustomerFormDialog from "@/app/settings/customers/CustomerFormDialog";
+import CustomerFormDialog from "@/app/settings/(organization)/customers/CustomerFormDialog";
 import {
   formatDurationShort,
   minutesToDurationInput,
@@ -1247,7 +1247,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         props.boardOrgId &&
         (form.watch("customerIds") ?? (editTask?.customers ?? []).map((c) => c.id)).length >
           0 ? (
-          <PropertyRow label="Files">
+          <PropertyRow label="File Explorer">
             <Button
               type="button"
               variant="ghost"
@@ -2178,7 +2178,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             <DialogHeader>
               <DialogTitle>Choose a customer</DialogTitle>
               <DialogDescription>
-                Open Files for one of this task&apos;s customers.
+                Open File Explorer for one of this task&apos;s customers.
               </DialogDescription>
             </DialogHeader>
             <ul className="max-h-72 space-y-1 overflow-y-auto">

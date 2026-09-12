@@ -37,6 +37,18 @@ export const API_ERRORS = {
     "Failed to verify GSTIN with Setu",
   COMPANY_PAN_VERIFICATION_START:
     "Failed to verify company PAN with Setu",
+  COMPANY_FEATURES_LOAD: "Failed to load company features",
+  COMPANY_FEATURES_UPDATE: "Failed to update company features",
+  COMPANY_STATUTORY_LOAD: "Failed to load statutory details",
+  COMPANY_STATUTORY_UPDATE: "Failed to update statutory details",
+  COMPANY_GST_LOAD: "Failed to load GST registrations",
+  COMPANY_GST_CREATE: "Failed to create GST registration",
+  COMPANY_GST_UPDATE: "Failed to update GST registration",
+  COMPANY_GST_DELETE: "Failed to delete GST registration",
+  COMPANY_PRICE_LEVELS_LOAD: "Failed to load price levels",
+  COMPANY_PRICE_LEVELS_CREATE: "Failed to create price level",
+  COMPANY_PRICE_LEVELS_UPDATE: "Failed to update price level",
+  COMPANY_PRICE_LEVELS_DELETE: "Failed to delete price level",
 
   // Tasks
   TASK_CREATE: "Failed to create task",

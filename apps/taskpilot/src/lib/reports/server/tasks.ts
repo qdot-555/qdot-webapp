@@ -2,6 +2,8 @@ import { db } from "@/data/store";
 import { sql } from "drizzle-orm";
 import { formatBucketLabel, intervalSqlForGranularity, resolveReportRange } from "@/lib/reports/utils";
 import type { ReportCommonFilters, TasksReportData } from "@/lib/reports/types";
+import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
+import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 
 type Ctx = { orgId: string; filters: ReportCommonFilters & { status: "open" | "completed" | "all" }; now: Date };
 
@@ -56,40 +58,55 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
   const kpi = Array.from(rows)[0] as any;
 
   const trendRows = await db.execute<{ bucket_start: string; created: number; completed: number }>(sql`
+    WITH date_buckets AS (
+      SELECT generate_series(
+        ${rangeStartIso}::timestamptz,
+        ${rangeEndIso}::timestamptz,
+        ${sql.raw(intervalSql)}::interval
+      ) AS bucket_start
+    ),
+    created_agg AS (
+      SELECT
+        date_bin(${sql.raw(intervalSql)}::interval, t.created_at, ${rangeStartIso}::timestamptz) AS bucket_start,
+        COUNT(*)::int AS created
+      FROM tasks t
+      INNER JOIN boards b ON b.id = t.board_id
+      INNER JOIN workspaces w ON w.id = b.workspace_id
+      WHERE w.org_id = ${orgId}::uuid
+        ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
+        ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
+        ${assigneeExistsFilter}
+        ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
+        ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
+        AND t.created_at >= ${rangeStartIso}::timestamptz
+        AND t.created_at <= ${rangeEndIso}::timestamptz
+      GROUP BY 1
+    ),
+    completed_agg AS (
+      SELECT
+        date_bin(${sql.raw(intervalSql)}::interval, t.completed_at, ${rangeStartIso}::timestamptz) AS bucket_start,
+        COUNT(*)::int AS completed
+      FROM tasks t
+      INNER JOIN boards b ON b.id = t.board_id
+      INNER JOIN workspaces w ON w.id = b.workspace_id
+      WHERE w.org_id = ${orgId}::uuid
+        ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
+        ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
+        ${assigneeExistsFilter}
+        ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
+        ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
+        AND t.completed_at IS NOT NULL
+        AND t.completed_at >= ${rangeStartIso}::timestamptz
+        AND t.completed_at <= ${rangeEndIso}::timestamptz
+      GROUP BY 1
+    )
     SELECT
       gs.bucket_start::text AS bucket_start,
-      (
-        SELECT COUNT(*)::int FROM tasks t
-        INNER JOIN boards b ON b.id = t.board_id
-        INNER JOIN workspaces w ON w.id = b.workspace_id
-        WHERE w.org_id = ${orgId}::uuid
-          ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
-          ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-          ${assigneeExistsFilter}
-          ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
-          ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
-          AND t.created_at >= gs.bucket_start
-          AND t.created_at < gs.bucket_start + ${sql.raw(intervalSql)}::interval
-      ) AS created,
-      (
-        SELECT COUNT(*)::int FROM tasks t
-        INNER JOIN boards b ON b.id = t.board_id
-        INNER JOIN workspaces w ON w.id = b.workspace_id
-        WHERE w.org_id = ${orgId}::uuid
-          ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
-          ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-          ${assigneeExistsFilter}
-          ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
-          ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
-          AND t.completed_at IS NOT NULL
-          AND t.completed_at >= gs.bucket_start
-          AND t.completed_at < gs.bucket_start + ${sql.raw(intervalSql)}::interval
-      ) AS completed
-    FROM generate_series(
-      ${rangeStartIso}::timestamptz,
-      ${rangeEndIso}::timestamptz,
-      ${sql.raw(intervalSql)}::interval
-    ) AS gs(bucket_start)
+      COALESCE(c.created, 0)::int AS created,
+      COALESCE(comp.completed, 0)::int AS completed
+    FROM date_buckets gs
+    LEFT JOIN created_agg c ON c.bucket_start = gs.bucket_start
+    LEFT JOIN completed_agg comp ON comp.bucket_start = gs.bucket_start
     ORDER BY gs.bucket_start ASC
   `);
 
@@ -124,32 +141,6 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
       w.name AS workspace_name,
       c.name AS column_name,
       t.priority::text AS priority,
-      (
-        SELECT ta2.user_id::text
-        FROM task_assignees ta2
-        WHERE ta2.task_id = t.id
-        ORDER BY ta2.created_at ASC
-        LIMIT 1
-      ) AS assignee_user_id,
-      (
-        SELECT string_agg(p2.display_name, ', ' ORDER BY p2.display_name)
-        FROM task_assignees ta2
-        INNER JOIN profiles p2 ON p2.user_id = ta2.user_id
-        WHERE ta2.task_id = t.id
-      ) AS assignee_display_name,
-      (
-        SELECT tc2.customer_id::text
-        FROM task_customers tc2
-        WHERE tc2.task_id = t.id
-        ORDER BY tc2.created_at ASC
-        LIMIT 1
-      ) AS customer_id,
-      (
-        SELECT string_agg(cu2.customer_name, ', ' ORDER BY cu2.customer_name)
-        FROM task_customers tc2
-        INNER JOIN customers cu2 ON cu2.id = tc2.customer_id
-        WHERE tc2.task_id = t.id
-      ) AS customer_name,
       t.due_date::text AS due_date,
       t.completed_at::text AS completed_at,
       t.created_at::text AS created_at
@@ -167,6 +158,13 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
     ORDER BY t.updated_at DESC
     LIMIT 100
   `);
+
+  const rawTasks = Array.from(taskRows) as any[];
+  const taskIds = rawTasks.map((t) => t.id);
+  const [assigneesByTaskId, customersByTaskId] = await Promise.all([
+    loadTaskAssigneesByTaskIds(db, taskIds),
+    loadTaskCustomersByTaskIds(db, taskIds),
+  ]);
 
   const dueBucketBreakdown = [
     { key: "overdue", label: "Overdue", value: Number(kpi?.overdue ?? 0) },
@@ -206,24 +204,28 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
         openCount: Number(r.open_count ?? 0),
         completedCount: Number(r.completed_count ?? 0),
       })),
-      tasks: (Array.from(taskRows) as any[]).map((r) => ({
-        id: r.id,
-        title: r.title,
-        boardId: r.board_id,
-        boardName: r.board_name,
-        workspaceId: r.workspace_id,
-        workspaceName: r.workspace_name,
-        columnName: r.column_name,
-        priority: r.priority,
-        assigneeUserId: r.assignee_user_id,
-        assigneeDisplayName: r.assignee_display_name,
-        customerId: r.customer_id,
-        customerName: r.customer_name,
-        dueDate: r.due_date,
-        completedAt: r.completed_at,
-        createdAt: r.created_at,
-      })),
-      tasksTotal: (Array.from(taskRows) as any[]).length,
+      tasks: rawTasks.map((r) => {
+        const assignees = assigneesByTaskId.get(r.id) ?? [];
+        const customersList = customersByTaskId.get(r.id) ?? [];
+        return {
+          id: r.id,
+          title: r.title,
+          boardId: r.board_id,
+          boardName: r.board_name,
+          workspaceId: r.workspace_id,
+          workspaceName: r.workspace_name,
+          columnName: r.column_name,
+          priority: r.priority,
+          assigneeUserId: assignees[0]?.userId ?? null,
+          assigneeDisplayName: assignees.map((a) => a.displayName).filter(Boolean).join(", ") || null,
+          customerId: customersList[0]?.id ?? null,
+          customerName: customersList.map((c) => c.customerName).filter(Boolean).join(", ") || null,
+          dueDate: r.due_date,
+          completedAt: r.completed_at,
+          createdAt: r.created_at,
+        };
+      }),
+      tasksTotal: rawTasks.length,
       tasksPage: 1,
       tasksPageSize: 100,
     },

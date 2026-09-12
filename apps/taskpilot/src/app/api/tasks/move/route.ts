@@ -7,6 +7,7 @@ import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { formatDbError, moveTaskToColumn } from "@/lib/tasks/move";
 import { getTaskAccessContext } from "@/lib/worklog/server";
+import { logAuditEvent } from "@/lib/audit/log";
 
 const Body = z.object({
   boardId: z.string().uuid(),
@@ -55,6 +56,16 @@ export async function POST(req: NextRequest) {
     }
 
     await moveTaskToColumn({ boardId, taskId, toColumnId, newIndex });
+
+    logAuditEvent({
+      orgId: access.task.orgId ?? null,
+      workspaceId: access.task.workspaceId ?? null,
+      actorUserId: user.id,
+      action: "task.moved",
+      entityType: "task",
+      entityId: taskId,
+      meta: { boardId, fromColumnId, toColumnId, newIndex },
+    }).catch(() => {});
 
     return NextResponse.json({ ok: true });
   } catch (e) {

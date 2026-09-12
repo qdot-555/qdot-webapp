@@ -14,6 +14,55 @@ export async function fetchMembersReport(params: {
   const rangeEndIso = range.rangeEnd.toISOString();
 
   const rowsRes = await db.execute<any>(sql`
+    WITH member_branches AS (
+      SELECT bm.membership_id, COUNT(bm.id)::int AS branch_count
+      FROM branch_memberships bm
+      GROUP BY bm.membership_id
+    ),
+    member_tasks AS (
+      SELECT
+        ta.user_id,
+        COUNT(DISTINCT t.id) FILTER (WHERE t.completed_at IS NULL)::int AS open_tasks_assigned,
+        COUNT(DISTINCT t.id) FILTER (WHERE t.completed_at IS NOT NULL)::int AS completed_tasks_assigned
+      FROM task_assignees ta
+      INNER JOIN tasks t ON t.id = ta.task_id
+      INNER JOIN boards b ON b.id = t.board_id
+      INNER JOIN workspaces ws ON ws.id = b.workspace_id
+      WHERE ws.org_id = ${orgId}::uuid
+        ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
+        ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
+        ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
+        ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
+      GROUP BY ta.user_id
+    ),
+    member_worklogs AS (
+      SELECT
+        w.author_user_id AS user_id,
+        COALESCE(SUM(w.minutes_spent), 0)::int AS logged_minutes
+      FROM task_worklogs w
+      INNER JOIN tasks t ON t.id = w.task_id
+      INNER JOIN boards b ON b.id = t.board_id
+      INNER JOIN workspaces ws ON ws.id = b.workspace_id
+      WHERE ws.org_id = ${orgId}::uuid
+        ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
+        ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
+        ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
+        ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
+        AND w.started_at >= ${rangeStartIso}::timestamptz
+        AND w.started_at <= ${rangeEndIso}::timestamptz
+      GROUP BY w.author_user_id
+    ),
+    member_audit AS (
+      SELECT
+        a.actor_user_id AS user_id,
+        MAX(a.created_at)::text AS last_audit_at
+      FROM audit_log a
+      WHERE a.org_id = ${orgId}::uuid
+        ${filters.workspaceId ? sql`AND a.workspace_id = ${filters.workspaceId}::uuid` : sql``}
+        AND a.created_at >= ${rangeStartIso}::timestamptz
+        AND a.created_at <= ${rangeEndIso}::timestamptz
+      GROUP BY a.actor_user_id
+    )
     SELECT
       m.user_id::text AS user_id,
       m.id::text AS membership_id,
@@ -21,32 +70,20 @@ export async function fetchMembersReport(params: {
       p.email AS email,
       m.role::text AS role,
       m.status::text AS status,
-      COUNT(DISTINCT bm.id)::int AS branch_count,
-      COUNT(DISTINCT t.id) FILTER (WHERE t.completed_at IS NULL)::int AS open_tasks_assigned,
-      COUNT(DISTINCT t.id) FILTER (WHERE t.completed_at IS NOT NULL)::int AS completed_tasks_assigned,
-      COALESCE(SUM(w.minutes_spent),0)::int AS logged_minutes,
-      MAX(a.created_at)::text AS last_audit_at
+      COALESCE(mb.branch_count, 0)::int AS branch_count,
+      COALESCE(mt.open_tasks_assigned, 0)::int AS open_tasks_assigned,
+      COALESCE(mt.completed_tasks_assigned, 0)::int AS completed_tasks_assigned,
+      COALESCE(mw.logged_minutes, 0)::int AS logged_minutes,
+      ma.last_audit_at
     FROM memberships m
     LEFT JOIN profiles p ON p.user_id = m.user_id
-    LEFT JOIN branch_memberships bm ON bm.membership_id = m.id
-    LEFT JOIN task_assignees ta ON ta.user_id = m.user_id
-    LEFT JOIN tasks t ON t.id = ta.task_id
-    LEFT JOIN boards b ON b.id = t.board_id
-    LEFT JOIN workspaces ws ON ws.id = b.workspace_id
-    LEFT JOIN task_worklogs w ON w.author_user_id = m.user_id
-      AND w.started_at >= ${rangeStartIso}::timestamptz
-      AND w.started_at <= ${rangeEndIso}::timestamptz
-    LEFT JOIN audit_log a ON a.actor_user_id = m.user_id
-      AND a.created_at >= ${rangeStartIso}::timestamptz
-      AND a.created_at <= ${rangeEndIso}::timestamptz
+    LEFT JOIN member_branches mb ON mb.membership_id = m.id
+    LEFT JOIN member_tasks mt ON mt.user_id = m.user_id
+    LEFT JOIN member_worklogs mw ON mw.user_id = m.user_id
+    LEFT JOIN member_audit ma ON ma.user_id = m.user_id
     WHERE m.org_id = ${orgId}::uuid
-      ${filters.workspaceId ? sql`AND (ws.id = ${filters.workspaceId}::uuid OR ws.id IS NULL)` : sql``}
       ${filters.assigneeUserId ? sql`AND m.user_id = ${filters.assigneeUserId}::uuid` : sql``}
-      ${filters.priority ? sql`AND (t.priority = ${filters.priority} OR t.id IS NULL)` : sql``}
-      ${filters.customerId ? sql`AND (t.id IS NULL OR EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid))` : sql``}
-      ${filters.boardId ? sql`AND (b.id = ${filters.boardId}::uuid OR b.id IS NULL)` : sql``}
       AND m.status IN ('active','pending')
-    GROUP BY m.user_id, m.id, p.display_name, p.email, m.role, m.status
     ORDER BY m.role ASC, p.display_name ASC
   `);
 

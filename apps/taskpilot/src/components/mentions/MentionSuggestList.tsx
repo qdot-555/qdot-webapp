@@ -89,6 +89,20 @@ export function MentionSuggestList({
         </div>
       </div>
 
+      {loading && total === 0 && (
+        <div className="space-y-1 px-2 py-2" aria-hidden>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-2.5 rounded-md px-2 py-1.5">
+              <div className="size-7 shrink-0 animate-pulse rounded-full bg-muted" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="h-3 w-2/3 animate-pulse rounded bg-muted" />
+                <div className="h-2.5 w-1/2 animate-pulse rounded bg-muted/70" />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {total === 0 && !loading && (
         <div className="px-3 py-8 text-center">
           <p className="text-sm font-medium text-foreground">No matches</p>

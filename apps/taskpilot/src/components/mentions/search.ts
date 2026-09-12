@@ -22,32 +22,77 @@ type RawCustomer = {
   hasPortalAccess: boolean;
 };
 
+const EMPTY: MentionSearchResult = { members: [], customers: [] };
+
+/** Short-lived client cache so typing backspace / re-opening @ feels instant. */
+const CACHE_TTL_MS = 30_000;
+const CACHE_MAX = 40;
+
+type CacheEntry = { at: number; result: MentionSearchResult };
+const searchCache = new Map<string, CacheEntry>();
+
+function cacheGet(key: string): MentionSearchResult | null {
+  const hit = searchCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    searchCache.delete(key);
+    return null;
+  }
+  return hit.result;
+}
+
+function cacheSet(key: string, result: MentionSearchResult) {
+  if (searchCache.size >= CACHE_MAX) {
+    const oldest = searchCache.keys().next().value;
+    if (oldest !== undefined) searchCache.delete(oldest);
+  }
+  searchCache.set(key, { at: Date.now(), result });
+}
+
+function mapMembers(rows: RawMember[]): MentionSuggestion[] {
+  return rows.map((x) => ({
+    type: "member" as const,
+    id: x.id,
+    label: x.displayName,
+    secondary: x.email || null,
+    avatarUrl: x.avatarUrl,
+  }));
+}
+
+function mapCustomers(rows: RawCustomer[]): MentionSuggestion[] {
+  return rows.map((x) => ({
+    type: "customer" as const,
+    id: x.id,
+    label: x.customerName,
+    secondary: x.companyName || x.email || null,
+    avatarUrl: null,
+    hasPortalAccess: x.hasPortalAccess,
+  }));
+}
+
 /** Server-backed search scoped to a task's workspace (preferred). */
 export function createTaskMentionSearch(taskId: string, limit = 6): MentionSearchFn {
   return async (query: string) => {
-    const res = await fetch(API.MENTION_SEARCH({ taskId, q: query, limit }));
+    const q = query.trim();
+    const cacheKey = `${taskId}|${limit}|${q.toLowerCase()}`;
+    const cached = cacheGet(cacheKey);
+    if (cached) return cached;
+
+    const res = await fetch(API.MENTION_SEARCH({ taskId, q, limit }));
+    if (!res.ok) return EMPTY;
     const data = (await res.json()) as {
       ok: boolean;
       members?: RawMember[];
       customers?: RawCustomer[];
     };
-    return {
-      members: (data.members ?? []).map((x) => ({
-        type: "member" as const,
-        id: x.id,
-        label: x.displayName,
-        secondary: x.email || null,
-        avatarUrl: x.avatarUrl,
-      })),
-      customers: (data.customers ?? []).map((x) => ({
-        type: "customer" as const,
-        id: x.id,
-        label: x.customerName,
-        secondary: x.companyName || x.email || null,
-        avatarUrl: null,
-        hasPortalAccess: x.hasPortalAccess,
-      })),
+    if (!data.ok) return EMPTY;
+
+    const result: MentionSearchResult = {
+      members: mapMembers(data.members ?? []),
+      customers: mapCustomers(data.customers ?? []),
     };
+    cacheSet(cacheKey, result);
+    return result;
   };
 }
 

@@ -3,9 +3,10 @@ import { getServerUser, getUserContext } from "@/lib/auth";
 import { canManageCustomers } from "@/lib/auth/roles";
 import { db } from "@/data/store";
 import { customers } from "@/db/schema";
-import { eq, and, isNull, isNotNull } from "drizzle-orm";
+import { eq, and, or, isNull, isNotNull, ilike, sql } from "drizzle-orm";
 import { createCustomerSchema } from "@/lib/validations";
 import { customerSearchFields } from "@/lib/search/search-fields";
+import { logAuditEvent } from "@/lib/audit/log";
 
 /**
  * GET /api/customers
@@ -15,6 +16,8 @@ import { customerSearchFields } from "@/lib/search/search-fields";
  * - search: Search by customer name, email, or company name
  * - isActive: Filter by active status (true/false)
  * - status: "removed" to list removed customers (owner/admin only)
+ * - page: Page number (optional, 1-indexed)
+ * - pageSize: Items per page (optional, max 100)
  */
 export async function GET(req: NextRequest) {
   const user = await getServerUser();
@@ -35,6 +38,8 @@ export async function GET(req: NextRequest) {
     const search = searchParams.get("search");
     const isActiveParam = searchParams.get("isActive");
     const status = searchParams.get("status");
+    const pageParam = searchParams.get("page");
+    const pageSizeParam = searchParams.get("pageSize") || searchParams.get("limit");
 
     // Build conditions array
     const conditions = [eq(customers.workspaceId, ctx.activeWorkspace.id)];
@@ -56,28 +61,65 @@ export async function GET(req: NextRequest) {
       conditions.push(eq(customers.isActive, isActiveParam === "true"));
     }
 
-    // Base query with workspace filter
-    let query = db
-      .select()
-      .from(customers)
-      .where(and(...conditions))
-      .orderBy(customers.customerName);
-
-    const result = await query;
-
-    // Filter by search if provided (client-side for simplicity)
-    let filteredResult = result;
-    if (search) {
-      const searchLower = search.toLowerCase();
-      filteredResult = result.filter(
-        (c) =>
-          c.customerName.toLowerCase().includes(searchLower) ||
-          c.email.toLowerCase().includes(searchLower) ||
-          (c.companyName && c.companyName.toLowerCase().includes(searchLower))
+    // Filter by search in SQL (indexed / ILIKE)
+    if (search && search.trim()) {
+      const s = `%${search.trim()}%`;
+      conditions.push(
+        or(
+          ilike(customers.customerName, s),
+          ilike(customers.email, s),
+          ilike(customers.companyName, s)
+        )!
       );
     }
 
-    return NextResponse.json({ ok: true, customers: filteredResult });
+    const whereClause = and(...conditions);
+
+    // If pagination requested or defaulting
+    if (pageParam || pageSizeParam) {
+      const page = Math.max(1, parseInt(pageParam || "1", 10));
+      const pageSize = Math.min(100, Math.max(1, parseInt(pageSizeParam || "50", 10)));
+      const offset = (page - 1) * pageSize;
+
+      const [customersList, countResult] = await Promise.all([
+        db
+          .select()
+          .from(customers)
+          .where(whereClause)
+          .orderBy(customers.customerName)
+          .limit(pageSize)
+          .offset(offset),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(customers)
+          .where(whereClause),
+      ]);
+
+      const total = countResult[0]?.count ?? 0;
+
+      return NextResponse.json({
+        ok: true,
+        customers: customersList,
+        total,
+        page,
+        pageSize,
+      });
+    }
+
+    // Unpaginated fallback (for full list exports / small lists)
+    const result = await db
+      .select()
+      .from(customers)
+      .where(whereClause)
+      .orderBy(customers.customerName);
+
+    return NextResponse.json({
+      ok: true,
+      customers: result,
+      total: result.length,
+      page: 1,
+      pageSize: result.length,
+    });
   } catch (e) {
     console.error("Error fetching customers:", e);
     return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
@@ -155,6 +197,18 @@ export async function POST(req: NextRequest) {
         updatedAt: now,
       })
       .returning();
+
+    if (inserted[0]) {
+      logAuditEvent({
+        orgId: ctx.activeWorkspace.orgId,
+        workspaceId: ctx.activeWorkspace.id,
+        actorUserId: user.id,
+        action: "customer.created",
+        entityType: "customer",
+        entityId: inserted[0].id,
+        meta: { customerName: inserted[0].customerName, companyName: inserted[0].companyName },
+      }).catch(() => {});
+    }
 
     return NextResponse.json({ ok: true, customer: inserted[0] }, { status: 201 });
   } catch (e) {

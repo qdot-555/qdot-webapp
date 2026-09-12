@@ -92,6 +92,10 @@ export const tasks = pgTable(
     index("idx_tasks_completed_at").on(t.completedAt),
     index("idx_tasks_recurrence_template").on(t.recurrenceTemplateId),
     index("idx_tasks_recurrence_type").on(t.recurrenceType),
+    index("idx_tasks_org_created_at").on(t.orgId, t.createdAt),
+    index("idx_tasks_org_completed_at").on(t.orgId, t.completedAt),
+    index("idx_tasks_board_created_at").on(t.boardId, t.createdAt),
+    index("idx_tasks_board_completed_at").on(t.boardId, t.completedAt),
   ]
 );
 
@@ -114,6 +118,9 @@ export const taskWorklogs = pgTable(
     index("idx_task_worklogs_workspace").on(t.workspaceId),
     index("idx_task_worklogs_author").on(t.authorUserId),
     index("idx_task_worklogs_started_at").on(t.startedAt),
+    index("idx_task_worklogs_org_started_at").on(t.orgId, t.startedAt),
+    index("idx_task_worklogs_workspace_started_at").on(t.workspaceId, t.startedAt),
+    index("idx_task_worklogs_author_started_at").on(t.authorUserId, t.startedAt),
   ]
 );
 
@@ -218,5 +225,7 @@ export const auditLog = pgTable(
     index("audit_org_idx").on(t.orgId),
     index("idx_audit_workspace").on(t.workspaceId),
     index("audit_entity_idx").on(t.entityType, t.entityId),
+    index("idx_audit_org_created_at").on(t.orgId, t.createdAt),
+    index("idx_audit_workspace_created_at").on(t.workspaceId, t.createdAt),
   ]
 );

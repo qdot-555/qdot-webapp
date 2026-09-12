@@ -1,27 +1,29 @@
 # Organization
 
-The **Organization** area is your company’s control center: profile, branches, setup steps, and links to team settings.
+**Organization Settings** is your company’s control center: profile, branches, team, customers, integrations, and setup steps.
 
-## Open organization settings
+## Open Organization Settings
 
-1. Open the **app drawer**.
-2. Choose **Organization**, or go to **Settings** → organization hub.
+1. Open the **workspace switcher** in the top bar. Each organization row has a **settings** gear — click it to open that organization’s settings. Your current workspace stays the same; only the settings page is scoped to that organization.
+2. Or open the **app drawer** and choose **Organization** (uses the currently active organization when you are in an org workspace).
+3. Or from personal **Settings**, use the link to Organization Settings for the active organization when available.
 
-You must be in an **organization workspace** (not only a personal workspace) to see these options.
+The Organization Settings sidebar shows the **organization name** so you always know which company you are configuring.
 
 ## Organization hub
 
-The hub typically includes:
+The hub is the home of Organization Settings. It typically includes:
 
 - **Company profile** — Legal name, contact details, branding, and tax IDs
 - **Branches and offices** — Departments or locations your org uses to group people and work
+- **Team and customers** — Invite members and manage customer profiles
 - **Setup wizard** — Checklist for new organizations (complete profile, invite team, create boards, etc.)
 
 If you are an **owner** or **admin**, work through the setup wizard when your company is new to TaskPilot.
 
 ## Company profile and PAN
 
-Open **Settings** → **Company / Organization Profile** (About tab).
+Open **Organization Settings** → **Company Profile** (About tab).
 
 - **Company PAN is required** to save the profile. Existing organizations without a PAN see a prompt when they open the page.
 - You may optionally **Verify PAN** (with consent) so TaskPilot confirms the legal name via Setu / the Income Tax department.

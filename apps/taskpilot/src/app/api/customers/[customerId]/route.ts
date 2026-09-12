@@ -8,6 +8,7 @@ import { updateCustomerSchema } from "@/lib/validations";
 import { customerSearchFields } from "@/lib/search/search-fields";
 import { listOpenCustomerTasks } from "@/lib/customers/open-tasks";
 import { actorDisplayName, postCustomerRemovedNotes } from "@/lib/customers/removal-notes";
+import { logAuditEvent } from "@/lib/audit/log";
 
 type RouteContext = { params: Promise<{ customerId: string }> };
 
@@ -146,6 +147,18 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       .where(eq(customers.id, customerId))
       .returning();
 
+    if (updated[0]) {
+      logAuditEvent({
+        orgId: ctx.activeWorkspace.orgId,
+        workspaceId: ctx.activeWorkspace.id,
+        actorUserId: user.id,
+        action: "customer.updated",
+        entityType: "customer",
+        entityId: customerId,
+        meta: { customerName: updated[0].customerName, companyName: updated[0].companyName },
+      }).catch(() => {});
+    }
+
     return NextResponse.json({ ok: true, customer: updated[0] });
   } catch (e) {
     console.error("Error updating customer:", e);
@@ -232,6 +245,16 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
       customerName: existing.customerName,
       actorName,
     });
+
+    logAuditEvent({
+      orgId: ctx.activeWorkspace.orgId,
+      workspaceId: ctx.activeWorkspace.id,
+      actorUserId: user.id,
+      action: "customer.deleted",
+      entityType: "customer",
+      entityId: customerId,
+      meta: { customerName: existing.customerName },
+    }).catch(() => {});
 
     return NextResponse.json({ ok: true, message: "Customer removed from the account" });
   } catch (e) {

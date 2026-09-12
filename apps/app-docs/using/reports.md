@@ -15,7 +15,7 @@ Use reports when you want answers like:
 2. Choose **Reports**.
 3. Pick the report you need from the cards on screen, or from the list on the left.
 
-You can also open **Team workload** from **Workload** in the drawer or from **Settings → Reports**. It is the same view either way.
+You can also open **Team workload** from **Workload** in the drawer or from **Organization Settings → Insights**. It is the same view either way.
 
 Reports use the **workspace shown in the top bar**. Switch workspaces if you need numbers for a different team or company.
 

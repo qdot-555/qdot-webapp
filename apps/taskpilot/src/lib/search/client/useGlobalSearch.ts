@@ -11,7 +11,10 @@ import {
 } from "@/lib/search/constants";
 import type { GlobalSearchResponse, SearchEntityType } from "@/lib/search/types";
 
-export function useGlobalSearch(query: string, types: SearchEntityType[] = ["customer", "member"]) {
+export function useGlobalSearch(
+  query: string,
+  types: SearchEntityType[] = ["task", "board", "customer", "member"]
+) {
   const [debouncedQuery, setDebouncedQuery] = useState("");
 
   useEffect(() => {

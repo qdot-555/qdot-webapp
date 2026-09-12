@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, Search, Users } from "lucide-react";
+import { Building2, CheckSquare, LayoutGrid, Search, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -34,6 +34,8 @@ const GROUP_META: Record<
   SearchEntityType,
   { label: string; icon: typeof Building2 }
 > = {
+  task: { label: "Tasks", icon: CheckSquare },
+  board: { label: "Boards", icon: LayoutGrid },
   customer: { label: "Customers", icon: Building2 },
   member: { label: "Employees", icon: Users },
 };

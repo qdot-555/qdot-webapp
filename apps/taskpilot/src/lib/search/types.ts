@@ -1,4 +1,4 @@
-export type SearchEntityType = "customer" | "member";
+export type SearchEntityType = "customer" | "member" | "task" | "board";
 
 export type SearchContext = {
   workspaceId: string;

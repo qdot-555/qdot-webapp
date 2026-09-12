@@ -40,6 +40,7 @@ import {
   validateTaskAssigneeIds,
 } from "@/lib/tasks/assignees";
 import { TASK_ASSIGNEES } from "@/config/task-assignees";
+import { logAuditEvent } from "@/lib/audit/log";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
@@ -491,6 +492,16 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       });
     }
 
+    logAuditEvent({
+      orgId: taskOrgId ?? null,
+      workspaceId: taskWorkspaceId ?? null,
+      actorUserId: user.id,
+      action: "task.updated",
+      entityType: "task",
+      entityId: taskId,
+      meta: { boardId, toColumnId },
+    }).catch(() => {});
+
     return NextResponse.json({ ok: true, columnId: toColumnId });
   } catch (e) {
     return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
@@ -538,6 +549,16 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ tas
     for (let i = 0; i < rows.length; i++) {
       await db.update(tasks).set({ position: i }).where(eq(tasks.id, rows[i].id));
     }
+
+    logAuditEvent({
+      orgId: access.task.orgId ?? null,
+      workspaceId: access.task.workspaceId ?? null,
+      actorUserId: user.id,
+      action: "task.deleted",
+      entityType: "task",
+      entityId: taskId,
+      meta: { columnId: fromColumnId },
+    }).catch(() => {});
 
     return NextResponse.json({ ok: true });
   } catch (e) {

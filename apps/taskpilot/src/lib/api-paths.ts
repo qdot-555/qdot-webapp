@@ -16,6 +16,13 @@ export const API = {
     "/api/company-profile/identity-verification/start",
   COMPANY_PROFILE_PAN_VERIFICATION_START:
     "/api/company-profile/pan-verification/start",
+  COMPANY_FEATURES: "/api/company-profile/features",
+  COMPANY_STATUTORY: "/api/company-profile/statutory",
+  COMPANY_GST_REGISTRATIONS: "/api/company-profile/gst-registrations",
+  COMPANY_GST_REGISTRATION: (id: string) =>
+    `/api/company-profile/gst-registrations/${id}`,
+  COMPANY_PRICE_LEVELS: "/api/company-profile/price-levels",
+  COMPANY_PRICE_LEVEL: (id: string) => `/api/company-profile/price-levels/${id}`,
   BOARDS: "/api/boards",
   BOARD: (id: string) => `/api/boards/${id}`,
   BOARD_CLONE: (boardId: string) => `/api/boards/${boardId}/clone`,

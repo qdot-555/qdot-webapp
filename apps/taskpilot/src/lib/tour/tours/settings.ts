@@ -1,4 +1,5 @@
 import type { TourDefinition } from "@/lib/tour/types";
+import { APP_ROUTES } from "@/lib/app-routes";
 
 function settingsPageTour(
   id: string,
@@ -6,16 +7,26 @@ function settingsPageTour(
   contentTourId: string,
   title: string,
   description: string,
-  includeSidebar = true
+  options?: { includeSidebar?: boolean; orgShell?: boolean }
 ): TourDefinition {
+  const includeSidebar = options?.includeSidebar ?? true;
+  const sidebarSelector = options?.orgShell
+    ? '[data-tour="org-settings-sidebar"]'
+    : '[data-tour="settings-sidebar"]';
+  const sidebarTitle = options?.orgShell
+    ? "Organization settings navigation"
+    : "Settings navigation";
+  const sidebarDescription = options?.orgShell
+    ? "Use the sidebar to move between organization settings — team, customers, company profile, and more."
+    : "Use the sidebar to move between your personal settings pages. Search finds any page by name.";
+
   const steps = includeSidebar
     ? [
         {
           id: `${id}-sidebar`,
-          element: '[data-tour="settings-sidebar"]',
-          title: "Settings navigation",
-          description:
-            "Use the sidebar to move between settings pages. Search finds any page by name.",
+          element: sidebarSelector,
+          title: sidebarTitle,
+          description: sidebarDescription,
           side: "right" as const,
         },
         {
@@ -41,14 +52,14 @@ function settingsPageTour(
 
 export const settingsHubTour: TourDefinition = {
   id: "settings.hub",
-  match: (pathname) => pathname === "/settings",
+  match: (pathname) => pathname === APP_ROUTES.SETTINGS,
   steps: [
     {
       id: "settings-sidebar",
       element: '[data-tour="settings-sidebar"]',
-      title: "Settings navigation",
+      title: "Personal settings",
       description:
-        "Manage your profile, invite teammates, and configure organization settings. Everything you need to run TaskPilot lives here.",
+        "Manage your profile and appearance here. Team, customers, and company configuration live under Organization Settings.",
       side: "right",
     },
     {
@@ -56,15 +67,38 @@ export const settingsHubTour: TourDefinition = {
       element: '[data-tour="settings-hero"]',
       title: "Settings hub",
       description:
-        "Browse all settings from this overview. Recommended items help you finish organization setup.",
+        "Browse your personal account settings from this overview.",
       side: "bottom",
     },
     {
       id: "settings-sections",
       element: '[data-tour="settings-sections"]',
-      title: "All settings",
+      title: "Account settings",
       description:
-        "Settings are grouped by area — account, organization, modules, and reports. Click any card to open it.",
+        "Open Personal Profile or Employee Profile from these cards.",
+      side: "top",
+    },
+  ],
+};
+
+export const settingsOrgHubTour: TourDefinition = {
+  id: "settings.organization.hub",
+  match: (pathname) => pathname === APP_ROUTES.ORG_SETTINGS_HUB,
+  steps: [
+    {
+      id: "org-settings-sidebar",
+      element: '[data-tour="org-settings-sidebar"]',
+      title: "Organization settings",
+      description:
+        "Configure the active organization — team, customers, structure, integrations, and more. Open this from the workspace switcher gear.",
+      side: "right",
+    },
+    {
+      id: "settings-page-content",
+      element: '[data-tour="settings-page-content"]',
+      title: "Organization hub",
+      description:
+        "Track setup progress and jump to team, customers, structure, or company profile.",
       side: "top",
     },
   ],
@@ -72,7 +106,7 @@ export const settingsHubTour: TourDefinition = {
 
 export const settingsProfileTour = settingsPageTour(
   "settings.profile",
-  "/settings/profile",
+  APP_ROUTES.SETTINGS_PROFILE,
   "settings-page-content",
   "Personal profile",
   "Update your avatar, contact details, identity verification, and bank information."
@@ -80,66 +114,64 @@ export const settingsProfileTour = settingsPageTour(
 
 export const settingsPasswordTour = settingsPageTour(
   "settings.password",
-  "/settings/password",
+  APP_ROUTES.ORG_CREDENTIALS,
   "settings-page-content",
   "Credential manager",
-  "Store usernames and passwords for external apps (portals, vendors, government sites) in one secure place. Organization owners and admins can add, edit, and export credentials for the team."
+  "Store usernames and passwords for external apps (portals, vendors, government sites) in one secure place. Organization owners and admins can add, edit, and export credentials for the team.",
+  { orgShell: true }
 );
 
 export const settingsEmployeeProfileTour = settingsPageTour(
   "settings.employee-profile",
-  "/settings/employee-profile",
+  APP_ROUTES.SETTINGS_EMPLOYEE_PROFILE,
   "settings-page-content",
   "Employee profile",
   "Manage employment details, role metadata, and HR information."
 );
 
-export const settingsOrganizationHubTour = settingsPageTour(
-  "settings.organization.hub",
-  "/settings/organization/hub",
-  "settings-page-content",
-  "Organization hub",
-  "Track setup progress and organization health at a glance."
-);
-
 export const settingsOrganizationTour = settingsPageTour(
   "settings.organization",
-  "/settings/organization",
+  APP_ROUTES.ORG_COMPANY_PROFILE,
   "settings-page-content",
   "Company profile",
-  "Configure legal name, registration, addresses, and branch details."
+  "Configure legal name, registration, addresses, and branch details.",
+  { orgShell: true }
 );
 
 export const settingsOrganizationSetupTour = settingsPageTour(
   "settings.organization.setup",
-  "/settings/organization/setup",
+  APP_ROUTES.ORG_SETUP,
   "settings-page-content",
   "Organization setup",
-  "Follow the setup wizard to configure structure, invites, and company details."
+  "Follow the setup wizard to configure structure, invites, and company details.",
+  { orgShell: true }
 );
 
 export const settingsOrganizationStructureTour = settingsPageTour(
   "settings.organization-structure",
-  "/settings/organization-structure",
+  APP_ROUTES.ORG_STRUCTURE,
   "settings-page-content",
   "Organization structure",
-  "Manage departments, offices, branches, and your team hierarchy."
+  "Manage departments, offices, branches, and your team hierarchy.",
+  { orgShell: true }
 );
 
 export const settingsTeamTour = settingsPageTour(
   "settings.team",
-  "/settings/team",
+  APP_ROUTES.ORG_TEAM,
   "settings-page-content",
   "Team management",
-  "Invite members, manage roles, and configure branch assignments for your organization."
+  "Invite members, manage roles, and configure branch assignments for your organization.",
+  { orgShell: true }
 );
 
 export const settingsCustomersTour = settingsPageTour(
   "settings.customers",
-  "/settings/customers",
+  APP_ROUTES.ORG_CUSTOMERS,
   "settings-page-content",
   "Customer management",
-  "Add customers, link contacts, and invite them to the customer portal."
+  "Add customers, link contacts, and invite them to the customer portal.",
+  { orgShell: true }
 );
 
 function wipModuleTour(
@@ -153,7 +185,8 @@ function wipModuleTour(
     pathname,
     "settings-wip-content",
     title,
-    `${description} Full controls are coming in an upcoming release.`
+    `${description} Full controls are coming in an upcoming release.`,
+    { orgShell: true }
   );
 }
 
@@ -200,12 +233,15 @@ export const settingsBillingTour = wipModuleTour(
   "You will configure invoices, plans, and payment settings here."
 );
 
+/** @deprecated Use settingsOrgHubTour — kept as alias for any external imports */
+export const settingsOrganizationHubTour = settingsOrgHubTour;
+
 export const allSettingsTours: TourDefinition[] = [
   settingsHubTour,
   settingsProfileTour,
   settingsPasswordTour,
   settingsEmployeeProfileTour,
-  settingsOrganizationHubTour,
+  settingsOrgHubTour,
   settingsOrganizationTour,
   settingsOrganizationSetupTour,
   settingsOrganizationStructureTour,

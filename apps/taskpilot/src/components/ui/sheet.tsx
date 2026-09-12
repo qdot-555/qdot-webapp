@@ -4,6 +4,7 @@ import * as React from "react"
 import * as SheetPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 
+import { isMentionPopupTarget } from "@/lib/mentions/popup"
 import { cn } from "@/lib/utils"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -49,6 +50,8 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  onInteractOutside,
+  onPointerDownOutside,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
@@ -73,6 +76,14 @@ function SheetContent({
           className
         )}
         {...props}
+        onInteractOutside={(e) => {
+          if (isMentionPopupTarget(e.target)) e.preventDefault()
+          onInteractOutside?.(e)
+        }}
+        onPointerDownOutside={(e) => {
+          if (isMentionPopupTarget(e.target)) e.preventDefault()
+          onPointerDownOutside?.(e)
+        }}
       >
         {children}
         {showCloseButton && (

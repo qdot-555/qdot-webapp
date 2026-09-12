@@ -126,7 +126,7 @@ export async function GET(req: NextRequest) {
 
 ## Protected Routes
 
-Routes requiring authentication use Next.js middleware and server-side checks:
+Routes requiring authentication use the Next.js proxy and server-side checks:
 
 ```typescript
 // Server component protection

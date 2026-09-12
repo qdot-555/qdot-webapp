@@ -60,12 +60,14 @@ export const insightTopics: HelpTopic[] = [
     id: "files",
     question: "Where do files uploaded to tasks go?",
     answer:
-      "Owners and admins can browse them in Files, foldered by customer and by Indian financial year, and you can jump straight in from a task or a customer's profile. Files is behind a feature switch, so it only appears where the deployment has it turned on.",
+      "Owners and admins can browse them in File Explorer, foldered by customer and by Indian financial year, and you can jump straight in from a task or a customer's profile. File Explorer is behind a feature switch, so it only appears where the deployment has it turned on.",
     href: APP_ROUTES.FILES,
-    linkLabel: "Open Files",
+    linkLabel: "Open File Explorer",
     keywords: [
       "file",
       "files",
+      "file explorer",
+      "explorer",
       "upload",
       "attachment",
       "document",

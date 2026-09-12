@@ -24,6 +24,7 @@ import {
   validateTaskAssigneeIds,
 } from "@/lib/tasks/assignees";
 import { TASK_ASSIGNEES } from "@/config/task-assignees";
+import { logAuditEvent } from "@/lib/audit/log";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
@@ -333,6 +334,18 @@ export async function POST(req: NextRequest) {
       } catch (err) {
         console.error("[Tasks] Failed to sync description mentions:", err);
       }
+    }
+
+    if (task) {
+      logAuditEvent({
+        orgId: effectiveOrgId,
+        workspaceId: effectiveWorkspaceId,
+        actorUserId: user.id,
+        action: "task.created",
+        entityType: "task",
+        entityId: task.id,
+        meta: { title: task.title, boardId },
+      }).catch(() => {});
     }
 
     return NextResponse.json({

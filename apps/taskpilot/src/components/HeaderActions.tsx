@@ -21,6 +21,7 @@ import { HeaderToolbarGroup } from "@/components/layout/HeaderToolbar";
 import { useProductTour } from "@/components/tour/ProductTourProvider";
 import { formatDisplayName } from "@/lib/format-display-name";
 import { cn } from "@/lib/utils";
+import { APP_ROUTES } from "@/lib/app-routes";
 
 interface HeaderActionsProps {
   userName: string;
@@ -139,7 +140,7 @@ export default function HeaderActions({
               </a>
             </DropdownMenuItem>
             <DropdownMenuItem asChild className="cursor-pointer">
-              <Link href="/settings">
+              <Link href={APP_ROUTES.SETTINGS}>
                 <Settings className="mr-2 h-4 w-4" aria-hidden />
                 <span>Settings</span>
               </Link>
