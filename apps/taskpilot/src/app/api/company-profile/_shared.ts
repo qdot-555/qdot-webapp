@@ -3,7 +3,7 @@
  */
 
 import { db } from "@/data/store";
-import { companyProfiles } from "@/db/schema";
+import { companyProfiles, organizations } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
 export const companyProfileIdSelect = {
@@ -36,6 +36,35 @@ export async function getPrimaryCompanyProfile(orgId: string) {
   return row ?? null;
 }
 
+export async function getOrCreatePrimaryCompanyProfile(orgId: string) {
+  if (!orgId) return null;
+  let row = await getPrimaryCompanyProfile(orgId);
+  if (row) return row;
+
+  const orgRow = (
+    await db
+      .select({ name: organizations.name })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1)
+  )[0];
+
+  const defaultName = orgRow?.name?.trim() || "My Company";
+  const now = new Date();
+
+  await db
+    .insert(companyProfiles)
+    .values({
+      orgId,
+      companyName: defaultName,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing();
+
+  row = await getPrimaryCompanyProfile(orgId);
+  return row ?? null;
+}
 export function emptyToNull(value: string | null | undefined): string | null {
   if (value === undefined || value === null) return null;
   const trimmed = value.trim();

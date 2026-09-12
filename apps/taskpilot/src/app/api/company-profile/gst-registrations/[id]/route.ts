@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { getServerUser, getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { companyGstRegistrations, companyProfiles } from "@/db/schema";
 import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
 import { gstRegistrationSchema } from "@/lib/validations/company-statutory";
-import { emptyToNull, getPrimaryCompanyProfile } from "../../_shared";
+import { emptyToNull, getOrCreatePrimaryCompanyProfile } from "../../_shared";
 
 const gstSelect = {
   id: companyGstRegistrations.id,
@@ -133,7 +133,7 @@ export async function PATCH(
   }
 
   try {
-    const profile = await getPrimaryCompanyProfile(orgId);
+    const profile = await getOrCreatePrimaryCompanyProfile(orgId);
     if (!profile) {
       return NextResponse.json(
         { ok: false, error: "Company profile not found" },
@@ -148,7 +148,10 @@ export async function PATCH(
         .where(
           and(
             eq(companyGstRegistrations.id, id),
-            eq(companyGstRegistrations.companyProfileId, profile.id)
+            or(
+              eq(companyGstRegistrations.companyProfileId, profile.id),
+              eq(companyGstRegistrations.orgId, orgId)
+            )
           )
         )
         .limit(1)
@@ -239,7 +242,7 @@ export async function DELETE(
   const { id } = await params;
 
   try {
-    const profile = await getPrimaryCompanyProfile(orgId);
+    const profile = await getOrCreatePrimaryCompanyProfile(orgId);
     if (!profile) {
       return NextResponse.json(
         { ok: false, error: "Company profile not found" },
@@ -254,7 +257,10 @@ export async function DELETE(
         .where(
           and(
             eq(companyGstRegistrations.id, id),
-            eq(companyGstRegistrations.companyProfileId, profile.id)
+            or(
+              eq(companyGstRegistrations.companyProfileId, profile.id),
+              eq(companyGstRegistrations.orgId, orgId)
+            )
           )
         )
         .limit(1)

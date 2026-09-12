@@ -10,7 +10,7 @@ import {
   normalizeCompanyFeatures,
   DEFAULT_COMPANY_FEATURES,
 } from "@/lib/company/statutory";
-import { getPrimaryCompanyProfile } from "../_shared";
+import { getPrimaryCompanyProfile, getOrCreatePrimaryCompanyProfile } from "../_shared";
 
 export async function GET() {
   const user = await getServerUser();
@@ -77,7 +77,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    const existing = await getPrimaryCompanyProfile(orgId);
+    const existing = await getOrCreatePrimaryCompanyProfile(orgId);
     if (!existing) {
       return NextResponse.json(
         {

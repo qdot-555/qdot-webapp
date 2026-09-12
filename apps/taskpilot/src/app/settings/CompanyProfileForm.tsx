@@ -397,6 +397,7 @@ export default function CompanyProfileForm() {
     reset,
     watch,
     setValue,
+    setError,
     control,
     formState: { errors, isSubmitting, isDirty },
   } = useForm<CompanyProfileFormValues>({
@@ -550,6 +551,15 @@ export default function CompanyProfileForm() {
   }, [reset]);
 
   const onSubmit = async (values: CompanyProfileFormValues) => {
+    if (!isVerified && (!values.companyName || values.companyName.trim().length === 0)) {
+      setError("companyName", {
+        type: "manual",
+        message: "Company name is required",
+      });
+      toast.error("Company name is required");
+      return;
+    }
+
     try {
       // companyName / tradeName / address / gstNumber are server-managed once
       // GST identity is verified. panNumber is locked once PAN is verified.
@@ -1044,6 +1054,67 @@ export default function CompanyProfileForm() {
                     </AlertDescription>
                   </Alert>
                 )}
+
+                {/* Company Name & Legal Identity */}
+                <Card className="p-5 space-y-5">
+                  <div>
+                    <h4 className="font-semibold text-base">
+                      Company Name &amp; Identity
+                    </h4>
+                    <p className="text-sm text-muted-foreground mt-1">
+                      Legal registered name and trade name of your business.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="companyName">
+                      Company name <span className="text-destructive">*</span>
+                    </Label>
+                    <Input
+                      id="companyName"
+                      placeholder="e.g. Acme Technologies Pvt Ltd"
+                      {...register("companyName")}
+                      disabled={isSubmitting || (isVerified && !isReVerifying)}
+                      aria-invalid={Boolean(errors.companyName)}
+                    />
+                    {errors.companyName ? (
+                      <p className="text-xs text-destructive">
+                        {errors.companyName.message}
+                      </p>
+                    ) : isVerified && !isReVerifying ? (
+                      <p className="text-xs text-muted-foreground">
+                        Auto-filled from your verified GSTIN identity. Click Re-verify under Verified GSTIN to update.
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        The legal registered name of your organization.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="tradeName">Trade name</Label>
+                    <Input
+                      id="tradeName"
+                      placeholder="e.g. Acme Tech (optional)"
+                      {...register("tradeName")}
+                      disabled={isSubmitting || (isVerified && !isReVerifying)}
+                    />
+                    {errors.tradeName ? (
+                      <p className="text-xs text-destructive">
+                        {errors.tradeName.message}
+                      </p>
+                    ) : isVerified && !isReVerifying ? (
+                      <p className="text-xs text-muted-foreground">
+                        Auto-filled from your verified GSTIN identity.
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        The trade or brand name if different from legal company name.
+                      </p>
+                    )}
+                  </div>
+                </Card>
 
                 {/* Company PAN — verified state */}
                 {isPanVerified && !isReVerifyingPan && (

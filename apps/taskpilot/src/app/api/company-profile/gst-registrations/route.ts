@@ -7,7 +7,7 @@ import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
 import { gstRegistrationSchema } from "@/lib/validations/company-statutory";
 import { extractStateFromGstin } from "@/lib/location/gst-state-codes";
-import { emptyToNull, getPrimaryCompanyProfile } from "../_shared";
+import { emptyToNull, getPrimaryCompanyProfile, getOrCreatePrimaryCompanyProfile } from "../_shared";
 
 const gstSelect = {
   id: companyGstRegistrations.id,
@@ -201,12 +201,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const profile = await getPrimaryCompanyProfile(orgId);
+    const profile = await getOrCreatePrimaryCompanyProfile(orgId);
     if (!profile) {
       return NextResponse.json(
         {
           ok: false,
-          error: "Create a company profile first before adding GST registrations.",
+          error: "Could not initialize company profile for organization.",
         },
         { status: 400 }
       );
