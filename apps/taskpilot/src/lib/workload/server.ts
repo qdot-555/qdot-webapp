@@ -574,6 +574,42 @@ export async function fetchWorkloadForWorkspace(params: {
   });
 
   const trendResult = await db.execute<SqlTrendRow>(sql`
+    WITH date_buckets AS (
+      SELECT generate_series(
+        ${rangeStartIso}::timestamptz,
+        ${trendEndIso}::timestamptz,
+        ${intervalSql}::interval
+      ) AS bucket_start
+    ),
+    created_agg AS (
+      SELECT
+        date_bin(${intervalSql}::interval, t.created_at, ${rangeStartIso}::timestamptz) AS bucket_start,
+        COUNT(*)::int AS created_tasks
+      FROM tasks t
+      INNER JOIN boards b ON b.id = t.board_id
+      WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        ${boardFilter}
+        ${assigneeExistsFilter}
+        ${priorityFilter}
+        AND t.created_at >= ${rangeStartIso}::timestamptz
+        AND t.created_at <= ${trendEndIso}::timestamptz
+      GROUP BY 1
+    ),
+    completed_agg AS (
+      SELECT
+        date_bin(${intervalSql}::interval, t.completed_at, ${rangeStartIso}::timestamptz) AS bucket_start,
+        COUNT(*)::int AS completed_tasks
+      FROM tasks t
+      INNER JOIN boards b ON b.id = t.board_id
+      WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        ${boardFilter}
+        ${assigneeExistsFilter}
+        ${priorityFilter}
+        AND t.completed_at IS NOT NULL
+        AND t.completed_at >= ${rangeStartIso}::timestamptz
+        AND t.completed_at <= ${trendEndIso}::timestamptz
+      GROUP BY 1
+    )
     SELECT
       gs.bucket_start::text AS bucket_start,
       (
@@ -600,34 +636,11 @@ export async function fetchWorkloadForWorkspace(params: {
           AND t.due_date IS NOT NULL
           AND t.due_date < gs.bucket_start + ${intervalSql}::interval
       ) AS overdue_tasks,
-      (
-        SELECT COUNT(*)::int
-        FROM tasks t
-        INNER JOIN boards b ON b.id = t.board_id
-        WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-          ${boardFilter}
-          ${assigneeExistsFilter}
-          ${priorityFilter}
-          AND t.completed_at IS NOT NULL
-          AND t.completed_at >= gs.bucket_start
-          AND t.completed_at < gs.bucket_start + ${intervalSql}::interval
-      ) AS completed_tasks,
-      (
-        SELECT COUNT(*)::int
-        FROM tasks t
-        INNER JOIN boards b ON b.id = t.board_id
-        WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-          ${boardFilter}
-          ${assigneeExistsFilter}
-          ${priorityFilter}
-          AND t.created_at >= gs.bucket_start
-          AND t.created_at < gs.bucket_start + ${intervalSql}::interval
-      ) AS created_tasks
-    FROM generate_series(
-      ${rangeStartIso}::timestamptz,
-      ${trendEndIso}::timestamptz,
-      ${intervalSql}::interval
-    ) AS gs(bucket_start)
+      COALESCE(comp.completed_tasks, 0)::int AS completed_tasks,
+      COALESCE(c.created_tasks, 0)::int AS created_tasks
+    FROM date_buckets gs
+    LEFT JOIN created_agg c ON c.bucket_start = gs.bucket_start
+    LEFT JOIN completed_agg comp ON comp.bucket_start = gs.bucket_start
     ORDER BY gs.bucket_start ASC
   `);
   const trendSeries = (Array.from(trendResult) as unknown as SqlTrendRow[]).map((row) => ({
@@ -639,47 +652,105 @@ export async function fetchWorkloadForWorkspace(params: {
     createdTasks: Number(row.created_tasks),
   }));
 
-  const timeSummaryResult = await db.execute<SqlTimeSummaryRow>(sql`
-    SELECT
-      COALESCE(SUM(w.minutes_spent), 0)::int AS total_logged_minutes,
-      COUNT(w.id)::int AS worklog_count,
-      COUNT(DISTINCT w.task_id)::int AS task_count_with_logged_time
-    FROM task_worklogs w
-    INNER JOIN tasks t ON t.id = w.task_id
-    INNER JOIN boards b ON b.id = t.board_id
-    WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-      ${boardFilter}
-      ${assigneeExistsFilter}
-      ${priorityFilter}
-      AND w.started_at >= ${rangeStartIso}::timestamptz
-      AND w.started_at <= ${timeTrendEndIso}::timestamptz
-  `);
+  const [timeSummaryResult, timeAssigneeResult, timeTrendResult, timeTopTasksResult] = await Promise.all([
+    db.execute<SqlTimeSummaryRow>(sql`
+      SELECT
+        COALESCE(SUM(w.minutes_spent), 0)::int AS total_logged_minutes,
+        COUNT(w.id)::int AS worklog_count,
+        COUNT(DISTINCT w.task_id)::int AS task_count_with_logged_time
+      FROM task_worklogs w
+      INNER JOIN tasks t ON t.id = w.task_id
+      INNER JOIN boards b ON b.id = t.board_id
+      WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        ${boardFilter}
+        ${assigneeExistsFilter}
+        ${priorityFilter}
+        AND w.started_at >= ${rangeStartIso}::timestamptz
+        AND w.started_at <= ${timeTrendEndIso}::timestamptz
+    `),
+
+    db.execute<SqlTimeAssigneeAggRow>(sql`
+      SELECT
+        w.author_user_id::text AS user_id,
+        p.display_name AS display_name,
+        p.avatar_url AS avatar_url,
+        COALESCE(SUM(w.minutes_spent), 0)::int AS logged_minutes,
+        COUNT(w.id)::int AS worklog_count
+      FROM task_worklogs w
+      INNER JOIN tasks t ON t.id = w.task_id
+      INNER JOIN boards b ON b.id = t.board_id
+      LEFT JOIN profiles p ON p.user_id = w.author_user_id
+      WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        ${boardFilter}
+        ${assigneeExistsFilter}
+        ${priorityFilter}
+        AND w.started_at >= ${rangeStartIso}::timestamptz
+        AND w.started_at <= ${timeTrendEndIso}::timestamptz
+      GROUP BY w.author_user_id, p.display_name, p.avatar_url
+      ORDER BY logged_minutes DESC, worklog_count DESC, p.display_name ASC
+    `),
+
+    db.execute<SqlTimeTrendRow>(sql`
+      WITH date_buckets AS (
+        SELECT generate_series(
+          ${rangeStartIso}::timestamptz,
+          ${timeTrendEndIso}::timestamptz,
+          ${intervalSql}::interval
+        ) AS bucket_start
+      ),
+      worklog_agg AS (
+        SELECT
+          date_bin(${intervalSql}::interval, w.started_at, ${rangeStartIso}::timestamptz) AS bucket_start,
+          COALESCE(SUM(w.minutes_spent), 0)::int AS logged_minutes
+        FROM task_worklogs w
+        INNER JOIN tasks t ON t.id = w.task_id
+        INNER JOIN boards b ON b.id = t.board_id
+        WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+          ${boardFilter}
+          ${assigneeExistsFilter}
+          ${priorityFilter}
+          AND w.started_at >= ${rangeStartIso}::timestamptz
+          AND w.started_at <= ${timeTrendEndIso}::timestamptz
+        GROUP BY 1
+      )
+      SELECT
+        gs.bucket_start::text AS bucket_start,
+        COALESCE(wa.logged_minutes, 0)::int AS logged_minutes
+      FROM date_buckets gs
+      LEFT JOIN worklog_agg wa ON wa.bucket_start = gs.bucket_start
+      ORDER BY gs.bucket_start ASC
+    `),
+
+    db.execute<SqlTimeTaskRow>(sql`
+      SELECT
+        t.id::text AS task_id,
+        t.title AS task_title,
+        b.id::text AS board_id,
+        b.name AS board_name,
+        COALESCE(SUM(w.minutes_spent), 0)::int AS logged_minutes,
+        COUNT(w.id)::int AS worklog_count,
+        MAX(w.started_at)::text AS last_logged_at
+      FROM task_worklogs w
+      INNER JOIN tasks t ON t.id = w.task_id
+      INNER JOIN boards b ON b.id = t.board_id
+      WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        ${boardFilter}
+        ${assigneeExistsFilter}
+        ${priorityFilter}
+        AND w.started_at >= ${rangeStartIso}::timestamptz
+        AND w.started_at <= ${timeTrendEndIso}::timestamptz
+      GROUP BY t.id, t.title, b.id, b.name
+      ORDER BY logged_minutes DESC, worklog_count DESC, MAX(w.started_at) DESC
+      LIMIT 8
+    `),
+  ]);
+
   const timeSummaryRow = (Array.from(timeSummaryResult)[0] as SqlTimeSummaryRow | undefined) ?? {
     total_logged_minutes: 0,
     worklog_count: 0,
     task_count_with_logged_time: 0,
   };
 
-  const timeAssigneeResult = await db.execute<SqlTimeAssigneeAggRow>(sql`
-    SELECT
-      w.author_user_id::text AS user_id,
-      p.display_name AS display_name,
-      p.avatar_url AS avatar_url,
-      COALESCE(SUM(w.minutes_spent), 0)::int AS logged_minutes,
-      COUNT(w.id)::int AS worklog_count
-    FROM task_worklogs w
-    INNER JOIN tasks t ON t.id = w.task_id
-    INNER JOIN boards b ON b.id = t.board_id
-    LEFT JOIN profiles p ON p.user_id = w.author_user_id
-    WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-      ${boardFilter}
-      ${assigneeExistsFilter}
-      ${priorityFilter}
-      AND w.started_at >= ${rangeStartIso}::timestamptz
-      AND w.started_at <= ${timeTrendEndIso}::timestamptz
-    GROUP BY w.author_user_id, p.display_name, p.avatar_url
-    ORDER BY logged_minutes DESC, worklog_count DESC, p.display_name ASC
-  `);
   const timeAssignees: WorkloadTimeAssigneeRow[] = (
     Array.from(timeAssigneeResult) as unknown as SqlTimeAssigneeAggRow[]
   ).map((row) => ({
@@ -690,28 +761,6 @@ export async function fetchWorkloadForWorkspace(params: {
     worklogCount: Number(row.worklog_count ?? 0),
   }));
 
-  const timeTrendResult = await db.execute<SqlTimeTrendRow>(sql`
-    SELECT
-      gs.bucket_start::text AS bucket_start,
-      (
-        SELECT COALESCE(SUM(w.minutes_spent), 0)::int
-        FROM task_worklogs w
-        INNER JOIN tasks t ON t.id = w.task_id
-        INNER JOIN boards b ON b.id = t.board_id
-        WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-          ${boardFilter}
-          ${assigneeExistsFilter}
-          ${priorityFilter}
-          AND w.started_at >= gs.bucket_start
-          AND w.started_at < gs.bucket_start + ${intervalSql}::interval
-      ) AS logged_minutes
-    FROM generate_series(
-      ${rangeStartIso}::timestamptz,
-      ${timeTrendEndIso}::timestamptz,
-      ${intervalSql}::interval
-    ) AS gs(bucket_start)
-    ORDER BY gs.bucket_start ASC
-  `);
   const timeTrendSeries: WorkloadTimeTrendPoint[] = (
     Array.from(timeTrendResult) as unknown as SqlTimeTrendRow[]
   ).map((row) => ({
@@ -720,28 +769,6 @@ export async function fetchWorkloadForWorkspace(params: {
     loggedMinutes: Number(row.logged_minutes ?? 0),
   }));
 
-  const timeTopTasksResult = await db.execute<SqlTimeTaskRow>(sql`
-    SELECT
-      t.id::text AS task_id,
-      t.title AS task_title,
-      b.id::text AS board_id,
-      b.name AS board_name,
-      COALESCE(SUM(w.minutes_spent), 0)::int AS logged_minutes,
-      COUNT(w.id)::int AS worklog_count,
-      MAX(w.started_at)::text AS last_logged_at
-    FROM task_worklogs w
-    INNER JOIN tasks t ON t.id = w.task_id
-    INNER JOIN boards b ON b.id = t.board_id
-    WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-      ${boardFilter}
-      ${assigneeExistsFilter}
-      ${priorityFilter}
-      AND w.started_at >= ${rangeStartIso}::timestamptz
-      AND w.started_at <= ${timeTrendEndIso}::timestamptz
-    GROUP BY t.id, t.title, b.id, b.name
-    ORDER BY logged_minutes DESC, worklog_count DESC, MAX(w.started_at) DESC
-    LIMIT 8
-  `);
   const timeTopTasks: WorkloadTimeTaskRow[] = (
     Array.from(timeTopTasksResult) as unknown as SqlTimeTaskRow[]
   ).map((row) => ({

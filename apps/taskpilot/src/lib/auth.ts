@@ -1,5 +1,6 @@
 import { createSupabaseServer } from "./supabase/server";
 import { cache } from "react";
+import { headers } from "next/headers";
 import { db } from "@/data/store";
 import { profiles, workspaces, memberships, organizations } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
@@ -10,6 +11,9 @@ import {
   type OrgMembershipRole,
 } from "./auth/roles";
 import { sessionNeedsMfaChallenge } from "./auth/mfa";
+
+/** Must match `WORKSPACE_HEADER_NAME` in workspace-middleware (avoid circular import). */
+const WORKSPACE_HEADER_NAME = "X-Workspace-Id";
 
 export { canAccessOrgReports, canAccessFileExplorer, canViewAllTasks };
 export type { OrgMembershipRole };
@@ -187,18 +191,28 @@ const getUserContextCached = cache(async function getUserContextImpl(): Promise<
 
   const profile = profileRows[0] || null;
 
-  // Get active workspace details if profile has one
+  // Prefer request-scoped workspace override (Organization Settings can target
+  // an org without switching the profile's active workspace).
+  let requestWorkspaceId: string | null = null;
+  try {
+    const headerList = await headers();
+    requestWorkspaceId = headerList.get(WORKSPACE_HEADER_NAME);
+  } catch {
+    // headers() unavailable outside a request context
+  }
+
+  const workspaceIdToUse = requestWorkspaceId || profile?.activeWorkspaceId || null;
+
   let activeWorkspace: UserContext["activeWorkspace"] = null;
 
-  if (profile?.activeWorkspaceId) {
-    const workspaceData = await getWorkspaceWithRole(user.id, profile.activeWorkspaceId);
+  if (workspaceIdToUse) {
+    const workspaceData = await getWorkspaceWithRole(user.id, workspaceIdToUse);
     if (workspaceData) {
-      // Map WorkspaceContext to activeWorkspace format
       activeWorkspace = {
         id: workspaceData.workspaceId,
         type: workspaceData.workspaceType,
         name: workspaceData.workspaceName,
-        slug: null, // Slug not returned by getWorkspaceWithRole
+        slug: null,
         role: workspaceData.role,
         orgId: workspaceData.orgId,
       };

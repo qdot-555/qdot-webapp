@@ -1,6 +1,6 @@
 import { SettingsPageLayout } from "@/components/settings";
 import { Building2 } from "lucide-react";
-import CompanyProfileForm from "../CompanyProfileForm";
+import CompanyProfileForm from "../../CompanyProfileForm";
 
 export default function OrganizationSettingsPage() {
   return (

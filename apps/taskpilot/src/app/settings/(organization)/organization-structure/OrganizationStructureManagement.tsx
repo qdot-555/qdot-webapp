@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion";
 import { Building2, AlertCircle, ArrowLeft, CheckCircle2, ArrowRight } from "lucide-react";
-import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
+import { useOrganizationSettingsScope } from "@/components/settings/OrganizationSettingsScope";
 import { useBranches } from "@/lib/hooks/useBranches";
 import { fadeInUp } from "@/lib/animations";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -155,8 +155,7 @@ function WizardReturnBanner({
 // ============================================================================
 
 export default function OrganizationStructureManagement() {
-  const [showCreateOrgDialog, setShowCreateOrgDialog] = useState(false);
-  const { data, isLoading, error } = useWorkspaces();
+  const { orgId } = useOrganizationSettingsScope();
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -177,67 +176,6 @@ export default function OrganizationStructureManagement() {
     const qs = p.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }, [pathname, router, searchParams]);
-
-  if (isLoading) {
-    return <LoadingSkeleton />;
-  }
-
-  if (error) {
-    return (
-      <motion.div
-        variants={fadeInUp}
-        initial="hidden"
-        animate="visible"
-        className="flex flex-col items-center justify-center py-16 text-center"
-      >
-        <AlertCircle className="h-8 w-8 text-destructive mb-4" />
-        <h3 className="text-lg font-semibold mb-2">Failed to load workspace</h3>
-        <p className="text-muted-foreground">
-          {error instanceof Error ? error.message : "An error occurred"}
-        </p>
-      </motion.div>
-    );
-  }
-
-  // Find workspaces
-  const workspaces = data?.workspaces || [];
-  const activeWorkspace = workspaces.find((w) => w.id === data?.activeWorkspaceId);
-  const hasOrganization = workspaces.some((w) => w.type === "organization");
-
-  // No organization exists
-  if (!hasOrganization) {
-    return (
-      <>
-        <NoOrganization onCreateOrg={() => setShowCreateOrgDialog(true)} />
-        <CreateOrganizationDialog
-          open={showCreateOrgDialog}
-          onOpenChange={setShowCreateOrgDialog}
-        />
-      </>
-    );
-  }
-
-  // Personal workspace is active
-  if (activeWorkspace?.type === "personal") {
-    return (
-      <>
-        <PersonalWorkspaceMessage
-          onCreateOrg={() => setShowCreateOrgDialog(true)}
-          hasOrganization={hasOrganization}
-        />
-        <CreateOrganizationDialog
-          open={showCreateOrgDialog}
-          onOpenChange={setShowCreateOrgDialog}
-        />
-      </>
-    );
-  }
-
-  // Organization workspace is active
-  const orgId = activeWorkspace?.orgId;
-  if (!orgId) {
-    return <NoOrganization onCreateOrg={() => setShowCreateOrgDialog(true)} />;
-  }
 
   return (
     <div>

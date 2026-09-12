@@ -5,6 +5,9 @@
 
 import { API_ERRORS } from "@/lib/constants";
 
+/** Must match `WORKSPACE_HEADER_NAME` in workspace-middleware (avoid importing server modules). */
+const WORKSPACE_HEADER_NAME = "X-Workspace-Id";
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -17,6 +20,33 @@ export class ApiError extends Error {
 }
 
 type ApiResponseBody = { ok?: boolean; error?: string; [key: string]: unknown };
+
+/**
+ * Optional per-request workspace for Organization Settings when the active
+ * workspace must stay unchanged (e.g. editing Org B while working in Org A).
+ */
+let workspaceIdOverride: string | null = null;
+
+export function setApiWorkspaceOverride(workspaceId: string | null): void {
+  workspaceIdOverride = workspaceId;
+}
+
+export function getApiWorkspaceOverride(): string | null {
+  return workspaceIdOverride;
+}
+
+function withDefaultHeaders(init?: RequestInit): RequestInit {
+  const headers = new Headers(defaultOptions.headers);
+  if (init?.headers) {
+    new Headers(init.headers).forEach((value, key) => {
+      headers.set(key, value);
+    });
+  }
+  if (workspaceIdOverride) {
+    headers.set(WORKSPACE_HEADER_NAME, workspaceIdOverride);
+  }
+  return { ...defaultOptions, ...init, headers };
+}
 
 async function parseResponse(res: Response): Promise<ApiResponseBody | null> {
   const text = await res.text();
@@ -54,7 +84,11 @@ export const apiClient = {
     errorMessage: string = API_ERRORS.FAILED_TO_FETCH,
     init?: RequestInit
   ): Promise<T> {
-    const res = await fetch(path, { ...defaultOptions, ...init, method: "GET", cache: "no-store" });
+    const res = await fetch(path, {
+      ...withDefaultHeaders(init),
+      method: "GET",
+      cache: "no-store",
+    });
     return handleResponse<T>(res, errorMessage);
   },
 
@@ -64,7 +98,7 @@ export const apiClient = {
     errorMessage: string = API_ERRORS.FAILED_TO_SAVE
   ): Promise<T> {
     const res = await fetch(path, {
-      ...defaultOptions,
+      ...withDefaultHeaders(),
       method: "POST",
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
@@ -77,7 +111,7 @@ export const apiClient = {
     errorMessage: string = API_ERRORS.FAILED_TO_SAVE
   ): Promise<T> {
     const res = await fetch(path, {
-      ...defaultOptions,
+      ...withDefaultHeaders(),
       method: "PATCH",
       body: JSON.stringify(body),
     });
@@ -90,7 +124,7 @@ export const apiClient = {
     errorMessage: string = API_ERRORS.FAILED_TO_SAVE
   ): Promise<T> {
     const res = await fetch(path, {
-      ...defaultOptions,
+      ...withDefaultHeaders(),
       method: "PUT",
       body: JSON.stringify(body),
     });
@@ -98,7 +132,7 @@ export const apiClient = {
   },
 
   async delete<T = ApiResponseBody>(path: string, errorMessage: string = API_ERRORS.FAILED_TO_SAVE): Promise<T> {
-    const res = await fetch(path, { ...defaultOptions, method: "DELETE" });
+    const res = await fetch(path, { ...withDefaultHeaders(), method: "DELETE" });
     return handleResponse<T>(res, errorMessage);
   },
 };

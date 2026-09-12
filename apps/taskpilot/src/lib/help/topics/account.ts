@@ -1,20 +1,21 @@
 /**
  * The account, the organization, and the people in it.
  *
- * Titles and routes follow `src/config/settings-navigation.ts` — the same list
- * the settings sidebar is built from — so an answer names the page the way the
- * sidebar names it.
+ * Titles and routes follow `src/config/settings-navigation.ts` — personal
+ * settings vs organization settings shells — so an answer names the page the
+ * way the matching sidebar names it.
  */
 
 import type { HelpTopic } from "@/lib/help/types";
+import { APP_ROUTES } from "@/lib/app-routes";
 
 export const accountTopics: HelpTopic[] = [
   {
     id: "profile",
     question: "How do I update my profile?",
     answer:
-      "Personal Profile holds your photo, contact details, identity verification and bank information. What you save there follows you around the app — on boards, in team lists and in reports.",
-    href: "/settings/profile",
+      "Personal Profile (under Settings) holds your photo, contact details, identity verification and bank information. What you save there follows you around the app — on boards, in team lists and in reports.",
+    href: APP_ROUTES.SETTINGS_PROFILE,
     linkLabel: "Open Personal Profile",
     keywords: [
       "profile",
@@ -35,7 +36,7 @@ export const accountTopics: HelpTopic[] = [
     question: "Why is the dashboard asking me to finish my profile?",
     answer:
       "Because your phone number or PIN code is still blank. Filling both in clears the banner and lets teammates reach you.",
-    href: "/settings/profile",
+    href: APP_ROUTES.SETTINGS_PROFILE,
     linkLabel: "Complete profile",
     keywords: [
       "banner",
@@ -52,8 +53,8 @@ export const accountTopics: HelpTopic[] = [
     id: "credentials",
     question: "What is the Credentials page for?",
     answer:
-      "Storing the usernames and passwords you need for other systems — client portals, vendors, government sites — in one place instead of a spreadsheet. Organization owners and admins can add, edit and export them.",
-    href: "/settings/password",
+      "Under Organization Settings, Credentials stores the usernames and passwords you need for other systems — client portals, vendors, government sites — in one place instead of a spreadsheet. Organization owners and admins can add, edit and export them.",
+    href: APP_ROUTES.ORG_CREDENTIALS,
     linkLabel: "Open Credentials",
     keywords: [
       "credential",
@@ -71,8 +72,8 @@ export const accountTopics: HelpTopic[] = [
     id: "team",
     question: "How do I invite someone to my team?",
     answer:
-      "Team Management sends the invitation and sets the person's role and branch. An invitation waiting for you shows up as a banner on this dashboard.",
-    href: "/settings/team",
+      "Open Organization Settings → Team Management (also available from the app drawer as Team, or from the settings gear on an organization in the workspace switcher). Send the invitation and set the person's role and branch. An invitation waiting for you shows up as a banner on this dashboard.",
+    href: APP_ROUTES.ORG_TEAM,
     linkLabel: "Open Team Management",
     keywords: [
       "invite",
@@ -86,16 +87,24 @@ export const accountTopics: HelpTopic[] = [
       "add",
       "remove",
       "join",
+      "organization settings",
     ],
   },
   {
     id: "customers",
     question: "How do I add a customer?",
     answer:
-      "Customer Management keeps customer profiles, links their contacts, and invites them to the customer portal.",
-    href: "/settings/customers",
+      "Customer Management lives under Organization Settings. It keeps customer profiles, links their contacts, and invites them to the customer portal.",
+    href: APP_ROUTES.ORG_CUSTOMERS,
     linkLabel: "Open Customer Management",
-    keywords: ["customer", "customers", "client portal", "contact", "add"],
+    keywords: [
+      "customer",
+      "customers",
+      "client portal",
+      "contact",
+      "add",
+      "organization settings",
+    ],
   },
   {
     id: "portal",
@@ -120,8 +129,8 @@ export const accountTopics: HelpTopic[] = [
     id: "employee-profile",
     question: "Where do employment details go?",
     answer:
-      "Employee Profile carries employment details, role metadata and HR information for the people in your organization.",
-    href: "/settings/employee-profile",
+      "Employee Profile under Settings carries employment details, role metadata and HR information for the people in your organization.",
+    href: APP_ROUTES.SETTINGS_EMPLOYEE_PROFILE,
     linkLabel: "Open Employee Profile",
     keywords: ["employee", "employment", "hr", "staff", "designation", "joining"],
   },
@@ -129,8 +138,8 @@ export const accountTopics: HelpTopic[] = [
     id: "org-profile",
     question: "Where do I set up my company details?",
     answer:
-      "Company Profile holds the legal name, registration, addresses and branch details of your organization.",
-    href: "/settings/organization",
+      "Company Profile under Organization Settings holds the legal name, registration, addresses and branch details of your organization.",
+    href: APP_ROUTES.ORG_COMPANY_PROFILE,
     linkLabel: "Open Company Profile",
     keywords: [
       "company",
@@ -142,14 +151,15 @@ export const accountTopics: HelpTopic[] = [
       "address",
       "business",
       "branch",
+      "organization settings",
     ],
   },
   {
     id: "org-structure",
     question: "How do I set up departments and branches?",
     answer:
-      "Organization Structure is where departments, offices, branches and the reporting hierarchy are defined.",
-    href: "/settings/organization-structure",
+      "Organization Structure (Organization Settings) is where departments, offices, branches and the reporting hierarchy are defined.",
+    href: APP_ROUTES.ORG_STRUCTURE,
     linkLabel: "Open Organization Structure",
     keywords: [
       "structure",
@@ -160,14 +170,15 @@ export const accountTopics: HelpTopic[] = [
       "office",
       "hierarchy",
       "reporting",
+      "organization settings",
     ],
   },
   {
     id: "org-hub",
     question: "How do I know my organization is set up properly?",
     answer:
-      "The Organization Hub tracks setup progress and the organization's health in one place, and the setup wizard walks through anything still missing.",
-    href: "/settings/organization/hub",
+      "The Organization Hub (Organization Settings) tracks setup progress and the organization's health in one place. Open it from the settings gear on an organization in the workspace switcher, the app drawer Organization shortcut, or the Organization Settings sidebar — the sidebar shows which organization you are configuring.",
+    href: APP_ROUTES.ORG_SETTINGS_HUB,
     linkLabel: "Open Organization Hub",
     keywords: [
       "hub",
@@ -178,14 +189,15 @@ export const accountTopics: HelpTopic[] = [
       "health",
       "onboarding",
       "getting started",
+      "organization settings",
     ],
   },
   {
     id: "integrations",
     question: "Can I connect my own cloud storage?",
     answer:
-      "Integrations is where you connect your own cloud storage and other outside services to the workspace.",
-    href: "/settings/integrations",
+      "Integrations under Organization Settings is where you connect your own cloud storage and other outside services to the workspace.",
+    href: APP_ROUTES.ORG_INTEGRATIONS,
     linkLabel: "Open Integrations",
     keywords: [
       "integration",
@@ -197,6 +209,7 @@ export const accountTopics: HelpTopic[] = [
       "cloud",
       "oauth",
       "external",
+      "organization settings",
     ],
   },
 ];

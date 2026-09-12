@@ -10,7 +10,7 @@ This is **optional**. Personal workspaces always use TaskPilot Storage. Profile 
 - **Disconnect:** organization **owner** only
 - **View status:** any organization member
 
-Open **Settings → Integrations → File storage**.
+Open **Organization Settings → Integrations → File storage**.
 
 ## Connect Google Drive
 

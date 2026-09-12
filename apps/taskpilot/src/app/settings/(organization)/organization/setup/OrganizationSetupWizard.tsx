@@ -26,8 +26,8 @@ import { fadeInUp, fadeInScale } from "@/lib/animations";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
 // Import existing components we'll reuse
-import InviteMemberDialog from "@/app/settings/team/InviteMemberDialog";
-import BranchDialog from "@/app/settings/organization-structure/BranchDialog";
+import InviteMemberDialog from "@/app/settings/(organization)/team/InviteMemberDialog";
+import BranchDialog from "@/app/settings/(organization)/organization-structure/BranchDialog";
 import { useBranches } from "@/lib/hooks/useBranches";
 
 // ============================================================================

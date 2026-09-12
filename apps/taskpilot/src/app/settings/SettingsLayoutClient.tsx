@@ -17,47 +17,69 @@ import GlobalSearch from "@/components/search/GlobalSearch";
 import { resolveBackFallback } from "@/lib/back-navigation";
 import { getSettingsPageMeta } from "@/lib/settings-page-meta";
 import { cn } from "@/lib/utils";
+import type { SettingsShell } from "@/config/settings-navigation";
+import { APP_ROUTES } from "@/lib/app-routes";
+import { useOrganizationSettingsScopeOptional } from "@/components/settings/OrganizationSettingsScope";
 import SettingsSidebar from "./SettingsSidebar";
 
 interface SettingsLayoutClientProps {
   children: React.ReactNode;
+  shell: SettingsShell;
   userName: string;
   userEmail: string;
   avatarUrl?: string | null;
+  /** Fallback org name when scope context is not ready yet. */
+  organizationName?: string | null;
 }
 
 export default function SettingsLayoutClient({
   children,
+  shell,
   userName,
   userEmail,
   avatarUrl,
+  organizationName,
 }: SettingsLayoutClientProps) {
   const pathname = usePathname();
+  const orgScope = useOrganizationSettingsScopeOptional();
+  const resolvedOrgName = orgScope?.organizationName ?? organizationName;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const pageMeta = getSettingsPageMeta(pathname);
-  const isOverview = pathname === "/settings";
+  const pageMeta = getSettingsPageMeta(pathname, shell);
+  const isOverview =
+    shell === "personal"
+      ? pathname === APP_ROUTES.SETTINGS
+      : pathname === APP_ROUTES.ORG_SETTINGS_HUB;
   const backFallback = resolveBackFallback(pathname);
+  const shellTitle =
+    shell === "personal"
+      ? "Settings"
+      : resolvedOrgName
+        ? `Organization Settings · ${resolvedOrgName}`
+        : "Organization Settings";
+  const navSheetTitle =
+    shell === "personal" ? "Settings navigation" : "Organization settings navigation";
 
   return (
     // contain-paint keeps tall `main` content from expanding the document
     // scrollport (which would show a second window scrollbar beside `main`).
     <div className="flex h-dvh overflow-hidden contain-paint bg-muted/30">
-      {/* Desktop Sidebar */}
       <div className="hidden md:flex md:w-72 md:flex-col md:border-r md:border-sidebar-border md:bg-sidebar">
-        <SettingsSidebar />
+        <SettingsSidebar shell={shell} organizationName={resolvedOrgName} />
       </div>
 
-      {/* Mobile Sidebar */}
       <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
         <SheetContent side="left" className="w-72 p-0">
           <SheetHeader className="sr-only">
-            <SheetTitle>Settings navigation</SheetTitle>
+            <SheetTitle>{navSheetTitle}</SheetTitle>
           </SheetHeader>
-          <SettingsSidebar onNavigate={() => setMobileMenuOpen(false)} />
+          <SettingsSidebar
+            shell={shell}
+            organizationName={resolvedOrgName}
+            onNavigate={() => setMobileMenuOpen(false)}
+          />
         </SheetContent>
       </Sheet>
 
-      {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="border-b border-border/80 bg-background/90 px-4 backdrop-blur-md lg:px-8">
           <div className="flex h-12 items-center justify-between gap-4">
@@ -67,7 +89,7 @@ export default function SettingsLayoutClient({
                 size="icon"
                 className="md:hidden"
                 onClick={() => setMobileMenuOpen(true)}
-                aria-label="Open settings navigation"
+                aria-label={`Open ${navSheetTitle}`}
               >
                 <Menu className="h-5 w-5" />
               </Button>
@@ -108,7 +130,7 @@ export default function SettingsLayoutClient({
                   })}
                 </nav>
               ) : (
-                <h1 className="text-base font-semibold">Settings</h1>
+                <h1 className="text-base font-semibold">{shellTitle}</h1>
               )}
             </div>
 

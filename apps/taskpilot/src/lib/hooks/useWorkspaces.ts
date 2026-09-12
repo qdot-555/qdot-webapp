@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import { API_ERRORS } from "@/lib/constants";
+import { customerKeys } from "@/lib/hooks/useCustomers";
 
 // ============================================================================
 // Types
@@ -121,8 +122,14 @@ export function useSwitchWorkspace() {
   return useMutation({
     mutationFn: (workspaceId: string) =>
       apiClient.post(API.WORKSPACE_SWITCH(workspaceId), undefined, API_ERRORS.WORKSPACE_SWITCH),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: workspaceKeys.all });
+    onSuccess: async () => {
+      // Org-scoped settings (team, customers, branches, etc.) must not keep the
+      // previous organization's cached responses after a switch.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: workspaceKeys.all }),
+        queryClient.invalidateQueries({ queryKey: organizationKeys.all }),
+        queryClient.invalidateQueries({ queryKey: customerKeys.all }),
+      ]);
       toast.success("Workspace switched");
     },
     onError: (error: Error) => {

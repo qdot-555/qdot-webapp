@@ -4,7 +4,7 @@ Many organizations link tasks to **customers** (clients) so work, reports, and c
 
 ## Where customers appear
 
-- **Settings** — Under **Client** or **Customers** in the management section
+- **Organization Settings** — **Customer Management** (also reachable from the Organization hub)
 - **Tasks** — Optional **customer** field when creating or editing a task
 - **Reports** — **Customers** report groups tasks and worklog by client (admins)
 
@@ -12,7 +12,7 @@ Many organizations link tasks to **customers** (clients) so work, reports, and c
 
 If you are an admin or have been given access:
 
-1. Go to **Settings** → **Client** (or **Customers**).
+1. Open **Organization Settings** → **Customer Management**.
 2. Create a new customer with name and contact details your org requires.
 3. Save. The customer can now be selected on tasks.
 

@@ -7,13 +7,13 @@ import {
 } from "@/lib/auth/mfa";
 
 /**
- * App middleware — refreshes the Supabase SSR session on each request.
+ * App proxy — refreshes the Supabase SSR session on each request.
  *
  * Non-blocking except optional MFA: if a verified factor exists and the
  * session is still aal1, send the user to the TOTP challenge (APIs get 401).
  * Other route-level access checks remain in pages/API handlers via getServerUser().
  */
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(

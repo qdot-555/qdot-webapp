@@ -48,8 +48,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useWorkspaces } from "@/lib/hooks/useWorkspaces";
 import { useCustomers, useDeleteCustomer, useRestoreCustomer, useCustomerTasks, customerKeys } from "@/lib/hooks/useCustomers";
+import { useOrganizationSettingsScope } from "@/components/settings/OrganizationSettingsScope";
 import { canManageCustomers } from "@/lib/auth/roles";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -400,6 +400,7 @@ export default function CustomerManagement() {
   const searchParams = useSearchParams();
   const editHandledRef = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [listTab, setListTab] = useState<"active" | "removed">("active");
   const [formDialogOpen, setFormDialogOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerData | null>(null);
@@ -407,23 +408,25 @@ export default function CustomerManagement() {
   const [customerToDelete, setCustomerToDelete] = useState<CustomerData | null>(null);
   const [invitingCustomerId, setInvitingCustomerId] = useState<string | null>(null);
 
-  const queryClient = useQueryClient();
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-  // Get workspace context (same pattern as TeamManagement)
-  const { data, isLoading: workspacesLoading } = useWorkspaces();
-  const workspaces = data?.workspaces || [];
-  const activeWorkspace = workspaces.find((w) => w.id === data?.activeWorkspaceId);
-  const isOrgWorkspace = activeWorkspace?.type === "organization";
-  const orgId = activeWorkspace?.orgId;
-  const canManage = canManageCustomers(activeWorkspace?.role ?? "member");
+  const queryClient = useQueryClient();
+  const { role, hrefFor } = useOrganizationSettingsScope();
+  const canManage = canManageCustomers(role ?? "member");
 
   const { data: customers = [], isLoading: customersLoading } = useCustomers({
-    search: searchQuery || undefined,
+    search: debouncedSearch || undefined,
+    enabled: listTab === "active",
   });
   const { data: removedCustomers = [], isLoading: removedLoading } = useCustomers({
-    search: searchQuery || undefined,
+    search: debouncedSearch || undefined,
     status: "removed",
-    enabled: canManage && isOrgWorkspace,
+    enabled: canManage && listTab === "removed",
   });
 
   const deleteCustomer = useDeleteCustomer();
@@ -455,7 +458,7 @@ export default function CustomerManagement() {
 
   useEffect(() => {
     const editId = searchParams.get("edit");
-    if (!editId || editHandledRef.current === editId || workspacesLoading) return;
+    if (!editId || editHandledRef.current === editId) return;
 
     editHandledRef.current = editId;
 
@@ -475,10 +478,10 @@ export default function CustomerManagement() {
       } catch {
         toast.error("Customer not found");
       } finally {
-        router.replace("/settings/customers");
+        router.replace(hrefFor(APP_ROUTES.ORG_CUSTOMERS));
       }
     })();
-  }, [searchParams, workspacesLoading, router]);
+  }, [searchParams, router, hrefFor]);
 
   const handleDeleteClick = (customer: CustomerData) => {
     setCustomerToDelete(customer);
@@ -570,13 +573,8 @@ export default function CustomerManagement() {
   }
 
   // Loading state
-  if (workspacesLoading) {
+  if (customersLoading && customers.length === 0) {
     return <LoadingSkeleton />;
-  }
-
-  // Not in organization workspace
-  if (!isOrgWorkspace || !orgId) {
-    return <NoOrganizationMessage />;
   }
 
   return (

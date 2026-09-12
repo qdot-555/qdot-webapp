@@ -107,7 +107,7 @@ import { MultiCustomerPicker } from "@/components/customers/MultiCustomerPicker"
 import { MultiAssigneePicker } from "@/components/board/MultiAssigneePicker";
 import { TaskCustomersSection } from "@/components/customers/TaskCustomersSection";
 import { CustomerDetailDialog } from "@/components/customers/CustomerDetailDialog";
-import CustomerFormDialog from "@/app/settings/customers/CustomerFormDialog";
+import CustomerFormDialog from "@/app/settings/(organization)/customers/CustomerFormDialog";
 import {
   formatDurationShort,
   minutesToDurationInput,

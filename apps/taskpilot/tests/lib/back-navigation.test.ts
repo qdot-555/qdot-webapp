@@ -28,8 +28,17 @@ describe("resolveBackFallback", () => {
       "/settings/doc-in-out"
     );
     expect(resolveBackFallback("/settings/doc-in-out")).toBe("/dashboard");
-    // A settings page that is not its own app still belongs to Settings.
-    expect(resolveBackFallback("/settings/password")).toBe("/settings");
+    // Team is its own drawer app pointing at Organization Settings → Team.
+    expect(resolveBackFallback("/settings/team")).toBe("/dashboard");
+    // Org-admin pages fall back to the organization hub, not personal Settings.
+    expect(resolveBackFallback("/settings/password")).toBe(
+      "/settings/organization/hub"
+    );
+    expect(resolveBackFallback("/settings/customers")).toBe(
+      "/settings/organization/hub"
+    );
+    // Personal account pages still belong to Settings.
+    expect(resolveBackFallback("/settings/profile")).toBe("/settings");
   });
 
   it("falls back home from a route that is not part of any app", () => {

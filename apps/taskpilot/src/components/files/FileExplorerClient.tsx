@@ -503,7 +503,7 @@ export function FileExplorerClient(props: {
                 ) : (
                   <>
                     No customers with files yet.{" "}
-                    <Link href="/settings/customers" className="underline">
+                    <Link href={APP_ROUTES.ORG_CUSTOMERS} className="underline">
                       Add customer
                     </Link>
                   </>

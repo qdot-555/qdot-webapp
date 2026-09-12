@@ -14,8 +14,8 @@ const APP_DIR = path.resolve(__dirname, "../src/app");
 const ALLOWLIST = new Set([
   "page.tsx", // root redirect
   "dashboard/workload/page.tsx",
-  "settings/workload/page.tsx",
-  "settings/team-reports/page.tsx",
+  "settings/(organization)/workload/page.tsx",
+  "settings/(organization)/team-reports/page.tsx",
   "board/[boardId]/workflow/page.tsx",
 ]);
 

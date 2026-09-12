@@ -18,7 +18,7 @@ Files are organized as:
 1. **Dashboard** — Quick action **Files** (owners/admins only).
 2. **App drawer** — **Files** when the feature is enabled.
 3. **Task** — **Browse files** in the task properties (opens the right customer FY folder; pick a customer when several are linked).
-4. **Customer profile** — Folder icon in the customer dialog header, or **Browse files** in Settings → Customers.
+4. **Customer profile** — Folder icon in the customer dialog header, or **Browse files** in Organization Settings → Customers.
 
 ## Actions
 

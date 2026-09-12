@@ -67,7 +67,7 @@ Click any **task card** on a board. TaskPilot opens a detail panel or page with 
 
 ### Company profile asks for PAN
 
-Company PAN is now required. Open **Settings** → **Company / Organization Profile**, enter a valid 10-character PAN on the About tab, then save. Verification with Setu is optional.
+Company PAN is now required. Open **Organization Settings** → **Company Profile**, enter a valid 10-character PAN on the About tab, then save. Verification with Setu is optional.
 
 ## Getting more help
 

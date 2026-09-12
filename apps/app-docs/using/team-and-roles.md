@@ -22,7 +22,7 @@ Exact permissions can vary slightly by feature, but this table reflects the usua
 
 Owners and admins can invite others:
 
-1. Go to **Team** from the app drawer or **Settings**.
+1. Open **Organization Settings** → **Team Management** (settings gear on an organization in the workspace switcher, or **Team** in the app drawer).
 2. Choose **Invite** or **Add member**.
 3. Enter the person’s email and select a **role**.
 4. Send the invitation. They accept via the link in email.

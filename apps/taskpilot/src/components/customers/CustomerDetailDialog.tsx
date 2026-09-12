@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import CustomerFormDialog from "@/app/settings/customers/CustomerFormDialog";
+import CustomerFormDialog from "@/app/settings/(organization)/customers/CustomerFormDialog";
 import {
   useCustomer,
   useCustomerTasks,

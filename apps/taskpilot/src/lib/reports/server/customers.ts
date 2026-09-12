@@ -14,29 +14,60 @@ export async function fetchCustomersReport(params: {
   const rangeEndIso = range.rangeEnd.toISOString();
 
   const rowsRes = await db.execute<any>(sql`
+    WITH customer_task_metrics AS (
+      SELECT
+        tc.customer_id,
+        COUNT(t.id) FILTER (WHERE t.completed_at IS NULL)::int AS open_tasks,
+        COUNT(t.id) FILTER (WHERE t.completed_at IS NOT NULL)::int AS completed_tasks,
+        COUNT(t.id) FILTER (WHERE t.completed_at IS NULL AND t.due_date IS NOT NULL AND t.due_date < ${range.startOfTodayUtc.toISOString()}::timestamptz)::int AS overdue_tasks,
+        MAX(t.updated_at) AS last_task_activity
+      FROM task_customers tc
+      INNER JOIN tasks t ON t.id = tc.task_id
+      INNER JOIN boards b ON b.id = t.board_id
+      INNER JOIN workspaces ws ON ws.id = b.workspace_id
+      WHERE ws.org_id = ${orgId}::uuid
+        ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
+        ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
+        ${filters.assigneeUserId ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)` : sql``}
+        ${filters.customerId ? sql`AND tc.customer_id = ${filters.customerId}::uuid` : sql``}
+        ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
+        AND (t.created_at >= ${rangeStartIso}::timestamptz OR t.updated_at >= ${rangeStartIso}::timestamptz)
+      GROUP BY tc.customer_id
+    ),
+    customer_worklog_metrics AS (
+      SELECT
+        tc.customer_id,
+        COALESCE(SUM(w.minutes_spent), 0)::int AS logged_minutes,
+        MAX(w.started_at) AS last_worklog_activity
+      FROM task_customers tc
+      INNER JOIN tasks t ON t.id = tc.task_id
+      INNER JOIN boards b ON b.id = t.board_id
+      INNER JOIN workspaces ws ON ws.id = b.workspace_id
+      INNER JOIN task_worklogs w ON w.task_id = t.id
+      WHERE ws.org_id = ${orgId}::uuid
+        ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
+        ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
+        ${filters.assigneeUserId ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)` : sql``}
+        ${filters.customerId ? sql`AND tc.customer_id = ${filters.customerId}::uuid` : sql``}
+        ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
+        AND w.started_at >= ${rangeStartIso}::timestamptz
+        AND w.started_at <= ${rangeEndIso}::timestamptz
+      GROUP BY tc.customer_id
+    )
     SELECT
       cu.id::text AS customer_id,
       cu.customer_name AS customer_name,
       cu.company_name AS company_name,
-      COUNT(t.id) FILTER (WHERE t.completed_at IS NULL)::int AS open_tasks,
-      COUNT(t.id) FILTER (WHERE t.completed_at IS NOT NULL)::int AS completed_tasks,
-      COUNT(t.id) FILTER (WHERE t.completed_at IS NULL AND t.due_date IS NOT NULL AND t.due_date < ${range.startOfTodayUtc.toISOString()}::timestamptz)::int AS overdue_tasks,
-      COALESCE(SUM(w.minutes_spent),0)::int AS logged_minutes,
-      MAX(COALESCE(w.started_at, t.updated_at))::text AS last_activity_at
+      COALESCE(ctm.open_tasks, 0)::int AS open_tasks,
+      COALESCE(ctm.completed_tasks, 0)::int AS completed_tasks,
+      COALESCE(ctm.overdue_tasks, 0)::int AS overdue_tasks,
+      COALESCE(cwm.logged_minutes, 0)::int AS logged_minutes,
+      GREATEST(ctm.last_task_activity, cwm.last_worklog_activity)::text AS last_activity_at
     FROM customers cu
-    LEFT JOIN task_customers tc ON tc.customer_id = cu.id
-    LEFT JOIN tasks t ON t.id = tc.task_id
-    LEFT JOIN boards b ON b.id = t.board_id
-    LEFT JOIN workspaces ws ON ws.id = b.workspace_id
-    LEFT JOIN task_worklogs w ON w.task_id = t.id
+    LEFT JOIN customer_task_metrics ctm ON ctm.customer_id = cu.id
+    LEFT JOIN customer_worklog_metrics cwm ON cwm.customer_id = cu.id
     WHERE cu.org_id = ${orgId}::uuid
-      ${filters.workspaceId ? sql`AND (ws.id = ${filters.workspaceId}::uuid OR ws.id IS NULL)` : sql``}
-      ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-      ${filters.assigneeUserId ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)` : sql``}
       ${filters.customerId ? sql`AND cu.id = ${filters.customerId}::uuid` : sql``}
-      ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
-      AND (t.id IS NULL OR (t.created_at >= ${rangeStartIso}::timestamptz OR t.updated_at >= ${rangeStartIso}::timestamptz))
-    GROUP BY cu.id, cu.customer_name, cu.company_name
     ORDER BY open_tasks DESC, completed_tasks DESC, cu.customer_name ASC
   `);
 

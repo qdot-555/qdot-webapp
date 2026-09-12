@@ -7,7 +7,7 @@ import {
 } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, columns, tasks, taskWorklogs, taskConversationMessages } from "@/db/schema";
-import { eq, asc, sql } from "drizzle-orm";
+import { eq, asc, inArray, sql } from "drizzle-orm";
 import BoardClient from "./BoardClient";
 import BoardAccessDenied from "@/components/access/BoardAccessDenied";
 import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
@@ -116,27 +116,6 @@ export default async function BoardPage(context: {
     .where(eq(columns.boardId, boardId))
     .orderBy(asc(columns.position));
 
-  const taskWorklogSummary = db
-    .select({
-      taskId: taskWorklogs.taskId,
-      loggedMinutes: sql<number>`coalesce(sum(${taskWorklogs.minutesSpent}), 0)`.as("logged_minutes"),
-      worklogCount: sql<number>`count(${taskWorklogs.id})::int`.as("worklog_count"),
-    })
-    .from(taskWorklogs)
-    .groupBy(taskWorklogs.taskId)
-    .as("task_worklog_summary");
-
-  const taskConversationSummary = db
-    .select({
-      taskId: taskConversationMessages.taskId,
-      conversationMessageCount: sql<number>`count(${taskConversationMessages.id})::int`.as(
-        "conversation_message_count"
-      ),
-    })
-    .from(taskConversationMessages)
-    .groupBy(taskConversationMessages.taskId)
-    .as("task_conversation_summary");
-
   const restrictedToAssigned = !canViewAllTasks(boardWorkspace.role);
   const taskVisibilityWhere = restrictTasksWhere({
     role: boardWorkspace.role,
@@ -161,44 +140,71 @@ export default async function BoardPage(context: {
       recurrenceType: tasks.recurrenceType,
       recurrenceConfig: tasks.recurrenceConfig,
       recurrenceTemplateId: tasks.recurrenceTemplateId,
-      loggedMinutes: taskWorklogSummary.loggedMinutes,
-      worklogCount: taskWorklogSummary.worklogCount,
-      conversationMessageCount: taskConversationSummary.conversationMessageCount,
     })
     .from(tasks)
-    .leftJoin(taskWorklogSummary, eq(taskWorklogSummary.taskId, tasks.id))
-    .leftJoin(taskConversationSummary, eq(taskConversationSummary.taskId, tasks.id))
     .where(taskVisibilityWhere)
     .orderBy(asc(tasks.position));
 
   const taskIds = taskRows.map((t) => t.id);
-  const [customersByTaskId, assigneesByTaskId] = await Promise.all([
+
+  const [customersByTaskId, assigneesByTaskId, worklogRows, conversationRows] = await Promise.all([
     loadTaskCustomersByTaskIds(db, taskIds),
     loadTaskAssigneesByTaskIds(db, taskIds),
+    taskIds.length === 0
+      ? Promise.resolve([])
+      : db
+          .select({
+            taskId: taskWorklogs.taskId,
+            loggedMinutes: sql<number>`coalesce(sum(${taskWorklogs.minutesSpent}), 0)`.as("logged_minutes"),
+            worklogCount: sql<number>`count(${taskWorklogs.id})::int`.as("worklog_count"),
+          })
+          .from(taskWorklogs)
+          .where(inArray(taskWorklogs.taskId, taskIds))
+          .groupBy(taskWorklogs.taskId),
+    taskIds.length === 0
+      ? Promise.resolve([])
+      : db
+          .select({
+            taskId: taskConversationMessages.taskId,
+            conversationMessageCount: sql<number>`count(${taskConversationMessages.id})::int`.as(
+              "conversation_message_count"
+            ),
+          })
+          .from(taskConversationMessages)
+          .where(inArray(taskConversationMessages.taskId, taskIds))
+          .groupBy(taskConversationMessages.taskId),
   ]);
 
-  const tasksWithAssignee = taskRows.map((t) => ({
-    id: t.id,
-    title: t.title,
-    description: t.description,
-    columnId: t.columnId,
-    position: t.position,
-    priority: t.priority,
-    assignees: assigneesByTaskId.get(t.id) ?? [],
-    customers: customersByTaskId.get(t.id) ?? [],
-    dueDate: t.dueDate?.toISOString() ?? null,
-    originalEstimateMinutes: t.originalEstimateMinutes ?? null,
-    remainingEstimateMinutes: t.remainingEstimateMinutes ?? null,
-    loggedMinutes: Number(t.loggedMinutes ?? 0),
-    worklogCount: Number(t.worklogCount ?? 0),
-    conversationMessageCount: Number(t.conversationMessageCount ?? 0),
-    createdAt: t.createdAt?.toISOString() ?? null,
-    updatedAt: t.updatedAt?.toISOString() ?? null,
-    completedAt: t.completedAt?.toISOString() ?? null,
-    recurrenceType: t.recurrenceType ?? null,
-    recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
-    recurrenceTemplateId: t.recurrenceTemplateId ?? null,
-  }));
+  const worklogsByTaskId = new Map(worklogRows.map((w) => [w.taskId, w]));
+  const conversationCountByTaskId = new Map(
+    conversationRows.map((c) => [c.taskId, Number(c.conversationMessageCount ?? 0)])
+  );
+
+  const tasksWithAssignee = taskRows.map((t) => {
+    const wl = worklogsByTaskId.get(t.id);
+    return {
+      id: t.id,
+      title: t.title,
+      description: t.description,
+      columnId: t.columnId,
+      position: t.position,
+      priority: t.priority,
+      assignees: assigneesByTaskId.get(t.id) ?? [],
+      customers: customersByTaskId.get(t.id) ?? [],
+      dueDate: t.dueDate?.toISOString() ?? null,
+      originalEstimateMinutes: t.originalEstimateMinutes ?? null,
+      remainingEstimateMinutes: t.remainingEstimateMinutes ?? null,
+      loggedMinutes: Number(wl?.loggedMinutes ?? 0),
+      worklogCount: Number(wl?.worklogCount ?? 0),
+      conversationMessageCount: conversationCountByTaskId.get(t.id) ?? 0,
+      createdAt: t.createdAt?.toISOString() ?? null,
+      updatedAt: t.updatedAt?.toISOString() ?? null,
+      completedAt: t.completedAt?.toISOString() ?? null,
+      recurrenceType: t.recurrenceType ?? null,
+      recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
+      recurrenceTemplateId: t.recurrenceTemplateId ?? null,
+    };
+  });
 
   return (
     <BoardClient

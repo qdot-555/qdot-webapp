@@ -26,6 +26,7 @@ import {
 } from "@/lib/organization-code";
 import { useCreateOrganization } from "@/lib/hooks/useWorkspaces";
 import { cn } from "@/lib/utils";
+import { APP_ROUTES } from "@/lib/app-routes";
 
 // ============================================================================
 // Schema
@@ -219,9 +220,9 @@ export default function CreateOrganizationDialog({
   const handleGetStarted = (skipSetup: boolean) => {
     onOpenChange(false);
     if (skipSetup) {
-      router.push("/settings/organization/hub");
+      router.push(APP_ROUTES.ORG_SETTINGS_HUB);
     } else {
-      router.push("/settings/organization/setup");
+      router.push(APP_ROUTES.ORG_SETUP);
     }
     setTimeout(resetDialog, 200);
   };

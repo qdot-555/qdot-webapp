@@ -374,12 +374,12 @@ CREATE POLICY org_delete ON organizations
   USING (owner_user_id = auth.uid());
 ```
 
-## Middleware Protection
+## Proxy Protection
 
 ### Route Protection
 
 ```typescript
-// src/middleware.ts
+// src/proxy.ts
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createSupabaseMiddleware } from "@/lib/supabase/middleware";
@@ -394,7 +394,7 @@ const publicRoutes = [
   "/invitations",
 ];
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Allow public routes

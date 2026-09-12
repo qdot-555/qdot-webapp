@@ -21,10 +21,20 @@ export async function fetchProductivityReport(params: {
     ? sql`AND ta.user_id = ${filters.assigneeUserId}::uuid`
     : sql``;
 
-  const trendRes = await db.execute<any>(sql`
-    SELECT gs.bucket_start::text AS bucket_start,
-      (
-        SELECT COUNT(*)::int FROM tasks t
+  const [trendRes, assigneeRes, summaryRes] = await Promise.all([
+    db.execute<any>(sql`
+      WITH date_buckets AS (
+        SELECT generate_series(
+          ${rangeStartIso}::timestamptz,
+          ${rangeEndIso}::timestamptz,
+          ${sql.raw(intervalSql)}::interval
+        ) AS bucket_start
+      ),
+      created_agg AS (
+        SELECT
+          date_bin(${sql.raw(intervalSql)}::interval, t.created_at, ${rangeStartIso}::timestamptz) AS bucket_start,
+          COUNT(*)::int AS created
+        FROM tasks t
         INNER JOIN boards b ON b.id = t.board_id
         INNER JOIN workspaces ws ON ws.id = b.workspace_id
         WHERE ws.org_id = ${orgId}::uuid
@@ -33,11 +43,15 @@ export async function fetchProductivityReport(params: {
           ${assigneeExistsFilter}
           ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
           ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
-          AND t.created_at >= gs.bucket_start
-          AND t.created_at < gs.bucket_start + ${sql.raw(intervalSql)}::interval
-      ) AS created,
-      (
-        SELECT COUNT(*)::int FROM tasks t
+          AND t.created_at >= ${rangeStartIso}::timestamptz
+          AND t.created_at <= ${rangeEndIso}::timestamptz
+        GROUP BY 1
+      ),
+      completed_agg AS (
+        SELECT
+          date_bin(${sql.raw(intervalSql)}::interval, t.completed_at, ${rangeStartIso}::timestamptz) AS bucket_start,
+          COUNT(*)::int AS completed
+        FROM tasks t
         INNER JOIN boards b ON b.id = t.board_id
         INNER JOIN workspaces ws ON ws.id = b.workspace_id
         WHERE ws.org_id = ${orgId}::uuid
@@ -47,51 +61,59 @@ export async function fetchProductivityReport(params: {
           ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
           ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
           AND t.completed_at IS NOT NULL
-          AND t.completed_at >= gs.bucket_start
-          AND t.completed_at < gs.bucket_start + ${sql.raw(intervalSql)}::interval
-      ) AS completed
-    FROM generate_series(${rangeStartIso}::timestamptz, ${rangeEndIso}::timestamptz, ${sql.raw(intervalSql)}::interval) AS gs(bucket_start)
-    ORDER BY gs.bucket_start ASC
-  `);
+          AND t.completed_at >= ${rangeStartIso}::timestamptz
+          AND t.completed_at <= ${rangeEndIso}::timestamptz
+        GROUP BY 1
+      )
+      SELECT
+        gs.bucket_start::text AS bucket_start,
+        COALESCE(c.created, 0)::int AS created,
+        COALESCE(comp.completed, 0)::int AS completed
+      FROM date_buckets gs
+      LEFT JOIN created_agg c ON c.bucket_start = gs.bucket_start
+      LEFT JOIN completed_agg comp ON comp.bucket_start = gs.bucket_start
+      ORDER BY gs.bucket_start ASC
+    `),
 
-  const assigneeRes = await db.execute<any>(sql`
-    SELECT
-      ta.user_id::text AS user_id,
-      p.display_name AS display_name,
-      COUNT(*) FILTER (WHERE t.created_at >= ${rangeStartIso}::timestamptz AND t.created_at <= ${rangeEndIso}::timestamptz)::int AS created_in_range,
-      COUNT(*) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz)::int AS completed_in_range,
-      COALESCE(AVG(EXTRACT(EPOCH FROM (t.completed_at - t.created_at)) / 3600) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz), 0)::numeric AS avg_cycle_hours
-    FROM tasks t
-    INNER JOIN boards b ON b.id = t.board_id
-    INNER JOIN workspaces ws ON ws.id = b.workspace_id
-    INNER JOIN task_assignees ta ON ta.task_id = t.id
-    LEFT JOIN profiles p ON p.user_id = ta.user_id
-    WHERE ws.org_id = ${orgId}::uuid
-      ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
-      ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-      ${assigneeJoinFilter}
-      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
-      ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
-    GROUP BY ta.user_id, p.display_name
-    ORDER BY completed_in_range DESC, created_in_range DESC
-    LIMIT 25
-  `);
+    db.execute<any>(sql`
+      SELECT
+        ta.user_id::text AS user_id,
+        p.display_name AS display_name,
+        COUNT(*) FILTER (WHERE t.created_at >= ${rangeStartIso}::timestamptz AND t.created_at <= ${rangeEndIso}::timestamptz)::int AS created_in_range,
+        COUNT(*) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz)::int AS completed_in_range,
+        COALESCE(AVG(EXTRACT(EPOCH FROM (t.completed_at - t.created_at)) / 3600) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz), 0)::numeric AS avg_cycle_hours
+      FROM tasks t
+      INNER JOIN boards b ON b.id = t.board_id
+      INNER JOIN workspaces ws ON ws.id = b.workspace_id
+      INNER JOIN task_assignees ta ON ta.task_id = t.id
+      LEFT JOIN profiles p ON p.user_id = ta.user_id
+      WHERE ws.org_id = ${orgId}::uuid
+        ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
+        ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
+        ${assigneeJoinFilter}
+        ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
+        ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
+      GROUP BY ta.user_id, p.display_name
+      ORDER BY completed_in_range DESC, created_in_range DESC
+      LIMIT 25
+    `),
 
-  const summaryRes = await db.execute<any>(sql`
-    SELECT
-      COUNT(*) FILTER (WHERE t.created_at >= ${rangeStartIso}::timestamptz AND t.created_at <= ${rangeEndIso}::timestamptz)::int AS created_in_range,
-      COUNT(*) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz)::int AS completed_in_range,
-      COALESCE(AVG(EXTRACT(EPOCH FROM (t.completed_at - t.created_at)) / 3600) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz), 0)::numeric AS avg_cycle_hours
-    FROM tasks t
-    INNER JOIN boards b ON b.id = t.board_id
-    INNER JOIN workspaces ws ON ws.id = b.workspace_id
-    WHERE ws.org_id = ${orgId}::uuid
-      ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
-      ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-      ${assigneeExistsFilter}
-      ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
-      ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
-  `);
+    db.execute<any>(sql`
+      SELECT
+        COUNT(*) FILTER (WHERE t.created_at >= ${rangeStartIso}::timestamptz AND t.created_at <= ${rangeEndIso}::timestamptz)::int AS created_in_range,
+        COUNT(*) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz)::int AS completed_in_range,
+        COALESCE(AVG(EXTRACT(EPOCH FROM (t.completed_at - t.created_at)) / 3600) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz), 0)::numeric AS avg_cycle_hours
+      FROM tasks t
+      INNER JOIN boards b ON b.id = t.board_id
+      INNER JOIN workspaces ws ON ws.id = b.workspace_id
+      WHERE ws.org_id = ${orgId}::uuid
+        ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
+        ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
+        ${assigneeExistsFilter}
+        ${filters.customerId ? sql`AND EXISTS (SELECT 1 FROM task_customers tc WHERE tc.task_id = t.id AND tc.customer_id = ${filters.customerId}::uuid)` : sql``}
+        ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
+    `),
+  ]);
   const s = (Array.from(summaryRes)[0] as any) ?? {};
 
   return {

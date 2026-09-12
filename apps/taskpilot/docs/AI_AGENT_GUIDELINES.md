@@ -27,7 +27,7 @@
 |-----------|---------------------|
 | **API Endpoint** | `docs/MULTI_TENANCY_SPEC.md`, `src/lib/auth.ts`, existing API routes |
 | **Database Schema** | `src/db/schema.ts`, `docs/MULTI_TENANCY_SPEC.md` (RLS section) |
-| **Authentication** | `src/lib/auth.ts`, `src/middleware.ts`, `src/lib/workspace-middleware.ts` |
+| **Authentication** | `src/lib/auth.ts`, `src/proxy.ts`, `src/lib/workspace-middleware.ts` |
 | **UI Component** | `src/components/ui/`, `docs/TECHNICAL_OVERVIEW.md` |
 | **Multi-Tenancy** | `docs/MULTI_TENANCY_SPEC.md`, `src/lib/workspace-middleware.ts` |
 
@@ -54,7 +54,7 @@ src/
 │   ├── workspace-middleware.ts  # Multi-tenancy context
 │   ├── validations/      # Zod schemas & validators
 │   └── hooks/            # React hooks
-└── middleware.ts          # Next.js middleware (auth session refresh)
+└── proxy.ts               # Next.js proxy (auth session refresh)
 ```
 
 ---

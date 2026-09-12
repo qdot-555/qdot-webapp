@@ -1,6 +1,6 @@
 import { SettingsPageLayout } from "@/components/settings";
 import { User } from "lucide-react";
-import ProfileForm from "../ProfileForm";
+import ProfileForm from "../../ProfileForm";
 
 export default function ProfileSettingsPage() {
   return (

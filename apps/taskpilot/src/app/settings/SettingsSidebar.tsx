@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
+  Building2,
   ChevronDown,
   ExternalLink,
   LayoutGrid,
@@ -14,32 +15,56 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  settingsNavSections,
+  personalSettingsNavSections,
+  organizationSettingsNavSections,
   overviewItem,
-  defaultExpandedSections,
+  orgOverviewItem,
+  personalDefaultExpandedSections,
+  organizationDefaultExpandedSections,
   isRouteActive,
-  filterNavItems,
+  filterPersonalNavItems,
+  filterOrgNavItems,
   type NavItem,
   type NavSection,
+  type SettingsShell,
 } from "@/config/settings-navigation";
+import { APP_ROUTES } from "@/lib/app-routes";
+import { useOrganizationSettingsScopeOptional } from "@/components/settings/OrganizationSettingsScope";
 
 interface SettingsSidebarProps {
+  shell: SettingsShell;
   className?: string;
   onNavigate?: () => void;
+  /** Fallback org name when scope context is not ready yet. */
+  organizationName?: string | null;
 }
 
-export default function SettingsSidebar({ className, onNavigate }: SettingsSidebarProps) {
+export default function SettingsSidebar({
+  shell,
+  className,
+  onNavigate,
+  organizationName,
+}: SettingsSidebarProps) {
   const pathname = usePathname();
+  const orgScope = useOrganizationSettingsScopeOptional();
+  const resolvedOrgName = orgScope?.organizationName ?? organizationName;
   const [searchQuery, setSearchQuery] = useState("");
+  const isPersonal = shell === "personal";
+  const sections = isPersonal
+    ? personalSettingsNavSections
+    : organizationSettingsNavSections;
+  const overview = isPersonal ? overviewItem : orgOverviewItem;
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(
-    defaultExpandedSections
+    isPersonal ? personalDefaultExpandedSections : organizationDefaultExpandedSections
   );
 
   const isSearching = searchQuery.trim().length > 0;
-  const searchResults = useMemo(
-    () => filterNavItems(searchQuery).filter((item) => item.href !== "/settings"),
-    [searchQuery]
-  );
+  const searchResults = useMemo(() => {
+    const results = isPersonal
+      ? filterPersonalNavItems(searchQuery)
+      : filterOrgNavItems(searchQuery);
+    return results.filter((item) => item.href !== overview.href);
+  }, [searchQuery, isPersonal, overview.href]);
 
   const toggleSection = (section: string) => {
     setExpandedSections((prev) => ({ ...prev, [section]: !prev[section] }));
@@ -49,14 +74,24 @@ export default function SettingsSidebar({ className, onNavigate }: SettingsSideb
     onNavigate?.();
   };
 
+  const resolveHref = (href: string) => {
+    if (isPersonal || !orgScope) return href;
+    // Insights leave the settings shell — do not attach workspace scope.
+    if (href.startsWith(APP_ROUTES.REPORTS) || href.startsWith(APP_ROUTES.WORKLOAD)) {
+      return href;
+    }
+    return orgScope.hrefFor(href);
+  };
+
   const renderNavLink = (item: NavItem) => {
     const active = isRouteActive(item.href, pathname);
     const isExternal = item.external;
+    const href = resolveHref(item.href);
 
     return (
       <Link
         key={item.href}
-        href={item.href}
+        href={href}
         onClick={handleLinkClick}
         target={isExternal ? "_blank" : undefined}
         rel={isExternal ? "noopener noreferrer" : undefined}
@@ -122,6 +157,8 @@ export default function SettingsSidebar({ className, onNavigate }: SettingsSideb
     );
   };
 
+  const BrandIcon = isPersonal ? LayoutGrid : Building2;
+
   return (
     <aside
       className={cn(
@@ -129,20 +166,24 @@ export default function SettingsSidebar({ className, onNavigate }: SettingsSideb
         className
       )}
     >
-      {/* Brand. Going back is the header's Back control, not a link here. */}
       <div className="border-b border-sidebar-border px-4 py-4">
         <div className="flex items-center gap-2.5">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-            <LayoutGrid className="h-4 w-4 text-primary" aria-hidden="true" />
+            <BrandIcon className="h-4 w-4 text-primary" aria-hidden="true" />
           </span>
           <div>
-            <p className="text-sm font-semibold leading-tight">Settings</p>
-            <p className="text-xs text-muted-foreground">TaskPilot workspace</p>
+            <p className="text-sm font-semibold leading-tight">
+              {isPersonal ? "Settings" : "Organization Settings"}
+            </p>
+            <p className="truncate text-xs text-muted-foreground" title={resolvedOrgName ?? undefined}>
+              {isPersonal
+                ? "Your account"
+                : resolvedOrgName?.trim() || "Select an organization"}
+            </p>
           </div>
         </div>
       </div>
 
-      {/* Search */}
       <div className="border-b border-sidebar-border px-3 py-3">
         <div className="relative">
           <Search
@@ -152,9 +193,9 @@ export default function SettingsSidebar({ className, onNavigate }: SettingsSideb
           <Input
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search settings…"
+            placeholder={isPersonal ? "Search settings…" : "Search org settings…"}
             className="h-9 border-sidebar-border bg-background/60 pl-9 pr-8 text-sm"
-            aria-label="Search settings"
+            aria-label={isPersonal ? "Search settings" : "Search organization settings"}
           />
           {searchQuery ? (
             <button
@@ -169,18 +210,42 @@ export default function SettingsSidebar({ className, onNavigate }: SettingsSideb
         </div>
       </div>
 
-      {/* Navigation */}
       <nav
         className="flex-1 space-y-5 overflow-y-auto p-3"
-        aria-label="Settings navigation"
-        data-tour="settings-sidebar"
+        aria-label={isPersonal ? "Settings navigation" : "Organization settings navigation"}
+        data-tour={isPersonal ? "settings-sidebar" : "org-settings-sidebar"}
       >
         {!isSearching ? (
           <>
-            <div className="space-y-0.5">
-              {renderNavLink(overviewItem)}
-            </div>
-            {settingsNavSections.map(renderSection)}
+            <div className="space-y-0.5">{renderNavLink(overview)}</div>
+            {sections.map(renderSection)}
+            {isPersonal ? (
+              <div className="border-t border-sidebar-border pt-4">
+                <Link
+                  href={APP_ROUTES.ORG_SETTINGS_HUB}
+                  onClick={handleLinkClick}
+                  className="group flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted/60 text-muted-foreground group-hover:bg-muted">
+                    <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">Organization Settings</span>
+                </Link>
+              </div>
+            ) : (
+              <div className="border-t border-sidebar-border pt-4">
+                <Link
+                  href={APP_ROUTES.SETTINGS}
+                  onClick={handleLinkClick}
+                  className="group flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                >
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted/60 text-muted-foreground group-hover:bg-muted">
+                    <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">Personal Settings</span>
+                </Link>
+              </div>
+            )}
           </>
         ) : searchResults.length > 0 ? (
           <div className="space-y-0.5">

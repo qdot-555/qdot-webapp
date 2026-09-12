@@ -47,6 +47,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CreateOrganizationDialog from "./CreateOrganizationDialog";
 import { toast } from "sonner";
+import { APP_ROUTES, orgSettingsHref } from "@/lib/app-routes";
 
 // ============================================================================
 // Sub-components
@@ -57,6 +58,7 @@ interface WorkspaceItemProps {
   isActive: boolean;
   onSelect: () => void;
   onCopyLink?: () => void;
+  onOpenSettings?: () => void;
   isSwitching: boolean;
   copiedId?: string | null;
 }
@@ -167,15 +169,30 @@ function OrganizationStatsDisplay({ stats }: { stats: Workspace["stats"] }) {
   );
 }
 
-function WorkspaceItem({ workspace, isActive, onSelect, onCopyLink, isSwitching, copiedId }: WorkspaceItemProps) {
+function WorkspaceItem({
+  workspace,
+  isActive,
+  onSelect,
+  onCopyLink,
+  onOpenSettings,
+  isSwitching,
+  copiedId,
+}: WorkspaceItemProps) {
   const Icon = workspace.type === "personal" ? User : Building2;
   const hasStats = workspace.type === "organization" && workspace.stats;
   const hasDeepLink = workspace.type === "organization" && workspace.deepLink;
   const isCopied = copiedId === workspace.id;
+  const showOrgActions =
+    workspace.type === "organization" && !isSwitching && (onOpenSettings || hasDeepLink);
 
   const handleCopyClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     onCopyLink?.();
+  };
+
+  const handleSettingsClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onOpenSettings?.();
   };
 
   return (
@@ -190,6 +207,7 @@ function WorkspaceItem({ workspace, isActive, onSelect, onCopyLink, isSwitching,
           "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm",
           "transition-colors hover:bg-accent focus:bg-accent focus:outline-none",
           "disabled:opacity-50 disabled:cursor-not-allowed",
+          showOrgActions && "pr-16",
           isActive && "bg-accent"
         )}
         whileHover={{ x: 2 }}
@@ -235,36 +253,65 @@ function WorkspaceItem({ workspace, isActive, onSelect, onCopyLink, isSwitching,
         )}
       </motion.button>
 
-      {/* Copy Deep Link Button - only for organizations */}
-      {hasDeepLink && !isSwitching && (
-        <TooltipProvider delayDuration={300}>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <motion.button
-                onClick={handleCopyClick}
-                initial={{ opacity: 0, scale: 0.8 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className={cn(
-                  "absolute right-2 top-1/2 -translate-y-1/2",
-                  "flex h-7 w-7 items-center justify-center rounded-md",
-                  "opacity-0 group-hover:opacity-100 transition-opacity",
-                  "hover:bg-accent-foreground/10",
-                  isCopied && "text-green-500"
-                )}
-              >
-                {isCopied ? (
-                  <Check className="h-3.5 w-3.5" />
-                ) : (
-                  <Link2 className="h-3.5 w-3.5 text-muted-foreground" />
-                )}
-              </motion.button>
-            </TooltipTrigger>
-            <TooltipContent side="left" className="text-xs">
-              {isCopied ? "Link copied!" : "Copy organization link"}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      )}
+      {showOrgActions ? (
+        <div className="absolute right-2 top-1/2 z-10 flex -translate-y-1/2 items-center gap-0.5">
+          {onOpenSettings ? (
+            <TooltipProvider delayDuration={300}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <motion.button
+                    type="button"
+                    onClick={handleSettingsClick}
+                    initial={{ opacity: 0, scale: 0.8 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    aria-label={`Settings for ${workspace.name}`}
+                    className={cn(
+                      "flex h-7 w-7 items-center justify-center rounded-md",
+                      "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity",
+                      "hover:bg-accent-foreground/10 text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                  </motion.button>
+                </TooltipTrigger>
+                <TooltipContent side="left" className="text-xs">
+                  Settings for {workspace.name}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          ) : null}
+          {hasDeepLink ? (
+            <TooltipProvider delayDuration={300}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <motion.button
+                    type="button"
+                    onClick={handleCopyClick}
+                    initial={{ opacity: 0, scale: 0.8 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    aria-label={`Copy link for ${workspace.name}`}
+                    className={cn(
+                      "flex h-7 w-7 items-center justify-center rounded-md",
+                      "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity",
+                      "hover:bg-accent-foreground/10",
+                      isCopied && "text-green-500"
+                    )}
+                  >
+                    {isCopied ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Link2 className="h-3.5 w-3.5 text-muted-foreground" />
+                    )}
+                  </motion.button>
+                </TooltipTrigger>
+                <TooltipContent side="left" className="text-xs">
+                  {isCopied ? "Link copied!" : "Copy organization link"}
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          ) : null}
+        </div>
+      ) : null}
     </motion.div>
   );
 }
@@ -350,6 +397,13 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
     } catch {
       setTargetSwitchId(null);
     }
+  };
+
+  const handleOpenSettings = (workspace: Workspace) => {
+    if (workspace.type !== "organization") return;
+    setOpen(false);
+    // Do not switch the active workspace — scope settings via ?workspace=.
+    router.push(orgSettingsHref(APP_ROUTES.ORG_SETTINGS_HUB, workspace.id));
   };
 
   const handleCopyDeepLink = async (workspace: Workspace) => {
@@ -499,6 +553,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                             isActive={workspace.id === activeWorkspaceId}
                             onSelect={() => handleSelect(workspace)}
                             onCopyLink={() => handleCopyDeepLink(workspace)}
+                            onOpenSettings={() => handleOpenSettings(workspace)}
                             isSwitching={switchingId === workspace.id}
                             copiedId={copiedId}
                           />
@@ -548,18 +603,6 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                   <Plus className="h-4 w-4" />
                   <span>Create organization</span>
                 </motion.button>
-                {activeWorkspace?.type === "organization" && (
-                  <Link href="/settings/team" onClick={() => setOpen(false)}>
-                    <motion.div
-                      whileHover={{ x: 2 }}
-                      whileTap={{ scale: 0.98 }}
-                      className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                    >
-                      <Settings className="h-4 w-4" />
-                      <span>Organization Settings</span>
-                    </motion.div>
-                  </Link>
-                )}
               </div>
             </motion.div>
           </PopoverContent>
