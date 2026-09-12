@@ -4,7 +4,7 @@ import { PatchPreferencesSchema } from "@/app/api/preferences/route";
 describe("board_handoff preferences schema", () => {
   it("accepts skipBoardIds uuid array", () => {
     const parsed = PatchPreferencesSchema.parse({
-      board_handoff: { skipBoardIds: ["11111111-1111-1111-1111-111111111111"] },
+      board_handoff: { skipBoardIds: ["11111111-1111-4111-8111-111111111111"] },
     });
     expect(parsed.board_handoff?.skipBoardIds).toHaveLength(1);
   });
