@@ -65,7 +65,6 @@ export async function getOrCreatePrimaryCompanyProfile(orgId: string) {
   row = await getPrimaryCompanyProfile(orgId);
   return row ?? null;
 }
-
 export function emptyToNull(value: string | null | undefined): string | null {
   if (value === undefined || value === null) return null;
   const trimmed = value.trim();
