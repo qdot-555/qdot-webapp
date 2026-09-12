@@ -102,13 +102,13 @@ describe("relocate contracts", () => {
   });
 
   it("parses relocate body", () => {
-    expect(RelocateBodySchema.parse({ targetBoardId: "11111111-1111-1111-1111-111111111111" })).toEqual({
-      targetBoardId: "11111111-1111-1111-1111-111111111111",
+    expect(RelocateBodySchema.parse({ targetBoardId: "11111111-1111-4111-8111-111111111111" })).toEqual({
+      targetBoardId: "11111111-1111-4111-8111-111111111111",
     });
   });
 
   it("rejects PATCH boardId in favor of relocate", () => {
-    expect(taskPatchRejectsBoardId({ boardId: "11111111-1111-1111-1111-111111111111" })).toBe(true);
+    expect(taskPatchRejectsBoardId({ boardId: "11111111-1111-4111-8111-111111111111" })).toBe(true);
     expect(taskPatchRejectsBoardId({})).toBe(false);
     expect(TASK_PATCH_BOARD_ID_ERROR).toContain("relocate");
   });
