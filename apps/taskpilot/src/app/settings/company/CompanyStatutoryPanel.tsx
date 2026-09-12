@@ -3,10 +3,24 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   Select,
@@ -17,6 +31,7 @@ import {
 } from "@/components/ui/select";
 import {
   AlertTriangle,
+  ChevronDown,
   Pencil,
   Plus,
   Shield,
@@ -33,7 +48,6 @@ import {
   DEFAULT_TCS_DETAILS,
   DEFAULT_TDS_DETAILS,
   DEFAULT_VAT_DETAILS,
-  hasValueExists,
   type CompanyFeatures,
   type CommodityRateLine,
   type CreditDaysHistoryEntry,
@@ -83,29 +97,8 @@ const emptyStatutory: StatutoryState = {
   serviceTaxDetails: DEFAULT_SERVICE_TAX_DETAILS,
 };
 
-type DetailId =
-  | "gst-registration"
-  | "gst-rate-details"
-  | "tds"
-  | "tcs"
-  | "vat"
-  | "excise"
-  | "service-tax"
-  | "pan-cin"
-  | "msme"
-  | "msme-history"
-  | "credit-days"
-  | "credit-days-history"
-  | "price-levels";
-
 type CompanyStatutoryPanelProps = {
   hasCompanyProfile: boolean;
-};
-
-type ListRow = {
-  id: DetailId;
-  label: string;
-  valueExists?: boolean;
 };
 
 export function CompanyStatutoryPanel({
@@ -113,7 +106,6 @@ export function CompanyStatutoryPanel({
 }: CompanyStatutoryPanelProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [activeDetail, setActiveDetail] = useState<DetailId | null>(null);
   const [features, setFeatures] = useState<CompanyFeatures>(
     DEFAULT_COMPANY_FEATURES
   );
@@ -126,6 +118,8 @@ export function CompanyStatutoryPanel({
   const [priceLevels, setPriceLevels] = useState<PriceLevel[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingGst, setEditingGst] = useState<GstRegistration | null>(null);
+  const [gstPendingDelete, setGstPendingDelete] =
+    useState<GstRegistration | null>(null);
   const [deletingGstId, setDeletingGstId] = useState<string | null>(null);
   const [msmeHistoryNote, setMsmeHistoryNote] = useState("");
   const [msmeEffectiveFrom, setMsmeEffectiveFrom] = useState("");
@@ -254,7 +248,9 @@ export function CompanyStatutoryPanel({
     });
   };
 
-  const handleDeleteGst = async (id: string) => {
+  const handleConfirmDeleteGst = async () => {
+    if (!gstPendingDelete) return;
+    const id = gstPendingDelete.id;
     setDeletingGstId(id);
     try {
       await apiClient.delete(
@@ -262,6 +258,7 @@ export function CompanyStatutoryPanel({
         API_ERRORS.COMPANY_GST_DELETE
       );
       setRegistrations((prev) => prev.filter((r) => r.id !== id));
+      setGstPendingDelete(null);
       toast.success("GST registration removed");
     } catch (e) {
       toast.error(String(e));
@@ -310,7 +307,10 @@ export function CompanyStatutoryPanel({
                     ? { ...p, isDefault: "false" as const }
                     : p
               )
-              .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+              .sort(
+                (a, b) =>
+                  a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
+              )
           );
         }
         toast.success("Price level updated");
@@ -318,7 +318,11 @@ export function CompanyStatutoryPanel({
         const data = await apiClient.post<{
           ok: boolean;
           priceLevel: PriceLevel;
-        }>(API.COMPANY_PRICE_LEVELS, body, API_ERRORS.COMPANY_PRICE_LEVELS_CREATE);
+        }>(
+          API.COMPANY_PRICE_LEVELS,
+          body,
+          API_ERRORS.COMPANY_PRICE_LEVELS_CREATE
+        );
         if (data.priceLevel) {
           setPriceLevels((prev) => {
             const next =
@@ -326,7 +330,8 @@ export function CompanyStatutoryPanel({
                 ? prev.map((p) => ({ ...p, isDefault: "false" as const }))
                 : [...prev];
             return [...next, data.priceLevel].sort(
-              (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
+              (a, b) =>
+                a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)
             );
           });
         }
@@ -357,117 +362,10 @@ export function CompanyStatutoryPanel({
     }
   };
 
-  const toggleDetail = (id: DetailId) => {
-    setActiveDetail((prev) => (prev === id ? null : id));
-  };
-
   const disabled = !hasCompanyProfile || saving;
-
-  const statutoryRows: ListRow[] = [
-    ...(features.enableGst === "true"
-      ? [
-          {
-            id: "gst-registration" as const,
-            label: "GST Registration",
-            valueExists: registrations.length > 0,
-          },
-        ]
-      : []),
-    ...(features.enableGst === "true" &&
-    features.setAlterCompanyGstRateDetails === "true"
-      ? [
-          {
-            id: "gst-rate-details" as const,
-            label: "Company GST Details / Rates",
-            valueExists: hasValueExists(statutory.gstRateDetails),
-          },
-        ]
-      : []),
-    ...(features.enableTds === "true"
-      ? [
-          {
-            id: "tds" as const,
-            label: "TDS Details",
-            valueExists: hasValueExists(statutory.tdsDetails),
-          },
-        ]
-      : []),
-    ...(features.enableTcs === "true"
-      ? [
-          {
-            id: "tcs" as const,
-            label: "TCS Details",
-            valueExists: hasValueExists(statutory.tcsDetails),
-          },
-        ]
-      : []),
-    ...(features.enableVat === "true"
-      ? [
-          {
-            id: "vat" as const,
-            label: "VAT Details",
-            valueExists: hasValueExists(statutory.vatDetails),
-          },
-        ]
-      : []),
-    ...(features.enableExcise === "true"
-      ? [
-          {
-            id: "excise" as const,
-            label: "Excise Details",
-            valueExists: hasValueExists(statutory.exciseDetails),
-          },
-        ]
-      : []),
-    ...(features.enableServiceTax === "true"
-      ? [
-          {
-            id: "service-tax" as const,
-            label: "Service Tax Details",
-            valueExists: hasValueExists(statutory.serviceTaxDetails),
-          },
-        ]
-      : []),
-  ];
-
-  const generalRows: ListRow[] = [
-    {
-      id: "pan-cin",
-      label: "PAN/CIN Details",
-      valueExists: hasValueExists(statutory.cinNumber),
-    },
-    {
-      id: "msme",
-      label: "MSME Registration Details",
-      valueExists:
-        hasValueExists(statutory.msmeRegistrationNumber) ||
-        hasValueExists(statutory.msmeRegistrationType),
-    },
-    {
-      id: "msme-history",
-      label: "MSME Registration Details (History)",
-      valueExists: msmeHistory.length > 0,
-    },
-    {
-      id: "credit-days",
-      label: "Credit Days Allowed for Micro & Small Parties",
-      valueExists: hasValueExists(statutory.msmeCreditDays),
-    },
-    {
-      id: "credit-days-history",
-      label: "Credit Days (History)",
-      valueExists: creditDaysHistory.length > 0,
-    },
-    ...(features.enableMultiplePriceLevels === "true"
-      ? [
-          {
-            id: "price-levels" as const,
-            label: "Price Levels",
-            valueExists: priceLevels.length > 0,
-          },
-        ]
-      : []),
-  ];
+  const gstEnabled = features.enableGst === "true";
+  const gstRatesEnabled =
+    gstEnabled && features.setAlterCompanyGstRateDetails === "true";
 
   if (loading) {
     return (
@@ -478,17 +376,17 @@ export function CompanyStatutoryPanel({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start gap-3">
-        <div className="rounded-md bg-muted p-2">
-          <Shield className="h-5 w-5 text-muted-foreground" />
+    <div className="space-y-4">
+      <div className="flex items-start gap-2.5">
+        <div className="rounded-md bg-muted p-1.5">
+          <Shield className="h-4 w-4 text-muted-foreground" />
         </div>
-        <div>
-          <h3 className="text-base font-semibold">Statutory & tax identity</h3>
-          <p className="text-sm text-muted-foreground">
-            Maintain GST, TDS/TCS, MSME, and related compliance details as used
-            by CAs for returns, audits, and MSME 45-day credit rules. Enable
-            modules under Features to unlock their rows.
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold">Statutory & tax identity</h3>
+          <p className="text-xs text-muted-foreground">
+            GST, MSME, CIN, and related compliance details for returns, audits,
+            and MSME credit rules. Turn on modules under Features to show tax
+            sections here.
           </p>
         </div>
       </div>
@@ -504,350 +402,332 @@ export function CompanyStatutoryPanel({
         </Alert>
       )}
 
-      <section className="rounded-lg border overflow-hidden">
-        <div className="border-b bg-muted/40 px-4 py-3">
-          <h4 className="text-sm font-semibold tracking-wide">
-            List of Company Details
-          </h4>
-          <p className="text-xs text-muted-foreground">
-            Select a row to view or alter details (Tally-style).
-          </p>
-        </div>
+      {gstEnabled && (
+        <Card className="p-4 space-y-3">
+          <GstRegistrationDetail
+            registrations={registrations}
+            hasCompanyProfile={hasCompanyProfile}
+            deletingId={deletingGstId}
+            onAdd={() => {
+              setEditingGst(null);
+              setDialogOpen(true);
+            }}
+            onEdit={(reg) => {
+              setEditingGst(reg);
+              setDialogOpen(true);
+            }}
+            onDelete={(reg) => setGstPendingDelete(reg)}
+          />
+        </Card>
+      )}
 
-        <DetailListSection
-          title="Statutory Details"
-          rows={statutoryRows}
-          activeDetail={activeDetail}
-          onSelect={toggleDetail}
-        />
-        <DetailListSection
-          title="General Details"
-          rows={generalRows}
-          activeDetail={activeDetail}
-          onSelect={toggleDetail}
-        />
-      </section>
+      <Card className="p-4 space-y-3">
+        <DetailFormShell
+          title="Company identity"
+          description="PAN is maintained on the About tab. Enter CIN here for ROC / MCA identity."
+          saving={saving}
+          disabled={!hasCompanyProfile}
+          onSave={() =>
+            saveStatutory(
+              { cinNumber: statutory.cinNumber },
+              "CIN details saved"
+            )
+          }
+        >
+          <Field
+            label="CIN"
+            value={statutory.cinNumber}
+            disabled={disabled}
+            maxLength={21}
+            placeholder="L12345MH2020PLC123456"
+            onChange={(v) =>
+              setStatutory((s) => ({
+                ...s,
+                cinNumber: v.toUpperCase(),
+              }))
+            }
+          />
+        </DetailFormShell>
+      </Card>
 
-      {activeDetail ? (
-        <div className="rounded-lg border p-4 space-y-4">
-          {activeDetail === "gst-registration" && (
-            <GstRegistrationDetail
-              registrations={registrations}
-              hasCompanyProfile={hasCompanyProfile}
-              deletingId={deletingGstId}
-              onAdd={() => {
-                setEditingGst(null);
-                setDialogOpen(true);
-              }}
-              onEdit={(reg) => {
-                setEditingGst(reg);
-                setDialogOpen(true);
-              }}
-              onDelete={handleDeleteGst}
-            />
-          )}
-
-          {activeDetail === "gst-rate-details" && (
-            <GstRateDetailsForm
-              value={statutory.gstRateDetails}
+      <Card className="p-4 space-y-3">
+        <DetailFormShell
+          title="MSME registration"
+          description="Udyam / MSME classification. Changes are recorded in history."
+          saving={saving}
+          disabled={!hasCompanyProfile}
+          onSave={() =>
+            saveStatutory(
+              {
+                msmeRegistrationNumber: statutory.msmeRegistrationNumber,
+                msmeRegistrationType: statutory.msmeRegistrationType,
+                msmeHistoryNote: msmeHistoryNote || null,
+                msmeEffectiveFrom: msmeEffectiveFrom || null,
+              },
+              "MSME details saved"
+            )
+          }
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label="MSME / Udyam number"
+              value={statutory.msmeRegistrationNumber}
               disabled={disabled}
-              saving={saving}
-              onChange={(gstRateDetails) =>
-                setStatutory((s) => ({ ...s, gstRateDetails }))
-              }
-              onSave={() =>
-                saveStatutory(
-                  { gstRateDetails: statutory.gstRateDetails },
-                  "GST rate details saved"
-                )
+              placeholder="UDYAM-XX-00-0000000"
+              onChange={(v) =>
+                setStatutory((s) => ({
+                  ...s,
+                  msmeRegistrationNumber: v,
+                }))
               }
             />
-          )}
-
-          {activeDetail === "tds" && (
-            <TdsDetailsForm
-              value={statutory.tdsDetails}
-              disabled={disabled}
-              saving={saving}
-              onChange={(tdsDetails) =>
-                setStatutory((s) => ({ ...s, tdsDetails }))
-              }
-              onSave={() =>
-                saveStatutory(
-                  { tdsDetails: statutory.tdsDetails },
-                  "TDS details saved"
-                )
-              }
-            />
-          )}
-
-          {activeDetail === "tcs" && (
-            <TcsDetailsForm
-              value={statutory.tcsDetails}
-              disabled={disabled}
-              saving={saving}
-              onChange={(tcsDetails) =>
-                setStatutory((s) => ({ ...s, tcsDetails }))
-              }
-              onSave={() =>
-                saveStatutory(
-                  { tcsDetails: statutory.tcsDetails },
-                  "TCS details saved"
-                )
-              }
-            />
-          )}
-
-          {activeDetail === "vat" && (
-            <VatDetailsForm
-              value={statutory.vatDetails}
-              disabled={disabled}
-              saving={saving}
-              onChange={(vatDetails) =>
-                setStatutory((s) => ({ ...s, vatDetails }))
-              }
-              onSave={() =>
-                saveStatutory(
-                  { vatDetails: statutory.vatDetails },
-                  "VAT details saved"
-                )
-              }
-            />
-          )}
-
-          {activeDetail === "excise" && (
-            <ExciseDetailsForm
-              value={statutory.exciseDetails}
-              disabled={disabled}
-              saving={saving}
-              onChange={(exciseDetails) =>
-                setStatutory((s) => ({ ...s, exciseDetails }))
-              }
-              onSave={() =>
-                saveStatutory(
-                  { exciseDetails: statutory.exciseDetails },
-                  "Excise details saved"
-                )
-              }
-            />
-          )}
-
-          {activeDetail === "service-tax" && (
-            <ServiceTaxDetailsForm
-              value={statutory.serviceTaxDetails}
-              disabled={disabled}
-              saving={saving}
-              onChange={(serviceTaxDetails) =>
-                setStatutory((s) => ({ ...s, serviceTaxDetails }))
-              }
-              onSave={() =>
-                saveStatutory(
-                  { serviceTaxDetails: statutory.serviceTaxDetails },
-                  "Service tax details saved"
-                )
-              }
-            />
-          )}
-
-          {activeDetail === "pan-cin" && (
-            <DetailFormShell
-              title="PAN/CIN Details"
-              description="PAN is maintained on the About tab. Enter CIN here for ROC / MCA identity."
-              saving={saving}
-              disabled={!hasCompanyProfile}
-              onSave={() =>
-                saveStatutory(
-                  { cinNumber: statutory.cinNumber },
-                  "CIN details saved"
-                )
-              }
-            >
-              <Field
-                label="CIN"
-                value={statutory.cinNumber}
+            <div className="space-y-2">
+              <Label htmlFor="msmeRegistrationType">MSME type</Label>
+              <Select
+                value={statutory.msmeRegistrationType || "none"}
                 disabled={disabled}
-                maxLength={21}
-                placeholder="L12345MH2020PLC123456"
-                onChange={(v) =>
+                onValueChange={(v) =>
                   setStatutory((s) => ({
                     ...s,
-                    cinNumber: v.toUpperCase(),
+                    msmeRegistrationType: v === "none" ? "" : v,
                   }))
                 }
-              />
-            </DetailFormShell>
-          )}
+              >
+                <SelectTrigger id="msmeRegistrationType" className="w-full">
+                  <SelectValue placeholder="Select type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Not set</SelectItem>
+                  <SelectItem value="Micro">Micro</SelectItem>
+                  <SelectItem value="Small">Small</SelectItem>
+                  <SelectItem value="Medium">Medium</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Field
+              label="History note (optional)"
+              value={msmeHistoryNote}
+              disabled={disabled}
+              onChange={setMsmeHistoryNote}
+            />
+            <Field
+              label="Effective from (optional)"
+              value={msmeEffectiveFrom}
+              disabled={disabled}
+              type="date"
+              onChange={setMsmeEffectiveFrom}
+            />
+          </div>
+        </DetailFormShell>
+        <HistoryCollapsible
+          label={`View history (${msmeHistory.length})`}
+          empty="No MSME history yet."
+          columns={["Number", "Type", "Effective from", "Notes", "Recorded"]}
+          rows={msmeHistory.map((h) => [
+            h.registrationNumber || "—",
+            h.registrationType || "—",
+            h.effectiveFrom,
+            h.notes || "—",
+            formatDateTime(h.createdAt),
+          ])}
+        />
+      </Card>
 
-          {activeDetail === "msme" && (
-            <DetailFormShell
-              title="MSME Registration Details"
-              description="Udyam / MSME classification. Changes are recorded in history."
-              saving={saving}
-              disabled={!hasCompanyProfile}
-              onSave={() =>
-                saveStatutory(
-                  {
-                    msmeRegistrationNumber: statutory.msmeRegistrationNumber,
-                    msmeRegistrationType: statutory.msmeRegistrationType,
-                    msmeHistoryNote: msmeHistoryNote || null,
-                    msmeEffectiveFrom: msmeEffectiveFrom || null,
-                  },
-                  "MSME details saved"
-                )
+      <Card className="p-4 space-y-3">
+        <DetailFormShell
+          title="MSME credit days"
+          description="Default 45 days under MSME delayed-payment rules for micro and small parties. Changing this value creates a history entry."
+          saving={saving}
+          disabled={!hasCompanyProfile}
+          onSave={() =>
+            saveStatutory(
+              {
+                msmeCreditDays: statutory.msmeCreditDays,
+                creditDaysHistoryNote: creditDaysHistoryNote || null,
+                creditDaysEffectiveFrom: creditDaysEffectiveFrom || null,
+              },
+              "Credit days saved"
+            )
+          }
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label="Credit days"
+              value={String(statutory.msmeCreditDays)}
+              disabled={disabled}
+              type="number"
+              onChange={(v) =>
+                setStatutory((s) => ({
+                  ...s,
+                  msmeCreditDays: Number(v) || 0,
+                }))
               }
-            >
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field
-                  label="MSME / Udyam number"
-                  value={statutory.msmeRegistrationNumber}
-                  disabled={disabled}
-                  placeholder="UDYAM-XX-00-0000000"
-                  onChange={(v) =>
-                    setStatutory((s) => ({
-                      ...s,
-                      msmeRegistrationNumber: v,
-                    }))
-                  }
-                />
-                <div className="space-y-2">
-                  <Label htmlFor="msmeRegistrationType">MSME type</Label>
-                  <Select
-                    value={statutory.msmeRegistrationType || "none"}
-                    disabled={disabled}
-                    onValueChange={(v) =>
-                      setStatutory((s) => ({
-                        ...s,
-                        msmeRegistrationType: v === "none" ? "" : v,
-                      }))
-                    }
-                  >
-                    <SelectTrigger id="msmeRegistrationType" className="w-full">
-                      <SelectValue placeholder="Select type" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">Not set</SelectItem>
-                      <SelectItem value="Micro">Micro</SelectItem>
-                      <SelectItem value="Small">Small</SelectItem>
-                      <SelectItem value="Medium">Medium</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Field
-                  label="History note (optional)"
-                  value={msmeHistoryNote}
-                  disabled={disabled}
-                  onChange={setMsmeHistoryNote}
-                />
-                <Field
-                  label="Effective from (optional)"
-                  value={msmeEffectiveFrom}
-                  disabled={disabled}
-                  type="date"
-                  onChange={setMsmeEffectiveFrom}
-                />
-              </div>
-            </DetailFormShell>
-          )}
-
-          {activeDetail === "msme-history" && (
-            <HistoryTable
-              title="MSME Registration Details (History)"
-              empty="No MSME history yet."
-              columns={["Number", "Type", "Effective from", "Notes", "Recorded"]}
-              rows={msmeHistory.map((h) => [
-                h.registrationNumber || "—",
-                h.registrationType || "—",
-                h.effectiveFrom,
-                h.notes || "—",
-                formatDateTime(h.createdAt),
-              ])}
             />
-          )}
-
-          {activeDetail === "credit-days" && (
-            <DetailFormShell
-              title="Credit Days Allowed for Micro & Small Parties"
-              description="Default 45 days under MSME delayed-payment rules. Changing this value creates a history entry."
-              saving={saving}
-              disabled={!hasCompanyProfile}
-              onSave={() =>
-                saveStatutory(
-                  {
-                    msmeCreditDays: statutory.msmeCreditDays,
-                    creditDaysHistoryNote: creditDaysHistoryNote || null,
-                    creditDaysEffectiveFrom: creditDaysEffectiveFrom || null,
-                  },
-                  "Credit days saved"
-                )
-              }
-            >
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field
-                  label="Credit days"
-                  value={String(statutory.msmeCreditDays)}
-                  disabled={disabled}
-                  type="number"
-                  onChange={(v) =>
-                    setStatutory((s) => ({
-                      ...s,
-                      msmeCreditDays: Number(v) || 0,
-                    }))
-                  }
-                />
-                <Field
-                  label="History note (optional)"
-                  value={creditDaysHistoryNote}
-                  disabled={disabled}
-                  onChange={setCreditDaysHistoryNote}
-                />
-                <Field
-                  label="Effective from (optional)"
-                  value={creditDaysEffectiveFrom}
-                  disabled={disabled}
-                  type="date"
-                  onChange={setCreditDaysEffectiveFrom}
-                />
-              </div>
-            </DetailFormShell>
-          )}
-
-          {activeDetail === "credit-days-history" && (
-            <HistoryTable
-              title="Credit Days (History)"
-              empty="No credit-days history yet."
-              columns={["Credit days", "Effective from", "Notes", "Recorded"]}
-              rows={creditDaysHistory.map((h) => [
-                String(h.creditDays),
-                h.effectiveFrom,
-                h.notes || "—",
-                formatDateTime(h.createdAt),
-              ])}
+            <Field
+              label="History note (optional)"
+              value={creditDaysHistoryNote}
+              disabled={disabled}
+              onChange={setCreditDaysHistoryNote}
             />
-          )}
-
-          {activeDetail === "price-levels" && (
-            <PriceLevelsDetail
-              levels={priceLevels}
-              draft={priceDraft}
-              editingId={editingPriceId}
-              busy={priceBusy}
-              hasCompanyProfile={hasCompanyProfile}
-              onDraftChange={setPriceDraft}
-              onEdit={(level) => {
-                setEditingPriceId(level.id);
-                setPriceDraft({
-                  name: level.name,
-                  description: level.description ?? "",
-                  isDefault: level.isDefault,
-                });
-              }}
-              onCancelEdit={resetPriceDraft}
-              onSave={savePriceLevel}
-              onDelete={deletePriceLevel}
+            <Field
+              label="Effective from (optional)"
+              value={creditDaysEffectiveFrom}
+              disabled={disabled}
+              type="date"
+              onChange={setCreditDaysEffectiveFrom}
             />
-          )}
-        </div>
-      ) : null}
+          </div>
+        </DetailFormShell>
+        <HistoryCollapsible
+          label={`View history (${creditDaysHistory.length})`}
+          empty="No credit-days history yet."
+          columns={["Credit days", "Effective from", "Notes", "Recorded"]}
+          rows={creditDaysHistory.map((h) => [
+            String(h.creditDays),
+            h.effectiveFrom,
+            h.notes || "—",
+            formatDateTime(h.createdAt),
+          ])}
+        />
+      </Card>
+
+      {gstRatesEnabled && (
+        <Card className="p-4 space-y-3">
+          <GstRateDetailsForm
+            value={statutory.gstRateDetails}
+            disabled={disabled}
+            saving={saving}
+            onChange={(gstRateDetails) =>
+              setStatutory((s) => ({ ...s, gstRateDetails }))
+            }
+            onSave={() =>
+              saveStatutory(
+                { gstRateDetails: statutory.gstRateDetails },
+                "GST rate details saved"
+              )
+            }
+          />
+        </Card>
+      )}
+
+      {features.enableTds === "true" && (
+        <Card className="p-4 space-y-3">
+          <TdsDetailsForm
+            value={statutory.tdsDetails}
+            disabled={disabled}
+            saving={saving}
+            onChange={(tdsDetails) =>
+              setStatutory((s) => ({ ...s, tdsDetails }))
+            }
+            onSave={() =>
+              saveStatutory(
+                { tdsDetails: statutory.tdsDetails },
+                "TDS details saved"
+              )
+            }
+          />
+        </Card>
+      )}
+
+      {features.enableTcs === "true" && (
+        <Card className="p-4 space-y-3">
+          <TcsDetailsForm
+            value={statutory.tcsDetails}
+            disabled={disabled}
+            saving={saving}
+            onChange={(tcsDetails) =>
+              setStatutory((s) => ({ ...s, tcsDetails }))
+            }
+            onSave={() =>
+              saveStatutory(
+                { tcsDetails: statutory.tcsDetails },
+                "TCS details saved"
+              )
+            }
+          />
+        </Card>
+      )}
+
+      {features.enableVat === "true" && (
+        <Card className="p-4 space-y-3">
+          <VatDetailsForm
+            value={statutory.vatDetails}
+            disabled={disabled}
+            saving={saving}
+            onChange={(vatDetails) =>
+              setStatutory((s) => ({ ...s, vatDetails }))
+            }
+            onSave={() =>
+              saveStatutory(
+                { vatDetails: statutory.vatDetails },
+                "VAT details saved"
+              )
+            }
+          />
+        </Card>
+      )}
+
+      {features.enableExcise === "true" && (
+        <Card className="p-4 space-y-3">
+          <ExciseDetailsForm
+            value={statutory.exciseDetails}
+            disabled={disabled}
+            saving={saving}
+            onChange={(exciseDetails) =>
+              setStatutory((s) => ({ ...s, exciseDetails }))
+            }
+            onSave={() =>
+              saveStatutory(
+                { exciseDetails: statutory.exciseDetails },
+                "Excise details saved"
+              )
+            }
+          />
+        </Card>
+      )}
+
+      {features.enableServiceTax === "true" && (
+        <Card className="p-4 space-y-3">
+          <ServiceTaxDetailsForm
+            value={statutory.serviceTaxDetails}
+            disabled={disabled}
+            saving={saving}
+            onChange={(serviceTaxDetails) =>
+              setStatutory((s) => ({ ...s, serviceTaxDetails }))
+            }
+            onSave={() =>
+              saveStatutory(
+                { serviceTaxDetails: statutory.serviceTaxDetails },
+                "Service tax details saved"
+              )
+            }
+          />
+        </Card>
+      )}
+
+      {features.enableMultiplePriceLevels === "true" && (
+        <Card className="p-4 space-y-3">
+          <PriceLevelsDetail
+            levels={priceLevels}
+            draft={priceDraft}
+            editingId={editingPriceId}
+            busy={priceBusy}
+            hasCompanyProfile={hasCompanyProfile}
+            onDraftChange={setPriceDraft}
+            onEdit={(level) => {
+              setEditingPriceId(level.id);
+              setPriceDraft({
+                name: level.name,
+                description: level.description ?? "",
+                isDefault: level.isDefault,
+              });
+            }}
+            onCancelEdit={resetPriceDraft}
+            onSave={savePriceLevel}
+            onDelete={deletePriceLevel}
+          />
+        </Card>
+      )}
 
       <GstRegistrationDialog
         open={dialogOpen}
@@ -858,66 +738,50 @@ export function CompanyStatutoryPanel({
           setEditingGst(null);
         }}
       />
-    </div>
-  );
-}
 
-function DetailListSection({
-  title,
-  rows,
-  activeDetail,
-  onSelect,
-}: {
-  title: string;
-  rows: ListRow[];
-  activeDetail: DetailId | null;
-  onSelect: (id: DetailId) => void;
-}) {
-  if (rows.length === 0) {
-    return (
-      <div className="border-b last:border-b-0">
-        <div className="px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground bg-muted/20">
-          {title}
-        </div>
-        <p className="px-4 py-3 text-sm text-muted-foreground">
-          No items enabled for this section. Turn on modules under Features.
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="border-b last:border-b-0">
-      <div className="px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground bg-muted/20">
-        {title}
-      </div>
-      <ul>
-        {rows.map((row) => {
-          const selected = activeDetail === row.id;
-          return (
-            <li key={row.id}>
-              <button
-                type="button"
-                onClick={() => onSelect(row.id)}
-                className={`w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left text-sm border-t transition-colors ${
-                  selected
-                    ? "bg-primary/10 text-foreground"
-                    : "hover:bg-muted/50"
-                }`}
-              >
-                <span>{row.label}</span>
-                {row.valueExists ? (
-                  <Badge variant="secondary" className="shrink-0">
-                    Value exists
-                  </Badge>
-                ) : (
-                  <span className="text-xs text-muted-foreground">—</span>
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      <Dialog
+        open={Boolean(gstPendingDelete)}
+        onOpenChange={(open) => {
+          if (!open && !deletingGstId) setGstPendingDelete(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle
+                className="h-5 w-5 text-destructive"
+                aria-hidden="true"
+              />
+              Delete GST registration
+            </DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete{" "}
+              <strong>
+                {gstPendingDelete?.gstin || "this GST registration"}
+              </strong>
+              ? This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setGstPendingDelete(null)}
+              disabled={Boolean(deletingGstId)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleConfirmDeleteGst}
+              loading={Boolean(deletingGstId)}
+              loadingText="Deleting..."
+              disabled={Boolean(deletingGstId)}
+            >
+              Delete registration
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -928,6 +792,37 @@ function formatDateTime(value: string) {
   } catch {
     return value;
   }
+}
+
+function HistoryCollapsible({
+  label,
+  empty,
+  columns,
+  rows,
+}: {
+  label: string;
+  empty: string;
+  columns: string[];
+  rows: string[][];
+}) {
+  return (
+    <Collapsible>
+      <CollapsibleTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="gap-1.5 px-0 text-muted-foreground hover:text-foreground"
+        >
+          {label}
+          <ChevronDown className="h-4 w-4" aria-hidden />
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pt-3">
+        <HistoryTable empty={empty} columns={columns} rows={rows} />
+      </CollapsibleContent>
+    </Collapsible>
+  );
 }
 
 function Field({
@@ -1013,14 +908,14 @@ function HistoryTable({
   columns,
   rows,
 }: {
-  title: string;
+  title?: string;
   empty: string;
   columns: string[];
   rows: string[][];
 }) {
   return (
     <div className="space-y-3">
-      <h4 className="text-sm font-semibold">{title}</h4>
+      {title ? <h4 className="text-sm font-semibold">{title}</h4> : null}
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground py-6 text-center border border-dashed rounded-md">
           {empty}
@@ -1068,16 +963,15 @@ function GstRegistrationDetail({
   deletingId: string | null;
   onAdd: () => void;
   onEdit: (reg: GstRegistration) => void;
-  onDelete: (id: string) => void;
+  onDelete: (reg: GstRegistration) => void;
 }) {
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h4 className="text-sm font-semibold">GST Registration</h4>
+          <h4 className="text-sm font-semibold">GST registrations</h4>
           <p className="text-xs text-muted-foreground">
-            Multiple GSTINs (multi-state / SEZ). Primary syncs to the GSTIN on
-            About.
+            Multiple GSTINs (multi-state / SEZ). Primary GSTIN syncs to About.
           </p>
         </div>
         <Button
@@ -1093,7 +987,7 @@ function GstRegistrationDetail({
 
       {registrations.length === 0 ? (
         <p className="text-sm text-muted-foreground py-4 text-center border border-dashed rounded-md">
-          No GST registrations yet.
+          No GST registrations yet. Add a GSTIN to get started.
         </p>
       ) : (
         <ul className="divide-y rounded-md border">
@@ -1133,7 +1027,7 @@ function GstRegistrationDetail({
                   size="sm"
                   variant="outline"
                   loading={deletingId === reg.id}
-                  onClick={() => onDelete(reg.id)}
+                  onClick={() => onDelete(reg)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>

@@ -1099,17 +1099,38 @@ export default function ProfileForm({
 
               {/* Other Details Tab */}
               <TabsContent value="other" className="pt-4">
-                <p className="mb-4 text-sm text-muted-foreground">
-                  Statutory compliance sections are coming soon. You&apos;ll
-                  manage PF, ESI, and related details here.
-                </p>
+                <ProfileSection
+                  title="Statutory & Compliance Details"
+                  description="Employee provident fund, health insurance, and statutory registration numbers"
+                >
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="uanNumber">PF Universal Account Number (UAN)</Label>
+                      <Input
+                        id="uanNumber"
+                        placeholder="12-digit UAN number"
+                        {...register("uanNumber" as any)}
+                        disabled={isSubmitting}
+                      />
+                    </div>
 
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="esiNumber">Employee State Insurance (ESI) IP Number</Label>
+                      <Input
+                        id="esiNumber"
+                        placeholder="17-digit ESI IP number"
+                        {...register("esiNumber" as any)}
+                        disabled={isSubmitting}
+                      />
+                    </div>
+                  </div>
+                </ProfileSection>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 mt-4">
                 {STATUTORY_ITEMS.map((item) => (
                   <Card
                     key={item.title}
-                    aria-disabled="true"
-                    className="p-0 py-0 gap-0 opacity-70 cursor-default"
+                    className="p-0 py-0 gap-0"
                   >
                     <div className="flex items-center justify-between p-4">
                       <div className="min-w-0">
@@ -1117,8 +1138,8 @@ export default function ProfileForm({
                           <h4 className="font-medium truncate">
                             {item.title}
                           </h4>
-                          <Badge variant="secondary" className="text-[10px]">
-                            Coming soon
+                          <Badge variant="outline" className="text-[10px] text-emerald-600 border-emerald-300">
+                            Active
                           </Badge>
                         </div>
                         <p className="text-sm text-muted-foreground mt-0.5 truncate">

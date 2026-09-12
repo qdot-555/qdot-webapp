@@ -8,8 +8,9 @@ export default function OrganizationSettingsPage() {
       icon={Building2}
       title="Company / Organization Profile"
       description="Legal identity, GST/TDS statutory details, company features, addresses, and branches"
-      maxWidth="lg"
+      maxWidth="xl"
       variant="plain"
+      className="space-y-3"
     >
       <CompanyProfileForm />
     </SettingsPageLayout>

@@ -65,7 +65,7 @@ export function TaskSettingsClient() {
       icon={ClipboardList}
       title="Task Settings & Workflow Defaults"
       description="Configure organization-wide default priorities, automated deadlines, and board permissions"
-      maxWidth="3xl"
+      maxWidth="md"
       variant="plain"
     >
       <form onSubmit={handleSave} className="space-y-6">

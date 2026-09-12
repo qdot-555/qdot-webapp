@@ -926,25 +926,25 @@ export default function CompanyProfileForm() {
             ) : null
           }
         >
-          <div className="space-y-6">
-            {/* Company header */}
-            <div className="flex items-start gap-4 pb-4 border-b">
-              <Avatar className="h-16 w-16 shrink-0 border">
+          <div className="space-y-3">
+            {/* Company header — compact so tabs/forms stay above the fold */}
+            <div className="flex items-center gap-3 pb-2.5 border-b">
+              <Avatar className="h-10 w-10 shrink-0 border">
                 {logoPreview ? (
                   <AvatarImage src={logoPreview} alt="Company logo" />
                 ) : null}
-                <AvatarFallback className="text-lg">
+                <AvatarFallback className="text-sm">
                   {verifiedName || watchedCompanyName ? (
                     getInitials(verifiedName || watchedCompanyName || "")
                   ) : (
-                    <Building2 className="h-6 w-6" aria-hidden="true" />
+                    <Building2 className="h-4 w-4" aria-hidden="true" />
                   )}
                 </AvatarFallback>
               </Avatar>
-              <div className="flex-1 min-w-0 space-y-2">
+              <div className="flex-1 min-w-0 space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3
-                    className={`font-semibold text-lg truncate ${
+                    className={`font-semibold text-base truncate ${
                       verifiedName || panVerification.verifiedName
                         ? ""
                         : "text-muted-foreground font-normal"
@@ -954,7 +954,7 @@ export default function CompanyProfileForm() {
                   </h3>
                   <Badge
                     variant={getVerificationBadgeVariant(panVerification.status)}
-                    className="gap-1"
+                    className="gap-1 h-5 px-1.5 text-[10px]"
                   >
                     {panVerification.status === "verified" ? (
                       <ShieldCheck className="h-3 w-3" aria-hidden="true" />
@@ -971,7 +971,7 @@ export default function CompanyProfileForm() {
                     variant={getVerificationBadgeVariant(
                       identityVerification.status
                     )}
-                    className="gap-1"
+                    className="gap-1 h-5 px-1.5 text-[10px]"
                   >
                     {identityVerification.status === "verified" ? (
                       <ShieldCheck className="h-3 w-3" aria-hidden="true" />
@@ -985,25 +985,27 @@ export default function CompanyProfileForm() {
                     GSTIN {getVerificationLabel(identityVerification.status)}
                   </Badge>
                 </div>
-                {identityVerification.verifiedTradeName && (
-                  <p className="text-sm text-muted-foreground truncate">
-                    {identityVerification.verifiedTradeName}
-                    {verificationDate && isVerified ? (
-                      <span className="ml-2 text-xs">
-                        · Verified on {verificationDate}
-                      </span>
-                    ) : null}
-                  </p>
-                )}
-                <div className="flex items-center gap-3 pt-1">
-                  <Progress
-                    value={completeness}
-                    className="h-1.5 flex-1 max-w-[260px]"
-                    aria-label="Company profile completeness"
-                  />
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {completeness}% complete
-                  </span>
+                <div className="flex items-center gap-3 flex-wrap">
+                  {identityVerification.verifiedTradeName ? (
+                    <p className="text-xs text-muted-foreground truncate max-w-md">
+                      {identityVerification.verifiedTradeName}
+                      {verificationDate && isVerified ? (
+                        <span className="ml-1.5">
+                          · Verified on {verificationDate}
+                        </span>
+                      ) : null}
+                    </p>
+                  ) : null}
+                  <div className="flex items-center gap-2 min-w-[140px] max-w-[200px] flex-1">
+                    <Progress
+                      value={completeness}
+                      className="h-1 flex-1"
+                      aria-label="Company profile completeness"
+                    />
+                    <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+                      {completeness}%
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1020,7 +1022,7 @@ export default function CompanyProfileForm() {
                     <TabsTrigger
                       key={value}
                       value={value}
-                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:text-primary data-[state=active]:font-semibold gap-2 px-4 pb-2 whitespace-nowrap"
+                      className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:text-primary data-[state=active]:font-semibold gap-1.5 px-3 py-1.5 whitespace-nowrap text-sm"
                     >
                       <Icon className="h-4 w-4" aria-hidden="true" />
                       {label}
@@ -1030,7 +1032,7 @@ export default function CompanyProfileForm() {
               </div>
 
               {/* About Tab: PAN required, GST optional */}
-              <TabsContent value="about" className="pt-6 space-y-6">
+              <TabsContent value="about" className="pt-3 space-y-4">
                 {showMissingPanAlert && (
                   <Alert variant="destructive">
                     <AlertTriangle className="h-4 w-4" />
@@ -1539,7 +1541,7 @@ export default function CompanyProfileForm() {
               </TabsContent>
 
               {/* Contact & Address tab */}
-              <TabsContent value="contact" className="pt-6 space-y-6">
+              <TabsContent value="contact" className="pt-3 space-y-4">
                 <Card className="p-5 space-y-5">
                   <div>
                     <h4 className="font-semibold text-base">Contact</h4>
@@ -1646,20 +1648,20 @@ export default function CompanyProfileForm() {
                 </Card>
               </TabsContent>
 
-              <TabsContent value="statutory" className="pt-6">
+              <TabsContent value="statutory" className="pt-3">
                 <CompanyStatutoryPanel
                   hasCompanyProfile={Boolean(companyProfileId)}
                 />
               </TabsContent>
 
-              <TabsContent value="features" className="pt-6">
+              <TabsContent value="features" className="pt-3">
                 <CompanyFeaturesPanel
                   hasCompanyProfile={Boolean(companyProfileId)}
                 />
               </TabsContent>
 
               {/* Subsidiaries tab */}
-              <TabsContent value="subsidiaries" className="pt-6">
+              <TabsContent value="subsidiaries" className="pt-3">
                 <Card className="p-5 space-y-4">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div>
@@ -1766,7 +1768,7 @@ export default function CompanyProfileForm() {
               </TabsContent>
 
               {/* Branches tab */}
-              <TabsContent value="branches" className="pt-6">
+              <TabsContent value="branches" className="pt-3">
                 <Card className="p-5 space-y-4">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div>

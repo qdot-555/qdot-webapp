@@ -137,7 +137,7 @@ export function DscClient() {
       description="Manage digital signature certificates, USB tokens, and track expiry reminders"
       maxWidth="full"
       variant="plain"
-      action={
+      actions={
         <Button onClick={() => setDialogOpen(true)} size="sm">
           <Plus className="mr-1.5 h-4 w-4" />
           Add Certificate

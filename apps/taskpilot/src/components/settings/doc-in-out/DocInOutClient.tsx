@@ -140,7 +140,7 @@ export function DocInOutClient() {
       description="Track inward and outward official correspondence, dispatches, and tracking numbers"
       maxWidth="full"
       variant="plain"
-      action={
+      actions={
         <Button onClick={() => setDialogOpen(true)} size="sm">
           <Plus className="mr-1.5 h-4 w-4" />
           Log Document

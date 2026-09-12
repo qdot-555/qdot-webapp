@@ -1,14 +1,9 @@
 "use client";
 
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import type { YesNo } from "@/lib/company/statutory";
+import { cn } from "@/lib/utils";
 
 type YesNoFieldProps = {
   id: string;
@@ -19,7 +14,7 @@ type YesNoFieldProps = {
   className?: string;
 };
 
-/** Tally-style Yes/No selector used across company statutory forms. */
+/** Boolean Yes/No control (switch) for company feature and statutory forms. */
 export function YesNoField({
   id,
   label,
@@ -28,22 +23,29 @@ export function YesNoField({
   disabled,
   className,
 }: YesNoFieldProps) {
+  const checked = value === "true";
+
   return (
-    <div className={className ?? "space-y-2"}>
-      {label ? <Label htmlFor={id}>{label}</Label> : null}
-      <Select
-        value={value}
-        onValueChange={(next) => onChange(next as YesNo)}
+    <div
+      className={cn(
+        label
+          ? "flex items-center justify-between gap-3"
+          : "inline-flex items-center",
+        className
+      )}
+    >
+      {label ? (
+        <Label htmlFor={id} className="text-sm font-normal leading-snug">
+          {label}
+        </Label>
+      ) : null}
+      <Switch
+        id={id}
+        checked={checked}
         disabled={disabled}
-      >
-        <SelectTrigger id={id} className="w-full max-w-xs" aria-label={label || id}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="true">Yes</SelectItem>
-          <SelectItem value="false">No</SelectItem>
-        </SelectContent>
-      </Select>
+        onCheckedChange={(next) => onChange(next ? "true" : "false")}
+        aria-label={label || id}
+      />
     </div>
   );
 }

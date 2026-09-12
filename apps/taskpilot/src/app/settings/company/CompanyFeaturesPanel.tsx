@@ -55,7 +55,7 @@ const FEATURE_SECTIONS: FeatureSection[] = [
       {
         key: "enableMultiplePriceLevels",
         label: "Enable multiple Price Levels",
-        description: "Unlocks Price Levels under Statutory → General",
+        description: "Unlocks Price Levels under Statutory",
       },
       { key: "enableBatches", label: "Enable Batches" },
       {
@@ -217,16 +217,16 @@ export function CompanyFeaturesPanel({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start gap-3">
-        <div className="rounded-md bg-muted p-2">
-          <Settings2 className="h-5 w-5 text-muted-foreground" />
+    <div className="space-y-4">
+      <div className="flex items-start gap-2.5">
+        <div className="rounded-md bg-muted p-1.5">
+          <Settings2 className="h-4 w-4 text-muted-foreground" />
         </div>
-        <div>
-          <h3 className="text-base font-semibold">Company Features</h3>
-          <p className="text-sm text-muted-foreground">
-            Enable modules for this company (Tally F11-style). Taxation and price
-            levels unlock detail forms under Statutory.
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold">Company Features</h3>
+          <p className="text-xs text-muted-foreground">
+            Enable modules for this company. Taxation and price levels unlock
+            detail forms under Statutory.
           </p>
         </div>
       </div>
@@ -242,41 +242,47 @@ export function CompanyFeaturesPanel({
         </Alert>
       )}
 
-      {FEATURE_SECTIONS.map((section) => (
-        <div key={section.title} className="rounded-lg border divide-y">
-          <div className="px-4 py-3 bg-muted/40">
-            <Label className="text-sm font-medium">{section.title}</Label>
-          </div>
-          {section.rows.map((row) => {
-            if (row.dependsOn && features[row.dependsOn] !== "true") {
-              return null;
-            }
-            return (
-              <div
-                key={row.key}
-                className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 py-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">{row.label}</p>
-                  {row.description ? (
-                    <p className="text-xs text-muted-foreground">
-                      {row.description}
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 items-start">
+        {FEATURE_SECTIONS.map((section) => (
+          <div key={section.title} className="rounded-lg border divide-y">
+            <div className="px-3 py-2 bg-muted/40">
+              <Label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {section.title}
+              </Label>
+            </div>
+            {section.rows.map((row) => {
+              if (row.dependsOn && features[row.dependsOn] !== "true") {
+                return null;
+              }
+              return (
+                <div
+                  key={row.key}
+                  className="flex items-center gap-3 px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium leading-snug">
+                      {row.label}
                     </p>
-                  ) : null}
+                    {row.description ? (
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {row.description}
+                      </p>
+                    ) : null}
+                  </div>
+                  <YesNoField
+                    id={`feature-${row.key}`}
+                    label=""
+                    value={features[row.key]}
+                    onChange={(next) => setFeature(row.key, next)}
+                    disabled={!hasCompanyProfile || saving}
+                    className="shrink-0"
+                  />
                 </div>
-                <YesNoField
-                  id={`feature-${row.key}`}
-                  label=""
-                  value={features[row.key]}
-                  onChange={(next) => setFeature(row.key, next)}
-                  disabled={!hasCompanyProfile || saving}
-                  className="space-y-0 shrink-0"
-                />
-              </div>
-            );
-          })}
-        </div>
-      ))}
+              );
+            })}
+          </div>
+        ))}
+      </div>
 
       <div className="flex justify-end gap-2">
         <Button

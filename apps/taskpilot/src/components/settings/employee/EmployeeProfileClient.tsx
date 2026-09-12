@@ -78,7 +78,7 @@ export function EmployeeProfileClient() {
       icon={UserCircle}
       title="Employee Profile"
       description="Manage your organizational role, staff ID, department, and emergency contacts"
-      maxWidth="3xl"
+      maxWidth="md"
       variant="plain"
     >
       <form onSubmit={handleSave} className="space-y-6">

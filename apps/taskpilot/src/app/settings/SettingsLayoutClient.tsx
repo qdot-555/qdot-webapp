@@ -147,13 +147,13 @@ export default function SettingsLayoutClient({
           </div>
 
           {!isOverview ? (
-            <div className="border-t border-border/60 pb-3 pt-2.5">
+            <div className="border-t border-border/60 pb-2 pt-2">
               <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
-                <h1 className="text-base font-semibold tracking-tight sm:text-lg">
+                <h1 className="text-base font-semibold tracking-tight">
                   {pageMeta.title}
                 </h1>
                 {pageMeta.description ? (
-                  <p className="text-sm text-muted-foreground sm:max-w-lg sm:text-right">
+                  <p className="text-xs text-muted-foreground sm:max-w-md sm:text-right line-clamp-1">
                     {pageMeta.description}
                   </p>
                 ) : null}
@@ -163,7 +163,7 @@ export default function SettingsLayoutClient({
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain">
-          <div className="w-full px-4 py-4 lg:px-8 xl:px-10 lg:py-5">
+          <div className="w-full px-4 py-3 lg:px-8 xl:px-10 lg:py-4">
             {children}
           </div>
         </main>

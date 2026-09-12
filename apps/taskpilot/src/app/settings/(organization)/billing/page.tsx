@@ -1,14 +1,5 @@
-import { PlaceholderPage } from "@/components/settings";
-import { Receipt } from "lucide-react";
+import { BillingClient } from "@/components/settings/billing/BillingClient";
 
 export default function BillingPage() {
-  return (
-    <PlaceholderPage
-      icon={Receipt}
-      title="Billing Management"
-      description="Manage invoices, payment tracking, and billing configurations"
-      featureMessage="Billing and invoicing features are currently being developed. You will be able to manage your billing here soon."
-    />
-  );
+  return <BillingClient />;
 }
-

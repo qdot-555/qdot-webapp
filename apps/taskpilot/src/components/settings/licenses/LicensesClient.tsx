@@ -130,7 +130,7 @@ export function LicensesClient() {
       description="Track business licenses, permits, and their renewal schedules"
       maxWidth="full"
       variant="plain"
-      action={
+      actions={
         <Button onClick={() => setDialogOpen(true)} size="sm">
           <Plus className="mr-1.5 h-4 w-4" />
           Add License
