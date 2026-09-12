@@ -443,7 +443,7 @@ export function FileExplorerClient(props: {
         <div className="space-y-3 p-4">
           <div className="flex items-center gap-2">
             <FolderOpen className="h-5 w-5 text-primary" aria-hidden />
-            <h1 className="text-lg font-semibold">Files</h1>
+            <h1 className="text-lg font-semibold">File Explorer</h1>
           </div>
           {workspaceId ? (
             <div className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-xs">
@@ -553,7 +553,7 @@ export function FileExplorerClient(props: {
                 className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground"
               >
                 <Link href={APP_ROUTES.FILES} className="hover:text-foreground">
-                  Files
+                  File Explorer
                 </Link>
                 <span aria-hidden>/</span>
                 <span className="text-foreground">

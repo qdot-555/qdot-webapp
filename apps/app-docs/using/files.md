@@ -1,4 +1,4 @@
-# Files (File Explorer)
+# File Explorer
 
 Owners and organization admins can browse task attachments across boards in one place.
 
@@ -13,10 +13,10 @@ Files are organized as:
 - Tasks with **no customers** do not appear in the explorer.
 - Tasks linked to **multiple customers** show the same file under each customer.
 
-## How to open Files
+## How to open File Explorer
 
-1. **Dashboard** — Quick action **Files** (owners/admins only).
-2. **App drawer** — **Files** when the feature is enabled.
+1. **Dashboard** — Quick action **File Explorer** (owners/admins only).
+2. **App drawer** — **File Explorer** when the feature is enabled.
 3. **Task** — **Browse files** in the task properties (opens the right customer FY folder; pick a customer when several are linked).
 4. **Customer profile** — Folder icon in the customer dialog header, or **Browse files** in Organization Settings → Customers.
 

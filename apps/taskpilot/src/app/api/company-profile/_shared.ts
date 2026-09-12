@@ -4,6 +4,7 @@
 
 import { db } from "@/data/store";
 import { companyProfiles } from "@/db/schema";
+import { eq } from "drizzle-orm";
 
 export const companyProfileIdSelect = {
   id: companyProfiles.id,
@@ -23,8 +24,15 @@ export const companyProfileIdSelect = {
   serviceTaxDetails: companyProfiles.serviceTaxDetails,
 } as const;
 
-export async function getPrimaryCompanyProfile() {
-  const row = (await db.select(companyProfileIdSelect).from(companyProfiles).limit(1))[0];
+export async function getPrimaryCompanyProfile(orgId: string) {
+  if (!orgId) return null;
+  const row = (
+    await db
+      .select(companyProfileIdSelect)
+      .from(companyProfiles)
+      .where(eq(companyProfiles.orgId, orgId))
+      .limit(1)
+  )[0];
   return row ?? null;
 }
 

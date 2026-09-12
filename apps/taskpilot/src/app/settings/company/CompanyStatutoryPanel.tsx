@@ -70,6 +70,8 @@ import { YesNoField } from "./YesNoField";
 import { LineItemsEditor, newLineId } from "./LineItemsEditor";
 import { GstRegistrationDialog } from "./GstRegistrationDialog";
 import { PersonResponsibleFields } from "./PersonResponsibleFields";
+import { CompanyIdentitySection } from "./statutory-sections/CompanyIdentitySection";
+import { MsmeSection } from "./statutory-sections/MsmeSection";
 
 type StatutoryState = {
   cinNumber: string;
@@ -421,175 +423,68 @@ export function CompanyStatutoryPanel({
         </Card>
       )}
 
-      <Card className="p-4 space-y-3">
-        <DetailFormShell
-          title="Company identity"
-          description="PAN is maintained on the About tab. Enter CIN here for ROC / MCA identity."
-          saving={saving}
-          disabled={!hasCompanyProfile}
-          onSave={() =>
-            saveStatutory(
-              { cinNumber: statutory.cinNumber },
-              "CIN details saved"
-            )
-          }
-        >
-          <Field
-            label="CIN"
-            value={statutory.cinNumber}
-            disabled={disabled}
-            maxLength={21}
-            placeholder="L12345MH2020PLC123456"
-            onChange={(v) =>
-              setStatutory((s) => ({
-                ...s,
-                cinNumber: v.toUpperCase(),
-              }))
-            }
-          />
-        </DetailFormShell>
-      </Card>
+      <CompanyIdentitySection
+        cinNumber={statutory.cinNumber}
+        saving={saving}
+        disabled={disabled}
+        onChangeCin={(cinNumber) =>
+          setStatutory((s) => ({ ...s, cinNumber }))
+        }
+        onSave={() =>
+          saveStatutory(
+            { cinNumber: statutory.cinNumber },
+            "CIN details saved"
+          )
+        }
+      />
 
-      <Card className="p-4 space-y-3">
-        <DetailFormShell
-          title="MSME registration"
-          description="Udyam / MSME classification. Changes are recorded in history."
-          saving={saving}
-          disabled={!hasCompanyProfile}
-          onSave={() =>
-            saveStatutory(
-              {
-                msmeRegistrationNumber: statutory.msmeRegistrationNumber,
-                msmeRegistrationType: statutory.msmeRegistrationType,
-                msmeHistoryNote: msmeHistoryNote || null,
-                msmeEffectiveFrom: msmeEffectiveFrom || null,
-              },
-              "MSME details saved"
-            )
-          }
-        >
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              label="MSME / Udyam number"
-              value={statutory.msmeRegistrationNumber}
-              disabled={disabled}
-              placeholder="UDYAM-XX-00-0000000"
-              onChange={(v) =>
-                setStatutory((s) => ({
-                  ...s,
-                  msmeRegistrationNumber: v,
-                }))
-              }
-            />
-            <div className="space-y-2">
-              <Label htmlFor="msmeRegistrationType">MSME type</Label>
-              <Select
-                value={statutory.msmeRegistrationType || "none"}
-                disabled={disabled}
-                onValueChange={(v) =>
-                  setStatutory((s) => ({
-                    ...s,
-                    msmeRegistrationType: v === "none" ? "" : v,
-                  }))
-                }
-              >
-                <SelectTrigger id="msmeRegistrationType" className="w-full">
-                  <SelectValue placeholder="Select type" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Not set</SelectItem>
-                  <SelectItem value="Micro">Micro</SelectItem>
-                  <SelectItem value="Small">Small</SelectItem>
-                  <SelectItem value="Medium">Medium</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <Field
-              label="History note (optional)"
-              value={msmeHistoryNote}
-              disabled={disabled}
-              onChange={setMsmeHistoryNote}
-            />
-            <Field
-              label="Effective from (optional)"
-              value={msmeEffectiveFrom}
-              disabled={disabled}
-              type="date"
-              onChange={setMsmeEffectiveFrom}
-            />
-          </div>
-        </DetailFormShell>
-        <HistoryCollapsible
-          label={`View history (${msmeHistory.length})`}
-          empty="No MSME history yet."
-          columns={["Number", "Type", "Effective from", "Notes", "Recorded"]}
-          rows={msmeHistory.map((h) => [
-            h.registrationNumber || "—",
-            h.registrationType || "—",
-            h.effectiveFrom,
-            h.notes || "—",
-            formatDateTime(h.createdAt),
-          ])}
-        />
-      </Card>
-
-      <Card className="p-4 space-y-3">
-        <DetailFormShell
-          title="MSME credit days"
-          description="Default 45 days under MSME delayed-payment rules for micro and small parties. Changing this value creates a history entry."
-          saving={saving}
-          disabled={!hasCompanyProfile}
-          onSave={() =>
-            saveStatutory(
-              {
-                msmeCreditDays: statutory.msmeCreditDays,
-                creditDaysHistoryNote: creditDaysHistoryNote || null,
-                creditDaysEffectiveFrom: creditDaysEffectiveFrom || null,
-              },
-              "Credit days saved"
-            )
-          }
-        >
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              label="Credit days"
-              value={String(statutory.msmeCreditDays)}
-              disabled={disabled}
-              type="number"
-              onChange={(v) =>
-                setStatutory((s) => ({
-                  ...s,
-                  msmeCreditDays: Number(v) || 0,
-                }))
-              }
-            />
-            <Field
-              label="History note (optional)"
-              value={creditDaysHistoryNote}
-              disabled={disabled}
-              onChange={setCreditDaysHistoryNote}
-            />
-            <Field
-              label="Effective from (optional)"
-              value={creditDaysEffectiveFrom}
-              disabled={disabled}
-              type="date"
-              onChange={setCreditDaysEffectiveFrom}
-            />
-          </div>
-        </DetailFormShell>
-        <HistoryCollapsible
-          label={`View history (${creditDaysHistory.length})`}
-          empty="No credit-days history yet."
-          columns={["Credit days", "Effective from", "Notes", "Recorded"]}
-          rows={creditDaysHistory.map((h) => [
-            String(h.creditDays),
-            h.effectiveFrom,
-            h.notes || "—",
-            formatDateTime(h.createdAt),
-          ])}
-        />
-      </Card>
+      <MsmeSection
+        msmeRegistrationNumber={statutory.msmeRegistrationNumber}
+        msmeRegistrationType={statutory.msmeRegistrationType}
+        msmeCreditDays={statutory.msmeCreditDays}
+        msmeHistoryNote={msmeHistoryNote}
+        msmeEffectiveFrom={msmeEffectiveFrom}
+        creditDaysHistoryNote={creditDaysHistoryNote}
+        creditDaysEffectiveFrom={creditDaysEffectiveFrom}
+        msmeHistory={msmeHistory}
+        creditDaysHistory={creditDaysHistory}
+        saving={saving}
+        disabled={disabled}
+        onChangeMsmeNumber={(val) =>
+          setStatutory((s) => ({ ...s, msmeRegistrationNumber: val }))
+        }
+        onChangeMsmeType={(val) =>
+          setStatutory((s) => ({ ...s, msmeRegistrationType: val }))
+        }
+        onChangeMsmeHistoryNote={setMsmeHistoryNote}
+        onChangeMsmeEffectiveFrom={setMsmeEffectiveFrom}
+        onChangeCreditDays={(val) =>
+          setStatutory((s) => ({ ...s, msmeCreditDays: val }))
+        }
+        onChangeCreditDaysHistoryNote={setCreditDaysHistoryNote}
+        onChangeCreditDaysEffectiveFrom={setCreditDaysEffectiveFrom}
+        onSaveMsme={() =>
+          saveStatutory(
+            {
+              msmeRegistrationNumber: statutory.msmeRegistrationNumber,
+              msmeRegistrationType: statutory.msmeRegistrationType,
+              msmeHistoryNote: msmeHistoryNote || null,
+              msmeEffectiveFrom: msmeEffectiveFrom || null,
+            },
+            "MSME details saved"
+          )
+        }
+        onSaveCreditDays={() =>
+          saveStatutory(
+            {
+              msmeCreditDays: statutory.msmeCreditDays,
+              creditDaysHistoryNote: creditDaysHistoryNote || null,
+              creditDaysEffectiveFrom: creditDaysEffectiveFrom || null,
+            },
+            "Credit days saved"
+          )
+        }
+      />
 
       {gstRatesEnabled && (
         <Card className="p-4 space-y-3">

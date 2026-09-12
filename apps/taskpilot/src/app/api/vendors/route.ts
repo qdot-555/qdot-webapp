@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, ilike, or } from "drizzle-orm";
 import { db } from "@/data/store";
 import { vendors } from "@/db/schema";
-import { getServerUser, getUserContext } from "@/lib/auth";
+import { getServerUser, getUserContext, canManageWorkspace } from "@/lib/auth";
 import { buildIlikePattern } from "@/lib/search/normalize";
+import { createVendorSchema } from "@/lib/validations/vendor";
 
 export async function GET(req: NextRequest) {
   try {
@@ -50,15 +51,33 @@ export async function POST(req: NextRequest) {
 
     const ctx = await getUserContext();
     const orgId = ctx?.activeWorkspace?.orgId;
-    if (!orgId) return NextResponse.json({ ok: false, error: "Organization required" }, { status: 400 });
+    if (!orgId || !ctx?.activeWorkspace) {
+      return NextResponse.json({ ok: false, error: "Organization required" }, { status: 400 });
+    }
 
-    const body = await req.json();
+    if (!canManageWorkspace(ctx.activeWorkspace.role)) {
+      return NextResponse.json({ ok: false, error: "Admin access required" }, { status: 403 });
+    }
+
+    let json: unknown;
+    try {
+      json = await req.json();
+    } catch {
+      return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+    }
+
+    const parse = createVendorSchema.safeParse(json);
+    if (!parse.success) {
+      return NextResponse.json({ ok: false, error: parse.error.message }, { status: 400 });
+    }
+
+    const body = parse.data;
     const [row] = await db
       .insert(vendors)
       .values({
         orgId,
         workspaceId: ctx.activeWorkspace.id,
-        name: body.name,
+        name: body.name.trim(),
         contactPerson: body.contactPerson || null,
         email: body.email || null,
         phoneNumber: body.phoneNumber || null,

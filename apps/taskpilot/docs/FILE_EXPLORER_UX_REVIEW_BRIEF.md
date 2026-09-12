@@ -20,7 +20,7 @@ Do **not** redesign the information architecture unless you find a clear failure
 - **Multi-customer tasks:** same file appears under each customer (Drive: canonical + shortcuts).
 - **No customer on task:** excluded from explorer.
 - **Feature flags:** `FILE_EXPLORER_ENABLED` / `NEXT_PUBLIC_FILE_EXPLORER_ENABLED`.
-- **Chrome name:** prefer **Files** in UI; avoid “File Explorer” in user-facing titles unless needed for system/errors.
+- **Chrome name:** prefer **File Explorer** in UI across the app and quick app section.
 
 ---
 
@@ -33,7 +33,7 @@ Do **not** redesign the information architecture unless you find a clear failure
 5. Root empty: “Choose a customer” + Indian FY helper line.
 6. Status: quiet when available; show `Unavailable in Drive` when not.
 7. Row action: `Copy link` (not “Copy explorer link”).
-8. Task picker body: “Open Files for one of this task’s customers.”
+8. Task picker body: “Open File Explorer for one of this task’s customers.”
 
 **Known open polish:** “Open in Drive” may still be clickable when Drive/folder unavailable (dead click → toast).
 
@@ -76,8 +76,8 @@ Do **not** redesign the information architecture unless you find a clear failure
 
 | # | Surface | What to evaluate |
 |---|---------|------------------|
-| A1 | Dashboard → Quick action **Files** | Visibility for admin vs non-admin; clarity of description; destination correctness |
-| A2 | Header **Apps** drawer → **Files** | Label, description, pin/shortcut behavior, discoverability |
+| A1 | Dashboard → Quick action **File Explorer** | Visibility for admin vs non-admin; clarity of description; destination correctness |
+| A2 | Header **Apps** drawer → **File Explorer** | Label, description, pin/shortcut behavior, discoverability |
 | A3 | Task sheet → Properties → **Browse files** | Placement, label, busy state, single-customer deep link |
 | A4 | Task sheet → **Choose a customer** dialog | Multi-customer clarity, empty/error, destination (FY of latest attachment) |
 | A5 | Customer detail dialog → **Browse customer files** (folder icon) | Discoverability, tooltip/aria, lands on customer root |

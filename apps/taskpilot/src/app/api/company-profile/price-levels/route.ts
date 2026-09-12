@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
-import { getServerUser } from "@/lib/auth";
+import { getServerUser, getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { companyPriceLevels } from "@/db/schema";
 import { handleApiError } from "@/lib/api-error";
@@ -51,8 +51,17 @@ export async function GET() {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
+  const ctx = await getUserContext();
+  const orgId = ctx?.activeWorkspace?.orgId;
+  if (!orgId) {
+    return NextResponse.json(
+      { ok: false, error: "Active organization workspace required" },
+      { status: 400 }
+    );
+  }
+
   try {
-    const profile = await getPrimaryCompanyProfile();
+    const profile = await getPrimaryCompanyProfile(orgId);
     if (!profile) {
       return NextResponse.json({ ok: true, priceLevels: [], companyProfileId: null });
     }
@@ -82,6 +91,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
+  const ctx = await getUserContext();
+  const orgId = ctx?.activeWorkspace?.orgId;
+  if (!orgId) {
+    return NextResponse.json(
+      { ok: false, error: "Active organization workspace required" },
+      { status: 400 }
+    );
+  }
+
+  if (!canManageWorkspace(ctx.activeWorkspace.role)) {
+    return NextResponse.json(
+      { ok: false, error: "Admin access required" },
+      { status: 403 }
+    );
+  }
+
   let json: unknown;
   try {
     json = await req.json();
@@ -95,7 +120,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const profile = await getPrimaryCompanyProfile();
+    const profile = await getPrimaryCompanyProfile(orgId);
     if (!profile) {
       return NextResponse.json(
         { ok: false, error: "Create a company profile first." },

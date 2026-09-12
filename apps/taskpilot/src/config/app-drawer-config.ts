@@ -123,7 +123,7 @@ export const appDrawerItems: AppDrawerItem[] = [
   },
   {
     id: "files",
-    name: "Files",
+    name: "File Explorer",
     description: "Customer files by financial year",
     icon: FolderOpen,
     href: APP_ROUTES.FILES,

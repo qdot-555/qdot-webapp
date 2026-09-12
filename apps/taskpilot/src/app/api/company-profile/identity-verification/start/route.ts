@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
-import { getServerUser } from "@/lib/auth";
+import { getServerUser, getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { companyProfiles } from "@/db/schema";
 import {
@@ -126,6 +126,22 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const ctx = await getUserContext();
+  const orgId = ctx?.activeWorkspace?.orgId;
+  if (!orgId) {
+    return NextResponse.json(
+      { ok: false, error: "Active organization workspace required" },
+      { status: HTTP_STATUS.BAD_REQUEST }
+    );
+  }
+
+  if (!canManageWorkspace(ctx.activeWorkspace.role)) {
+    return NextResponse.json(
+      { ok: false, error: "Admin access required" },
+      { status: HTTP_STATUS.FORBIDDEN }
+    );
+  }
+
   let body: { gstin?: unknown } = {};
   try {
     const text = await req.text();
@@ -135,7 +151,11 @@ export async function POST(req: NextRequest) {
   }
 
   const existing = (
-    await db.select(companySelectFields).from(companyProfiles).limit(1)
+    await db
+      .select(companySelectFields)
+      .from(companyProfiles)
+      .where(eq(companyProfiles.orgId, orgId))
+      .limit(1)
   )[0] as CompanyRow | undefined;
 
   if (!existing) {
