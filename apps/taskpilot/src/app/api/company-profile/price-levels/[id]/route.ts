@@ -6,7 +6,7 @@ import { companyPriceLevels } from "@/db/schema";
 import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
 import { priceLevelSchema } from "@/lib/validations/company-statutory";
-import { emptyToNull, getPrimaryCompanyProfile } from "../../_shared";
+import { emptyToNull, getOrCreatePrimaryCompanyProfile } from "../../_shared";
 
 const selectFields = {
   id: companyPriceLevels.id,
@@ -81,7 +81,7 @@ export async function PATCH(
   }
 
   try {
-    const profile = await getPrimaryCompanyProfile(orgId);
+    const profile = await getOrCreatePrimaryCompanyProfile(orgId);
     if (!profile) {
       return NextResponse.json({ ok: false, error: "Company profile not found" }, { status: 404 });
     }
@@ -162,7 +162,7 @@ export async function DELETE(
   const { id } = await params;
 
   try {
-    const profile = await getPrimaryCompanyProfile(orgId);
+    const profile = await getOrCreatePrimaryCompanyProfile(orgId);
     if (!profile) {
       return NextResponse.json({ ok: false, error: "Company profile not found" }, { status: 404 });
     }

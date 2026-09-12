@@ -24,7 +24,7 @@ import {
   DEFAULT_SERVICE_TAX_DETAILS,
   DEFAULT_GST_RATE_DETAILS,
 } from "@/lib/company/statutory";
-import { emptyToNull, getPrimaryCompanyProfile } from "../_shared";
+import { emptyToNull, getPrimaryCompanyProfile, getOrCreatePrimaryCompanyProfile } from "../_shared";
 
 function todayIsoDate() {
   return new Date().toISOString().slice(0, 10);
@@ -197,7 +197,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    const existing = await getPrimaryCompanyProfile(orgId);
+    const existing = await getOrCreatePrimaryCompanyProfile(orgId);
     if (!existing) {
       return NextResponse.json(
         {

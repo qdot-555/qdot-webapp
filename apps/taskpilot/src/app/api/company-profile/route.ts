@@ -400,7 +400,7 @@ export async function PATCH(req: NextRequest) {
       resolveLockedField(data.companyName, existing?.companyName) ??
       (existing ? existing.companyName ?? "" : "");
 
-    if (!existing && (!companyName || companyName.trim().length === 0)) {
+    if (!companyName || companyName.trim().length === 0) {
       return NextResponse.json(
         { ok: false, error: "Company name is required" },
         { status: 400 }
