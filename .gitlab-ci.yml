@@ -1,0 +1,42 @@
+image: node:22-bullseye
+
+stages:
+  - quality
+  - test
+  - build
+
+variables:
+  YARN_ENABLE_GLOBAL_CACHE: "true"
+
+cache:
+  key:
+    files:
+      - yarn.lock
+  paths:
+    - .yarn/cache
+    - node_modules
+
+before_script:
+  - corepack enable
+  - corepack prepare yarn@4.17.1 --activate
+  - yarn install --immutable
+
+lint:
+  stage: quality
+  script:
+    - yarn lint
+
+typecheck:
+  stage: quality
+  script:
+    - yarn typecheck
+
+test:
+  stage: test
+  script:
+    - yarn test
+
+build:
+  stage: build
+  script:
+    - yarn build

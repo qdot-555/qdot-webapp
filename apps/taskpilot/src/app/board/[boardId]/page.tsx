@@ -208,6 +208,7 @@ export default async function BoardPage(context: {
 
   return (
     <BoardClient
+      key={boardId}
       boardName={boardRow.name}
       boardId={boardId}
       boardOrgId={boardRow.orgId ?? ctx.activeWorkspace.orgId ?? ""}

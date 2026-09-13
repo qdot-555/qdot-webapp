@@ -18,6 +18,7 @@ export default defineConfig({
       { text: 'Guide', link: '/guide/' },
       { text: 'Features', link: '/features/' },
       { text: 'Technical', link: '/technical/' },
+      { text: 'Pages & Routing', link: '/routes/' },
       { text: 'API Reference', link: '/api/' }
     ],
 
@@ -36,7 +37,7 @@ export default defineConfig({
           items: [
             { text: 'Architecture', link: '/guide/architecture' },
             { text: 'Database Schema', link: '/guide/database-schema' },
-            { text: 'API Routes', link: '/guide/api-routes' },
+            { text: 'API Routes Directory', link: '/guide/api-routes' },
             { text: 'Testing', link: '/guide/testing' }
           ]
         }
@@ -47,10 +48,28 @@ export default defineConfig({
           items: [
             { text: 'Overview', link: '/features/' },
             { text: 'Workspaces & Multi-Tenancy', link: '/features/workspaces' },
-            { text: 'Authentication', link: '/features/authentication' },
+            { text: 'Authentication & MFA', link: '/features/authentication' },
             { text: 'Kanban Boards', link: '/features/kanban-boards' },
             { text: 'Task Management', link: '/features/tasks' },
-            { text: 'User & Company Profiles', link: '/features/profiles' }
+            { text: 'Organization Statistics', link: '/features/organization-statistics' },
+            { text: 'User & Company Profiles', link: '/features/profiles' },
+            { text: 'Extended Subsystems', link: '/features/subsystems' }
+          ]
+        }
+      ],
+      '/routes/': [
+        {
+          text: 'App Router Pages',
+          items: [
+            { text: 'Routing Architecture', link: '/routes/' },
+            { text: 'Authentication & Onboarding', link: '/routes/auth-and-onboarding' },
+            { text: 'Boards & Workflow', link: '/routes/boards-and-workflow' },
+            { text: 'Dashboard & Workload', link: '/routes/dashboard-and-workload' },
+            { text: 'File Explorer & Storage', link: '/routes/file-explorer' },
+            { text: 'Client Portal', link: '/routes/client-portal' },
+            { text: 'Catalogue & Marketplace', link: '/routes/catalogue-and-marketplace' },
+            { text: 'Reports & Analytics', link: '/routes/reports' },
+            { text: 'Settings & Administration', link: '/routes/settings' }
           ]
         }
       ],
@@ -58,11 +77,23 @@ export default defineConfig({
         {
           text: 'API Reference',
           items: [
-            { text: 'Overview', link: '/api/' },
-            { text: 'Authentication', link: '/api/authentication' },
-            { text: 'Workspaces', link: '/api/workspaces' },
-            { text: 'Tasks', link: '/api/tasks' },
-            { text: 'Organizations', link: '/api/organizations' }
+            { text: 'API Catalog & Overview', link: '/api/' },
+            { text: 'Authentication & Sessions', link: '/api/authentication' },
+            { text: 'Workspaces & Context', link: '/api/workspaces' },
+            { text: 'Organizations & Branches', link: '/api/organizations' },
+            { text: 'Boards & Columns', link: '/api/boards' },
+            { text: 'Tasks & Conversation v1', link: '/api/tasks' },
+            { text: 'Customers & Invitations', link: '/api/customers' },
+            { text: 'Client Portal', link: '/api/portal' },
+            { text: 'Credential Vault', link: '/api/credentials' },
+            { text: 'Catalogue & Inventory', link: '/api/catalogue' },
+            { text: 'Marketplace & Orders', link: '/api/marketplace' },
+            { text: 'Reports Engine', link: '/api/reports' },
+            { text: 'Storage & File Explorer', link: '/api/storage-files' },
+            { text: 'Regulatory & Compliance', link: '/api/regulatory' },
+            { text: 'Notifications', link: '/api/notifications' },
+            { text: 'Scheduled Crons', link: '/api/crons' },
+            { text: 'AI, Search & Utilities', link: '/api/ai-search-utils' }
           ]
         }
       ],
@@ -72,6 +103,7 @@ export default defineConfig({
           items: [
             { text: 'Overview', link: '/technical/' },
             { text: 'Architecture', link: '/technical/architecture' },
+            { text: 'Proxies & Integrations', link: '/technical/proxies' },
             { text: 'Database Design', link: '/technical/database' },
             { text: 'API Reference', link: '/technical/api' },
             { text: 'Security & Permissions', link: '/technical/security' },

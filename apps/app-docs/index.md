@@ -29,6 +29,12 @@ features:
   - icon: 🏢
     title: Organization
     details: Run your company workspace with branches, members, and shared boards.
+  - icon: 🔑
+    title: Credential Vault
+    details: Securely store client logins, URLs, and secrets with role-based visibility.
+  - icon: 🌐
+    title: Customer Portal
+    details: Give external clients their own clean, restricted view of tasks and progress.
   - icon: ✅
     title: Built for accountability
     details: Assign owners, set due dates, delegate with messages, and track time on tasks.

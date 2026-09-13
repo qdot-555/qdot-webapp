@@ -6,26 +6,15 @@ import { fileExplorerEntries } from "@/db/schema";
 import { and, eq, sql } from "drizzle-orm";
 import { enqueueFileExplorerOp } from "@/lib/files/outbox";
 
-function isAuthorized(req: NextRequest): boolean {
-  const auth = req.headers.get("authorization") ?? "";
-  const secret = process.env.CRON_SECRET;
-  if (secret && auth === `Bearer ${secret}`) return true;
-
-  const userAgent = req.headers.get("user-agent") ?? "";
-  if (userAgent.includes("vercel-cron")) return true;
-
-  const isTest = req.nextUrl.searchParams.get("test") === "1";
-  if (isTest && process.env.NODE_ENV !== "production") return true;
-
-  return false;
-}
+import { isCronAuthorized } from "@/lib/cron-auth";
 
 /**
  * Every 5 minutes: outbox + backfill + sample availability probes.
+ * Secured by CRON_SECRET bearer token.
  */
 export async function GET(req: NextRequest) {
-  if (!isAuthorized(req)) {
-    return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
+  if (!isCronAuthorized(req)) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
   const outbox = await processFileExplorerOutbox(25);

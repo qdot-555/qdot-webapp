@@ -165,13 +165,11 @@ apps/taskpilot/
 │   │   └── store.ts            # Drizzle DB connection
 │   │
 │   ├── db/                     # Database Layer
-│   │   ├── schema.ts           # Drizzle schema definitions
+│   │   ├── schema/             # 25 Modular Drizzle schema definitions
+│   │   │   ├── boards.ts, tasks.ts, credentials.ts, customers.ts, ...
+│   │   │   └── index.ts        # Re-exports all domain schemas
 │   │   ├── rls.sql             # Row Level Security policies
 │   │   └── seed.sql            # Seed data
-│   │
-│   ├── domain/                 # Business Logic
-│   │   └── task/
-│   │       └── service.ts      # Task business logic
 │   │
 │   ├── lib/                    # Utilities & Config
 │   │   ├── supabase/

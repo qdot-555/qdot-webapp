@@ -30,8 +30,12 @@ function getStagingSecret(): string {
     process.env.STORAGE_ENCRYPTION_KEY ||
     process.env.CREDENTIAL_ENCRYPTION_KEY;
   if (!key || key.length < 16) {
-    // Dev fallback — production should set STORAGE_STAGING_TOKEN_SECRET
-    return "taskpilot-staging-token-dev-secret";
+    if (process.env.NODE_ENV === "production") {
+      throw new Error(
+        "FATAL: STORAGE_STAGING_TOKEN_SECRET (or encryption key) must be set and >= 16 chars in production."
+      );
+    }
+    return "taskpilot-staging-token-dev-secret-32b!";
   }
   return key;
 }

@@ -125,16 +125,27 @@ export async function POST(req: NextRequest) {
         })
         .returning({ id: boards.id, name: boards.name });
 
-      await tx.insert(columns).values(
-        DEFAULT_COLUMNS.map((col) => ({
-          boardId: board.id,
-          name: col.name,
-          position: col.position,
-          columnKind: col.columnKind,
-        })),
-      );
+      const createdColumns = await tx
+        .insert(columns)
+        .values(
+          DEFAULT_COLUMNS.map((col) => ({
+            boardId: board.id,
+            name: col.name,
+            position: col.position,
+            columnKind: col.columnKind,
+          })),
+        )
+        .returning({
+          id: columns.id,
+          name: columns.name,
+          position: columns.position,
+          columnKind: columns.columnKind,
+        });
 
-      return board;
+      return {
+        ...board,
+        columns: createdColumns,
+      };
     });
 
     return NextResponse.json({ ok: true, board: result }, { status: 201 });

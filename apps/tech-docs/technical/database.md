@@ -512,29 +512,67 @@ drizzle/
 | **Composite** | Common query patterns | `tasks_board_col_pos_idx` |
 | **Unique** | Constraint + lookup | `profiles(user_id)` |
 
-## Drizzle Schema Definition
+## Drizzle Modular Schema Architecture
 
-The schema is defined in `src/db/schema.ts`:
+Instead of a single monolithic file, TaskPilot structures its database entities across **25 modular domain schema files** under `src/db/schema/`, re-exported via `src/db/schema/index.ts`:
+
+### Modular Schema Files
+
+| Schema File | Core Tables / Enums | Description |
+|-------------|---------------------|-------------|
+| `workspaces.ts` | `workspaces`, `workspace_types` | Multi-tenant personal & org workspaces |
+| `organizations.ts` | `organizations`, `memberships`, `invitations` | Organization tenancy and team invites |
+| `branches.ts` | `branches`, `branch_memberships` | Office/branch locations and assignments |
+| `profiles.ts` | `profiles`, `company_profiles` | User profiles, PAN/GSTIN verification |
+| `employee-profiles.ts` | `employee_profiles` | Job titles, employee IDs, departments |
+| `boards.ts` | `boards`, `columns` | Kanban boards and workflow columns |
+| `tasks.ts` | `tasks`, `task_assignees` | Tasks, priority, due dates, ordering |
+| `description.ts` | `task_descriptions` | Rich text descriptions with audit history |
+| `delegation.ts` | `task_delegations` | Task handoff reasons, attachments, audits |
+| `task-settings.ts` | `task_settings` | Custom task fields and board rules |
+| `conversation.ts` | `conversation_messages`, `attachments` | Per-task message thread (Conversation API v1) |
+| `mentions.ts` | `mentions` | In-task @mentions and notifications |
+| `workload.ts` | `workload_snapshots` | Real-time and historical capacity logs |
+| `customers.ts` | `customers` | Client profiles, contacts, tax IDs |
+| `credentials.ts` | `credentials`, `credential_types` | Encrypted credential vault |
+| `doc-register.ts` | `doc_in_out` | Inward/outward document dispatch register |
+| `dsc.ts` | `dsc_tokens` | Digital Signature Certificate tracking |
+| `licenses.ts` | `licenses` | Software/statutory licenses & renewals |
+| `vendors.ts` | `vendors` | Approved vendor database & contacts |
+| `catalogue.ts` | `catalogue_modules`, `catalogue_items`| Products & services pricing catalogue |
+| `marketplace.ts` | `marketplace_items`, `orders` | Workspace templates & service add-ons |
+| `file-explorer.ts` | `file_entries` | Customer FY file explorer hierarchy |
+| `storage.ts` | `storage_configs` | Google Drive BYOS OAuth tokens & settings |
+| `user-preferences.ts`| `user_preferences` | UI theme, layout, notification preferences |
+| `enums.ts` | Postgres Enums | Priority, roles, verification statuses |
+
+### Example Domain Schema (`src/db/schema/tasks.ts`)
 
 ```typescript
-import { pgTable, uuid, text, timestamp, pgEnum } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, integer, index } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-
-export const priorityEnum = pgEnum("priority", ["low", "medium", "high", "urgent"]);
+import { priorityEnum } from "./enums";
+import { workspaces } from "./workspaces";
+import { boards } from "./boards";
+import { columns } from "./columns";
 
 export const tasks = pgTable(
   "tasks",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    workspaceId: uuid("workspace_id"),
-    boardId: uuid("board_id").notNull(),
-    columnId: uuid("column_id").notNull(),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "cascade" }),
+    boardId: uuid("board_id").notNull().references(() => boards.id, { onDelete: "cascade" }),
+    columnId: uuid("column_id").notNull().references(() => columns.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
     priority: priorityEnum("priority").notNull().default("medium"),
-    // ... more fields
+    position: integer("position").notNull().default(1000),
+    dueDate: timestamp("due_date", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index("idx_tasks_workspace").on(t.workspaceId),
+    index("idx_tasks_board_column").on(t.boardId, t.columnId),
   ]
 );
 ```

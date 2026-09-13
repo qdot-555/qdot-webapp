@@ -200,7 +200,7 @@ Workspace behavior can be configured via environment variables:
 
 ## Related Documentation
 
-- [Multi-Tenancy Spec](https://github.com/your-org/task-management/blob/main/apps/taskpilot/docs/MULTI_TENANCY_SPEC.md) - Complete technical specification
-- [Organizations](/features/organizations) - Managing organizations
-- [API Reference](/api/workspaces) - Full API documentation
+- [Organization Statistics](/features/organization-statistics) - Organization statistics & badges
+- [Organizations API](/api/organizations) - Managing organizations via API
+- [Workspaces API](/api/workspaces) - Full API documentation
 

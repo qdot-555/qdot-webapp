@@ -39,9 +39,7 @@ OAuth flow:
 
 ## Optional MFA (TOTP)
 
-MFA is **optional**. Factors are stored by Supabase Auth (`auth.mfa_factors`) — TaskPilot does not add a custom MFA table. Skip preference for the post-signup prompt is `localStorage` (`taskpilot.mfa.enroll-skipped`), not `user_metadata`.
-
-Inspected via Supabase MCP against project `pdfgxanvedbsslgrtoas` (Auth-native MFA tables already present). Docs: `search_docs` for enroll / challenge / verify / AAL.
+MFA is **optional**. Factors are stored natively by Supabase Auth (`auth.mfa_factors`) — TaskPilot does not add a custom MFA table. Skip preference for the post-signup prompt is stored in `localStorage` (`taskpilot.mfa.enroll-skipped`), not `user_metadata`.
 
 | Step | Behavior |
 |------|----------|

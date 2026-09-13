@@ -16,15 +16,15 @@ import { logStorageEvent } from "@/lib/storage/observability";
 
 const STAGING_MAX_AGE_MS = 48 * 60 * 60 * 1000; // 48h
 
+import { isCronAuthorized } from "@/lib/cron-auth";
+
 /**
  * Cron: health-check connected Drive integrations + sweep orphan staging files.
- * Secured like recurring-tasks (vercel-cron UA or ?test=1).
+ * Secured by CRON_SECRET bearer token.
  */
 export async function GET(req: NextRequest) {
-  const userAgent = req.headers.get("user-agent") ?? "";
-  const isTestMode = req.nextUrl.searchParams.get("test") === "1";
-  if (!userAgent.includes("vercel-cron") && !isTestMode) {
-    return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
+  if (!isCronAuthorized(req)) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
   const connections = await listConnectedForHealthCheck();

@@ -12,7 +12,7 @@ const compat = new FlatCompat({
 
 const eslintConfig = [
   ...nextPlugin,
-  ...compat.extends("prettier"),
+  ...compat.extends('plugin:security/recommended'),
   {
     ignores: [
       "node_modules/**",

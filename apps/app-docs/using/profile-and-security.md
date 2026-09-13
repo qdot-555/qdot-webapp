@@ -1,63 +1,71 @@
-# Profile & security
+﻿# Profile & Security
 
-Your **profile** stores who you are in TaskPilot. Some organizations also require **identity verification** for compliance.
+Your **Profile** manages your identity across TaskPilot. In addition to personal details and preferences, TaskPilot supports Indian compliance and identity verification standards (PAN and DigiLocker) to ensure verified accountability across teams.
 
-## Open your profile
+## Managing your profile
 
-1. Click your **avatar** or name in the top bar.
-2. Choose **Profile** or **Settings** → **Profile**.
+1. Click your **avatar** or initials in the top-right corner of the header.
+2. Select **Profile** (or go to **Settings** → **Profile**).
+3. Here you can configure:
+   - **Display Name**: How teammates see you on task cards, comments, and mentions.
+   - **Email Address**: Used for login and notifications.
+   - **Phone Number**: Required for phone OTP authentication.
+   - **Profile Avatar & Banner**: Personalize your user card with custom photos.
+   - **Residential / Contact Address**: Address details if required by your employer.
 
-## What you can update
+Remember to click **Save Changes** after making updates.
 
-Typical profile fields include:
+---
 
-- **Display name**
-- **Email** (may be restricted if managed by your org)
-- **Phone number**
-- **Avatar** or photo
-- **Address and contact** details your organization collects
+## Sign-in methods & security
 
-Save changes before leaving the page.
+TaskPilot provides multiple secure sign-in methods:
 
-## Sign-in and security
+- **Email & Password**: Use a strong password (minimum 8 characters, with letters, numbers, and symbols).
+- **Single Sign-On (SSO)**: One-click sign-in using your official **Google Workspace** or **Microsoft 365** account.
+- **Phone OTP**: Login securely using a 6-digit one-time passcode sent directly to your registered mobile number.
+- **Sign Out**: Always sign out when using shared workstations by clicking your avatar and selecting **Sign Out**.
 
-- Use a **strong password** for email login.
-- Prefer **Google** or **Microsoft** sign-in if your company standardizes on those providers.
-- **Sign out** on shared computers when you finish.
+---
 
-If your organization enables **OTP (one-time password)** login by phone, enter the code promptly when requested. See [FAQ](/help/faq) if codes fail.
+## Identity Verification
 
-## Identity verification (PAN)
+### 1. Personal PAN Verification
+Certain organizations require team members to verify their identity via PAN:
+1. Locate the **Permanent Account Number (PAN)** field on your profile page.
+2. Enter your 10-character alphanumeric PAN (e.g. `ABCDE1234F`).
+3. Check the mandatory **User Consent** box acknowledging verification through official government channels (via Setu API).
+4. Click **Verify PAN**.
+5. Once verified:
+   - A green **Verified** badge appears next to your name.
+   - The verified legal name recorded with the Income Tax Department is confirmed.
 
-### Personal PAN
+::: tip Personal PAN vs Company PAN
+- **Personal PAN**: Proves your individual identity as a team member on your profile.
+- **Company PAN**: Mandatory for organization profiles under **Organization Settings** to verify the business entity.
+:::
 
-Some workspaces support verifying your identity with a **PAN** (Permanent Account Number):
+### 2. DigiLocker Verification
+For organizations requiring paperless KYC and document verification:
+1. Click **Connect DigiLocker** in the verification section.
+2. You will be redirected to the secure government DigiLocker portal.
+3. Authenticate with your Aadhaar / mobile number and security PIN.
+4. Grant consent to fetch verified credentials.
+5. Upon successful return, your TaskPilot profile is tagged with a verified digital credential badge.
 
-1. Save your PAN on the profile page when the field is shown.
-2. Enable any required **consent** checkbox.
-3. Click **Verify PAN** and wait for confirmation.
-4. On success, your profile may show a verified status and updated name details from the verification service.
+---
 
-Only complete verification if your organization asked you to. You are responsible for accurate information.
+## Employee Profile
 
-### Company PAN
+If you are a member of an organization, you will also see an **Employee Profile** tab containing:
+- **Employee ID**: Assigned by company HR/Admin.
+- **Department**: Your organizational group (e.g. *Finance*, *Legal*, *Operations*, *Engineering*).
+- **Branch / Office Location**: The primary office branch you report to.
 
-Organization **company profiles** require a company PAN to save. Admins can optionally verify that PAN from **Settings** → **Company / Organization Profile**. See [Organization](/using/organization).
-
-## DigiLocker and other checks
-
-Your organization may offer additional identity options (for example DigiLocker) to prove identity for display on your profile. Follow on-screen steps; these are optional unless your admin requires them.
-
-## Company vs personal profile
-
-- **Personal profile** — Your user account across all workspaces.
-- **Company profile** — Organization details under **Organization** settings (admins). See [Organization](/using/organization).
-
-## Employee profile
-
-Team members may have an **employee profile** section with job-specific fields (department, employee ID, etc.). Admins maintain some of these fields.
+---
 
 ## Related guides
 
-- [Your first steps](/guide/getting-started)
-- [FAQ](/help/faq)
+- [Your first steps](/guide/getting-started) — Account setup and onboarding
+- [Organization](/using/organization) — Company profile, GSTIN, and company PAN verification
+- [FAQ](/help/faq) — Common questions on OTP and login troubleshooting

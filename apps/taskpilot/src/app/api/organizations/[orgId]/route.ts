@@ -11,8 +11,22 @@ import {
   invitationBranches,
   boards,
   columns,
+  columnTransitions,
+  labels,
   tasks,
   taskConversationMessages,
+  taskCustomers,
+  taskAssignees,
+  taskLabels,
+  customers,
+  customerPortalInvites,
+  credentialCustomValues,
+  credentialTypeValues,
+  credentialEntries,
+  credentialCustomColumns,
+  storageFolderMap,
+  storageConnections,
+  fileExplorerEntries,
   auditLog,
   companyProfiles,
   profiles
@@ -330,7 +344,12 @@ export async function DELETE(
     // ========================================================================
 
     await db.transaction(async (tx) => {
-      // 3.1: Delete conversation messages (depends on tasks)
+      // 3.0: Delete file explorer entries
+      await tx
+        .delete(fileExplorerEntries)
+        .where(eq(fileExplorerEntries.orgId, orgId));
+
+      // 3.1: Delete task-related dependencies
       await tx
         .delete(taskConversationMessages)
         .where(
@@ -339,12 +358,52 @@ export async function DELETE(
           )`
         );
 
-      // 3.2: Delete tasks (depends on columns, boards)
+      await tx
+        .delete(taskCustomers)
+        .where(
+          sql`${taskCustomers.taskId} IN (
+            SELECT id FROM ${tasks} WHERE ${tasks.orgId} = ${orgId}
+          )`
+        );
+
+      await tx
+        .delete(taskAssignees)
+        .where(
+          sql`${taskAssignees.taskId} IN (
+            SELECT id FROM ${tasks} WHERE ${tasks.orgId} = ${orgId}
+          )`
+        );
+
+      await tx
+        .delete(taskLabels)
+        .where(
+          sql`${taskLabels.taskId} IN (
+            SELECT id FROM ${tasks} WHERE ${tasks.orgId} = ${orgId}
+          )`
+        );
+
+      // 3.2: Delete tasks
       await tx
         .delete(tasks)
         .where(eq(tasks.orgId, orgId));
 
-      // 3.3: Delete columns (depends on boards)
+      // 3.3: Delete column transitions, labels, and columns
+      await tx
+        .delete(columnTransitions)
+        .where(
+          sql`${columnTransitions.boardId} IN (
+            SELECT id FROM ${boards} WHERE ${boards.orgId} = ${orgId}
+          )`
+        );
+
+      await tx
+        .delete(labels)
+        .where(
+          sql`${labels.boardId} IN (
+            SELECT id FROM ${boards} WHERE ${boards.orgId} = ${orgId}
+          )`
+        );
+
       await tx
         .delete(columns)
         .where(
@@ -358,12 +417,63 @@ export async function DELETE(
         .delete(boards)
         .where(eq(boards.orgId, orgId));
 
-      // 3.5: Delete audit log entries
+      // 3.5: Delete customer dependencies & customers
+      await tx
+        .delete(customerPortalInvites)
+        .where(
+          sql`${customerPortalInvites.customerId} IN (
+            SELECT id FROM ${customers} WHERE ${customers.orgId} = ${orgId}
+          )`
+        );
+
+      await tx
+        .delete(customers)
+        .where(eq(customers.orgId, orgId));
+
+      // 3.6: Delete credential values and entries
+      await tx
+        .delete(credentialCustomValues)
+        .where(
+          sql`${credentialCustomValues.entryId} IN (
+            SELECT id FROM ${credentialEntries} WHERE ${credentialEntries.orgId} = ${orgId}
+          )`
+        );
+
+      await tx
+        .delete(credentialTypeValues)
+        .where(
+          sql`${credentialTypeValues.entryId} IN (
+            SELECT id FROM ${credentialEntries} WHERE ${credentialEntries.orgId} = ${orgId}
+          )`
+        );
+
+      await tx
+        .delete(credentialEntries)
+        .where(eq(credentialEntries.orgId, orgId));
+
+      await tx
+        .delete(credentialCustomColumns)
+        .where(eq(credentialCustomColumns.orgId, orgId));
+
+      // 3.7: Delete storage connections and folder maps
+      await tx
+        .delete(storageFolderMap)
+        .where(
+          sql`${storageFolderMap.connectionId} IN (
+            SELECT id FROM ${storageConnections} WHERE ${storageConnections.orgId} = ${orgId}
+          )`
+        );
+
+      await tx
+        .delete(storageConnections)
+        .where(eq(storageConnections.orgId, orgId));
+
+      // 3.8: Delete audit log entries
       await tx
         .delete(auditLog)
         .where(eq(auditLog.orgId, orgId));
 
-      // 3.6: Delete company profiles
+      // 3.9: Delete company profiles
       await tx
         .delete(companyProfiles)
         .where(eq(companyProfiles.orgId, orgId));

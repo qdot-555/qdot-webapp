@@ -25,7 +25,19 @@ function deriveKey(secret: string): Buffer {
 }
 
 function getEncryptionKey(): string {
-  return process.env.CREDENTIAL_ENCRYPTION_KEY || "taskpilot-credential-key-2024";
+  const key = process.env.CREDENTIAL_ENCRYPTION_KEY;
+  if (!key) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error(
+        "FATAL: CREDENTIAL_ENCRYPTION_KEY environment variable is not configured."
+      );
+    }
+    console.warn(
+      "[Security Warning] CREDENTIAL_ENCRYPTION_KEY is not set. Using dev-only key."
+    );
+    return "taskpilot-dev-credential-key-32bytes!";
+  }
+  return key;
 }
 
 /**

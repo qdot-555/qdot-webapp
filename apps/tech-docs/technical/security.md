@@ -376,44 +376,68 @@ CREATE POLICY org_delete ON organizations
 
 ## Proxy Protection
 
-### Route Protection
+TaskPilot uses the Next.js 16 App Proxy (`src/proxy.ts`) for seamless session refresh and MFA challenge interception.
+
+### Route Interception & Session Refresh
 
 ```typescript
 // src/proxy.ts
-import { NextResponse } from "next/server";
-import type { NextRequest } from "next/server";
-import { createSupabaseMiddleware } from "@/lib/supabase/middleware";
-
-// Routes that don't require authentication
-const publicRoutes = [
-  "/",
-  "/login",
-  "/signup",
-  "/auth/callback",
-  "/auth/confirm",
-  "/invitations",
-];
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+import {
+  isMfaChallengeExemptPath,
+  mfaChallengePath,
+  sessionNeedsMfaChallengeFromLevels,
+} from "@/lib/auth/mfa";
 
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  let supabaseResponse = NextResponse.next({ request });
 
-  // Allow public routes
-  if (publicRoutes.some(route => pathname.startsWith(route))) {
-    return NextResponse.next();
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
+        },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) =>
+            request.cookies.set(name, value)
+          );
+          supabaseResponse = NextResponse.next({ request });
+          cookiesToSet.forEach(({ name, value, options }) =>
+            supabaseResponse.cookies.set(name, value, options)
+          );
+        },
+      },
+    }
+  );
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  // Enforce TOTP MFA challenge if enrolled
+  if (user) {
+    const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    const needsMfa = sessionNeedsMfaChallengeFromLevels(
+      aal?.currentLevel,
+      aal?.nextLevel
+    );
+    const pathname = request.nextUrl.pathname;
+
+    if (needsMfa && !isMfaChallengeExemptPath(pathname)) {
+      if (pathname.startsWith("/api/")) {
+        return NextResponse.json({ ok: false, error: "MFA required" }, { status: 401 });
+      }
+      const intended = `${pathname}${request.nextUrl.search}`;
+      const redirectUrl = new URL(mfaChallengePath(intended), request.url);
+      return NextResponse.redirect(redirectUrl);
+    }
   }
 
-  // Create Supabase client and refresh session
-  const { supabase, response } = createSupabaseMiddleware(request);
-  const { data: { user } } = await supabase.auth.getUser();
-
-  // Redirect unauthenticated users to login
-  if (!user) {
-    const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("redirect", pathname);
-    return NextResponse.redirect(loginUrl);
-  }
-
-  return response;
+  return supabaseResponse;
 }
 
 export const config = {
@@ -422,6 +446,8 @@ export const config = {
   ],
 };
 ```
+
+> For detailed information on third-party proxies and integrations, see [Proxies & Integrations Architecture](/technical/proxies).
 
 ### API Route Protection
 

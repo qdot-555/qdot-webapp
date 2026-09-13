@@ -146,8 +146,8 @@ const statsConfig = {
 
 - **Color-coded badges**: Each stat has a tinted background matching its icon color
 - **Framer Motion animations**:
-  - Stats container fades in with upward motion (`initial={{ opacity: 0, y: -4 }}`)
-  - Individual stats scale on hover (`whileHover={{ scale: 1.05 }}`)
+  - Stats container fades in with upward motion (`opacity: 0, y: -4`)
+  - Individual stats scale on hover (`scale: 1.05`)
 - **Rich tooltips**: Two-line tooltips with count/label and helpful description
 - **Dark mode**: All colors have explicit dark mode variants
 - **Accessibility**: Tabular numerals (`tabular-nums`) for consistent number widths

@@ -255,6 +255,5 @@ Kanban boards support keyboard navigation:
 
 - [Task Management](/features/tasks) - Task CRUD operations
 - [API Reference](/api/tasks) - Task API endpoints
-- [Technical Overview](https://github.com/your-org/task-management/blob/main/apps/taskpilot/docs/TECHNICAL_OVERVIEW.md) - Architecture
-```
+- [Technical Overview](/technical/architecture) - Architecture
 

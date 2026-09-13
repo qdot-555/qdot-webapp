@@ -1,42 +1,61 @@
-# Workload
+﻿# Workload
 
-**Workload** helps you see how tasks are distributed across people in your workspace — who has too much on their plate, what is overdue, and (for owners and admins) what is still unassigned.
+The **Workload** view helps team leaders and members see how tasks are balanced across the workspace in real time. It answers the critical question: *"Who has too much on their plate right now, and who has room for more?"*
 
-## Open workload
+## Accessing Workload
 
-1. Open the **app drawer**.
-2. Choose **Workload**.
+1. Open the **app drawer** (grid icon in the top bar).
+2. Click **Workload**.
+3. You can also bookmark or pin it from your organization sidebar navigation.
 
-You can also reach it from navigation if your organization pins it in the sidebar.
+---
 
-## What you will see
+## Role-based views
 
-What you see depends on your role:
+What you see in the Workload view is tailored to your permissions:
 
-- **Owners and admins** — Full **Workload Dashboard**: per-person load, overdue work, unassigned tasks, and team trends. A task with multiple assignees counts toward **each** of those people.
-- **Members and viewers** — **Your workload**: only tasks assigned to you (no peer load, no unassigned bucket).
+### 1. Owners and Admins (Team Workload Dashboard)
+Managers get a full bird's-eye view of team operations:
+- **Member Capacity Cards**: A visual breakdown for every team member showing total active tasks, tasks due this week, and overdue count.
+- **Multi-Assignee Accounting**: If a task has 3 co-assignees, it appears in each person's workload column so nobody’s responsibilities are overlooked.
+- **Unassigned Work Tray**: A dedicated bucket showing all tasks that are currently sitting without an assignee. You can drag or assign them directly to team members.
+- **Balance Indicators**: Color-coded badges indicating normal load, high load, or overload risk.
 
-Exact charts and tables depend on your workspace configuration.
+### 2. Members and Viewers (My Workload)
+Individual contributors see a focused view:
+- **Your Tasks Only**: A clean summary of only the work assigned to you.
+- **Priority Sorting**: Sorted by due date and urgency so you can plan your day without distractions.
+- **Privacy Guaranteed**: Team-wide loads and unassigned buckets are kept hidden to maintain focus.
 
-## How to use it
+---
 
-1. Select the workspace (organization) you care about.
-2. Scan assignees with high counts or many overdue tasks.
-3. Open drill-down details to reassign or reprioritize on the board.
-4. Follow up in [Reports](/using/reports) for longer trends.
+## Daily operational workflows
 
-## Workload vs reports
+### Rebalancing work
+If a team member is overwhelmed with 15 tasks while another teammate has only 2:
+1. Click on the overloaded team member's card to expand their task list.
+2. Select tasks that can be delegated.
+3. Reassign them or add co-assignees, supplying a quick **handoff reason** so the receiving teammate has full context.
 
-| Tool | Best for |
-|------|----------|
-| **Workload** | Who is busy right now — open it fast from the drawer |
-| **Reports** | Team workload plus longer-term summaries (tasks, time logged, productivity, and more) for managers and admins |
+### Filtering by date range and branch
+- Use the **Date Range** selector to inspect work due today, this week, or this month.
+- Filter by **Branch** (e.g. *Mumbai Office*, *Delhi Office*) to balance work within specific office teams.
 
-## Permissions
+---
 
-Anyone with workspace access can open workload. Owners and admins see the full team; members and viewers see only their own assigned tasks. Changing assignees requires permission to edit those tasks.
+## Workload vs Reports: When to use which?
+
+| Need | Use **Workload** | Use **Reports** |
+|------|------------------|-----------------|
+| **Focus** | Immediate operational triage ("Who is free today?") | Historical performance ("How did we do last quarter?") |
+| **Speed** | 1-click glance from the app drawer | Configurable date ranges, charts, and audit trails |
+| **Audience** | Both managers and individual contributors | Primarily managers and organization owners |
+| **Data type**| Live active task counts and due dates | Logged hours, throughput pace, and completion ratios |
+
+---
 
 ## Related guides
 
-- [Tasks](/using/tasks) — Assign and reassign work
-- [Reports](/using/reports) — Team workload report and other analytics
+- [Tasks](/using/tasks) — How to assign multiple people and delegate with handoff reasons
+- [Reports](/using/reports) — Deep analytics including the Team Workload report
+- [Team & roles](/using/team-and-roles) — Understand member roles and permissions

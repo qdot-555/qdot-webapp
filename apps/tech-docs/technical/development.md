@@ -6,10 +6,10 @@ This guide covers the complete development workflow for TaskPilot, including loc
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| **Node.js** | 20+ | Runtime |
-| **Yarn** | 4.x | Package manager |
+| **Node.js** | 22.22.1+ | Runtime environment (as configured in engines) |
+| **Yarn** | 4.17.1 | Monorepo package manager (Berry) |
 | **Git** | 2.40+ | Version control |
-| **Docker** | 24+ | Local Supabase (optional) |
+| **Docker** | 24+ | Local Supabase / PostgreSQL (optional) |
 
 ## Quick Start
 
@@ -18,18 +18,22 @@ This guide covers the complete development workflow for TaskPilot, including loc
 git clone https://gitlab.com/your-org/task-management.git
 cd task-management
 
-# Install dependencies
+# Enable Yarn Berry if needed
+corepack enable
+corepack prepare yarn@4.17.1 --activate
+
+# Install dependencies across all workspaces
 yarn install
 
 # Set up environment variables
 cp apps/taskpilot/.env.example apps/taskpilot/.env.local
-# Edit .env.local with your Supabase credentials
+# Edit .env.local with your Supabase credentials or set DEV_MODE=true
 
 # Run database migrations
 yarn workspace taskpilot drizzle:push
 
 # Start development server
-yarn workspace taskpilot dev
+yarn dev
 ```
 
 ## Monorepo Structure
@@ -39,10 +43,11 @@ TaskPilot uses a Yarn workspaces monorepo:
 ```
 task-management/
 ├── apps/
-│   ├── taskpilot/          # Main Next.js application
-│   └── docs/               # VitePress documentation
+│   ├── taskpilot/          # Main Next.js 16 web application
+│   ├── tech-docs/          # VitePress developer technical docs
+│   └── app-docs/           # VitePress end-user product documentation
 ├── packages/               # Shared packages (future)
-├── .yarnrc.yml             # Yarn Berry config (node-modules linker)
+├── .yarnrc.yml             # Yarn Berry configuration (node-modules linker)
 ├── yarn.lock               # Yarn Berry lockfile
 └── package.json            # Root package.json
 ```
@@ -50,18 +55,20 @@ task-management/
 ### Running Commands
 
 ```bash
-# Run command in specific app
-yarn workspace taskpilot <command>
-yarn workspace docs <command>
+# Start dev servers
+yarn dev            # Start taskpilot (Next.js) on :3000
+yarn docs:dev       # Start tech-docs (VitePress) on :5173
+yarn app-docs:dev   # Start app-docs (VitePress) on :5174
 
-# Run command in all apps
-yarn workspaces foreach -A run <command>
+# Production builds
+yarn build          # Build taskpilot
+yarn docs:build     # Build tech-docs
+yarn app-docs:build # Build app-docs
 
-# Common shortcuts (defined in root package.json)
-yarn dev          # Start all dev servers
-yarn build        # Build all apps
-yarn test         # Run all tests
-yarn lint         # Lint all apps
+# Testing & Quality
+yarn test           # Run Vitest test suite
+yarn lint           # Run ESLint across apps
+yarn typecheck      # Run TypeScript typechecks
 ```
 
 ## Environment Configuration

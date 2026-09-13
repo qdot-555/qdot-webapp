@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/data/store";
 import { tasks, boards, columns, profiles, notifications } from "@/db/schema";
 import { and, count, eq } from "drizzle-orm";
-import { getServerUser } from "@/lib/auth";
+import { getServerUser, validateWorkspaceAccess, canWriteInWorkspace } from "@/lib/auth";
 import { sendTaskCreatedEmail } from "@/lib/email";
 import { recordDelegation } from "@/lib/delegation";
 import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
@@ -115,23 +115,38 @@ export async function POST(req: NextRequest) {
     if (!boardRow) {
       return NextResponse.json({ ok: false, error: "Board not found" }, { status: 404 });
     }
+    const boardWorkspaceId = boardRow.workspaceId;
+    if (!boardWorkspaceId) {
+      return NextResponse.json({ ok: false, error: "Board has no associated workspace" }, { status: 400 });
+    }
+
+    const workspace = await validateWorkspaceAccess(user.id, boardWorkspaceId);
+    if (!workspace) {
+      return NextResponse.json({ ok: false, error: "Board not found" }, { status: 404 });
+    }
+    if (!canWriteInWorkspace(workspace.role)) {
+      return NextResponse.json(
+        { ok: false, error: "Insufficient permissions to create tasks in this workspace" },
+        { status: 403 }
+      );
+    }
+
     if (normalizeTaskAddMode(boardRow.taskAddMode) === "none") {
       return NextResponse.json(
         { ok: false, error: "Task creation is disabled for this board" },
         { status: 403 }
       );
     }
-    const boardWorkspaceId = boardRow.workspaceId;
     const effectiveOrgId = orgId ?? boardRow.orgId ?? null;
     const effectiveWorkspaceId = workspaceId ?? boardWorkspaceId ?? null;
 
     const [columnRow] = await db
-      .select({ columnKind: columns.columnKind })
+      .select({ columnKind: columns.columnKind, boardId: columns.boardId })
       .from(columns)
       .where(eq(columns.id, columnId))
       .limit(1);
-    if (!columnRow) {
-      return NextResponse.json({ ok: false, error: "Column not found" }, { status: 404 });
+    if (!columnRow || columnRow.boardId !== boardId) {
+      return NextResponse.json({ ok: false, error: "Column not found on this board" }, { status: 404 });
     }
 
     const customerError = await validateTaskCustomerIds(db, customerIds, boardWorkspaceId);

@@ -1,53 +1,61 @@
-# What is TaskPilot?
+﻿# What is TaskPilot?
 
-TaskPilot is a modern, multi-tenant task management platform designed for teams and individuals who need a powerful yet intuitive way to organize their work.
+TaskPilot is a modern, multi-tenant task management and enterprise operations platform designed for teams and professionals who need clarity without complexity.
 
-## Key Features
+## Key Capabilities
 
-TaskPilot supports both personal and organization workspaces with comprehensive task management capabilities:
+TaskPilot supports both personal workspaces and enterprise organization workspaces with comprehensive capabilities:
 
-| Feature | Description | Learn More |
+| Domain | Description | Learn More |
 |---------|-------------|------------|
-| 🏢 **Workspaces** | Personal and organization workspaces with data isolation | [Workspaces](/features/workspaces) |
-| 🔐 **Authentication** | Email/password + OAuth (Google, Microsoft) | [Authentication](/features/authentication) |
-| 📋 **Kanban Boards** | Drag-and-drop visual task management | [Kanban Boards](/features/kanban-boards) |
-| ✅ **Task Management** | Create, edit, prioritize, and assign tasks | [Tasks](/features/tasks) |
-| 👤 **Profiles** | User and company profile management | [Profiles](/features/profiles) |
+| 🏢 **Workspaces & Multi-Tenancy** | Personal and organization workspaces with data isolation | [Workspaces](/features/workspaces) |
+| 🔐 **Authentication & Security** | Supabase Auth, Google/Microsoft SSO, Phone OTP, and TOTP MFA | [Authentication](/features/authentication) |
+| 📋 **Kanban Boards** | @dnd-kit drag-and-drop boards, configurable stages, and sorting | [Kanban Boards](/features/kanban-boards) |
+| ✅ **Task Management** | Multi-assignees, delegation with handoff reasons, and time logs | [Tasks](/features/tasks) |
+| 📊 **Organization Statistics** | Live member, branch, and board counters in workspace switcher | [Organization Statistics](/features/organization-statistics) |
+| 👤 **Profiles & Compliance** | Personal & Company PAN verification via Setu, GSTIN auto-fill | [Profiles](/features/profiles) |
+| 🛠️ **Extended Subsystems** | Credential Vault, Customer Portal, Catalogue, Doc In/Out, DSC | [Extended Subsystems](/features/subsystems) |
 
-For detailed information about each feature, see the **[Features](/features/)** section.
+---
 
-## Tech Stack
+## Technical Stack
 
-| Technology | Purpose |
-|------------|---------|
-| Next.js 16 | React framework with App Router |
-| React 19 | UI library |
-| TypeScript | Type safety |
-| Tailwind CSS 4 | Styling |
-| Supabase | Authentication & Database |
-| Drizzle ORM | Database ORM |
-| Zustand | State management |
-| React Query | Server state management |
+| Technology | Purpose | Version |
+|------------|---------|---------|
+| **Next.js** | React Framework (App Router, Server Actions) | 16.3.5 |
+| **React** | Component & UI rendering | 19.3.0 |
+| **TypeScript** | Strict compile-time typing | 5.8+ |
+| **Tailwind CSS** | Styling engine | 4.x |
+| **Supabase** | Authentication, Session management, Storage | SSR 0.12.7 / JS 2.116.0 |
+| **Drizzle ORM** | Type-safe PostgreSQL queries and migrations | 0.45.1 |
+| **Zustand** | Client-side reactive UI state | 5.0.15 |
+| **React Query** | Server state caching & mutation sync | 5.x |
+| **@dnd-kit** | Accessible drag-and-drop physics | 6.3.1 |
 
-## Project Structure
+---
+
+## Monorepo Architecture
 
 ```
 task-management/
 ├── apps/
-│   ├── taskpilot/          # Main Next.js application
+│   ├── taskpilot/          # Main Next.js 16 core web application
 │   │   ├── src/
-│   │   │   ├── app/        # Next.js App Router pages
-│   │   │   ├── components/ # React components
-│   │   │   ├── lib/        # Utilities and hooks
-│   │   │   ├── db/         # Database schema
-│   │   │   └── data/       # Data access layer
-│   │   ├── drizzle/        # Database migrations
-│   │   └── tests/          # Test files
-│   └── docs/               # This documentation (VitePress)
-└── packages/               # Shared packages (future)
+│   │   │   ├── app/        # Next.js App Router (pages & REST API routes)
+│   │   │   ├── components/ # Feature-based UI components
+│   │   │   ├── db/schema/  # 25 modular Drizzle ORM schema files
+│   │   │   ├── lib/        # Utility libraries, Setu, Google Drive BYOS
+│   │   │   ├── types/      # TypeScript type definitions
+│   │   │   └── proxy.ts    # Route proxy and session protection
+│   │   ├── drizzle/        # SQL migration files
+│   │   └── tests/          # Vitest and Playwright test suites
+│   ├── tech-docs/          # Developer technical documentation (this site)
+│   └── app-docs/           # User-facing product help & onboarding guide
+└── packages/               # Shared packages (future monorepo libraries)
 ```
+
+---
 
 ## Getting Started
 
-Ready to start using TaskPilot? Head over to the [Getting Started](/guide/getting-started) guide.
-
+To install dependencies and start developing locally, proceed to the [Getting Started Guide](/guide/getting-started).

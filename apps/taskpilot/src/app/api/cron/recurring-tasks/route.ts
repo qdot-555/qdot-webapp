@@ -15,18 +15,18 @@ import {
   syncTaskAssignees,
 } from "@/lib/tasks/assignees";
 
+import { isCronAuthorized } from "@/lib/cron-auth";
+
 const MINUTE_RECURRENCE_MAX_INSTANCES = 5;
 
 /**
  * Vercel Cron: generates recurring task instances.
  * Runs daily at midnight UTC (and every minute for "minute" type in testing).
- * Secured by User-Agent check. Use ?test=1 to allow manual trigger for testing.
+ * Secured by CRON_SECRET bearer token.
  */
 export async function GET(req: NextRequest) {
-  const userAgent = req.headers.get("user-agent") ?? "";
-  const isTestMode = req.nextUrl.searchParams.get("test") === "1";
-  if (!userAgent.includes("vercel-cron") && !isTestMode) {
-    return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
+  if (!isCronAuthorized(req)) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
   const now = new Date();
