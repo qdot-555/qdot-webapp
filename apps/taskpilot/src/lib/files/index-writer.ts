@@ -524,6 +524,25 @@ export async function deleteExplorerEntriesForTask(taskId: string): Promise<void
   await db.delete(fileExplorerEntries).where(eq(fileExplorerEntries.taskId, taskId));
 }
 
+export async function deleteExplorerEntriesForBoard(boardId: string): Promise<void> {
+  const rows = await db
+    .select()
+    .from(fileExplorerEntries)
+    .where(eq(fileExplorerEntries.boardId, boardId));
+  if (rows.length === 0) return;
+  const orgId = rows[0]!.orgId;
+  for (const row of rows) {
+    if (row.driveShortcutFileId) {
+      await enqueueFileExplorerOp({
+        orgId,
+        op: "drive_trash_shortcut",
+        payload: { driveShortcutFileId: row.driveShortcutFileId },
+      });
+    }
+  }
+  await db.delete(fileExplorerEntries).where(eq(fileExplorerEntries.boardId, boardId));
+}
+
 export async function customerHasExplorerEntries(customerId: string): Promise<boolean> {
   const [row] = await db
     .select({ c: sql<number>`count(*)::int` })

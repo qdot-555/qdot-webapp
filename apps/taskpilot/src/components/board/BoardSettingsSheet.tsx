@@ -20,8 +20,16 @@ import {
   type TaskAddMode,
 } from "@/lib/board-task-add-mode";
 import { cn } from "@/lib/utils";
-import { GitBranch, Copy } from "lucide-react";
+import { AlertTriangle, Copy, GitBranch, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 type SheetColumn = { id: string; name: string; position: number; quickAddEnabled: boolean };
 type Transition = { fromColumnId: string; toColumnId: string };
@@ -44,6 +52,7 @@ export default function BoardSettingsSheet({
   onClose,
   onSave,
   onBoardNameChange,
+  onBoardDeleted,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -59,12 +68,17 @@ export default function BoardSettingsSheet({
   readonly onSave?: (result: BoardSettingsSaveResult) => void;
   /** Called after the board name is renamed (immediate save, not part of workflow draft). */
   readonly onBoardNameChange?: (name: string) => void;
+  /** Called after the board is deleted. Parent should navigate away. */
+  readonly onBoardDeleted?: (redirectBoardId: string | null) => void;
 }) {
   const [tab, setTab] = useState<BoardSettingsTab>(defaultTab);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [nameDraft, setNameDraft] = useState(boardName);
   const [savingName, setSavingName] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteConfirmName, setDeleteConfirmName] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   // Server state (what's persisted)
   const [serverTaskAddMode, setServerTaskAddMode] = useState<TaskAddMode>(initialTaskAddMode);
@@ -116,6 +130,25 @@ export default function BoardSettingsSheet({
       toast.error(e instanceof Error ? e.message : "Failed to rename board");
     } finally {
       setSavingName(false);
+    }
+  };
+
+  const handleDeleteBoard = async () => {
+    if (deleting || deleteConfirmName.trim() !== boardName) return;
+    try {
+      setDeleting(true);
+      const res = await fetch(`/api/boards/${boardId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delete board");
+      setDeleteConfirmOpen(false);
+      setDeleteConfirmName("");
+      onOpenChange(false);
+      toast.success("Board deleted");
+      onBoardDeleted?.(data.redirectBoardId ?? null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to delete board");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -524,6 +557,27 @@ export default function BoardSettingsSheet({
               </TabsContent>
             </Tabs>
           )}
+
+          {!loading ? (
+            <div className="mt-4 shrink-0 space-y-3 border-t pt-4">
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-destructive">Danger zone</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Deleting this board permanently removes its columns, tasks, and related data.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full justify-start gap-2 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => setDeleteConfirmOpen(true)}
+                disabled={saving || savingName || deleting}
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete board
+              </Button>
+            </div>
+          ) : null}
         </div>
 
         {/* Sticky save footer */}
@@ -552,6 +606,71 @@ export default function BoardSettingsSheet({
         )}
       </SheetContent>
     </Sheet>
+
+    <Dialog
+      open={deleteConfirmOpen}
+      onOpenChange={(next) => {
+        if (deleting) return;
+        setDeleteConfirmOpen(next);
+        if (!next) setDeleteConfirmName("");
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-destructive/10">
+              <AlertTriangle className="h-5 w-5 text-destructive" />
+            </div>
+            <DialogTitle>Delete board</DialogTitle>
+          </div>
+          <DialogDescription className="pt-2">
+            This permanently removes all columns and tasks on this board. This cannot be undone.
+            Type <span className="font-medium text-foreground">{boardName}</span> to confirm.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 py-1">
+          <label htmlFor="delete-board-confirm-name" className="text-xs font-medium text-muted-foreground">
+            Board name
+          </label>
+          <Input
+            id="delete-board-confirm-name"
+            value={deleteConfirmName}
+            onChange={(e) => setDeleteConfirmName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && deleteConfirmName.trim() === boardName && !deleting) {
+                e.preventDefault();
+                void handleDeleteBoard();
+              }
+            }}
+            placeholder={boardName}
+            disabled={deleting}
+            autoComplete="off"
+            autoFocus
+          />
+        </div>
+        <DialogFooter className="gap-2 sm:gap-0">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setDeleteConfirmOpen(false);
+              setDeleteConfirmName("");
+            }}
+            disabled={deleting}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={() => void handleDeleteBoard()}
+            loading={deleting}
+            loadingText="Deleting…"
+            disabled={deleting || deleteConfirmName.trim() !== boardName}
+          >
+            Delete board
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     </>
   );
 }

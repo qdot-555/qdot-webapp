@@ -60,6 +60,7 @@ export const API_ERRORS = {
   BOARDS_LOAD: "Failed to load boards",
   BOARD_LOAD: "Failed to load board",
   BOARD_CREATE: "Failed to create board",
+  BOARD_DELETE: "Failed to delete board",
   COLUMN_CREATE: "Failed to create column",
   COLUMN_UPDATE: "Failed to update column",
   COLUMN_DELETE: "Failed to delete column",

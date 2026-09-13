@@ -1454,9 +1454,6 @@ export default function BoardClient({
           ) : null}
           {cols.map((c, index) => {
             const list = grouped[c.id] ?? [];
-            if (boardIsEmpty && index > 0) {
-              return null;
-            }
             if (boardViewFiltered && list.length === 0) {
               return null;
             }
@@ -1921,6 +1918,9 @@ export default function BoardClient({
           onBoardNameChange={(name) => {
             setLocalBoardName(name);
             router.refresh();
+          }}
+          onBoardDeleted={(redirectBoardId) => {
+            router.push(redirectBoardId ? `/board/${redirectBoardId}` : "/board");
           }}
           onSave={(result: BoardSettingsSaveResult) => {
             setLocalTaskAddMode(result.taskAddMode);

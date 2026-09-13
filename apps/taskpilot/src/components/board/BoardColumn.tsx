@@ -287,7 +287,7 @@ export function BoardColumn({
       >
         <SortableContext items={list.map((t) => t.id)}>
           {list.length === 0 ? (
-            boardIsEmpty && !isPrimaryColumn ? null : boardIsEmpty &&
+            boardIsEmpty &&
               isPrimaryColumn &&
               (restrictedToAssigned || !readOnly) ? (
               <div className="rounded-md border border-dashed border-border/60 bg-card/60 p-5 text-center">

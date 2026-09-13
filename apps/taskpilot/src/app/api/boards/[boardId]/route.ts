@@ -7,6 +7,7 @@ import { eq, and } from "drizzle-orm";
 import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
 import { normalizeTaskAddMode, taskAddModeSchema } from "@/lib/board-task-add-mode";
+import { deleteBoardWithDependencies } from "@/lib/boards/delete-board";
 
 type RouteContext = { params: Promise<{ boardId: string }> };
 
@@ -127,5 +128,36 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     });
   } catch (e) {
     return handleApiError(e, API_ERRORS.BOARD_LOAD);
+  }
+}
+
+/**
+ * DELETE /api/boards/[boardId]
+ * Permanently delete a board and its columns/tasks (workspace admins/owners only).
+ */
+export async function DELETE(_req: NextRequest, context: RouteContext) {
+  const { boardId } = await context.params;
+  const result = await boardInActiveWorkspace(boardId);
+  if ("error" in result) {
+    return NextResponse.json({ ok: false, error: result.error }, { status: result.status });
+  }
+
+  const workspace = result.ctx.activeWorkspace;
+  if (!workspace || !canManageWorkspace(workspace.role)) {
+    return NextResponse.json(
+      { ok: false, error: "Only workspace admins and owners can delete boards" },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const deleted = await deleteBoardWithDependencies(boardId, workspace.id);
+    return NextResponse.json({
+      ok: true,
+      deletedBoardId: deleted.deletedBoardId,
+      redirectBoardId: deleted.redirectBoardId,
+    });
+  } catch (e) {
+    return handleApiError(e, API_ERRORS.BOARD_DELETE);
   }
 }
