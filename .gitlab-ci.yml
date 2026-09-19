@@ -5,6 +5,7 @@ stages:
   - test
   - build
 
+
 variables:
   YARN_ENABLE_GLOBAL_CACHE: "true"
 
