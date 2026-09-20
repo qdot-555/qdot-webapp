@@ -301,13 +301,14 @@ export default function ChatHubPanel({
 
   useEffect(() => {
     if (!open || !activeId) return;
+    const threadId = activeId;
     setMessagesLoading(true);
     setMessages([]);
-    setDraft(drafts.current[activeId] ?? "");
-    void loadMessages(activeId, { initial: true });
-    const t = window.setInterval(() => void loadMessages(activeId), 3_000);
+    setDraft(drafts.current[threadId] ?? "");
+    void loadMessages(threadId, { initial: true });
+    const t = window.setInterval(() => void loadMessages(threadId), 3_000);
     function onFocus() {
-      void loadMessages(activeId);
+      void loadMessages(threadId);
     }
     window.addEventListener("focus", onFocus);
     return () => {
