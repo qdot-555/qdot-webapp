@@ -141,7 +141,7 @@ export default function ChatFab({
             if (!moved.current) onOpen();
           }}
           className={cn(
-            "fixed z-[60] flex h-14 w-14 cursor-grab items-center justify-center rounded-full",
+            "fixed z-[100] flex h-14 w-14 cursor-grab items-center justify-center rounded-full",
             "bg-primary text-primary-foreground shadow-[var(--elevation-3)]",
             "ring-1 ring-primary/20 transition-transform hover:-translate-y-0.5 active:scale-95 active:cursor-grabbing",
             "touch-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

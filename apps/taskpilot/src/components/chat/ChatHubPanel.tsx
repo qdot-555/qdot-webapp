@@ -631,7 +631,7 @@ export default function ChatHubPanel({
         <button
           type="button"
           aria-label="Close messages"
-          className="fixed inset-0 z-[60] bg-black/50"
+          className="fixed inset-0 z-[100] bg-black/50"
           onClick={onClose}
         />
       )}
@@ -643,7 +643,7 @@ export default function ChatHubPanel({
         aria-labelledby={titleId}
         data-chat-hub="open"
         className={cn(
-          "fixed z-[60] flex flex-col overflow-hidden border border-border bg-card text-card-foreground shadow-[var(--elevation-3)]",
+          "fixed z-[100] flex flex-col overflow-hidden border border-border bg-card text-card-foreground shadow-[var(--elevation-3)]",
           "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95 motion-safe:duration-200",
           "motion-reduce:animate-none",
           mobile

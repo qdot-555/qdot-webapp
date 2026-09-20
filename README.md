@@ -73,7 +73,7 @@ Before you begin, you'll need:
 
 | Software | Minimum Version | How to Check | Download Link |
 |----------|-----------------|--------------|---------------|
-| **Node.js** | 18.x | Run `node --version` | [nodejs.org](https://nodejs.org/) |
+| **Node.js** | 24.x | Run `node --version` | [nodejs.org](https://nodejs.org/) |
 | **Yarn** | 4.x | Run `yarn --version` | Enabled via Corepack / project `.yarn` |
 | **Git** | 2.x | Run `git --version` | [git-scm.com](https://git-scm.com/) |
 | **Code Editor** | Any | - | [VS Code](https://code.visualstudio.com/) (recommended) |

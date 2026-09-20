@@ -6,7 +6,7 @@ This guide will help you set up TaskPilot for local development.
 
 Before you begin, ensure you have the following installed:
 
-- **Node.js** 22.22.1 or higher (LTS)
+- **Node.js** 24.0.0 or higher (LTS)
 - **Yarn** 4.x (Yarn Berry: `corepack enable && corepack prepare yarn@4.17.1 --activate`)
 - **Git**
 

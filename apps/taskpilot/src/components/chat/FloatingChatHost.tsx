@@ -204,7 +204,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
       {showTip && !chromeHidden && !open && hasOrgContext && (
         <div
           className={cn(
-            "pointer-events-none fixed bottom-24 right-5 z-[60] max-w-[220px]",
+            "pointer-events-none fixed bottom-24 right-5 z-[100] max-w-[220px]",
             "rounded-xl border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-[var(--elevation-2)]"
           )}
           role="status"

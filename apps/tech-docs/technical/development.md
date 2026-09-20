@@ -6,7 +6,7 @@ This guide covers the complete development workflow for TaskPilot, including loc
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| **Node.js** | 22.22.1+ | Runtime environment (as configured in engines) |
+| **Node.js** | 24.0.0+ | Runtime environment (as configured in engines) |
 | **Yarn** | 4.17.1 | Monorepo package manager (Berry) |
 | **Git** | 2.40+ | Version control |
 | **Docker** | 24+ | Local Supabase / PostgreSQL (optional) |
@@ -380,7 +380,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: yarn
       - run: yarn install
       - run: yarn lint

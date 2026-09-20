@@ -6,7 +6,7 @@ This guide covers the complete setup process for running TaskPilot across local 
 
 Before installing, ensure your environment meets the minimum version specifications:
 
-- **Node.js**: `v22.22.1` or higher (LTS recommended)
+- **Node.js**: `v24.0.0` or higher (LTS recommended)
 - **Yarn**: `v4.17.1` (Yarn Berry via Corepack: `corepack enable && corepack prepare yarn@4.17.1 --activate`)
 - **Docker**: Optional, for running local PostgreSQL / Supabase CLI
 - **Git**: `v2.40+`
