@@ -26,6 +26,7 @@ export default async function ReportsLayout({ children }: { children: React.Reac
   return (
     <div className="flex min-h-screen flex-col bg-app-gradient">
       <DashboardHeader
+        userId={user.id}
         userName={displayName}
         userEmail={user.email}
         avatarUrl={profileRow?.avatarUrl}

@@ -149,11 +149,14 @@ export function DataAnswerCard({ data }: { data: DataAnswer }) {
 export function PlanCard({
   plan,
   running,
+  busyLabel,
   onConfirm,
   onCancel,
 }: {
   plan: ActionPlan;
   running: boolean;
+  /** Shown on the confirm button while busy (default Working…). */
+  busyLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -164,7 +167,7 @@ export function PlanCard({
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{plan.note}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" className="rounded-full" onClick={onConfirm} disabled={running}>
-          {running ? "Working…" : plan.confirmLabel}
+          {running ? busyLabel ?? "Working…" : plan.confirmLabel}
         </Button>
         <Button
           size="sm"

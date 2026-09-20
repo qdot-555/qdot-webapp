@@ -48,6 +48,26 @@ What appears on your dashboard automatically adjusts based on your active worksp
 
 ---
 
+## Ask TaskPilot
+
+On the **dashboard**, use the ask box to get help or confirm-gated actions (create a board, invite someone, etc.). That is the primary Ask experience.
+
+## Messages
+
+The **Messages** button (bottom-right, MessageCircle icon — drag it anywhere) opens people chat:
+
+- **Internal** — 1:1 with a teammate
+- **Customer** — support thread with a portal-linked customer (amber badge)
+- **Group** — named chat with multiple teammates
+
+Customers use the same button on the **portal** to reply to support threads (they cannot start new ones).
+
+Task comments stay on the task sheet — Messages is for org conversations, not task threads.
+
+Kill switch: `NEXT_PUBLIC_ORG_CHAT=0` (does not disable the dashboard ask box).
+
+---
+
 ## Related guides
 
 - [Boards & columns](/using/boards) — Dive into visual Kanban workflow boards

@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 
 export type SettingsHeaderUser = {
+  userId: string;
   userName: string;
   userEmail: string;
   avatarUrl: string | null;
@@ -13,7 +14,7 @@ export type SettingsHeaderUser = {
 export async function loadSettingsHeaderUser(): Promise<SettingsHeaderUser> {
   const user = await getServerUser();
   if (!user) {
-    return { userName: "", userEmail: "", avatarUrl: null };
+    return { userId: "", userName: "", userEmail: "", avatarUrl: null };
   }
 
   const normalizedEmail = user.email.toLowerCase().trim();
@@ -25,6 +26,7 @@ export async function loadSettingsHeaderUser(): Promise<SettingsHeaderUser> {
     .then((rows) => rows[0]);
 
   return {
+    userId: user.id,
     userName: profileRow?.displayName || user.email,
     userEmail: user.email,
     avatarUrl: profileRow?.avatarUrl ?? null,

@@ -8,6 +8,7 @@ import OrganizationSettingsScope, {
 import { Skeleton } from "@/components/ui/skeleton";
 
 type HeaderProps = {
+  userId: string;
   userName: string;
   userEmail: string;
   avatarUrl?: string | null;

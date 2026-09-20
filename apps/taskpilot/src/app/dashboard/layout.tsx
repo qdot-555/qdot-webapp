@@ -29,6 +29,7 @@ export default async function DashboardLayout({
     <div className="flex min-h-screen flex-col bg-app-gradient">
       {/* Top Navigation Bar */}
       <DashboardHeader
+        userId={user.id}
         userName={displayName}
         userEmail={user.email}
         avatarUrl={profileRow?.avatarUrl}

@@ -25,7 +25,7 @@ export const dashboardTour: TourDefinition = {
       element: '[data-tour="dashboard-assistant"]',
       title: "Ask, or just say what you want",
       description:
-        "Ask a question about TaskPilot and get the answer with a link to the page that does it — or tell it to do something: “create a board called Site Work”, “invite ravi@example.com as admin”, “add a product called Cement Bag at ₹450, hsn 2523, 18% gst”. It shows exactly what it will do, and what it could not work out, and waits for you to confirm. You can attach a screenshot, a bill or a text file to ask about it; the file is read for the answer and kept nowhere.",
+        "Ask a question about TaskPilot and get the answer with a link to the page that does it — or tell it to do something: “create a board called Site Work”, “invite ravi@example.com as admin”. It shows exactly what it will do, and waits for you to confirm. You can attach a screenshot or bill; the file is read for the answer and kept nowhere.",
       side: "bottom",
     },
     {
@@ -41,7 +41,7 @@ export const dashboardTour: TourDefinition = {
       element: '[aria-label="Notifications"]',
       title: "Stay in the loop",
       description:
-        "Notifications alert you to assignments, mentions, and important updates so nothing slips through the cracks.",
+        "Notifications alert you to assignments, mentions, Messages from teammates or customers, and other updates.",
       side: "bottom",
     },
     {

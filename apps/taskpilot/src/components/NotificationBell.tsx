@@ -253,7 +253,14 @@ export default function NotificationBell() {
       href?: string;
       token?: string;
       messageId?: string;
+      threadId?: string;
     } | null;
+
+    if (n.type === "org_chat_message" || n.entityType === "org_chat_thread") {
+      if (meta?.href) return meta.href;
+      const threadId = meta?.threadId || n.entityId;
+      if (threadId) return `/dashboard?chat=${threadId}`;
+    }
 
     if (n.type === "invitation" || n.entityType === "invitation") {
       if (meta?.href) return meta.href;

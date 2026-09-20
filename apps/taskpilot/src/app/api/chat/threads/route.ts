@@ -1,0 +1,166 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { getServerUser, getUserContext } from "@/lib/auth";
+import {
+  rateLimit,
+  rateLimitHeaders,
+  type RateLimitOptions,
+} from "@/lib/auth/rate-limit";
+import {
+  ChatError,
+  assertActiveMembers,
+  canCreateThreads,
+  createCustomerThread,
+  createGroupThread,
+  findOrCreateDm,
+  getOrgMembership,
+  listInboxForUser,
+  listPortalCustomerOrgs,
+} from "@/lib/chat/server";
+
+const CREATE_RATE: RateLimitOptions = { limit: 30, windowMs: 60_000 };
+
+const CreateSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("dm"),
+    orgId: z.string().uuid(),
+    otherUserId: z.string().uuid(),
+  }),
+  z.object({
+    kind: z.literal("group"),
+    orgId: z.string().uuid(),
+    title: z.string().min(1).max(120),
+    memberUserIds: z.array(z.string().uuid()).min(1),
+  }),
+  z.object({
+    kind: z.literal("customer"),
+    orgId: z.string().uuid(),
+    customerId: z.string().uuid(),
+    memberUserIds: z.array(z.string().uuid()).optional(),
+  }),
+]);
+
+/**
+ * GET /api/chat/threads — inbox for current user
+ * POST /api/chat/threads — create DM / group / customer thread (staff only)
+ */
+export async function GET(req: NextRequest) {
+  const user = await getServerUser();
+  if (!user) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const orgId = req.nextUrl.searchParams.get("orgId") ?? undefined;
+  const portalMode = req.nextUrl.searchParams.get("portal") === "1";
+  const kindParam = req.nextUrl.searchParams.get("kind");
+  const kind =
+    kindParam === "dm" || kindParam === "group" || kindParam === "customer"
+      ? kindParam
+      : undefined;
+
+  // Portal users: only their threads (optionally scoped to one org)
+  const portalOrgs = await listPortalCustomerOrgs(user.id);
+  const ctx = await getUserContext();
+  const activeOrgId = ctx?.activeWorkspace?.orgId ?? null;
+
+  // Do not force staff active-org filter for portal inbox (or explicit portal=1)
+  let scopeOrg = orgId;
+  if (!scopeOrg && activeOrgId && !portalMode) scopeOrg = activeOrgId;
+
+  // Personal workspace / no org: if only portal, don't force org filter
+  const threads = await listInboxForUser(user.id, {
+    orgId: scopeOrg,
+    kind,
+  });
+
+  // Portal-only users shouldn't see staff-only create
+  const isStaff =
+    !!activeOrgId && !!(await getOrgMembership(user.id, activeOrgId));
+
+  return NextResponse.json({
+    ok: true,
+    threads,
+    meta: {
+      isStaff,
+      isPortal: portalOrgs.length > 0,
+      activeOrgId,
+      canCreate: isStaff && activeOrgId
+        ? canCreateThreads(
+            (await getOrgMembership(user.id, activeOrgId))!.role
+          )
+        : false,
+    },
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const user = await getServerUser();
+  if (!user) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const limited = rateLimit(`chat:create:${user.id}`, CREATE_RATE);
+  if (!limited.ok) {
+    return NextResponse.json(
+      { ok: false, error: "Too many requests" },
+      { status: 429, headers: rateLimitHeaders(limited, CREATE_RATE.limit) }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+  }
+
+  const parsed = CreateSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ ok: false, error: "Invalid body" }, { status: 400 });
+  }
+
+  const data = parsed.data;
+  const membership = await getOrgMembership(user.id, data.orgId);
+  if (!membership || !canCreateThreads(membership.role)) {
+    return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
+  }
+
+  try {
+    if (data.kind === "dm") {
+      await assertActiveMembers(data.orgId, [user.id, data.otherUserId]);
+      const thread = await findOrCreateDm(data.orgId, user.id, data.otherUserId);
+      return NextResponse.json({ ok: true, thread: { id: thread.id, kind: thread.kind } });
+    }
+
+    if (data.kind === "group") {
+      await assertActiveMembers(data.orgId, [user.id, ...data.memberUserIds]);
+      const thread = await createGroupThread(
+        data.orgId,
+        user.id,
+        data.title,
+        data.memberUserIds
+      );
+      return NextResponse.json({ ok: true, thread: { id: thread.id, kind: thread.kind } });
+    }
+
+    await assertActiveMembers(data.orgId, [
+      user.id,
+      ...(data.memberUserIds ?? []),
+    ]);
+    const thread = await createCustomerThread(
+      data.orgId,
+      user.id,
+      data.customerId,
+      data.memberUserIds ?? []
+    );
+    return NextResponse.json({ ok: true, thread: { id: thread.id, kind: thread.kind } });
+  } catch (e) {
+    if (e instanceof ChatError) {
+      return NextResponse.json(
+        { ok: false, error: e.message },
+        { status: e.status }
+      );
+    }
+    throw e;
+  }
+}

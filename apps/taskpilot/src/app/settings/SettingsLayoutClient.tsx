@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronRight, Menu } from "lucide-react";
@@ -22,9 +23,15 @@ import { APP_ROUTES } from "@/lib/app-routes";
 import { useOrganizationSettingsScopeOptional } from "@/components/settings/OrganizationSettingsScope";
 import SettingsSidebar from "./SettingsSidebar";
 
+const FloatingChatHost = dynamic(
+  () => import("@/components/chat/FloatingChatHost"),
+  { ssr: false }
+);
+
 interface SettingsLayoutClientProps {
   children: React.ReactNode;
   shell: SettingsShell;
+  userId: string;
   userName: string;
   userEmail: string;
   avatarUrl?: string | null;
@@ -35,6 +42,7 @@ interface SettingsLayoutClientProps {
 export default function SettingsLayoutClient({
   children,
   shell,
+  userId,
   userName,
   userEmail,
   avatarUrl,
@@ -168,6 +176,7 @@ export default function SettingsLayoutClient({
           </div>
         </main>
       </div>
+      <FloatingChatHost mode="staff" userId={userId} />
     </div>
   );
 }

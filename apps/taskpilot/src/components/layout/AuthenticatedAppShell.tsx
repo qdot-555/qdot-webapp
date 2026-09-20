@@ -41,6 +41,7 @@ export default async function AuthenticatedAppShell({
       )}
     >
       <DashboardHeader
+        userId={user.id}
         userName={displayName}
         userEmail={user.email}
         avatarUrl={profileRow?.avatarUrl}

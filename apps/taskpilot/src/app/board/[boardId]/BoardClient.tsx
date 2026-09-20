@@ -1421,14 +1421,20 @@ export default function BoardClient({
         sensors={sensors}
         collisionDetection={closestCorners}
         onDragStart={(e) => {
+          document.body.dataset.boardDragging = "1";
+
           const src = findContainerId(String(e.active.id));
           setActiveId(String(e.active.id));
           sourceColumnIdRef.current = src;
           setSourceColumnId(src);
         }}
         onDragOver={onDragOver}
-        onDragEnd={onDragEnd}
+        onDragEnd={(e) => {
+          delete document.body.dataset.boardDragging;
+          onDragEnd(e);
+        }}
         onDragCancel={() => {
+          delete document.body.dataset.boardDragging;
           setActiveId(null);
           setSourceColumnId(null);
           setOverInvalidColumn(false);

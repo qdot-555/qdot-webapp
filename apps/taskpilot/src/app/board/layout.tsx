@@ -28,6 +28,7 @@ export default async function BoardLayout({
     <div className="flex h-screen flex-col overflow-hidden bg-background">
       {/* Top Navigation Bar */}
       <DashboardHeader
+        userId={user.id}
         userName={displayName}
         userEmail={user.email}
         avatarUrl={profileRow?.avatarUrl}

@@ -1,0 +1,254 @@
+"use client";
+
+/**
+ * Org Messages host — people chat FAB + hub.
+ * Does not replace dashboard HomeAssistant.
+ */
+
+import { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { isOrgChatEnabled } from "@/lib/chat/feature-flag";
+import { useAssistantChromeHidden } from "@/lib/assistant/use-chrome-hidden";
+import { hasSeenChatTip, markChatTipSeen } from "@/lib/chat/fab-position";
+import ChatFab from "@/components/chat/ChatFab";
+import ChatHubPanel from "@/components/chat/ChatHubPanel";
+import { cn } from "@/lib/utils";
+import { API } from "@/lib/api-paths";
+
+interface FloatingChatHostProps {
+  mode: "staff" | "portal";
+  orgId?: string | null;
+  userId: string;
+}
+
+interface MemberOption {
+  userId: string;
+  displayName: string | null;
+  email?: string | null;
+  avatarUrl?: string | null;
+}
+
+const UNREAD_POLL_MS = 30_000;
+
+export default function FloatingChatHost(props: FloatingChatHostProps) {
+  if (!isOrgChatEnabled()) return null;
+  return (
+    <Suspense fallback={null}>
+      <FloatingChatHostInner {...props} />
+    </Suspense>
+  );
+}
+
+function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const panelId = useId();
+  const chromeHidden = useAssistantChromeHidden();
+  const [open, setOpen] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const [canCreate, setCanCreate] = useState(false);
+  const [resolvedOrgId, setResolvedOrgId] = useState<string | null>(
+    orgId ?? null
+  );
+  const [members, setMembers] = useState<MemberOption[]>([]);
+  const [showTip, setShowTip] = useState(false);
+
+  const membersLoadedFor = useRef<string | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  const initialThreadId = searchParams.get("chat");
+  const effectiveOrgId = orgId || resolvedOrgId;
+  /** Staff needs an org workspace; portal always has context. */
+  const hasOrgContext = mode === "portal" || !!effectiveOrgId;
+
+  useEffect(() => {
+    function mq() {
+      setMobile(window.matchMedia("(max-width: 639px)").matches);
+    }
+    mq();
+    window.addEventListener("resize", mq);
+    return () => window.removeEventListener("resize", mq);
+  }, []);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (initialThreadId) setOpen(true);
+  }, [initialThreadId]);
+
+  useEffect(() => {
+    if (mode === "staff" && pathname === "/dashboard" && !hasSeenChatTip()) {
+      setShowTip(true);
+    }
+  }, [pathname, mode]);
+
+  const refreshUnread = useCallback(async () => {
+    try {
+      const res = await fetch("/api/chat/unread");
+      if (!res.ok) return;
+      const data = (await res.json()) as { count?: number };
+      const next = data.count ?? 0;
+      setUnread((prev) => (prev === next ? prev : next));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  // Bootstrap org context — AbortController-safe under Strict Mode remounts
+  useEffect(() => {
+    const ac = new AbortController();
+
+    (async () => {
+      try {
+        const qs = new URLSearchParams();
+        if (orgId) qs.set("orgId", orgId);
+        if (mode === "portal") qs.set("portal", "1");
+        const q = qs.toString();
+        const res = await fetch(`/api/chat/threads${q ? `?${q}` : ""}`, {
+          signal: ac.signal,
+        });
+        if (!res.ok) {
+          return;
+        }
+        const data = (await res.json()) as {
+          meta?: {
+            canCreate?: boolean;
+            activeOrgId?: string | null;
+          };
+          threads?: { unread?: boolean }[];
+        };
+        const active = data.meta?.activeOrgId ?? orgId ?? null;
+        setResolvedOrgId((prev) => (prev === active ? prev : active));
+        setCanCreate(!!data.meta?.canCreate && mode === "staff");
+        setUnread((data.threads ?? []).filter((t) => t.unread).length);
+      } catch (e) {
+        if ((e as Error).name === "AbortError") return;
+      }
+    })();
+
+    return () => ac.abort();
+  }, [mode, orgId]);
+
+  useEffect(() => {
+    void refreshUnread();
+    const t = window.setInterval(() => {
+      if (!openRef.current) void refreshUnread();
+    }, UNREAD_POLL_MS);
+    return () => window.clearInterval(t);
+  }, [refreshUnread]);
+
+  const loadMembers = useCallback(
+    async (force = false) => {
+      const oid = orgId || resolvedOrgId;
+      if (!oid || mode === "portal") return;
+      if (!force && membersLoadedFor.current === oid) return;
+      try {
+        const res = await fetch(`${API.ORG_MEMBERS(oid)}?perPage=100`);
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          members?: Array<{
+            userId: string;
+            displayName?: string | null;
+            email?: string | null;
+            avatarUrl?: string | null;
+          }>;
+        };
+        const next = (data.members ?? []).map((m) => ({
+          userId: m.userId,
+          displayName: m.displayName ?? null,
+          email: m.email,
+          avatarUrl: m.avatarUrl ?? null,
+        }));
+        membersLoadedFor.current = oid;
+        setMembers((prev) => (membersEqual(prev, next) ? prev : next));
+      } catch {
+        /* ignore */
+      }
+    },
+    [orgId, resolvedOrgId, mode]
+  );
+
+  useEffect(() => {
+    if (mode !== "staff" || !effectiveOrgId || !canCreate) return;
+    void loadMembers(false);
+  }, [mode, effectiveOrgId, canCreate, loadMembers]);
+
+  const handleOpen = useCallback(() => {
+    setOpen(true);
+    markChatTipSeen();
+    setShowTip(false);
+  }, []);
+
+  const handleClose = useCallback(() => {
+    setOpen(false);
+    if (searchParams.get("chat")) {
+      const next = new URLSearchParams(searchParams.toString());
+      next.delete("chat");
+      const q = next.toString();
+      router.replace(q ? `${pathname}?${q}` : pathname);
+    }
+    void refreshUnread();
+  }, [router, pathname, searchParams, refreshUnread]);
+
+  const handleUnreadChange = useCallback((count: number) => {
+    setUnread((prev) => (prev === count ? prev : count));
+  }, []);
+
+  return (
+    <>
+      {showTip && !chromeHidden && !open && hasOrgContext && (
+        <div
+          className={cn(
+            "pointer-events-none fixed bottom-24 right-5 z-[60] max-w-[220px]",
+            "rounded-xl border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-[var(--elevation-2)]"
+          )}
+          role="status"
+        >
+          Messages is here — chat with teammates and customers.
+        </div>
+      )}
+      <ChatFab
+        open={open}
+        onOpen={handleOpen}
+        panelId={panelId}
+        hidden={chromeHidden || open}
+        unread={unread}
+      />
+      <ChatHubPanel
+        id={panelId}
+        open={open && !chromeHidden}
+        mobile={mobile}
+        onClose={handleClose}
+        orgId={effectiveOrgId}
+        canCreate={canCreate && hasOrgContext}
+        isPortal={mode === "portal"}
+        currentUserId={userId}
+        initialThreadId={initialThreadId}
+        members={members}
+        onNeedMembers={loadMembers}
+        onUnreadChange={handleUnreadChange}
+        noOrg={!hasOrgContext && mode === "staff"}
+      />
+    </>
+  );
+}
+
+function membersEqual(a: MemberOption[], b: MemberOption[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i]!.userId !== b[i]!.userId ||
+      a[i]!.displayName !== b[i]!.displayName ||
+      a[i]!.email !== b[i]!.email ||
+      a[i]!.avatarUrl !== b[i]!.avatarUrl
+    ) {
+      return false;
+    }
+  }
+  return true;
+}

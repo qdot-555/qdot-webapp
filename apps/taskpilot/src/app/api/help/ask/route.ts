@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerUser } from "@/lib/auth";
 import {
+  rateLimit,
+  rateLimitHeaders,
+  type RateLimitOptions,
+} from "@/lib/auth/rate-limit";
+import {
   MAX_BASE64_LENGTH,
   MAX_FILES,
   acceptPayload,
@@ -11,6 +16,8 @@ import { askGemini, geminiConfigured } from "@/lib/help/gemini";
 import { HELP_TOPICS } from "@/lib/help/registry";
 import { searchHelp } from "@/lib/help/search";
 import type { HelpTopic } from "@/lib/help/types";
+
+const ASK_RATE: RateLimitOptions = { limit: 30, windowMs: 60_000 };
 
 /**
  * POST /api/help/ask
@@ -110,6 +117,14 @@ export async function POST(request: NextRequest) {
   const user = await getServerUser();
   if (!user?.id) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const limited = rateLimit(`help:ask:${user.id}`, ASK_RATE);
+  if (!limited.ok) {
+    return NextResponse.json(
+      { ok: false, error: "Too many requests" },
+      { status: 429, headers: rateLimitHeaders(limited, ASK_RATE.limit) }
+    );
   }
 
   const body = await readBounded(request);

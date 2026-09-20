@@ -27,6 +27,11 @@ BEGIN
         'task_conversation_messages',
         'task_conversation_message_history',
         'task_conversation_attachment',
+        'assistant_conversations',
+        'assistant_messages',
+        'org_chat_threads',
+        'org_chat_participants',
+        'org_chat_messages',
         'audit_log',
         'profiles',
         'company_profiles',
@@ -215,6 +220,11 @@ ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.task_conversation_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.task_conversation_message_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.task_conversation_attachment ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.assistant_conversations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.assistant_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.org_chat_threads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.org_chat_participants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.org_chat_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.company_profiles ENABLE ROW LEVEL SECURITY;
@@ -597,6 +607,139 @@ CREATE POLICY conversation_attachment_delete ON public.task_conversation_attachm
           m.author_user_id = auth.uid()
           OR can_manage_workspace(t.workspace_id)
         )
+    )
+  );
+
+-- ============================================================================
+-- SECTION 11b: ASSISTANT (Ask TaskPilot) POLICIES
+-- ============================================================================
+
+CREATE POLICY assistant_conversations_select ON public.assistant_conversations
+  FOR SELECT
+  USING (user_id = auth.uid());
+
+CREATE POLICY assistant_conversations_insert ON public.assistant_conversations
+  FOR INSERT
+  WITH CHECK (user_id = auth.uid());
+
+CREATE POLICY assistant_conversations_update ON public.assistant_conversations
+  FOR UPDATE
+  USING (user_id = auth.uid())
+  WITH CHECK (user_id = auth.uid());
+
+CREATE POLICY assistant_conversations_delete ON public.assistant_conversations
+  FOR DELETE
+  USING (user_id = auth.uid());
+
+CREATE POLICY assistant_messages_select ON public.assistant_messages
+  FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.assistant_conversations c
+      WHERE c.id = conversation_id AND c.user_id = auth.uid()
+    )
+  );
+
+CREATE POLICY assistant_messages_insert ON public.assistant_messages
+  FOR INSERT
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.assistant_conversations c
+      WHERE c.id = conversation_id AND c.user_id = auth.uid()
+    )
+  );
+
+CREATE POLICY assistant_messages_update ON public.assistant_messages
+  FOR UPDATE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.assistant_conversations c
+      WHERE c.id = conversation_id AND c.user_id = auth.uid()
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.assistant_conversations c
+      WHERE c.id = conversation_id AND c.user_id = auth.uid()
+    )
+  );
+
+CREATE POLICY assistant_messages_delete ON public.assistant_messages
+  FOR DELETE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.assistant_conversations c
+      WHERE c.id = conversation_id AND c.user_id = auth.uid()
+    )
+  );
+
+-- ============================================================================
+-- SECTION 11c: ORG CHAT (people messaging) POLICIES
+-- ============================================================================
+
+CREATE POLICY org_chat_threads_select ON public.org_chat_threads
+  FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.org_chat_participants p
+      WHERE p.thread_id = id AND p.user_id = auth.uid()
+    )
+  );
+
+CREATE POLICY org_chat_threads_insert ON public.org_chat_threads
+  FOR INSERT
+  WITH CHECK (created_by_user_id = auth.uid());
+
+CREATE POLICY org_chat_threads_update ON public.org_chat_threads
+  FOR UPDATE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.org_chat_participants p
+      WHERE p.thread_id = id AND p.user_id = auth.uid()
+    )
+  );
+
+CREATE POLICY org_chat_participants_select ON public.org_chat_participants
+  FOR SELECT
+  USING (
+    user_id = auth.uid()
+    OR EXISTS (
+      SELECT 1 FROM public.org_chat_participants p2
+      WHERE p2.thread_id = thread_id AND p2.user_id = auth.uid()
+    )
+  );
+
+CREATE POLICY org_chat_participants_insert ON public.org_chat_participants
+  FOR INSERT
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.org_chat_threads t
+      WHERE t.id = thread_id AND t.created_by_user_id = auth.uid()
+    )
+    OR user_id = auth.uid()
+  );
+
+CREATE POLICY org_chat_participants_update ON public.org_chat_participants
+  FOR UPDATE
+  USING (user_id = auth.uid())
+  WITH CHECK (user_id = auth.uid());
+
+CREATE POLICY org_chat_messages_select ON public.org_chat_messages
+  FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.org_chat_participants p
+      WHERE p.thread_id = thread_id AND p.user_id = auth.uid()
+    )
+  );
+
+CREATE POLICY org_chat_messages_insert ON public.org_chat_messages
+  FOR INSERT
+  WITH CHECK (
+    author_user_id = auth.uid()
+    AND EXISTS (
+      SELECT 1 FROM public.org_chat_participants p
+      WHERE p.thread_id = thread_id AND p.user_id = auth.uid()
     )
   );
 

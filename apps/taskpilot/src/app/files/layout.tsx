@@ -21,6 +21,7 @@ export default async function FilesLayout({ children }: { children: React.ReactN
 
   const header = (
     <DashboardHeader
+      userId={user.id}
       userName={displayName}
       userEmail={user.email}
       avatarUrl={profileRow?.avatarUrl}

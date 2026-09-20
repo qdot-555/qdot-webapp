@@ -69,6 +69,30 @@ Click any **task card** on a board. TaskPilot opens a detail panel or page with 
 
 Company PAN is now required. Open **Organization Settings** → **Company Profile**, enter a valid 10-character PAN on the About tab, then save. Verification with Setu is optional.
 
+## Ask TaskPilot
+
+### Where do I ask TaskPilot to create a board?
+
+On the **dashboard ask box** (not the Messages button). Type what you want; confirm before anything is written.
+
+### Where did the sparkle Ask button go?
+
+Ask lives on the **dashboard**. The floating button is now **Messages** (teammates and customers). See [Dashboard](/using/dashboard).
+
+### Confirm is disabled / says Working…
+
+Wait while the plan finishes saving, or ask again from the dashboard box.
+
+## Messages
+
+### How do I message a teammate or customer?
+
+Use the **Messages** button (bottom-right). Start Internal, Customer, or Group chats. Customers need a portal login before you can open a Customer thread.
+
+### I am a customer — how do I reply?
+
+Open the customer portal and use **Messages**. Your team starts the conversation; you reply there.
+
 ## Getting more help
 
 - Ask your **workspace administrator** for organization-specific rules.

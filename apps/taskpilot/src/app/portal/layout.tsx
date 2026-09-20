@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { LayoutGrid } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
+import PortalChatMount from "@/components/chat/PortalChatMount";
 
 export default async function PortalLayout({
   children,
@@ -38,7 +39,9 @@ export default async function PortalLayout({
                 <LayoutGrid className="h-5 w-5 text-primary" />
               </span>
               <span className="hidden sm:inline">TaskPilot</span>
-              <span className="text-muted-foreground text-sm font-normal hidden md:inline">— Customer Portal</span>
+              <span className="text-muted-foreground text-sm font-normal hidden md:inline">
+                — Customer Portal
+              </span>
             </Link>
           </div>
           <div className="flex items-center gap-2">
@@ -52,6 +55,7 @@ export default async function PortalLayout({
         </div>
       </header>
       <main className="flex-1">{children}</main>
+      <PortalChatMount userId={user.id} />
     </div>
   );
 }

@@ -1,0 +1,123 @@
+import { z } from "zod";
+
+const ActionRowSchema = z.object({
+  label: z.string(),
+  value: z.string(),
+});
+
+const PlanBase = {
+  title: z.string(),
+  rows: z.array(ActionRowSchema),
+  note: z.string(),
+  confirmLabel: z.string(),
+};
+
+export const ActionPlanSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("create-board"),
+    name: z.string(),
+    ...PlanBase,
+  }),
+  z.object({
+    kind: z.literal("create-task"),
+    taskTitle: z.string(),
+    boardId: z.string().uuid(),
+    boardName: z.string(),
+    columnId: z.string().uuid(),
+    columnName: z.string(),
+    ...PlanBase,
+  }),
+  z.object({
+    kind: z.literal("create-column"),
+    columnName: z.string(),
+    boardId: z.string().uuid(),
+    boardName: z.string(),
+    ...PlanBase,
+  }),
+  z.object({
+    kind: z.literal("invite-member"),
+    email: z.string(),
+    role: z.enum(["admin", "member", "viewer"]),
+    orgId: z.string().uuid(),
+    orgName: z.string(),
+    ...PlanBase,
+  }),
+  z.object({
+    kind: z.literal("create-item"),
+    itemName: z.string(),
+    itemType: z.enum(["product", "service"]),
+    missingCode: z.boolean(),
+    record: z.record(z.string(), z.unknown()).or(z.object({}).passthrough()),
+    ...PlanBase,
+  }),
+]);
+
+export const ActionResultSchema = z.object({
+  ok: z.boolean(),
+  message: z.string(),
+  href: z.string().optional(),
+  linkLabel: z.string().optional(),
+});
+
+export const CapabilitiesSchema = z.object({
+  lead: z.string(),
+  can: z.array(z.string()),
+  limits: z.array(z.string()),
+});
+
+export const DataAnswerSchema = z.object({
+  title: z.string(),
+  rows: z.array(ActionRowSchema),
+  note: z.string(),
+  href: z.string().optional(),
+  linkLabel: z.string().optional(),
+});
+
+export const HelpTopicSchema = z.object({
+  id: z.string(),
+  question: z.string(),
+  answer: z.string(),
+  href: z.string().optional(),
+  linkLabel: z.string().optional(),
+  keywords: z.array(z.string()).optional(),
+  status: z.literal("coming-soon").optional(),
+});
+
+/** Structured bits stored on an assistant message for re-render. */
+export const AssistantPayloadSchema = z
+  .object({
+    topics: z.array(HelpTopicSchema).optional(),
+    plan: ActionPlanSchema.optional(),
+    result: ActionResultSchema.optional(),
+    can: CapabilitiesSchema.optional(),
+    data: DataAnswerSchema.optional(),
+    fileNames: z.array(z.string()).optional(),
+    unread: z.boolean().optional(),
+  })
+  .strict();
+
+export type AssistantPayload = z.infer<typeof AssistantPayloadSchema>;
+
+export function parseAssistantPayload(raw: unknown): AssistantPayload | null {
+  const parsed = AssistantPayloadSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Max JSON stringified payload size (64KB). */
+export const MAX_PAYLOAD_BYTES = 64 * 1024;
+
+export const MAX_USER_BODY = 500;
+export const MAX_ASSISTANT_BODY = 8000;
+export const MAX_MESSAGES_PAGE = 50;
+export const MAX_CONVERSATIONS_LIST = 50;
+export const MAX_CONVERSATIONS_PER_USER = 200;
+export const PLAN_TTL_MS = 60 * 60 * 1000;
+export const RUNNING_RECLAIM_MS = 2 * 60 * 1000;
+
+export function payloadWithinSize(payload: unknown): boolean {
+  try {
+    return JSON.stringify(payload ?? null).length <= MAX_PAYLOAD_BYTES;
+  } catch {
+    return false;
+  }
+}

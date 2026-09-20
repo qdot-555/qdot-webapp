@@ -14,6 +14,8 @@ export * from "./credentials";
 export * from "./delegation";
 export * from "./description";
 export * from "./conversation";
+export * from "./assistant";
+export * from "./org-chat";
 export * from "./mentions";
 export * from "./user-preferences";
 export * from "./workload";
