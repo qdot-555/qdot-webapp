@@ -37,6 +37,7 @@ This index helps you find the right documentation for your needs.
 | **[TECHNICAL_OVERVIEW.md](./TECHNICAL_OVERVIEW.md)** | Complete architecture | Understanding the system |
 | **[MULTI_TENANCY_SPEC.md](./MULTI_TENANCY_SPEC.md)** | Multi-tenancy design | Working with workspaces |
 | **[IMPLEMENTATION_SUMMARY.md](./IMPLEMENTATION_SUMMARY.md)** | Recent improvements | Understanding new patterns |
+| **[ORG_CHAT_TABLES.md](./ORG_CHAT_TABLES.md)** | Org Messages tables and APIs | Sharing Messages with mobile |
 
 ---
 

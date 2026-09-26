@@ -63,34 +63,38 @@ export async function GET(req: NextRequest) {
       ? kindParam
       : undefined;
 
-  const portalOrgs = await listPortalCustomerOrgs(user.id);
-  const ctx = await getUserContext();
-  const activeOrgId = ctx?.activeWorkspace?.orgId ?? null;
+  let portalOrgs: Awaited<ReturnType<typeof listPortalCustomerOrgs>> = [];
+  let activeOrgId: string | null = orgId ?? null;
 
-  let scopeOrg = orgId;
-  if (!scopeOrg && activeOrgId && !portalMode) scopeOrg = activeOrgId;
+  if (portalMode) {
+    portalOrgs = await listPortalCustomerOrgs(user.id);
+    activeOrgId = null;
+  } else if (!orgId) {
+    const ctx = await getUserContext();
+    activeOrgId = ctx?.activeWorkspace?.orgId ?? null;
+  }
 
   const threads = await listInboxForUser(user.id, {
-    orgId: portalMode ? undefined : scopeOrg,
+    orgId: portalMode ? undefined : activeOrgId ?? undefined,
     kind: portalMode ? "customer" : kind,
     archived,
     portalOrgIds: portalMode ? portalOrgs.map((o) => o.orgId) : undefined,
   });
 
-  const isStaff =
-    !!activeOrgId && !!(await getOrgMembership(user.id, activeOrgId));
+  const membership = activeOrgId
+    ? await getOrgMembership(user.id, activeOrgId)
+    : null;
+  const isStaff = !!membership;
 
   return NextResponse.json({
     ok: true,
     threads,
     meta: {
       isStaff,
-      isPortal: portalOrgs.length > 0,
+      isPortal: portalMode || portalOrgs.length > 0,
       activeOrgId,
-      canCreate: isStaff && activeOrgId
-        ? canCreateThreads(
-            (await getOrgMembership(user.id, activeOrgId))!.role
-          )
+      canCreate: isStaff && membership
+        ? canCreateThreads(membership.role)
         : false,
     },
   });

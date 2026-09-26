@@ -25,14 +25,6 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -269,6 +261,41 @@ function confirmCopy(
   };
 }
 
+const INBOX_POLL_MS = { live: 12_000, fallback: 2_000 };
+const MESSAGE_POLL_MS = { live: 12_000, fallback: 2_000 };
+
+function bumpThreadPreview(
+  list: InboxThread[],
+  threadId: string,
+  preview: string,
+  createdAt: string
+): InboxThread[] {
+  const i = list.findIndex((t) => t.id === threadId);
+  if (i < 0) return list;
+  const next = [...list];
+  const [item] = next.splice(i, 1);
+  next.unshift({
+    ...item!,
+    preview,
+    lastMessageAt: createdAt,
+    unread: false,
+  });
+  return next;
+}
+
+function mergeMessages(prev: MessageRow[], next: MessageRow[]): MessageRow[] {
+  const ids = new Set(next.map((m) => m.id));
+  const extras = prev.filter((m) => !ids.has(m.id));
+  const merged = extras.length === 0 ? next : [...next, ...extras];
+  if (extras.length > 0) {
+    merged.sort((a, b) => {
+      const byTime = a.createdAt.localeCompare(b.createdAt);
+      return byTime !== 0 ? byTime : a.id.localeCompare(b.id);
+    });
+  }
+  return sameMessages(prev, merged) ? prev : merged;
+}
+
 function sameMessages(a: MessageRow[], b: MessageRow[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -439,7 +466,7 @@ export default function ChatHubPanel({
       };
       if (ac.signal.aborted || messagesAbort.current !== ac) return;
       const next = data.messages ?? [];
-      setMessages((prev) => (sameMessages(prev, next) ? prev : next));
+      setMessages((prev) => mergeMessages(prev, next));
       setHasMore(!!data.hasMore);
       if (data.thread?.archived && inboxTab !== "archived") {
         setInboxTab("archived");
@@ -474,16 +501,22 @@ export default function ChatHubPanel({
     }
   }, [orgId]);
 
-  const refreshLive = useCallback(() => {
+  const refreshInbox = useCallback(() => {
     void loadInbox({ silent: true });
-    if (activeId) void loadMessages(activeId, { silent: true });
-  }, [loadInbox, loadMessages, activeId]);
+  }, [loadInbox]);
 
-  const { live } = useOrgChatRealtime({
+  const refreshThread = useCallback(() => {
+    if (activeId) void loadMessages(activeId, { silent: true });
+  }, [loadMessages, activeId]);
+
+  const { threadLive, inboxLive } = useOrgChatRealtime({
     enabled: open && !noOrg,
     threadId: activeId,
-    onSignal: refreshLive,
+    orgId,
+    onThreadSignal: refreshThread,
+    onInboxSignal: refreshInbox,
   });
+  const live = threadLive || inboxLive;
 
   const { onlineUserIds, ready: presenceReady } = useOrgChatPresence({
     enabled: !noOrg,
@@ -502,7 +535,7 @@ export default function ChatHubPanel({
   useEffect(() => {
     if (!open || noOrg) return;
     void loadInbox();
-    const interval = live ? 30_000 : 10_000;
+    const interval = inboxLive ? INBOX_POLL_MS.live : INBOX_POLL_MS.fallback;
     const t = window.setInterval(() => void loadInbox({ silent: true }), interval);
     function onFocus() {
       void loadInbox({ silent: true });
@@ -512,7 +545,7 @@ export default function ChatHubPanel({
       window.clearInterval(t);
       window.removeEventListener("focus", onFocus);
     };
-  }, [open, loadInbox, noOrg, live]);
+  }, [open, loadInbox, noOrg, inboxLive]);
 
   useEffect(() => {
     if (!open || noOrg || filter === "all") return;
@@ -545,17 +578,25 @@ export default function ChatHubPanel({
     setMessages([]);
     setDraft(drafts.current[threadId] ?? "");
     void loadMessages(threadId, { initial: true });
-    const interval = live ? 30_000 : 3_000;
-    const t = window.setInterval(() => void loadMessages(threadId), interval);
+  }, [open, activeId, loadMessages]);
+
+  useEffect(() => {
+    if (!open || !activeId) return;
+    const threadId = activeId;
+    const interval = threadLive ? MESSAGE_POLL_MS.live : MESSAGE_POLL_MS.fallback;
+    const t = window.setInterval(
+      () => void loadMessages(threadId, { silent: true }),
+      interval
+    );
     function onFocus() {
-      void loadMessages(threadId);
+      void loadMessages(threadId, { silent: true });
     }
     window.addEventListener("focus", onFocus);
     return () => {
       window.clearInterval(t);
       window.removeEventListener("focus", onFocus);
     };
-  }, [open, activeId, loadMessages, live]);
+  }, [open, activeId, loadMessages, threadLive]);
 
   useEffect(() => {
     const el = transcript.current;
@@ -567,7 +608,7 @@ export default function ChatHubPanel({
   }, [messages, activeId, messagesLoading]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || confirm) return;
     const t = window.setTimeout(() => {
       if (activeId && !compose) {
         composerRef.current?.focus();
@@ -579,32 +620,35 @@ export default function ChatHubPanel({
       }
     }, 50);
     return () => window.clearTimeout(t);
-  }, [open, activeId, compose]);
+  }, [open, activeId, compose, confirm]);
 
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        if (activeId || compose) {
-          messagesAbort.current?.abort();
-          setActiveId(null);
-          setCompose(null);
-          setMessages([]);
-          setHasMore(false);
-          setMessagesLoading(false);
-          setPeopleQuery("");
-        } else {
-          onClose();
-        }
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (confirm) {
+        setConfirm(null);
+        return;
+      }
+      if (activeId || compose) {
+        messagesAbort.current?.abort();
+        setActiveId(null);
+        setCompose(null);
+        setMessages([]);
+        setHasMore(false);
+        setMessagesLoading(false);
+        setPeopleQuery("");
+      } else {
+        onClose();
       }
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose, activeId, compose]);
+  }, [open, onClose, activeId, compose, confirm]);
 
   useEffect(() => {
-    if (!open || !panelRef.current) return;
+    if (!open || confirm || !panelRef.current) return;
     const root = panelRef.current;
     function onTab(e: KeyboardEvent) {
       if (e.key !== "Tab") return;
@@ -627,7 +671,7 @@ export default function ChatHubPanel({
     }
     root.addEventListener("keydown", onTab);
     return () => root.removeEventListener("keydown", onTab);
-  }, [open, activeId, compose]);
+  }, [open, activeId, compose, confirm]);
 
   useEffect(() => {
     setViewMode(readChatViewMode());
@@ -723,23 +767,74 @@ export default function ChatHubPanel({
 
   async function send() {
     if (!activeId || !draft.trim() || sending) return;
+    const threadId = activeId;
+    const body = draft.trim();
     setSending(true);
     setError(null);
     try {
-      const res = await fetch(`/api/chat/threads/${activeId}/messages`, {
+      const res = await fetch(`/api/chat/threads/${threadId}/messages`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ body: draft }),
+        body: JSON.stringify({ body }),
       });
       if (res.status === 401) {
         setError("Your session expired. Sign in again.");
         return;
       }
       if (!res.ok) throw new Error("send failed");
+      const data = (await res.json()) as {
+        message?: {
+          id: string;
+          authorUserId: string;
+          body: string;
+          createdAt: string;
+          deletedAt?: string | null;
+        };
+      };
       setDraft("");
-      if (activeId) drafts.current[activeId] = "";
-      await loadMessages(activeId);
-      await loadInbox({ silent: true });
+      drafts.current[threadId] = "";
+      if (data.message) {
+        const me =
+          threads.find((t) => t.id === threadId)?.participants.find(
+            (p) => p.userId === currentUserId
+          ) ?? members.find((m) => m.userId === currentUserId);
+        const row: MessageRow = {
+          id: data.message.id,
+          authorUserId: data.message.authorUserId,
+          body: data.message.body,
+          createdAt: data.message.createdAt,
+          deletedAt: data.message.deletedAt ?? null,
+          displayName: me?.displayName ?? null,
+          avatarUrl: me?.avatarUrl ?? undefined,
+        };
+        setMessages((prev) =>
+          prev.some((m) => m.id === row.id) ? prev : [...prev, row]
+        );
+        setActiveThreads((prev) =>
+          bumpThreadPreview(prev, threadId, row.body, row.createdAt)
+        );
+        setKindLists((prev) => ({
+          active: {
+            dm: prev.active.dm
+              ? bumpThreadPreview(prev.active.dm, threadId, row.body, row.createdAt)
+              : prev.active.dm,
+            group: prev.active.group
+              ? bumpThreadPreview(prev.active.group, threadId, row.body, row.createdAt)
+              : prev.active.group,
+            customer: prev.active.customer
+              ? bumpThreadPreview(
+                  prev.active.customer,
+                  threadId,
+                  row.body,
+                  row.createdAt
+                )
+              : prev.active.customer,
+          },
+          archived: prev.archived,
+        }));
+      } else {
+        void loadMessages(threadId, { silent: true });
+      }
     } catch {
       setError("Couldn’t send");
     } finally {
@@ -986,17 +1081,44 @@ export default function ChatHubPanel({
 
   async function deleteOwnMessage(messageId: string) {
     if (!activeId) return;
-    const res = await fetch(
-      `/api/chat/threads/${activeId}/messages/${messageId}`,
-      { method: "DELETE" }
+    const threadId = activeId;
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId
+          ? { ...m, deletedAt: new Date().toISOString(), body: "" }
+          : m
+      )
     );
-    if (!res.ok) {
+    setActiveThreads((prev) =>
+      prev.map((t) =>
+        t.id === threadId ? { ...t, preview: DELETED_MESSAGE_LABEL } : t
+      )
+    );
+    try {
+      const res = await fetch(
+        `/api/chat/threads/${threadId}/messages/${messageId}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) throw new Error("delete failed");
+    } catch {
       setError("Couldn’t delete message");
-      return;
+      void loadMessages(threadId, { silent: true });
     }
+  }
+
+  function askConfirm(next: Exclude<ConfirmKind, null>) {
+    window.setTimeout(() => setConfirm(next), 0);
+  }
+
+  function runConfirm() {
+    const action = confirm;
     setConfirm(null);
-    await loadMessages(activeId, { silent: true });
-    await loadInbox({ silent: true });
+    if (action === "archive") void archiveThread(true);
+    else if (action === "unarchive") void archiveThread(false);
+    else if (action === "hide") void hideThread();
+    else if (action && typeof action === "object") {
+      void deleteOwnMessage(action.deleteMessage);
+    }
   }
 
   if (!open) return null;
@@ -1070,7 +1192,10 @@ export default function ChatHubPanel({
           type="button"
           aria-label="Close messages"
           className="fixed inset-0 z-[100] bg-black/50"
-          onClick={onClose}
+          onClick={() => {
+            if (confirm) return;
+            onClose();
+          }}
         />
       )}
       <div
@@ -1150,7 +1275,7 @@ export default function ChatHubPanel({
             </Button>
           )}
           {inThread && (
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
@@ -1162,19 +1287,19 @@ export default function ChatHubPanel({
                   <MoreVertical className="h-5 w-5" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuContent align="end" className="z-[120] w-64">
                 {inboxTab === "archived" ? (
-                  <DropdownMenuItem onClick={() => setConfirm("unarchive")}>
+                  <DropdownMenuItem onSelect={() => askConfirm("unarchive")}>
                     <Inbox className="h-4 w-4" />
                     Unarchive
                   </DropdownMenuItem>
                 ) : (
-                  <DropdownMenuItem onClick={() => setConfirm("archive")}>
+                  <DropdownMenuItem onSelect={() => askConfirm("archive")}>
                     <Archive className="h-4 w-4" />
                     {isPortal ? "Archive chat" : "Archive"}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem onClick={() => setConfirm("hide")}>
+                <DropdownMenuItem onSelect={() => askConfirm("hide")}>
                   <Trash2 className="h-4 w-4" />
                   {isPortal ? "Remove from inbox" : "Remove from your inbox"}
                 </DropdownMenuItem>
@@ -1239,17 +1364,30 @@ export default function ChatHubPanel({
         )}
 
         {confirm && confirmPrompt && (
-          <Dialog open onOpenChange={(open) => !open && setConfirm(null)}>
-            <DialogContent
-              overlayClassName="z-[110]"
-              className="z-[110] sm:max-w-md"
-              showCloseButton={false}
+          <div
+            className="absolute inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            role="presentation"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setConfirm(null);
+            }}
+          >
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby={`${titleId}-confirm`}
+              className="w-full max-w-sm rounded-xl border border-border bg-card p-5 text-card-foreground shadow-[var(--elevation-3)]"
             >
-              <DialogHeader>
-                <DialogTitle>{confirmPrompt.title}</DialogTitle>
-                <DialogDescription>{confirmPrompt.body}</DialogDescription>
-              </DialogHeader>
-              <DialogFooter>
+              <h3
+                id={`${titleId}-confirm`}
+                className="font-[family-name:var(--font-display)] text-base font-semibold"
+              >
+                {confirmPrompt.title}
+              </h3>
+              <p className="mt-2 text-sm text-muted-foreground">
+                {confirmPrompt.body}
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
                 <Button
                   type="button"
                   variant="ghost"
@@ -1260,20 +1398,13 @@ export default function ChatHubPanel({
                 <Button
                   type="button"
                   variant={confirmPrompt.destructive ? "destructive" : "default"}
-                  onClick={() => {
-                    if (confirm === "archive") void archiveThread(true);
-                    else if (confirm === "unarchive") void archiveThread(false);
-                    else if (confirm === "hide") void hideThread();
-                    else if (typeof confirm === "object") {
-                      void deleteOwnMessage(confirm.deleteMessage);
-                    }
-                  }}
+                  onClick={runConfirm}
                 >
                   {confirmPrompt.action}
                 </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+              </div>
+            </div>
+          </div>
         )}
 
         <div className={cn("flex min-h-0 flex-1", split ? "flex-row" : "flex-col")}>
@@ -1858,7 +1989,9 @@ export default function ChatHubPanel({
                                   className="rounded-md p-0.5 opacity-80 hover:bg-primary-foreground/15 hover:opacity-100"
                                   aria-label="Delete message"
                                   title="Delete message"
-                                  onClick={() => setConfirm({ deleteMessage: m.id })}
+                                  onClick={() =>
+                                    askConfirm({ deleteMessage: m.id })
+                                  }
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
