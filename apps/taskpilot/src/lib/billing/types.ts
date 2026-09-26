@@ -66,6 +66,11 @@ export interface SellerSnapshot {
   logoUrl?: string | null;
   stateCode?: string | null;
   bank?: BankDetails | null;
+  /**
+   * The signature from billing settings when the document was saved. Missing
+   * on documents saved before it was kept here; those print today's.
+   */
+  signatureUrl?: string | null;
 }
 
 export interface BankDetails {
@@ -101,8 +106,13 @@ export interface BillingLine {
 /** A charge on top of the items — shipping, packing — taxed at its own rate. */
 export interface BillingCharge {
   name: string;
-  /** Before tax. */
+  /** As typed: before tax and before its share of the extra discount. */
   amount: string;
+  /**
+   * After its share of the extra discount, what the tax is on. Missing on
+   * documents saved before the discount came off before tax: there it is `amount`.
+   */
+  taxableValue?: string;
   taxRate: string;
   cgst: string;
   sgst: string;
@@ -171,7 +181,7 @@ export interface BillingDocument extends BillingDocumentSummary {
   extraDiscount: string;
   charges: BillingCharge[];
   transport: TransportDetails | null;
-  /** The signature image from billing settings, printed above "Authorised signatory". */
+  /** The signature printed above "Authorised signatory": the one kept on issue, or today's for a draft. */
   signatureUrl: string | null;
   lines: BillingLine[];
   payments: BillingPayment[];

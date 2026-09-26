@@ -8,6 +8,7 @@ import {
   createDocument,
   isUuid,
   requireBillingContext,
+  summaryColumns,
   toSummary,
 } from "@/lib/billing/server";
 import { billingDocumentInputSchema, isIsoDate } from "@/lib/billing/validation";
@@ -95,7 +96,7 @@ export async function GET(req: NextRequest) {
     }
 
     const rows = await db
-      .select()
+      .select(summaryColumns)
       .from(billingDocuments)
       .where(and(...conditions))
       .orderBy(desc(billingDocuments.issueDate), desc(billingDocuments.sequence))

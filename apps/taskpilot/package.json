@@ -39,6 +39,7 @@
     "db:apply-billing-extras": "tsx scripts/apply-migration-0058.ts",
     "db:apply-billing-org-numbers": "tsx scripts/apply-migration-0059.ts",
     "db:apply-catalogue-collections": "tsx scripts/apply-migration-0060.ts",
+    "db:apply-billing-rls": "tsx scripts/apply-migration-0061.ts",
     "files:backfill-all": "tsx scripts/backfill-file-explorer.ts"
   },
   "dependencies": {

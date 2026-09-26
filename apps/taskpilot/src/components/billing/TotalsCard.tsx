@@ -31,6 +31,8 @@ export function TotalsCard({
           <Row key={c.key} label={c.name || "Charge"} value={chargeAmounts[i].amount} />
         ) : null
       )}
+      {/* Before tax: the taxable amount below is after it. */}
+      <ExtraDiscountField value={extra} onChange={onExtraChange} amount={t.extraDiscount} />
       <Row label="Taxable amount" value={t.taxableTotal} />
       {interstate ? (
         <Row label="IGST" value={t.igstTotal} />
@@ -40,7 +42,6 @@ export function TotalsCard({
           <Row label="SGST" value={t.sgstTotal} />
         </>
       )}
-      <ExtraDiscountField value={extra} onChange={onExtraChange} amount={t.extraDiscount} />
       {Number(t.roundOff) !== 0 && <Row label="Round off" value={t.roundOff} />}
       <div className="flex items-center justify-between border-t pt-2 text-base font-semibold">
         <span>Total</span>

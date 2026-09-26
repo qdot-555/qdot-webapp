@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
 import { TAX_RATE_VALUES } from "@/lib/tax-rates";
 import { formatPaise, parseScaled, toPaise, type ChargeAmounts } from "@/lib/billing/calc";
+import { MAX_DOCUMENT_NUMBER_LENGTH } from "@/lib/billing/settings";
 import { EWAY_BILL_THRESHOLD, type BillingDocument } from "@/lib/billing/types";
 
 const fieldClass =
@@ -187,15 +188,16 @@ export function extraDiscountError(d: ExtraDiscountState): string | null {
 }
 
 /**
- * The discount in rupees, from an amount or a percentage of the bill before it.
+ * The discount in rupees, from an amount or a percentage of the taxable total
+ * before it. It comes off before tax, so tax is not part of that base.
  * Anything unreadable counts as none here; extraDiscountError says why.
  */
-export function extraDiscountAmount(d: ExtraDiscountState, beforeDiscount: string): string {
+export function extraDiscountAmount(d: ExtraDiscountState, taxableBefore: string): string {
   if (extraDiscountError(d)) return "0";
   const { percent, value } = discountParts(d);
   const scaled = parseScaled(value || "0", 2) ?? 0;
   if (!percent) return formatPaise(scaled);
-  return formatPaise(Math.round((toPaise(beforeDiscount) * scaled) / 10000));
+  return formatPaise(Math.round((toPaise(taxableBefore) * scaled) / 10000));
 }
 
 export function ExtraDiscountField({
@@ -371,6 +373,11 @@ export function TransportFields({
 
 // --- Number -------------------------------------------------------------------
 
+/** A typed number cut to what GST allows: letters, digits, "-" and "/", up to 16. */
+export function cleanNumber(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9/-]/g, "").slice(0, MAX_DOCUMENT_NUMBER_LENGTH);
+}
+
 /** The document number: the next in the series, or one typed by hand. */
 export function NumberField({
   label,
@@ -378,6 +385,7 @@ export function NumberField({
   onChange,
   next,
   issued,
+  locked = false,
 }: {
   label: string;
   value: string;
@@ -386,25 +394,30 @@ export function NumberField({
   next?: string;
   /** Already numbered: changing it renumbers the document. */
   issued: boolean;
+  /** Shown but not editable: only owners and admins renumber an issued document. */
+  locked?: boolean;
 }) {
   return (
     <label className="block text-sm font-medium">
       {label} number
       <Input
         className="mt-1 font-mono"
-        maxLength={40}
+        maxLength={MAX_DOCUMENT_NUMBER_LENGTH}
         placeholder={next ?? "Automatic"}
         value={value}
-        onChange={(e) => onChange(e.target.value.replace(/\s+/g, ""))}
+        disabled={locked}
+        onChange={(e) => onChange(cleanNumber(e.target.value))}
       />
       <span className="mt-1 block text-xs font-normal text-muted-foreground">
-        {issued
-          ? "Change it only to correct a mistake; numbers must stay unique."
-          : value
-            ? // Not yet numbered means it can still be saved as a draft, which
-              // drops a typed number: drafts are numbered only when issued.
-              "Typed by hand; it must not be used already. Issue now to use it: saving as a draft does not keep it."
-            : `Leave empty for the next number${next ? `, ${next}` : ""}.`}
+        {locked
+          ? "Only owners and admins can change the number of an issued document."
+          : issued
+            ? "Change it only to correct a mistake; numbers must stay unique."
+            : value
+              ? // Not yet numbered means it can still be saved as a draft, which
+                // drops a typed number: drafts are numbered only when issued.
+                "Typed by hand; it must not be used already. Issue now to use it: saving as a draft does not keep it."
+              : `Leave empty for the next number${next ? `, ${next}` : ""}. Up to ${MAX_DOCUMENT_NUMBER_LENGTH} letters, numbers, - or /.`}
       </span>
     </label>
   );

@@ -5,12 +5,13 @@ import { catalogueEntries } from "@/db/schema";
 import {
   catalogueError,
   columnsOf,
-  isConflict,
+  planUpserts,
   readBases,
   readIds,
   requireCatalogueContext,
   workspaceMismatch,
 } from "@/lib/catalogue/server";
+import { parseItemRecords, type StoredGoodsServiceRecord } from "@/lib/catalogue/records";
 
 /** Images ride inside the records as data URLs; the client splits bigger saves. */
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -80,12 +81,15 @@ export async function POST(req: NextRequest) {
     return catalogueError("Only owners and admins can delete items permanently.", 403);
   }
 
-  type Row = { cols: NonNullable<ReturnType<typeof columnsOf>>; record: unknown };
+  // Checked before it is stored: `data` is served to the shop as it is here.
+  const parsed = parseItemRecords(upserts);
+  if (!parsed.ok) return catalogueError(parsed.error, 400);
+  type Row = { id: string; cols: NonNullable<ReturnType<typeof columnsOf>>; record: StoredGoodsServiceRecord };
   const rows: Row[] = [];
-  for (const record of upserts) {
+  for (const record of parsed.records) {
     const cols = columnsOf(record);
     if (!cols) return catalogueError("One of the items is not a valid catalogue record.", 400);
-    rows.push({ cols, record });
+    rows.push({ id: cols.id, cols, record });
   }
   const positionOf = new Map(order?.map((id, i) => [id, i]) ?? []);
 
@@ -113,25 +117,15 @@ export async function POST(req: NextRequest) {
             ).map((r) => [r.id, r])
       );
 
-      const creates: Row[] = [];
-      const edits: Row[] = [];
-      for (const row of rows) {
-        const { id } = row.cols;
-        const base = bases.get(id) ?? null;
-        const stale = isConflict(current.get(id), base, {
-          deleting: row.cols.deletedAt !== null,
-          restoring: restore.has(id),
-        });
-        // An import skips what is already here without calling it a conflict:
-        // the item was imported before, or never left.
-        if (stale) {
-          if (!importOnly) conflicts.push(id);
-        } else if (base === null) {
-          creates.push(row);
-        } else {
-          edits.push(row);
-        }
-      }
+      // An import skips what is already here without calling it a conflict:
+      // the item was imported before, or never left.
+      const plan = planUpserts(rows, current, bases, {
+        importOnly,
+        deleting: (row) => row.cols.deletedAt !== null,
+        restoring: (id) => restore.has(id),
+      });
+      const { creates, edits } = plan;
+      conflicts.push(...plan.conflicts);
 
       // New rows go after what is there unless `order` places them. For an
       // import `order` is just the imported ids, so they keep their order and

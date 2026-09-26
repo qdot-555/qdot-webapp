@@ -3,7 +3,7 @@ import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { billingDocuments, billingPayments } from "@/db/schema";
 import { toIndianFy } from "@/lib/fy/indian";
-import { billingFailure, requireBillingContext, toSummary } from "@/lib/billing/server";
+import { billingFailure, requireBillingContext, summaryColumns, toSummary } from "@/lib/billing/server";
 import { todayIst } from "@/lib/billing/types";
 
 /**
@@ -69,7 +69,7 @@ export async function GET() {
           )
         ),
       db
-        .select()
+        .select(summaryColumns)
         .from(billingDocuments)
         .where(
           and(

@@ -19,3 +19,13 @@ CREATE TABLE IF NOT EXISTS "catalogue_collections" (
 );
 CREATE INDEX IF NOT EXISTS "idx_catalogue_collections_workspace_kind"
   ON "catalogue_collections" ("workspace_id", "kind", "deleted_at");
+
+-- Row level security: the app uses DATABASE_URL (table owner, bypasses RLS);
+-- the Supabase Data API gets nothing. Same as storage_connections in
+-- src/db/rls.sql. Re-applied with the other new tables by 0061.
+ALTER TABLE IF EXISTS public.catalogue_collections ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS catalogue_collections_deny_all ON public.catalogue_collections;
+CREATE POLICY catalogue_collections_deny_all ON public.catalogue_collections
+  FOR ALL
+  USING (false)
+  WITH CHECK (false);

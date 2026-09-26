@@ -17,6 +17,7 @@
 
 import { afterEach, beforeEach } from "vitest";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
+import { parseCollectionRecords, parseItemRecords } from "@/lib/catalogue/records";
 import {
   __resetItemsStoreForTests,
   ensureItemsLoaded,
@@ -78,13 +79,14 @@ interface BatchBody {
 /**
  * The batch routes' rules, in miniature: no base is a create and conflicts
  * with a row already there; an edit conflicts when the row is gone or has
- * changed since. An import skips what is there instead.
+ * changed since. An import skips what is there instead. `upserts` has already
+ * been through the routes' own validation (`parseRecords`).
  */
-function applyBatch(list: Row[], body: BatchBody) {
+function applyBatch(list: Row[], body: BatchBody, upserts: Row[]) {
   const saved: Record<string, string> = {};
   const conflicts: string[] = [];
   const next = [...list];
-  for (const record of body.upserts ?? []) {
+  for (const record of upserts) {
     const base = body.baseUpdatedAt?.[record.id] ?? null;
     const at = next.findIndex((r) => r.id === record.id);
     const stale =
@@ -136,13 +138,20 @@ async function handle(input: RequestInfo | URL, init?: RequestInit): Promise<Res
     if (body.workspaceId && body.workspaceId !== TEST_WORKSPACE.id) {
       return reply({ ok: false, code: "workspace_mismatch", error: "Workspace changed" }, 409);
     }
+    // The same validation and duplicate-id check as the real routes, which
+    // store what it returns (unknown keys dropped) rather than what was sent.
+    const kind = body.kind as CollectionKind;
+    const parsed = isItems
+      ? parseItemRecords(body.upserts ?? [])
+      : parseCollectionRecords(kind, body.upserts ?? []);
+    if (!parsed.ok) return reply({ ok: false, error: parsed.error }, 400);
+    const upserts = parsed.records as Row[];
     if (isItems) {
-      const { list, saved, conflicts } = applyBatch(server.items, body);
+      const { list, saved, conflicts } = applyBatch(server.items, body, upserts);
       server.items = list;
       return reply({ ok: true, saved, conflicts });
     }
-    const kind = body.kind as CollectionKind;
-    const { list, saved, conflicts } = applyBatch(server.collections[kind], body);
+    const { list, saved, conflicts } = applyBatch(server.collections[kind], body, upserts);
     server.collections[kind] = list;
     return reply({ ok: true, saved, conflicts });
   }

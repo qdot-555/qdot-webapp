@@ -129,6 +129,55 @@ export function isConflict(
   return current.deletedAt !== null && !change.deleting && !change.restoring;
 }
 
+/** How a batch's upserts split, once each is checked against the locked rows. */
+export interface UpsertPlan<T> {
+  creates: T[];
+  edits: T[];
+  /** Refused as stale. Empty on an import, which skips those silently. */
+  conflicts: string[];
+}
+
+/**
+ * Sort a batch's upserts into creates, edits and conflicts — the part of both
+ * batch routes that decides, kept apart from the SQL so it can be tested alone.
+ *
+ * `current` is the server's copy of each id the batch names, read under lock.
+ * `stale` adds a route's own reasons to refuse (the collections refuse an id
+ * that belongs to another kind). An import (`importOnly`) never reports a
+ * conflict: what is already there was imported before, or never left.
+ */
+export function planUpserts<T extends { id: string }, C extends CurrentRow>(
+  rows: T[],
+  current: Map<string, C>,
+  bases: Map<string, string | null>,
+  opts: {
+    importOnly: boolean;
+    deleting?: (row: T) => boolean;
+    restoring?: (id: string) => boolean;
+    stale?: (row: T, here: C | undefined) => boolean;
+  }
+): UpsertPlan<T> {
+  const plan: UpsertPlan<T> = { creates: [], edits: [], conflicts: [] };
+  for (const row of rows) {
+    const base = bases.get(row.id) ?? null;
+    const here = current.get(row.id);
+    const stale =
+      (opts.stale?.(row, here) ?? false) ||
+      isConflict(here, base, {
+        deleting: opts.deleting?.(row) ?? false,
+        restoring: opts.restoring?.(row.id) ?? false,
+      });
+    if (stale) {
+      if (!opts.importOnly) plan.conflicts.push(row.id);
+    } else if (base === null) {
+      plan.creates.push(row);
+    } else {
+      plan.edits.push(row);
+    }
+  }
+  return plan;
+}
+
 /** What the shop may show someone who cannot open the catalogue itself. */
 export function forShopper(record: GoodsServiceRecord): GoodsServiceRecord {
   const { purchasePrice: _p, purchasePriceTaxMode: _m, ...rest } = record;

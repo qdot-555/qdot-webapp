@@ -12,6 +12,7 @@ import {
   formatDocumentNumber,
   parseSeriesNumber,
   readBillingSettings,
+  billingSettingsSchema,
   DEFAULT_BILLING_SETTINGS,
 } from "@/lib/billing/settings";
 import { billingDocumentInputSchema, billingPaymentInputSchema, isIsoDate } from "@/lib/billing/validation";
@@ -142,12 +143,40 @@ describe("computeDocument", () => {
     expect(totals).toMatchObject({ subtotal: "1000.00", taxableTotal: "1100.00", taxTotal: "198.00", total: "1298.00" });
   });
 
-  it("takes the extra discount off after tax, and refuses one bigger than the bill", () => {
+  it("takes the extra discount off before tax, and refuses one bigger than the taxable value", () => {
     const opts = { interstate: true, roundOff: true };
-    const { totals } = computeDocument([line({ unitPrice: "1000" })], { ...opts, extraDiscount: "50.40" });
-    // 1000 + 180 IGST = 1180, less 50.40 = 1129.60 → 1130
-    expect(totals).toMatchObject({ igstTotal: "180.00", extraDiscount: "50.40", roundOff: "0.40", total: "1130.00" });
-    expect(computeDocument([line({ unitPrice: "10" })], { ...opts, extraDiscount: "500" }).discountTooLarge).toBe(true);
+    const { totals, lines } = computeDocument([line({ unitPrice: "1000" })], { ...opts, extraDiscount: "50.40" });
+    // 1000 − 50.40 = 949.60 taxable; IGST 18% = 170.928 → 170.93; 1120.53 → 1121
+    expect(totals).toMatchObject({
+      taxableTotal: "949.60",
+      igstTotal: "170.93",
+      extraDiscount: "50.40",
+      roundOff: "0.47",
+      total: "1121.00",
+    });
+    expect(lines[0]).toMatchObject({ extraDiscount: "50.40", taxableValue: "949.60", igst: "170.93" });
+    // Against the taxable 10, not the 11.80 with tax.
+    expect(computeDocument([line({ unitPrice: "10" })], { ...opts, extraDiscount: "11" }).discountTooLarge).toBe(true);
+    expect(computeDocument([line({ unitPrice: "10" })], { ...opts, extraDiscount: "10" }).discountTooLarge).toBe(false);
+  });
+
+  it("spreads the extra discount over lines and charges, adding up exactly", () => {
+    const { lines, charges, totals } = computeDocument(
+      [line({ unitPrice: "100" }), line({ unitPrice: "200", taxRate: "5" })],
+      { interstate: false, roundOff: false, extraDiscount: "10", charges: [{ name: "Shipping", amount: "33.33", taxRate: "18" }] }
+    );
+    const shares = [...lines.map((l) => toPaise(l.extraDiscount)), toPaise(charges[0].amount) - toPaise(charges[0].taxableValue)];
+    expect(shares.reduce((a, b) => a + b, 0)).toBe(1000);
+    // 10 over 333.33, by value: 3.00, 6.00, 1.00 (0.9999… takes the leftover paisa).
+    expect(shares).toEqual([300, 600, 100]);
+    expect(charges[0]).toMatchObject({ amount: "33.33", taxableValue: "32.33", cgst: "2.91", sgst: "2.91" });
+    // Tax is on the reduced values: 97 @18%, 194 @5%, 32.33 @18%.
+    expect(lines[0]).toMatchObject({ taxableValue: "97.00", cgst: "8.73", sgst: "8.73" });
+    expect(lines[1]).toMatchObject({ taxableValue: "194.00", cgst: "4.85", sgst: "4.85" });
+    expect(totals.taxableTotal).toBe("323.33");
+    expect(toPaise(totals.total)).toBe(
+      [...lines, ...charges].reduce((a, x) => a + toPaise(x.total), 0)
+    );
   });
 });
 
@@ -191,7 +220,40 @@ describe("helpers", () => {
 
   it("falls back to defaults for a bad settings blob", () => {
     expect(readBillingSettings({ billing: { invoicePrefix: "!!" } })).toEqual(DEFAULT_BILLING_SETTINGS);
+    expect(readBillingSettings({ billing: "not an object" })).toEqual(DEFAULT_BILLING_SETTINGS);
+    expect(readBillingSettings(null)).toEqual(DEFAULT_BILLING_SETTINGS);
     expect(readBillingSettings({ billing: { invoicePrefix: "BILL" } }).invoicePrefix).toBe("BILL");
+  });
+
+  it("falls back one field at a time, keeping the good ones beside a bad one", () => {
+    const read = readBillingSettings({
+      billing: {
+        invoicePrefix: "!!",
+        quotationPrefix: "EST",
+        defaultDueDays: "soon",
+        quotationValidDays: 7,
+        roundOff: false,
+        bank: { accountNumber: "123456789", ifsc: "not-an-ifsc", upiId: "shop@okbank" },
+      },
+    });
+    expect(read).toMatchObject({
+      invoicePrefix: "INV",
+      quotationPrefix: "EST",
+      defaultDueDays: 15,
+      quotationValidDays: 7,
+      roundOff: false,
+    });
+    expect(read.bank).toEqual({ ...DEFAULT_BILLING_SETTINGS.bank, accountNumber: "123456789", upiId: "shop@okbank" });
+  });
+
+  it("keeps a prefix saved when longer ones were allowed, but saves only short ones", () => {
+    expect(readBillingSettings({ billing: { invoicePrefix: "ACMEBILLS" } }).invoicePrefix).toBe("ACMEBILLS");
+    expect(readBillingSettings({ billing: { invoicePrefix: "ABCDEFGHIJKLM" } }).invoicePrefix).toBe("INV");
+    const write = (invoicePrefix: string) =>
+      billingSettingsSchema.safeParse({ ...DEFAULT_BILLING_SETTINGS, invoicePrefix }).success;
+    expect(write("ACME")).toBe(true);
+    expect(write("ACMEB")).toBe(true);
+    expect(write("ACMEBI")).toBe(false);
   });
 });
 

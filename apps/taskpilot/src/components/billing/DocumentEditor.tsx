@@ -63,8 +63,16 @@ export function DocumentEditor({
   const save = useSaveDocument(type, existing?.id);
 
   const settings = settingsQuery.data?.settings;
-  const sellerState = settingsQuery.data?.seller.stateCode ?? null;
   const isDraftDoc = existing?.status === "draft";
+  const issuedDoc = !!existing && !isDraftDoc;
+  const currentState = settingsQuery.data?.seller.stateCode ?? null;
+  // An issued document keeps the seller it was issued under, as the server
+  // does; a draft or a new one uses today's.
+  const sellerState = issuedDoc
+    ? existing.seller.stateCode || stateCodeFromGstin(existing.seller.gstin) || currentState
+    : currentState;
+  // Renumbering an issued document is for owners and admins only.
+  const numberLocked = issuedDoc && !settingsQuery.data?.canManage;
 
   const [customerId, setCustomerId] = useState(existing?.customerId ?? "");
   const [issueDate, setIssueDate] = useState(existing?.issueDate ?? todayIst());
@@ -149,10 +157,10 @@ export function DocumentEditor({
   const roundOff = settings?.roundOff ?? true;
   const { computed, extraAmount } = useMemo(() => {
     const opts = { interstate, roundOff, charges: chargesForCalc(charges) };
-    // A percentage is of the bill before the discount, so work that out first.
+    // A percentage is of the taxable total before the discount (it comes off
+    // before tax), so work that out first.
     const before = computeDocument(lines.map(calcSafe), opts).totals;
-    const beforeDiscount = formatPaise(toPaise(before.taxableTotal) + toPaise(before.taxTotal));
-    const amount = extraDiscountAmount(extra, beforeDiscount);
+    const amount = extraDiscountAmount(extra, before.taxableTotal);
     return { computed: computeDocument(lines.map(calcSafe), { ...opts, extraDiscount: amount }), extraAmount: amount };
   }, [lines, charges, extra, interstate, roundOff]);
 
@@ -220,7 +228,9 @@ export function DocumentEditor({
       extraDiscount: extraAmount,
       transport: transportInput(transport),
       // A draft keeps no number; one typed for it is used when it is issued.
-      customNumber: asDraft ? null : customNumber.trim() || null,
+      // An issued document sends one only when it changes, so a number saved
+      // before today's rules still saves unchanged.
+      customNumber: asDraft || (issuedDoc && customNumber.trim() === existing.number) ? null : customNumber.trim() || null,
       draft: asDraft,
       payment,
     };
@@ -238,7 +248,7 @@ export function DocumentEditor({
       return;
     }
     if (computed.discountTooLarge) {
-      setError("The extra discount is more than the bill.");
+      setError("The extra discount is more than the taxable value of the bill.");
       return;
     }
     if (payment && toPaise(payment.amount) > toPaise(computed.totals.total)) {
@@ -300,8 +310,8 @@ export function DocumentEditor({
 
       {!sellerState && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          Your GST state is not set, so every sale is treated as within the state (CGST + SGST).
-          Add your GSTIN in{" "}
+          Your GST state is not set. You can save a draft, but it must be set before the {label.toLowerCase()}{" "}
+          can be issued, so the right tax (CGST + SGST or IGST) is charged. Add your GSTIN in{" "}
           <Link href="/settings/organization" className="underline">
             the company profile
           </Link>{" "}
@@ -344,7 +354,8 @@ export function DocumentEditor({
               value={customNumber}
               onChange={setCustomNumber}
               next={isDraftDoc || !existing ? settingsQuery.data?.nextNumbers?.[type] : undefined}
-              issued={!!existing && !isDraftDoc}
+              issued={issuedDoc}
+              locked={numberLocked}
             />
           </div>
           <label className="block text-sm font-medium">

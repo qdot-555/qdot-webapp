@@ -99,7 +99,7 @@ export const billingDocuments = pgTable(
     igstTotal: numeric("igst_total", { precision: 14, scale: 2 }).notNull().default("0"),
     taxTotal: numeric("tax_total", { precision: 14, scale: 2 }).notNull().default("0"),
     roundOff: numeric("round_off", { precision: 14, scale: 2 }).notNull().default("0"),
-    /** Taken off the total after tax, before round-off. */
+    /** Taken off the taxable value before tax, spread over the lines and charges. */
     extraDiscount: numeric("extra_discount", { precision: 14, scale: 2 }).notNull().default("0"),
     /** Shipping, packing and the like: `BillingCharge[]`, taxed like a line. */
     charges: jsonb("charges").notNull().default([]),

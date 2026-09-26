@@ -146,14 +146,22 @@ export class CatalogueSync {
 
 export type LegacyDecision = "imported" | "dismissed";
 
-/** A list from an old localStorage key. Anything unreadable reads as empty. */
+/**
+ * A list from an old localStorage key. Anything unreadable reads as empty, and
+ * an id seen twice keeps its first row: the server refuses a save that names
+ * one id twice.
+ */
 export function readLegacyList<T extends { id: string }>(key: string): T[] {
   try {
     const raw = window.localStorage.getItem(key);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
-    return Array.isArray(parsed)
-      ? (parsed as T[]).filter((r) => !!r && typeof r.id === "string" && r.id !== "")
-      : [];
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    return (parsed as T[]).filter((r) => {
+      if (!r || typeof r.id !== "string" || r.id === "" || seen.has(r.id)) return false;
+      seen.add(r.id);
+      return true;
+    });
   } catch {
     return [];
   }

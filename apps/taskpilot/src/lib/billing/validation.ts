@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TAX_RATE_VALUES } from "@/lib/tax-rates";
 import { isGstStateCode } from "./gst-states";
+import { MAX_DOCUMENT_NUMBER_LENGTH } from "./settings";
 import { PAYMENT_MODES } from "./types";
 
 /**
@@ -85,12 +86,21 @@ export const transportSchema = z.object({
   distanceKm: optionalCode(4, /^\d{1,4}$/, "Distance is in whole kilometres"),
 });
 
-/** A number typed by hand instead of the next one in the series. */
+/** What GST Rule 46(b) lets an invoice number contain, besides its 16-character cap. */
+export const DOCUMENT_NUMBER_CHARS = /^[A-Za-z0-9/-]+$/;
+
+/**
+ * A number typed by hand instead of the next one in the series. GST Rule 46(b):
+ * up to 16 characters, only letters, digits, "-" and "/". The editor sends one
+ * only when it is being set or changed, so an older document's number that
+ * predates these rules can still be saved unchanged.
+ */
 export const customNumberSchema = z
   .string()
   .trim()
-  .max(40, "Use 40 characters or less")
-  .regex(/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/, "Letters, numbers and / - _ . only")
+  .max(MAX_DOCUMENT_NUMBER_LENGTH, `Use ${MAX_DOCUMENT_NUMBER_LENGTH} characters or less`)
+  .regex(DOCUMENT_NUMBER_CHARS, "Use only letters, numbers, - and /")
+  .regex(/^[A-Za-z0-9]/, "Start the number with a letter or a number")
   .refine((v) => !v.toUpperCase().startsWith("DRAFT-"), "That prefix is kept for drafts");
 
 export const billingDocumentInputSchema = z
@@ -104,7 +114,7 @@ export const billingDocumentInputSchema = z
     terms: optionalText(2000),
     lines: z.array(billingLineSchema).min(1, "Add at least one item").max(200),
     charges: z.array(billingChargeSchema).max(10, "Up to 10 additional charges").optional().default([]),
-    /** An amount off the whole bill, after tax. */
+    /** An amount off the whole bill, taken off the taxable value before tax. */
     extraDiscount: amount.optional().default("0"),
     transport: transportSchema.optional().nullable(),
     /** Leave empty to take the next number in the series. */

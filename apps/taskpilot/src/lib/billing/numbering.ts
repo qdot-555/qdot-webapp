@@ -1,6 +1,6 @@
 /**
  * Document numbers: the next in each series, taken inside a transaction, and
- * numbers typed by hand, checked and folded into the series.
+ * numbers typed by hand, checked before they are used.
  *
  * A series belongs to the organization, not the workspace: GST wants invoice
  * numbers unique per GSTIN, and one org can bill from several workspaces.
@@ -10,13 +10,21 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { billingDocuments, billingOrgSequences, billingSequences } from "@/db/schema";
 import { toIndianFy } from "@/lib/fy/indian";
-import { formatDocumentNumber, parseSeriesNumber, type BillingSettings } from "./settings";
+import {
+  MAX_DOCUMENT_NUMBER_LENGTH,
+  formatDocumentNumber,
+  parseSeriesNumber,
+  type BillingSettings,
+} from "./settings";
 import type { BillingDocType } from "./types";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** A problem with what was sent, shown to the user as a 400. */
 export class BillingInputError extends Error {}
+
+/** Something the caller's role may not do, shown to the user as a 403. */
+export class BillingPermissionError extends Error {}
 
 /** Where a number is being issued: the org owns the series, the workspace the document. */
 export interface NumberScope {
@@ -25,7 +33,7 @@ export interface NumberScope {
 }
 
 /** How many taken numbers `takeNumber` skips before giving up. */
-const MAX_SKIPS = 1000;
+export const MAX_SKIPS = 1000;
 
 export function fyOf(isoDate: string) {
   // Noon IST, so the date cannot slide across midnight into the next day.
@@ -34,6 +42,31 @@ export function fyOf(isoDate: string) {
 
 function prefixFor(docType: BillingDocType, settings: BillingSettings) {
   return docType === "invoice" ? settings.invoicePrefix : settings.quotationPrefix;
+}
+
+/**
+ * The automatic number for a place in the series, or an error when it would be
+ * longer than GST allows: a prefix saved when longer ones were allowed, or a
+ * year past its 9,999th document.
+ */
+export function seriesNumber(prefixValue: string, fy: string, sequence: number) {
+  const number = formatDocumentNumber(prefixValue, fy, sequence);
+  if (number.length > MAX_DOCUMENT_NUMBER_LENGTH) {
+    throw new BillingInputError(
+      `The next number, ${number}, is longer than the ${MAX_DOCUMENT_NUMBER_LENGTH} characters GST allows. ` +
+        "Shorten the prefix in billing settings, or type a number for this document."
+    );
+  }
+  return number;
+}
+
+/**
+ * Hold the (org, type) series until the transaction ends, so two saves checking
+ * and claiming numbers at once — even from different workspaces — take turns,
+ * whether or not the unique index is there to catch them.
+ */
+export async function lockSeries(tx: Tx, orgId: string, docType: BillingDocType) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`${orgId}:${docType}`}::text))`);
 }
 
 async function isTaken(
@@ -80,9 +113,9 @@ async function bumpLegacySequence(
 
 /**
  * The next free number for this type and year, taken inside the caller's
- * transaction. A number can already be taken by one typed by hand (say under
- * a prefix that later became the prefix); those places are skipped, and stay
- * used, rather than failing every save from then on.
+ * transaction. A number typed by hand does not move the series, so the series
+ * can reach one; those places are skipped, and stay used, rather than failing
+ * every save from then on.
  */
 async function takeNumber(
   tx: Tx,
@@ -92,6 +125,10 @@ async function takeNumber(
   settings: BillingSettings
 ) {
   const { orgId } = scope;
+  const prefixValue = prefixFor(docType, settings);
+  // Before touching the counter, so a prefix that can never fit costs nothing.
+  seriesNumber(prefixValue, fy, 1);
+  await lockSeries(tx, orgId, docType);
   for (let tries = 0; tries < MAX_SKIPS; tries++) {
     const [row] = await tx
       .insert(billingOrgSequences)
@@ -102,7 +139,8 @@ async function takeNumber(
       })
       .returning({ lastValue: billingOrgSequences.lastValue });
 
-    const number = formatDocumentNumber(prefixFor(docType, settings), fy, row.lastValue);
+    // Throwing rolls the counter back with the rest of the transaction.
+    const number = seriesNumber(prefixValue, fy, row.lastValue);
     if (!(await isTaken(tx, orgId, docType, number))) {
       await bumpLegacySequence(tx, scope.workspaceId, docType, fy, row.lastValue);
       return { sequence: row.lastValue, number };
@@ -135,13 +173,18 @@ export async function peekNumber(
 }
 
 /**
- * A number typed by hand. It must not be taken already anywhere in the org.
- * When it is written the way the series writes numbers (INV/26-27/0042), the
- * series for that year moves past it so the next automatic number cannot
- * collide with it. It counts as the document's place in the series only when
- * that year is the document's own; otherwise its sequence is 0, like any
- * number outside the series.
+ * The place in the series a typed number stands for: its sequence when it is
+ * written the way the series writes this year's numbers (INV/26-27/0042 → 42),
+ * otherwise 0, like any number outside the series. Only for ordering the
+ * lists; the series itself is never moved by a typed number, so one typo
+ * (…/1000 for …/0100) cannot push every later number past it.
  */
+export function typedSequence(prefixValue: string, fy: string, number: string) {
+  const place = parseSeriesNumber(prefixValue, number);
+  return place && place.fy === fy ? place.sequence : 0;
+}
+
+/** A number typed by hand. It must not be taken already anywhere in the org. */
 export async function claimCustomNumber(
   tx: Tx,
   scope: NumberScope,
@@ -151,22 +194,11 @@ export async function claimCustomNumber(
   number: string,
   exceptId: string | null = null
 ) {
+  await lockSeries(tx, scope.orgId, docType);
   if (await isTaken(tx, scope.orgId, docType, number, exceptId)) {
     throw new BillingInputError(`${number} is already used. Pick another number.`);
   }
-
-  const place = parseSeriesNumber(prefixFor(docType, settings), number);
-  if (place) {
-    await tx
-      .insert(billingOrgSequences)
-      .values({ orgId: scope.orgId, docType, fy: place.fy, lastValue: place.sequence })
-      .onConflictDoUpdate({
-        target: [billingOrgSequences.orgId, billingOrgSequences.docType, billingOrgSequences.fy],
-        set: { lastValue: sql`GREATEST(${billingOrgSequences.lastValue}, ${place.sequence})` },
-      });
-    await bumpLegacySequence(tx, scope.workspaceId, docType, place.fy, place.sequence);
-  }
-  return { number, sequence: place && place.fy === fy ? place.sequence : 0 };
+  return { number, sequence: typedSequence(prefixFor(docType, settings), fy, number) };
 }
 
 /** The number a document is issued under: the one typed, or the next in the series. */

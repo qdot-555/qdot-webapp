@@ -86,9 +86,10 @@ export async function POST(req: NextRequest, context: RouteContext) {
     if (action === "cancel" && doc.docType === "invoice") {
       conditions.push(eq(billingDocuments.amountPaid, "0"));
     }
-    // Cancelling an invoice made from a quotation hands the quotation back:
-    // it reopens, and the link is cleared so it can be converted again without
-    // two invoices claiming it.
+    // Cancelling an invoice made from a quotation hands the quotation back: it
+    // reopens so it can be converted again. The cancelled invoice keeps its
+    // link, for the record; lookups of "the invoice made from this quotation"
+    // skip cancelled ones, so the two never both claim it.
     const releasesQuotation = action === "cancel" && doc.docType === "invoice" && !!doc.sourceDocumentId;
     const updated = await db.transaction(async (tx) => {
       const rows = await tx
@@ -96,7 +97,6 @@ export async function POST(req: NextRequest, context: RouteContext) {
         .set({
           status: next,
           cancelledAt: next === "cancelled" ? new Date() : null,
-          ...(releasesQuotation ? { sourceDocumentId: null } : {}),
           updatedAt: new Date(),
           updatedByUserId: ctx.userId,
         })

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SIGNATURE_TYPES, SIGNATURE_TYPE_MESSAGE } from "@/lib/billing/settings";
 
 /** Under the 200,000 characters billing settings allow, with room to spare. */
 const MAX_DATA_URL = 190_000;
@@ -93,7 +94,8 @@ export function SignatureField({
   const pick = async (file: File | undefined) => {
     setError(null);
     if (!file) return;
-    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return setError("Upload a PNG or JPEG image.");
+    // A WebP is accepted too; it is redrawn below as a PNG or JPEG, like any other.
+    if (!SIGNATURE_TYPES.test(file.type)) return setError(`${SIGNATURE_TYPE_MESSAGE}.`);
     if (file.size > 5 * 1024 * 1024) return setError("Use an image under 5 MB.");
     try {
       onChange(await toSignatureDataUrl(file));

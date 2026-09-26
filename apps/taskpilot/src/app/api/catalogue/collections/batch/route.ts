@@ -4,12 +4,13 @@ import { db } from "@/data/store";
 import { CATALOGUE_COLLECTION_KINDS, catalogueCollections, type CatalogueCollectionKind } from "@/db/schema";
 import {
   catalogueError,
-  isConflict,
+  planUpserts,
   readBases,
   readIds,
   requireCatalogueContext,
   workspaceMismatch,
 } from "@/lib/catalogue/server";
+import { parseCollectionRecords } from "@/lib/catalogue/records";
 
 /** These are a few short fields each; this is generous. */
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -62,17 +63,19 @@ export async function POST(req: NextRequest) {
   if (!CATALOGUE_COLLECTION_KINDS.includes(kind)) return catalogueError("Invalid request.", 400);
   if (!ctx.edit) return catalogueError("You do not have permission to edit the catalogue.", 403);
 
-  const upserts = (Array.isArray(body.upserts) ? body.upserts : []) as Record<string, unknown>[];
-  if (upserts.some((r) => !r || typeof r.id !== "string" || r.id.length === 0 || r.id.length > 100)) {
-    return catalogueError("One of the rows is not valid.", 400);
-  }
+  const rawUpserts: unknown[] = Array.isArray(body.upserts) ? body.upserts : [];
   const order = Array.isArray(body.order) ? readIds(body.order) : null;
   const remove = readIds(body.remove);
   const bases = readBases(body.baseUpdatedAt);
   const importOnly = body.importOnly === true;
-  if (upserts.length > MAX_IDS || remove.length > MAX_IDS || (order?.length ?? 0) > MAX_IDS) {
+  if (rawUpserts.length > MAX_IDS || remove.length > MAX_IDS || (order?.length ?? 0) > MAX_IDS) {
     return catalogueError("Too many rows in one save.", 413);
   }
+  // Checked before it is stored: `data` is served back as it is here.
+  const parsed = parseCollectionRecords(kind, rawUpserts);
+  if (!parsed.ok) return catalogueError(parsed.error, 400);
+  type Row = { id: string };
+  const upserts: Row[] = parsed.records;
   const positionOf = new Map(order?.map((id, i) => [id, i]) ?? []);
 
   try {
@@ -82,7 +85,7 @@ export async function POST(req: NextRequest) {
       const conflicts: string[] = [];
       const inWorkspace = eq(catalogueCollections.workspaceId, ctx.workspaceId);
 
-      const ids = upserts.map((r) => r.id as string);
+      const ids = upserts.map((r) => r.id);
       const current = new Map(
         ids.length === 0
           ? []
@@ -100,27 +103,16 @@ export async function POST(req: NextRequest) {
             ).map((r) => [r.id, r])
       );
 
-      const creates: Record<string, unknown>[] = [];
-      const edits: Record<string, unknown>[] = [];
-      for (const record of upserts) {
-        const id = record.id as string;
-        const base = bases.get(id) ?? null;
-        const here = current.get(id);
+      const plan = planUpserts(upserts, current, bases, {
+        importOnly,
         // An id is one row whatever its kind, so a category cannot overwrite a group.
-        const stale =
-          (here !== undefined && here.kind !== kind) ||
-          isConflict(here, base, { deleting: false, restoring: false });
-        if (stale) {
-          if (!importOnly) conflicts.push(id);
-        } else if (base === null) {
-          creates.push(record);
-        } else {
-          edits.push(record);
-        }
-      }
+        stale: (_row, here) => here !== undefined && here.kind !== kind,
+      });
+      const { creates, edits } = plan;
+      conflicts.push(...plan.conflicts);
 
       let end = 0;
-      if (creates.some((r) => importOnly || !positionOf.has(r.id as string))) {
+      if (creates.some((r) => importOnly || !positionOf.has(r.id))) {
         const [top] = await tx
           .select({ max: sql<number | null>`max(${catalogueCollections.position})` })
           .from(catalogueCollections)
@@ -132,9 +124,9 @@ export async function POST(req: NextRequest) {
         if (importOnly) return end + (placed ?? i);
         return placed ?? end + i;
       };
-      const valuesOf = (record: Record<string, unknown>, position: number) => ({
+      const valuesOf = (record: Row, position: number) => ({
         workspaceId: ctx.workspaceId,
-        id: record.id as string,
+        id: record.id,
         kind,
         orgId: ctx.orgId,
         position,
@@ -148,12 +140,12 @@ export async function POST(req: NextRequest) {
       if (creates.length > 0) {
         const inserted = await tx
           .insert(catalogueCollections)
-          .values(creates.map((r, i) => valuesOf(r, positionFor(r.id as string, i))))
+          .values(creates.map((r, i) => valuesOf(r, positionFor(r.id, i))))
           .onConflictDoNothing()
           .returning({ id: catalogueCollections.id });
         const made = new Set(inserted.map((r) => r.id));
         for (const r of creates) {
-          const id = r.id as string;
+          const id = r.id;
           if (made.has(id)) saved[id] = now.toISOString();
           else if (!importOnly) conflicts.push(id);
         }
@@ -167,7 +159,7 @@ export async function POST(req: NextRequest) {
             target: [catalogueCollections.workspaceId, catalogueCollections.id],
             set: { data: sql`excluded.data`, updatedByUserId: ctx.userId, updatedAt: now },
           });
-        for (const r of edits) saved[r.id as string] = now.toISOString();
+        for (const r of edits) saved[r.id] = now.toISOString();
       }
 
       if (remove.length > 0) {

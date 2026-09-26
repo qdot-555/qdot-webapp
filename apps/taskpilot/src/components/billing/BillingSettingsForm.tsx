@@ -9,9 +9,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GST_STATES, gstStateLabel } from "@/lib/billing/gst-states";
-import { billingSettingsSchema, formatDocumentNumber, type BillingSettings } from "@/lib/billing/settings";
+import {
+  MAX_PREFIX_LENGTH,
+  billingSettingsSchema,
+  formatDocumentNumber,
+  type BillingSettings,
+} from "@/lib/billing/settings";
 import { SignatureField } from "./SignatureField";
 import { useBillingSettings, useSaveBillingSettings } from "./hooks";
+
+/** GST caps a number at 16 characters, and the year and count take 11 of them. */
+const PREFIX_HINT = `Up to ${MAX_PREFIX_LENGTH} characters, so numbers stay within the 16 GST allows.`;
 
 const selectClass =
   "mt-1 block h-9 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
@@ -103,16 +111,24 @@ export function BillingSettingsForm() {
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium">
               Invoice prefix
-              <Input className="mt-1" value={form.invoicePrefix} onChange={(e) => set("invoicePrefix", e.target.value)} />
+              <Input
+                className="mt-1"
+                maxLength={MAX_PREFIX_LENGTH}
+                value={form.invoicePrefix}
+                onChange={(e) => set("invoicePrefix", e.target.value)} />
               <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                e.g. {formatDocumentNumber(form.invoicePrefix || "INV", "2026-27", 1)}
+                e.g. {formatDocumentNumber(form.invoicePrefix || "INV", "2026-27", 1)}. {PREFIX_HINT}
               </span>
             </label>
             <label className="block text-sm font-medium">
               Quotation prefix
-              <Input className="mt-1" value={form.quotationPrefix} onChange={(e) => set("quotationPrefix", e.target.value)} />
+              <Input
+                className="mt-1"
+                maxLength={MAX_PREFIX_LENGTH}
+                value={form.quotationPrefix}
+                onChange={(e) => set("quotationPrefix", e.target.value)} />
               <span className="mt-1 block text-xs font-normal text-muted-foreground">
-                e.g. {formatDocumentNumber(form.quotationPrefix || "QT", "2026-27", 1)}
+                e.g. {formatDocumentNumber(form.quotationPrefix || "QT", "2026-27", 1)}. {PREFIX_HINT}
               </span>
             </label>
             <label className="block text-sm font-medium">

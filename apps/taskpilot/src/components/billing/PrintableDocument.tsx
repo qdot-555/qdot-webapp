@@ -1,6 +1,6 @@
 import { QRCodeSVG } from "qrcode.react";
 import { formatDecimal } from "@/lib/format-currency";
-import { amountInWords } from "@/lib/billing/calc";
+import { amountInWords, computeLine, formatPaise, toPaise } from "@/lib/billing/calc";
 import { gstStateLabel } from "@/lib/billing/gst-states";
 import { balanceDue, paymentModeLabel, type BillingDocument } from "@/lib/billing/types";
 import { formatDate } from "./format";
@@ -14,11 +14,29 @@ export const COPY_LABELS = {
 
 export type CopyKind = keyof typeof COPY_LABELS;
 
-/** A UPI link any payments app can scan, for the balance still due. */
+/**
+ * A UPI link any payments app can scan, for the balance still due. Each value
+ * is percent-encoded: URLSearchParams writes spaces as "+", which some UPI
+ * apps show as a literal plus in the payee name.
+ */
 export function upiLink(upiId: string, payee: string, amount: string, note: string) {
-  const params = new URLSearchParams({ pa: upiId, pn: payee, cu: "INR", tn: note });
-  if (Number(amount) > 0) params.set("am", Number(amount).toFixed(2));
-  return `upi://pay?${params.toString()}`;
+  const params: [string, string][] = [
+    ["pa", upiId],
+    ["pn", payee],
+    ["cu", "INR"],
+    ["tn", note],
+  ];
+  if (Number(amount) > 0) params.push(["am", Number(amount).toFixed(2)]);
+  return `upi://pay?${params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&")}`;
+}
+
+/**
+ * The part of the extra discount a line took, before tax: its taxable value
+ * without the discount, less what was saved. Zero on documents from before the
+ * discount came off before tax.
+ */
+function extraShare(line: BillingDocument["lines"][number], interstate: boolean) {
+  return Math.max(0, toPaise(computeLine(line, interstate).taxableValue) - toPaise(line.taxableValue));
 }
 
 /**
@@ -56,7 +74,8 @@ export function PrintableDocument({ doc, copy }: { doc: BillingDocument; copy?: 
   for (const c of charges) {
     const key = `Charges|${Number(c.taxRate)}`;
     const row = byRate.get(key) ?? { taxable: 0, cgst: 0, sgst: 0, igst: 0 };
-    row.taxable += Number(c.amount);
+    // After its share of the extra discount; older documents have only the amount.
+    row.taxable += Number(c.taxableValue ?? c.amount);
     row.cgst += Number(c.cgst);
     row.sgst += Number(c.sgst);
     row.igst += Number(c.igst);
@@ -194,7 +213,14 @@ export function PrintableDocument({ doc, copy }: { doc: BillingDocument; copy?: 
               <td className="px-2 py-1.5 text-right tabular-nums">
                 {Number(l.discountAmount) > 0 ? formatDecimal(l.discountAmount) : "—"}
               </td>
-              <td className="px-2 py-1.5 text-right tabular-nums">{formatDecimal(l.taxableValue)}</td>
+              <td className="px-2 py-1.5 text-right tabular-nums">
+                {formatDecimal(l.taxableValue)}
+                {extraShare(l, interstate) > 0 && (
+                  <div className="text-[10px] text-neutral-500">
+                    after −{formatDecimal(formatPaise(extraShare(l, interstate)))} extra disc.
+                  </div>
+                )}
+              </td>
               <td className="px-2 py-1.5 text-right tabular-nums">
                 {formatDecimal(Number(l.cgst) + Number(l.sgst) + Number(l.igst))}
                 <div className="text-[10px] text-neutral-500">{l.taxRate}%</div>
@@ -281,6 +307,8 @@ export function PrintableDocument({ doc, copy }: { doc: BillingDocument; copy?: 
           {charges.map((c, i) => (
             <SumRow key={`${c.name}-${i}`} label={`${c.name} (${Number(c.taxRate)}% GST)`} value={c.amount} />
           ))}
+          {/* The extra discount comes off before tax, so it sits above the taxable amount. */}
+          {Number(doc.extraDiscount) > 0 && <SumRow label="Extra discount" value={`-${doc.extraDiscount}`} />}
           <SumRow label="Taxable amount" value={doc.taxableTotal} />
           {interstate ? (
             <SumRow label="IGST" value={doc.igstTotal} />
@@ -290,7 +318,6 @@ export function PrintableDocument({ doc, copy }: { doc: BillingDocument; copy?: 
               <SumRow label="SGST" value={doc.sgstTotal} />
             </>
           )}
-          {Number(doc.extraDiscount) > 0 && <SumRow label="Extra discount" value={`-${doc.extraDiscount}`} />}
           {Number(doc.roundOff) !== 0 && <SumRow label="Round off" value={doc.roundOff} />}
           <div className="flex justify-between border-y border-neutral-400 py-1.5 text-sm font-bold">
             <span>Total</span>

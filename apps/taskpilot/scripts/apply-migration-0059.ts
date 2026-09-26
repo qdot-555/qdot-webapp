@@ -1,5 +1,10 @@
 /**
  * Apply drizzle/0059_billing_org_numbers.sql
+ *
+ * The SQL skips idx_billing_documents_org_number (with a notice) when two
+ * workspaces of one organization already share a number, so it stays
+ * re-runnable. This script then fails loudly: it lists the duplicates and
+ * exits with code 1 until they are renumbered and the script is re-run.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -26,6 +31,29 @@ async function main() {
         ) AS org_number_index
     `;
     console.log("Applied 0059_billing_org_numbers.sql", row);
+
+    if (!row?.org_number_index) {
+      const duplicates = await sql`
+        SELECT d.org_id, d.doc_type, d.number, d.id AS document_id, d.workspace_id, d.issue_date
+        FROM billing_documents d
+        JOIN (
+          SELECT org_id, doc_type, number
+          FROM billing_documents
+          WHERE org_id IS NOT NULL
+          GROUP BY org_id, doc_type, number
+          HAVING COUNT(*) > 1
+        ) dup
+          ON dup.org_id = d.org_id AND dup.doc_type = d.doc_type AND dup.number = d.number
+        ORDER BY d.org_id, d.doc_type, d.number, d.created_at
+      `;
+      console.error(
+        "ERROR: idx_billing_documents_org_number was NOT created. " +
+          "These documents share a number within one organization:",
+      );
+      console.table(duplicates);
+      console.error("Renumber the duplicates, then re-run this script.");
+      process.exitCode = 1;
+    }
   } finally {
     await sql.end({ timeout: 5 });
   }

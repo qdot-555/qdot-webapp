@@ -42,9 +42,10 @@ ON CONFLICT ("org_id", "doc_type", "fy")
 DO UPDATE SET "last_value" = GREATEST("billing_org_sequences"."last_value", EXCLUDED."last_value");
 
 -- Two workspaces of one org may already share a number. Building the index
--- would then fail and abort the whole script, so it is skipped with a notice
--- instead; the app still checks per org before saving. Rename the duplicates
--- and re-run to add it.
+-- would then fail inside this script, so the SQL skips it with a notice and
+-- stays re-runnable. scripts/apply-migration-0059.ts then checks that the
+-- index exists; if it does not, it prints the duplicate numbers and exits
+-- with code 1, so the gap is never silent. Renumber the duplicates and re-run.
 DO $$
 BEGIN
   IF EXISTS (
@@ -60,3 +61,13 @@ BEGIN
       WHERE "org_id" IS NOT NULL;
   END IF;
 END $$;
+
+-- Row level security: the app uses DATABASE_URL (table owner, bypasses RLS);
+-- the Supabase Data API gets nothing. Same as storage_connections in
+-- src/db/rls.sql. Re-applied for every billing table by 0061.
+ALTER TABLE IF EXISTS public.billing_org_sequences ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS billing_org_sequences_deny_all ON public.billing_org_sequences;
+CREATE POLICY billing_org_sequences_deny_all ON public.billing_org_sequences
+  FOR ALL
+  USING (false)
+  WITH CHECK (false);

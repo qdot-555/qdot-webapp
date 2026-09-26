@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   billingError,
   billingFailure,
+  isUuid,
   loadDocument,
   requireBillingContext,
   updateDocument,
@@ -10,14 +11,12 @@ import { billingDocumentInputSchema } from "@/lib/billing/validation";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-const UUID = /^[0-9a-f-]{36}$/i;
-
 /** GET /api/billing/documents/[id] — the document with its lines and payments. */
 export async function GET(_req: NextRequest, context: RouteContext) {
   const { ctx, response } = await requireBillingContext();
   if (!ctx) return response;
   const { id } = await context.params;
-  if (!UUID.test(id)) return billingError("Document not found.", 404);
+  if (!isUuid(id)) return billingError("Document not found.", 404);
 
   try {
     const document = await loadDocument(ctx, id);
@@ -34,7 +33,7 @@ export async function PUT(req: NextRequest, context: RouteContext) {
   if (!ctx) return response;
   if (!ctx.canEdit) return billingError("Viewers cannot edit documents.", 403);
   const { id } = await context.params;
-  if (!UUID.test(id)) return billingError("Document not found.", 404);
+  if (!isUuid(id)) return billingError("Document not found.", 404);
 
   const body = await req.json().catch(() => null);
   const parsed = billingDocumentInputSchema.safeParse(body);

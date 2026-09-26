@@ -4,7 +4,7 @@
  */
 
 import { NextResponse } from "next/server";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import {
   billingDocumentLines,
@@ -18,24 +18,23 @@ import { getServerUser, getUserContext } from "@/lib/auth";
 import { canEditBilling, canManageBilling, type OrgMembershipRole } from "@/lib/auth/roles";
 import { computeDocument, toPaise } from "./calc";
 import { stateCodeFromGstin } from "./gst-states";
-import { BillingInputError, claimCustomNumber, fyOf, numberFor, type Tx } from "./numbering";
 import {
-  readBillingSettings,
-  writeBillingSettings,
-  type BillingSettings,
-} from "./settings";
+  BillingInputError,
+  BillingPermissionError,
+  claimCustomNumber,
+  fyOf,
+  numberFor,
+  type Tx,
+} from "./numbering";
+import { loadBillingSettings, loadDocument, type DocumentRow } from "./read";
+import { writeBillingSettings, type BillingSettings } from "./settings";
 import {
   DRAFT_NUMBER_PREFIX,
   todayIst,
-  type BillingCharge,
   type BillingDocType,
   type BillingDocument,
-  type BillingDocumentSummary,
-  type BillingLine,
-  type BillingPayment,
   type PartySnapshot,
   type SellerSnapshot,
-  type TransportDetails,
 } from "./types";
 import type { BillingDocumentInput } from "./validation";
 
@@ -48,7 +47,16 @@ export interface BillingContext {
   canManage: boolean;
 }
 
-export { BillingInputError, peekNumber } from "./numbering";
+export { BillingInputError, BillingPermissionError, peekNumber } from "./numbering";
+export {
+  documentSignature,
+  findDocumentRow,
+  loadBillingSettings,
+  loadDocument,
+  summaryColumns,
+  toPayment,
+  toSummary,
+} from "./read";
 
 export function billingError(error: string, status: number) {
   return NextResponse.json({ ok: false, error }, { status });
@@ -91,15 +99,6 @@ export async function requireBillingContext(): Promise<
 }
 
 // --- Settings ---------------------------------------------------------------
-
-export async function loadBillingSettings(orgId: string): Promise<BillingSettings> {
-  const [row] = await db
-    .select({ settings: organizations.settings })
-    .from(organizations)
-    .where(eq(organizations.id, orgId))
-    .limit(1);
-  return readBillingSettings(row?.settings);
-}
 
 /** Replace the billing key, leaving everything else in the settings blob alone. */
 export async function saveBillingSettings(orgId: string, billing: BillingSettings) {
@@ -147,6 +146,8 @@ export async function sellerSnapshot(
     logoUrl: profile?.logoUrl || null,
     stateCode: settings.stateCode || stateCodeFromGstin(gstin),
     bank: hasBank ? settings.bank : null,
+    // Kept with the rest, so a reprint shows the signature it was issued with.
+    signatureUrl: settings.signatureUrl || null,
   };
 }
 
@@ -176,16 +177,47 @@ async function customerSnapshot(
 
 // --- Saving -------------------------------------------------------------------
 
-/**
- * Everything but the ids: the snapshots, the place of supply and the totals,
- * worked out here from the input so the browser's arithmetic is never trusted.
- */
-async function prepare(ctx: BillingContext, input: BillingDocumentInput) {
+/** What a save reads before it starts: the settings, the customer, and the seller as of today. */
+async function gather(ctx: BillingContext, input: BillingDocumentInput) {
   const settings = await loadBillingSettings(ctx.orgId);
   const customer = await customerSnapshot(ctx.workspaceId, input.customerId);
   if (!customer) throw new BillingInputError("That customer was not found in this workspace.");
-
   const seller = await sellerSnapshot(ctx.orgId, settings);
+  return { settings, customer, seller };
+}
+
+type Gathered = Awaited<ReturnType<typeof gather>>;
+
+export const NO_SELLER_STATE_MESSAGE =
+  "Your GST state is not set, so it is not known whether CGST + SGST or IGST applies. " +
+  "Add your GSTIN in the organization profile or pick your GST state in billing settings. " +
+  "You can still save this as a draft.";
+
+/**
+ * The seller an issued document keeps: the snapshot taken when it was issued,
+ * not today's company profile. One saved before the state was recorded takes
+ * it from its own GSTIN, or failing that from today's settings.
+ */
+function keptSeller(doc: DocumentRow, today: SellerSnapshot): SellerSnapshot {
+  const stored = (doc.seller ?? {}) as SellerSnapshot;
+  return { ...stored, stateCode: stored.stateCode || stateCodeFromGstin(stored.gstin) || today.stateCode || null };
+}
+
+/**
+ * Everything but the ids: the snapshots, the place of supply and the totals,
+ * worked out here from the input so the browser's arithmetic is never trusted.
+ *
+ * `issued` is whether the document is (or is becoming) more than a draft. Such
+ * a document needs the seller's state: without it, CGST + SGST would be charged
+ * on every sale, interstate ones included.
+ */
+function prepare(
+  input: BillingDocumentInput,
+  { settings, customer }: Gathered,
+  seller: SellerSnapshot,
+  issued: boolean
+) {
+  if (issued && !seller.stateCode) throw new BillingInputError(NO_SELLER_STATE_MESSAGE);
   const isInterstate = !!seller.stateCode && seller.stateCode !== input.placeOfSupply;
   const computed = computeDocument(input.lines, {
     interstate: isInterstate,
@@ -197,7 +229,7 @@ async function prepare(ctx: BillingContext, input: BillingDocumentInput) {
     throw new BillingInputError("That total is too large to save. Check the quantities and prices.");
   }
   if (computed.discountTooLarge) {
-    throw new BillingInputError("The extra discount is more than the bill.");
+    throw new BillingInputError("The extra discount is more than the taxable value of the bill.");
   }
   const transport =
     input.transport && Object.values(input.transport).some((v) => v) ? input.transport : null;
@@ -215,6 +247,7 @@ async function prepare(ctx: BillingContext, input: BillingDocumentInput) {
     discountPercent: l.discountPercent,
     taxRate: l.taxRate,
     discountAmount: computed.lines[i].discountAmount,
+    // After the line's share of the extra discount.
     taxableValue: computed.lines[i].taxableValue,
     cgst: computed.lines[i].cgst,
     sgst: computed.lines[i].sgst,
@@ -276,9 +309,10 @@ export async function createDocument(
   input: BillingDocumentInput,
   sourceDocumentId: string | null = null
 ): Promise<string> {
-  const prepared = await prepare(ctx, input);
+  const gathered = await gather(ctx, input);
   const fy = fyOf(input.issueDate);
   const draft = !!input.draft && !sourceDocumentId;
+  const prepared = prepare(input, gathered, gathered.seller, !draft);
   const payment = checkOpeningPayment(docType, input, prepared.values.total);
 
   return db.transaction(async (tx) => {
@@ -353,9 +387,9 @@ async function issueDraft(
   ctx: BillingContext,
   doc: DocumentRow,
   issueDate: string,
+  settings: BillingSettings,
   customNumber: string | null = null
 ) {
-  const settings = await loadBillingSettings(ctx.orgId);
   const fy = fyOf(issueDate);
   const docType = doc.docType as BillingDocType;
   const { number, sequence } = await numberFor(tx, ctx, docType, fy, settings, customNumber, doc.id);
@@ -366,8 +400,71 @@ async function issueDraft(
   return number;
 }
 
-/** Issue a draft as it stands. */
+/** A saved document as input again, to save it anew (issuing a draft, converting a quotation). */
+export function inputFromDocument(doc: BillingDocument): BillingDocumentInput {
+  if (!doc.customerId || !doc.placeOfSupply) {
+    throw new BillingInputError(`${doc.number} has no customer. Edit it first.`);
+  }
+  return {
+    customerId: doc.customerId,
+    issueDate: doc.issueDate,
+    dueDate: doc.dueDate,
+    placeOfSupply: doc.placeOfSupply,
+    reference: doc.reference,
+    notes: doc.notes,
+    terms: doc.terms,
+    lines: doc.lines.map((l) => ({
+      itemId: l.itemId,
+      name: l.name,
+      description: l.description,
+      hsn: l.hsn,
+      unit: l.unit,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      priceIncludesTax: l.priceIncludesTax,
+      discountPercent: l.discountPercent,
+      taxRate: l.taxRate,
+    })),
+    charges: doc.charges.map((c) => ({ name: c.name, amount: c.amount, taxRate: String(Number(c.taxRate)) })),
+    extraDiscount: doc.extraDiscount,
+    transport: doc.transport,
+    customNumber: null,
+  };
+}
+
+/**
+ * Issue a draft as it stands. It is worked out again first, against the
+ * seller as of now: that is the snapshot the issued document keeps.
+ */
 export async function finalizeDraft(ctx: BillingContext, id: string): Promise<string> {
+  const doc = await loadDocument(ctx, id);
+  if (!doc) throw new BillingInputError("Document not found.");
+  if (doc.status !== "draft") throw new BillingInputError(`${doc.number} has already been issued.`);
+  return saveDocument(ctx, id, { ...inputFromDocument(doc), draft: false }, true);
+}
+
+/**
+ * Rewrite a document's contents. The number stays, so the date has to stay in
+ * the financial year the number was issued for. Changing the number of an
+ * issued document is for owners and admins.
+ */
+export async function updateDocument(
+  ctx: BillingContext,
+  id: string,
+  input: BillingDocumentInput
+): Promise<void> {
+  await saveDocument(ctx, id, input, false);
+}
+
+/** `updateDocument`, returning the number the document ends up with. */
+async function saveDocument(
+  ctx: BillingContext,
+  id: string,
+  input: BillingDocumentInput,
+  onlyDraft: boolean
+): Promise<string> {
+  const gathered = await gather(ctx, input);
+
   return db.transaction(async (tx) => {
     const [doc] = await tx
       .select()
@@ -376,30 +473,7 @@ export async function finalizeDraft(ctx: BillingContext, id: string): Promise<st
       .for("update")
       .limit(1);
     if (!doc) throw new BillingInputError("Document not found.");
-    if (doc.status !== "draft") throw new BillingInputError(`${doc.number} has already been issued.`);
-    return issueDraft(tx, ctx, doc, doc.issueDate);
-  });
-}
-
-/**
- * Rewrite a document's contents. The number stays, so the date has to stay in
- * the financial year the number was issued for.
- */
-export async function updateDocument(
-  ctx: BillingContext,
-  id: string,
-  input: BillingDocumentInput
-): Promise<void> {
-  const prepared = await prepare(ctx, input);
-
-  await db.transaction(async (tx) => {
-    const [doc] = await tx
-      .select()
-      .from(billingDocuments)
-      .where(and(eq(billingDocuments.id, id), eq(billingDocuments.workspaceId, ctx.workspaceId)))
-      .for("update")
-      .limit(1);
-    if (!doc) throw new BillingInputError("Document not found.");
+    if (onlyDraft && doc.status !== "draft") throw new BillingInputError(`${doc.number} has already been issued.`);
     if (doc.status === "cancelled" || doc.status === "converted") {
       throw new BillingInputError(`A ${doc.status} document cannot be edited.`);
     }
@@ -407,6 +481,15 @@ export async function updateDocument(
       throw new BillingInputError("Record payments against a saved invoice from its page.");
     }
     const wasDraft = doc.status === "draft";
+    const renumbers = !wasDraft && !!input.customNumber && input.customNumber !== doc.number;
+    if (renumbers && !ctx.canManage) {
+      throw new BillingPermissionError("Only owners and admins can change the number of an issued document.");
+    }
+    // A draft is printed with the seller as it is today, and issuing one takes
+    // that as its snapshot; an issued document keeps the one it was issued with.
+    const seller = wasDraft ? gathered.seller : keptSeller(doc, gathered.seller);
+    const prepared = prepare(input, gathered, seller, !(wasDraft && input.draft));
+
     // A draft has no number yet, so its date is free to move between years.
     if (!wasDraft && fyOf(input.issueDate) !== doc.fy) {
       throw new BillingInputError(
@@ -442,16 +525,19 @@ export async function updateDocument(
     await tx.delete(billingDocumentLines).where(eq(billingDocumentLines.documentId, id));
     await tx.insert(billingDocumentLines).values(prepared.lines.map((l) => ({ ...l, documentId: id })));
     if (wasDraft && !input.draft) {
-      await issueDraft(tx, ctx, doc, input.issueDate, input.customNumber);
-    } else if (!wasDraft && input.customNumber && input.customNumber !== doc.number) {
-      // Renumbering keeps the old number's place in the series used, so the
-      // gap it leaves is visible rather than handed out again.
+      return issueDraft(tx, ctx, doc, input.issueDate, prepared.settings, input.customNumber);
+    }
+    if (renumbers && input.customNumber) {
+      // The old number stays used, so the gap it leaves is visible rather than
+      // handed out again.
       const docType = doc.docType as BillingDocType;
       const { number, sequence } = await claimCustomNumber(
         tx, ctx, docType, doc.fy, prepared.settings, input.customNumber, doc.id
       );
       await tx.update(billingDocuments).set({ number, sequence }).where(eq(billingDocuments.id, id));
+      return number;
     }
+    return doc.number;
   });
 }
 
@@ -466,148 +552,10 @@ export async function refreshAmountPaid(tx: Tx, documentId: string) {
     .where(eq(billingDocuments.id, documentId));
 }
 
-// --- Reading ------------------------------------------------------------------
-
-type DocumentRow = typeof billingDocuments.$inferSelect;
-
-function iso(value: Date | string | null): string {
-  if (!value) return "";
-  return value instanceof Date ? value.toISOString() : value;
-}
-
-export function toSummary(row: DocumentRow): BillingDocumentSummary {
-  return {
-    id: row.id,
-    docType: row.docType as BillingDocType,
-    status: row.status,
-    number: row.number,
-    fy: row.fy,
-    issueDate: row.issueDate,
-    dueDate: row.dueDate,
-    customerId: row.customerId,
-    customer: row.customer as PartySnapshot,
-    total: row.total,
-    amountPaid: row.amountPaid,
-    taxTotal: row.taxTotal,
-    sourceDocumentId: row.sourceDocumentId,
-    createdAt: iso(row.createdAt),
-  };
-}
-
-export function toPayment(row: typeof billingPayments.$inferSelect): BillingPayment {
-  return {
-    id: row.id,
-    documentId: row.documentId,
-    amount: row.amount,
-    paidOn: row.paidOn,
-    mode: row.mode,
-    reference: row.reference,
-    notes: row.notes,
-    createdAt: iso(row.createdAt),
-  };
-}
-
-export async function findDocumentRow(ctx: BillingContext, id: string) {
-  const [row] = await db
-    .select()
-    .from(billingDocuments)
-    .where(and(eq(billingDocuments.id, id), eq(billingDocuments.workspaceId, ctx.workspaceId)))
-    .limit(1);
-  return row ?? null;
-}
-
-export async function loadDocument(ctx: BillingContext, id: string): Promise<BillingDocument | null> {
-  const row = await findDocumentRow(ctx, id);
-  if (!row) return null;
-
-  const [lines, payments, related, settings] = await Promise.all([
-    db
-      .select()
-      .from(billingDocumentLines)
-      .where(eq(billingDocumentLines.documentId, id))
-      .orderBy(asc(billingDocumentLines.position)),
-    db
-      .select()
-      .from(billingPayments)
-      .where(eq(billingPayments.documentId, id))
-      .orderBy(asc(billingPayments.paidOn), asc(billingPayments.createdAt)),
-    // Both directions of a conversion, in one query.
-    db
-      .select({
-        id: billingDocuments.id,
-        number: billingDocuments.number,
-        sourceDocumentId: billingDocuments.sourceDocumentId,
-      })
-      .from(billingDocuments)
-      .where(
-        and(
-          eq(billingDocuments.workspaceId, ctx.workspaceId),
-          row.sourceDocumentId
-            ? inArray(billingDocuments.id, [row.sourceDocumentId])
-            : eq(billingDocuments.sourceDocumentId, id)
-        )
-      ),
-    loadBillingSettings(ctx.orgId),
-  ]);
-
-  const convertedFrom = row.sourceDocumentId
-    ? related.find((r) => r.id === row.sourceDocumentId) ?? null
-    : null;
-  const convertedTo = !row.sourceDocumentId
-    ? related.find((r) => r.sourceDocumentId === id) ?? null
-    : null;
-
-  return {
-    ...toSummary(row),
-    seller: row.seller as SellerSnapshot,
-    placeOfSupply: row.placeOfSupply,
-    isInterstate: row.isInterstate,
-    reference: row.reference,
-    notes: row.notes,
-    terms: row.terms,
-    subtotal: row.subtotal,
-    discountTotal: row.discountTotal,
-    taxableTotal: row.taxableTotal,
-    cgstTotal: row.cgstTotal,
-    sgstTotal: row.sgstTotal,
-    igstTotal: row.igstTotal,
-    roundOff: row.roundOff,
-    extraDiscount: row.extraDiscount,
-    charges: Array.isArray(row.charges) ? (row.charges as BillingCharge[]) : [],
-    transport: (row.transport as TransportDetails | null) ?? null,
-    signatureUrl: settings.signatureUrl || null,
-    lines: lines.map(
-      (l): BillingLine => ({
-        id: l.id,
-        position: l.position,
-        itemId: l.itemId,
-        name: l.name,
-        description: l.description,
-        hsn: l.hsn,
-        unit: l.unit,
-        quantity: l.quantity,
-        unitPrice: l.unitPrice,
-        priceIncludesTax: l.priceIncludesTax,
-        discountPercent: l.discountPercent,
-        // numeric(6,2) reads back as "18.00"; the rate picker knows it as "18".
-        taxRate: String(Number(l.taxRate)),
-        discountAmount: l.discountAmount,
-        taxableValue: l.taxableValue,
-        cgst: l.cgst,
-        sgst: l.sgst,
-        igst: l.igst,
-        total: l.total,
-      })
-    ),
-    payments: payments.map(toPayment),
-    convertedFrom: convertedFrom ? { id: convertedFrom.id, number: convertedFrom.number } : null,
-    convertedTo: convertedTo ? { id: convertedTo.id, number: convertedTo.number } : null,
-  };
-}
-
 /** Turn a thrown error into the response to send; unexpected ones are logged. */
 export function billingFailure(e: unknown, what: string) {
   if (e instanceof BillingInputError) return billingError(e.message, 400);
+  if (e instanceof BillingPermissionError) return billingError(e.message, 403);
   // Two saves claiming the same typed number at once: the unique index wins.
   const code = (e as { code?: string; cause?: { code?: string } })?.code ?? (e as { cause?: { code?: string } })?.cause?.code;
   if (code === "23505") return billingError("That number was just used. Pick another number.", 409);
