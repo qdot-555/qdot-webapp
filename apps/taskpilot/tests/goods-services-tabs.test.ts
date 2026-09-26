@@ -10,11 +10,22 @@ vi.mock("sonner", () => ({
 
 import GoodsServicesClient from "@/app/catalogue/products-and-services/GoodsServicesClient";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
+import type { CollectionKind } from "@/app/catalogue/products-and-services/collections-store";
+import {
+  installCatalogueServer,
+  seedCollection,
+  seedItems,
+  storedCollection,
+  storedItems,
+} from "./helpers/catalogue-server";
 
-const ITEMS_KEY = "taskpilot:goods-services:v1";
-const CATEGORIES_KEY = "taskpilot:goods-services:categories:v1";
-const GROUPS_KEY = "taskpilot:goods-services:groups:v1";
-const PRICE_LISTS_KEY = "taskpilot:goods-services:price-lists:v1";
+installCatalogueServer();
+
+/** The lists `stored()` can read back from the catalogue server. */
+const ITEMS = "items";
+const CATEGORIES: CollectionKind = "category";
+const GROUPS: CollectionKind = "group";
+const PRICE_LISTS: CollectionKind = "price_list";
 
 function seed(count: number) {
   const records = Array.from({ length: count }, (_, i) => ({
@@ -34,11 +45,11 @@ function seed(count: number) {
     invoiceValue: "118.00",
     total: "118.00",
   }));
-  window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records));
+  return seedItems(records as unknown as GoodsServiceRecord[]);
 }
 
-function stored(key = ITEMS_KEY) {
-  return JSON.parse(window.localStorage.getItem(key) ?? "[]");
+function stored(list: typeof ITEMS | CollectionKind = ITEMS) {
+  return (list === ITEMS ? storedItems() : storedCollection(list)) as any[];
 }
 
 function items(): GoodsServiceRecord[] {
@@ -71,8 +82,8 @@ beforeEach(() => {
 });
 
 describe("the tabs across Products & Services", () => {
-  it("offers all five, counted, and opens on Items", () => {
-    seed(2);
+  it("offers all five, counted, and opens on Items", async () => {
+    await seed(2);
     render(createElement(GoodsServicesClient));
 
     const names = screen.getAllByRole("tab").map((t) => t.textContent);
@@ -86,7 +97,7 @@ describe("the tabs across Products & Services", () => {
 describe("what each tier of access can reach", () => {
   it("shows a viewer the catalogue and none of the buttons that change it", async () => {
     const u = user();
-    seed(2);
+    await seed(2);
     render(
       createElement(GoodsServicesClient, {
         permissions: { view: true, edit: false, purge: false },
@@ -113,11 +124,11 @@ describe("what each tier of access can reach", () => {
 
   it("lets a member restore from the bin but not empty it", async () => {
     const u = user();
-    seed(2);
+    await seed(2);
     // Deleted by someone else; a member arrives to a bin with a row in it.
     const records = items();
     records[0].deletedAt = "2026-02-01T00:00:00.000Z";
-    window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records));
+    await seedItems(records);
 
     render(
       createElement(GoodsServicesClient, {
@@ -140,7 +151,7 @@ describe("what each tier of access can reach", () => {
 describe("the Deleted tab", () => {
   it("takes a deleted item, and gives it back the way it was", async () => {
     const u = user();
-    seed(2);
+    await seed(2);
     render(createElement(GoodsServicesClient));
 
     await deleteItem(u, "Item 1");
@@ -163,7 +174,7 @@ describe("the Deleted tab", () => {
 
   it("removes an item for good only on the second, deliberate delete", async () => {
     const u = user();
-    seed(2);
+    await seed(2);
     render(createElement(GoodsServicesClient));
 
     await deleteItem(u, "Item 1");
@@ -184,7 +195,7 @@ describe("the Deleted tab", () => {
 
   it("empties in one go, and keeps the bin through an unrelated write", async () => {
     const u = user();
-    seed(2);
+    await seed(2);
     render(createElement(GoodsServicesClient));
 
     await deleteItem(u, "Item 1");
@@ -207,7 +218,7 @@ describe("the Deleted tab", () => {
 describe("the Categories tab", () => {
   it("counts the categories items already use, and takes new ones", async () => {
     const u = user();
-    seed(2);
+    await seed(2);
     render(createElement(GoodsServicesClient));
     await openTab(u, "Categories");
 
@@ -219,8 +230,8 @@ describe("the Categories tab", () => {
     await u.type(screen.getByLabelText(/Description/), "Brass valves");
     await u.click(screen.getByRole("button", { name: "Add" }));
 
-    await waitFor(() => expect(stored(CATEGORIES_KEY)).toHaveLength(1));
-    expect(stored(CATEGORIES_KEY)[0]).toMatchObject({
+    await waitFor(() => expect(stored(CATEGORIES)).toHaveLength(1));
+    expect(stored(CATEGORIES)[0]).toMatchObject({
       name: "Valves",
       description: "Brass valves",
     });
@@ -232,13 +243,10 @@ describe("the Categories tab", () => {
 
   it("narrows the list from the search box", async () => {
     const u = user();
-    seed(2);
-    window.localStorage.setItem(
-      CATEGORIES_KEY,
-      JSON.stringify([
-        { id: "c-1", name: "Valves", description: "Brass", createdAt: "2026-01-01" },
-      ])
-    );
+    await seed(2);
+    await seedCollection(CATEGORIES, [
+      { id: "c-1", name: "Valves", description: "Brass", createdAt: "2026-01-01" },
+    ]);
     render(createElement(GoodsServicesClient));
     await openTab(u, "Categories");
 
@@ -250,7 +258,7 @@ describe("the Categories tab", () => {
 
   it("takes the items with it when a category is renamed", async () => {
     const u = user();
-    seed(2);
+    await seed(2);
     render(createElement(GoodsServicesClient));
     await openTab(u, "Categories");
 
@@ -267,7 +275,7 @@ describe("the Categories tab", () => {
 
   it("keeps the items when the category itself is deleted", async () => {
     const u = user();
-    seed(2);
+    await seed(2);
     render(createElement(GoodsServicesClient));
     await openTab(u, "Categories");
 
@@ -286,7 +294,7 @@ describe("the Categories tab", () => {
 describe("the Groups tab", () => {
   it("bundles items, and drops the bundle without touching them", async () => {
     const u = user();
-    seed(2);
+    await seed(2);
     render(createElement(GoodsServicesClient));
     await openTab(u, "Groups");
 
@@ -297,7 +305,7 @@ describe("the Groups tab", () => {
     // A new group opens on its item list — an empty group is no use.
     await u.click(await screen.findByLabelText("Item 1 in Starter kit"));
 
-    await waitFor(() => expect(stored(GROUPS_KEY)[0].itemIds).toEqual(["id-1"]));
+    await waitFor(() => expect(stored(GROUPS)[0].itemIds).toEqual(["id-1"]));
 
     await u.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText("1 item")).toBeTruthy();
@@ -305,7 +313,7 @@ describe("the Groups tab", () => {
     await u.click(screen.getByRole("button", { name: "Delete group Starter kit" }));
     await confirm(u);
 
-    await waitFor(() => expect(stored(GROUPS_KEY)).toHaveLength(0));
+    await waitFor(() => expect(stored(GROUPS)).toHaveLength(0));
     expect(live()).toHaveLength(2);
   });
 });
@@ -313,7 +321,7 @@ describe("the Groups tab", () => {
 describe("the Price Lists tab", () => {
   it("works a rule out against every priced item, leaving the items alone", async () => {
     const u = user();
-    seed(1);
+    await seed(1);
     render(createElement(GoodsServicesClient));
     await openTab(u, "Price Lists");
 
@@ -323,7 +331,7 @@ describe("the Price Lists tab", () => {
     await u.type(screen.getByLabelText("Percent"), "10");
     await u.click(screen.getByRole("button", { name: "Add" }));
 
-    await waitFor(() => expect(stored(PRICE_LISTS_KEY)).toHaveLength(1));
+    await waitFor(() => expect(stored(PRICE_LISTS)).toHaveLength(1));
     expect(await screen.findByText("10% below selling price")).toBeTruthy();
     // 118.00 less a tenth, worked out rather than written back to the item.
     expect(
@@ -334,7 +342,7 @@ describe("the Price Lists tab", () => {
 
   it("says what is wrong instead of saving half a rule", async () => {
     const u = user();
-    seed(1);
+    await seed(1);
     render(createElement(GoodsServicesClient));
     await openTab(u, "Price Lists");
 
@@ -349,6 +357,6 @@ describe("the Price Lists tab", () => {
         "Enter a valid number (up to 2 decimals)"
       )
     );
-    expect(stored(PRICE_LISTS_KEY)).toHaveLength(0);
+    expect(stored(PRICE_LISTS)).toHaveLength(0);
   });
 });

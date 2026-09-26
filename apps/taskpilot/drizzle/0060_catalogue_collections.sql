@@ -1,0 +1,21 @@
+-- Products & Services: categories, groups and price lists, moved out of browser
+-- storage to sit beside the items in "catalogue_entries" (0057).
+-- Additive only: every statement is idempotent so the apply script can be re-run
+-- safely, and nothing existing is altered or dropped.
+
+CREATE TABLE IF NOT EXISTS "catalogue_collections" (
+  "workspace_id" uuid NOT NULL,
+  "id" text NOT NULL,
+  "kind" text NOT NULL CHECK ("kind" IN ('category', 'group', 'price_list')),
+  "org_id" uuid,
+  "position" integer NOT NULL DEFAULT 0,
+  "data" jsonb NOT NULL,
+  "created_by_user_id" uuid,
+  "updated_by_user_id" uuid,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "deleted_at" timestamptz,
+  PRIMARY KEY ("workspace_id", "id")
+);
+CREATE INDEX IF NOT EXISTS "idx_catalogue_collections_workspace_kind"
+  ON "catalogue_collections" ("workspace_id", "kind", "deleted_at");

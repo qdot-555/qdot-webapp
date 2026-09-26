@@ -9,8 +9,10 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
 import { cartRecommendations } from "@/app/marketplace/shop/recommendations";
 import CartClient from "@/app/marketplace/shop/cart/CartClient";
+import { installCatalogueServer, seedItems } from "./helpers/catalogue-server";
 
-const ITEMS_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
+
 const CART_KEY = "taskpilot:marketplace:cart:v1";
 
 interface SeedItem {
@@ -53,8 +55,8 @@ function records(items: SeedItem[]): GoodsServiceRecord[] {
 
 /** A catalogue and a cart, the two things the page reads. */
 function seed(items: SeedItem[], cart: Record<string, number>) {
-  window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records(items)));
   window.localStorage.setItem(CART_KEY, JSON.stringify(cart));
+  return seedItems(records(items));
 }
 
 function cart(): Record<string, number> {
@@ -70,8 +72,8 @@ describe("cart page", () => {
     window.localStorage.clear();
   });
 
-  it("lists what is in the cart with the price and the line total", () => {
-    seed([{ item: "Pipe", total: "800.00", discount: "20" }], { "id-1": 2 });
+  it("lists what is in the cart with the price and the line total", async () => {
+    await seed([{ item: "Pipe", total: "800.00", discount: "20" }], { "id-1": 2 });
     render(createElement(CartClient));
 
     expect(screen.getByRole("heading", { name: "Pipe" })).toBeTruthy();
@@ -81,8 +83,8 @@ describe("cart page", () => {
     expect(screen.getByText("1 item · 2 units")).toBeTruthy();
   });
 
-  it("states the seller's discount without pricing anything off it", () => {
-    seed([{ item: "Pipe", total: "800.00", discount: "20" }], { "id-1": 2 });
+  it("states the seller's discount without pricing anything off it", async () => {
+    await seed([{ item: "Pipe", total: "800.00", discount: "20" }], { "id-1": 2 });
     render(createElement(CartClient));
 
     expect(screen.getByText("Discount on invoice: 20%")).toBeTruthy();
@@ -93,8 +95,8 @@ describe("cart page", () => {
     expect(screen.queryByText(/% off/)).toBeNull();
   });
 
-  it("breaks the total down without claiming a saving", () => {
-    seed([{ item: "Pipe", total: "800.00", discount: "20" }], { "id-1": 1 });
+  it("breaks the total down without claiming a saving", async () => {
+    await seed([{ item: "Pipe", total: "800.00", discount: "20" }], { "id-1": 1 });
     render(createElement(CartClient));
 
     const panel = prices();
@@ -106,16 +108,16 @@ describe("cart page", () => {
     expect(screen.queryByText(/You will save/)).toBeNull();
   });
 
-  it("says nothing about a discount when the seller set none", () => {
-    seed([{ item: "Pipe" }], { "id-1": 1 });
+  it("says nothing about a discount when the seller set none", async () => {
+    await seed([{ item: "Pipe" }], { "id-1": 1 });
     render(createElement(CartClient));
 
     expect(screen.queryByText(/Discount on invoice/)).toBeNull();
     expect(screen.queryByText(/You will save/)).toBeNull();
   });
 
-  it("leads to the checkout, from the panel and from the bar on a phone", () => {
-    seed([{ item: "Pipe" }], { "id-1": 1 });
+  it("leads to the checkout, from the panel and from the bar on a phone", async () => {
+    await seed([{ item: "Pipe" }], { "id-1": 1 });
     render(createElement(CartClient));
 
     const links = screen.getAllByRole("link", { name: "Proceed to pay" });
@@ -127,7 +129,7 @@ describe("cart page", () => {
 
   it("changes a quantity and removes a line", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Pipe" }, { item: "Valve" }], { "id-1": 1, "id-2": 1 });
+    await seed([{ item: "Pipe" }, { item: "Valve" }], { "id-1": 1, "id-2": 1 });
     render(createElement(CartClient));
 
     await user.click(screen.getByLabelText("Increase quantity of Pipe"));
@@ -139,7 +141,7 @@ describe("cart page", () => {
 
   it("offers a cleared cart back instead of asking first", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Pipe" }], { "id-1": 3 });
+    await seed([{ item: "Pipe" }], { "id-1": 3 });
     render(createElement(CartClient));
 
     await user.click(screen.getByRole("button", { name: "Clear cart" }));
@@ -147,8 +149,8 @@ describe("cart page", () => {
     expect(screen.getByText("Your cart is empty")).toBeTruthy();
   });
 
-  it("points back at the shop when there is nothing in the cart", () => {
-    seed([{ item: "Pipe" }], {});
+  it("points back at the shop when there is nothing in the cart", async () => {
+    await seed([{ item: "Pipe" }], {});
     render(createElement(CartClient));
 
     expect(screen.getByText("Your cart is empty")).toBeTruthy();
@@ -159,8 +161,8 @@ describe("cart page", () => {
     expect(screen.queryByRole("link", { name: "Proceed to pay" })).toBeNull();
   });
 
-  it("suggests other items, never the ones already in the cart", () => {
-    seed(
+  it("suggests other items, never the ones already in the cart", async () => {
+    await seed(
       [
         { item: "Pipe" },
         { item: "Valve", category: "Valves" },
@@ -177,8 +179,8 @@ describe("cart page", () => {
     expect(strip.queryByRole("heading", { name: "Pipe" })).toBeNull();
   });
 
-  it("drops a line whose item the seller has since deleted", () => {
-    seed([{ item: "Pipe" }], { "id-1": 1, "gone": 4 });
+  it("drops a line whose item the seller has since deleted", async () => {
+    await seed([{ item: "Pipe" }], { "id-1": 1, "gone": 4 });
     render(createElement(CartClient));
 
     expect(screen.getByText("1 item · 1 unit")).toBeTruthy();

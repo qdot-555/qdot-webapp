@@ -1,0 +1,130 @@
+import { z } from "zod";
+import { TAX_RATE_VALUES } from "@/lib/tax-rates";
+import { isGstStateCode } from "./gst-states";
+import { PAYMENT_MODES } from "./types";
+
+/**
+ * A real calendar date as YYYY-MM-DD. The shape alone would let "2026-02-30"
+ * through to Postgres, which refuses it with a 500; reading it back through a
+ * Date and comparing catches every day or month that does not exist.
+ */
+export function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Enter a valid date")
+  .refine(isIsoDate, "That date does not exist. Check the day and month.");
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .max(max, `Use ${max} characters or less`)
+    .optional()
+    .nullable()
+    .transform((v) => (v?.trim() ? v.trim() : null));
+
+export const billingLineSchema = z.object({
+  itemId: z.string().max(100).optional().nullable(),
+  name: z.string().trim().min(1, "Every line needs an item name").max(200),
+  description: optionalText(1000),
+  hsn: z
+    .string()
+    .trim()
+    .max(8)
+    .optional()
+    .nullable()
+    .refine((v) => !v || /^[0-9]{4,8}$/.test(v), "HSN/SAC must be 4–8 digits"),
+  unit: optionalText(20),
+  quantity: z
+    .string()
+    .regex(/^\d{1,7}(\.\d{1,3})?$/, "Quantity can have up to 3 decimals")
+    .refine((v) => Number(v) > 0, "Quantity must be more than zero"),
+  unitPrice: z.string().regex(/^\d{1,10}(\.\d{1,2})?$/, "Enter a valid price"),
+  priceIncludesTax: z.boolean(),
+  discountPercent: z
+    .string()
+    .regex(/^\d{1,3}(\.\d{1,2})?$/, "Enter a valid discount")
+    .refine((v) => Number(v) <= 100, "Discount cannot be more than 100%"),
+  taxRate: z.string().refine((v) => TAX_RATE_VALUES.includes(v), "Pick a tax rate"),
+});
+
+export const billingPaymentInputSchema = z.object({
+  amount: z
+    .string()
+    .regex(/^\d{1,12}(\.\d{1,2})?$/, "Enter a valid amount")
+    .refine((v) => Number(v) > 0, "Amount must be more than zero"),
+  paidOn: isoDate,
+  mode: z.enum(PAYMENT_MODES.map((m) => m.value) as [string, ...string[]]),
+  reference: optionalText(100),
+  notes: optionalText(500),
+});
+
+export type BillingPaymentInput = z.infer<typeof billingPaymentInputSchema>;
+
+const amount = z.string().regex(/^\d{1,12}(\.\d{1,2})?$/, "Enter a valid amount");
+
+export const billingChargeSchema = z.object({
+  name: z.string().trim().min(1, "Name the charge, like Shipping").max(60),
+  amount: amount.refine((v) => Number(v) > 0, "A charge must be more than zero"),
+  taxRate: z.string().refine((v) => TAX_RATE_VALUES.includes(v), "Pick a tax rate"),
+});
+
+const optionalCode = (max: number, pattern: RegExp, message: string) =>
+  optionalText(max).refine((v) => !v || pattern.test(v), message);
+
+export const transportSchema = z.object({
+  ewayBillNumber: optionalCode(12, /^\d{12}$/, "An e-way bill number is 12 digits"),
+  ewayBillDate: isoDate.optional().nullable().or(z.literal("")).transform((v) => v || null),
+  vehicleNumber: optionalText(15).transform((v) => (v ? v.toUpperCase().replace(/\s+/g, "") : null)),
+  transporterName: optionalText(100),
+  transporterId: optionalCode(15, /^[0-9A-Za-z]{15}$/, "A transporter ID is 15 characters, like a GSTIN"),
+  distanceKm: optionalCode(4, /^\d{1,4}$/, "Distance is in whole kilometres"),
+});
+
+/** A number typed by hand instead of the next one in the series. */
+export const customNumberSchema = z
+  .string()
+  .trim()
+  .max(40, "Use 40 characters or less")
+  .regex(/^[A-Za-z0-9][A-Za-z0-9/_.-]*$/, "Letters, numbers and / - _ . only")
+  .refine((v) => !v.toUpperCase().startsWith("DRAFT-"), "That prefix is kept for drafts");
+
+export const billingDocumentInputSchema = z
+  .object({
+    customerId: z.string().uuid("Pick a customer"),
+    issueDate: isoDate,
+    dueDate: isoDate.optional().nullable(),
+    placeOfSupply: z.string().refine(isGstStateCode, "Pick the place of supply"),
+    reference: optionalText(100),
+    notes: optionalText(1000),
+    terms: optionalText(2000),
+    lines: z.array(billingLineSchema).min(1, "Add at least one item").max(200),
+    charges: z.array(billingChargeSchema).max(10, "Up to 10 additional charges").optional().default([]),
+    /** An amount off the whole bill, after tax. */
+    extraDiscount: amount.optional().default("0"),
+    transport: transportSchema.optional().nullable(),
+    /** Leave empty to take the next number in the series. */
+    customNumber: customNumberSchema.optional().nullable().or(z.literal("")).transform((v) => v || null),
+    /** Save without taking a number; it is numbered when issued. */
+    draft: z.boolean().optional(),
+    /** Money received as the invoice is created. New invoices only. */
+    payment: billingPaymentInputSchema.optional().nullable(),
+  })
+  .refine((d) => !d.dueDate || d.dueDate >= d.issueDate, {
+    message: "The due date cannot be before the document date",
+    path: ["dueDate"],
+  })
+  .refine((d) => !d.payment || d.payment.paidOn >= d.issueDate, {
+    message: "The payment date cannot be before the invoice date",
+    path: ["payment", "paidOn"],
+  })
+  .refine((d) => !(d.payment && d.draft), {
+    message: "A draft cannot take a payment. Save the invoice first.",
+    path: ["payment"],
+  });
+
+export type BillingDocumentInput = z.infer<typeof billingDocumentInputSchema>;

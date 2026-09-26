@@ -3,6 +3,20 @@
  */
 
 export const API = {
+  BILLING_DOCUMENTS: "/api/billing/documents",
+  BILLING_DOCUMENT: (id: string) => `/api/billing/documents/${id}`,
+  BILLING_DOCUMENT_ACTIONS: (id: string) => `/api/billing/documents/${id}/actions`,
+  BILLING_DOCUMENT_CONVERT: (id: string) => `/api/billing/documents/${id}/convert`,
+  BILLING_DOCUMENT_PAYMENTS: (id: string) => `/api/billing/documents/${id}/payments`,
+  BILLING_PAYMENTS: "/api/billing/payments",
+  BILLING_PAYMENT: (id: string) => `/api/billing/payments/${id}`,
+  BILLING_SUMMARY: "/api/billing/summary",
+  BILLING_SETTINGS: "/api/billing/settings",
+  BILLING_ITEMS: "/api/billing/items",
+  CATALOGUE_ITEMS: "/api/catalogue/entries",
+  CATALOGUE_ITEMS_BATCH: "/api/catalogue/entries/batch",
+  CATALOGUE_COLLECTIONS: "/api/catalogue/collections",
+  CATALOGUE_COLLECTIONS_BATCH: "/api/catalogue/collections/batch",
   PROFILE: "/api/profile",
   PROFILE_MEDIA: "/api/profile/media",
   PROFILE_IDENTITY_VERIFICATION_START: "/api/profile/identity-verification/start",

@@ -1,0 +1,396 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ChevronLeft, ChevronRight, Eye, IndianRupee, MoreHorizontal, Plus, Search, Send } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import { formatCurrency } from "@/lib/format-currency";
+import { toPaise, formatPaise } from "@/lib/billing/calc";
+import { currentIndianFyKey } from "@/lib/fy/indian";
+import {
+  DOC_TYPE_LABEL,
+  balanceDue,
+  paymentModeLabel,
+  type BillingDocType,
+  type BillingDocumentSummary,
+} from "@/lib/billing/types";
+import { DocumentPreviewDialog } from "./DocumentPreviewDialog";
+import { RecordPaymentDialog } from "./RecordPaymentDialog";
+import { StatusBadge } from "./StatusBadge";
+import { formatDate } from "./format";
+import { useBillingDocuments, useBillingSettings, type DocumentCounts } from "./hooks";
+
+const TABS: Record<BillingDocType, { value: string; label: string; count: keyof DocumentCounts }[]> = {
+  invoice: [
+    { value: "", label: "All", count: "all" },
+    { value: "unpaid", label: "Pending", count: "unpaid" },
+    { value: "partial", label: "Partially paid", count: "partial" },
+    { value: "overdue", label: "Overdue", count: "overdue" },
+    { value: "paid", label: "Paid", count: "paid" },
+    { value: "cancelled", label: "Cancelled", count: "cancelled" },
+    { value: "draft", label: "Drafts", count: "draft" },
+  ],
+  quotation: [
+    { value: "", label: "All", count: "all" },
+    { value: "open", label: "Open", count: "open" },
+    { value: "converted", label: "Converted", count: "converted" },
+    { value: "declined", label: "Declined", count: "declined" },
+    { value: "cancelled", label: "Cancelled", count: "cancelled" },
+    { value: "draft", label: "Drafts", count: "draft" },
+  ],
+};
+
+const PAGE_SIZE = 25;
+
+/** The most rows the documents API returns for one list. */
+const ROW_LIMIT = 500;
+
+/** The current year and the three before it, newest first. */
+function fyOptions() {
+  const start = Number(currentIndianFyKey().slice(0, 4));
+  return [0, 1, 2, 3].map((back) => {
+    const y = start - back;
+    return `${y}-${String((y + 1) % 100).padStart(2, "0")}`;
+  });
+}
+
+function timeAgo(iso: string) {
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const mins = Math.floor(ms / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} day${days === 1 ? "" : "s"} ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} month${months === 1 ? "" : "s"} ago`;
+  const years = Math.floor(days / 365);
+  return `${years} year${years === 1 ? "" : "s"} ago`;
+}
+
+export function DocumentList({ type }: { type: BillingDocType }) {
+  const router = useRouter();
+  const params = useSearchParams();
+  const status = params.get("status") ?? "";
+  const [q, setQ] = useState(params.get("q") ?? "");
+  const [debouncedQ, setDebouncedQ] = useState(q);
+  const [fy, setFy] = useState(currentIndianFyKey());
+  const [pageWanted, setPage] = useState(0);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [paying, setPaying] = useState<BillingDocumentSummary | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  // A new filter starts from the first page.
+  const filterKey = `${status}|${debouncedQ}|${fy}`;
+  const [pageFor, setPageFor] = useState(filterKey);
+  if (pageFor !== filterKey) {
+    setPageFor(filterKey);
+    setPage(0);
+  }
+
+  const { data, isLoading, error } = useBillingDocuments(type, {
+    status: status || undefined,
+    q: debouncedQ || undefined,
+    fy: fy || undefined,
+  });
+  const canEdit = useBillingSettings().data?.canEdit ?? false;
+
+  const base = type === "invoice" ? "/billing/invoices" : "/billing/quotations";
+  const label = DOC_TYPE_LABEL[type];
+  const isInvoice = type === "invoice";
+  const documents = data?.documents ?? [];
+  const counts = data?.counts ?? {};
+
+  const live = documents.filter((d) => d.status !== "cancelled" && d.status !== "draft");
+  const totalP = live.reduce((acc, d) => acc + toPaise(d.total), 0);
+  const paidP = live.reduce((acc, d) => acc + Math.min(toPaise(d.amountPaid), toPaise(d.total)), 0);
+  const pendingP = live.reduce((acc, d) => acc + toPaise(balanceDue(d)), 0);
+
+  const pages = Math.max(1, Math.ceil(documents.length / PAGE_SIZE));
+  // Rows can leave the list under a page (paid off, cancelled): stay on the
+  // last page there is rather than an empty one past the end.
+  const page = Math.min(pageWanted, pages - 1);
+  const shown = documents.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+
+  // The API returns the latest ROW_LIMIT; the tab count is over all of them.
+  const tabCount = counts[TABS[type].find((t) => t.value === status)?.count ?? "all"];
+  const truncated = documents.length >= ROW_LIMIT && tabCount !== undefined && tabCount > documents.length;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">{isInvoice ? "Sales" : "Quotations"}</h2>
+        <div className="flex gap-2">
+          <Button variant="outline" asChild>
+            <Link href="/billing/settings">Document settings</Link>
+          </Button>
+          <Button asChild>
+            <Link href={`${base}/new`}>
+              <Plus className="mr-1.5 h-4 w-4" /> Create {label.toLowerCase()}
+            </Link>
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex gap-1 overflow-x-auto border-b">
+        {TABS[type].map((tab) => {
+          const n = counts[tab.count];
+          return (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => router.replace(tab.value ? `${base}?status=${tab.value}` : base)}
+              className={cn(
+                "-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors",
+                status === tab.value
+                  ? "border-primary font-medium text-primary"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {tab.label}
+              {n !== undefined && (
+                <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[11px] tabular-nums">{n}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative min-w-[14rem] flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search by transaction, customer, phone, GSTIN…"
+            className="pl-8"
+            aria-label="Search"
+          />
+        </div>
+        <select
+          aria-label="Financial year"
+          className="h-9 rounded-md border bg-background px-2 text-sm"
+          value={fy}
+          onChange={(e) => setFy(e.target.value)}
+        >
+          {fyOptions().map((k) => (
+            <option key={k} value={k}>
+              FY {k.slice(2)}
+            </option>
+          ))}
+          <option value="">All years</option>
+        </select>
+      </div>
+
+      {error ? (
+        <p className="text-sm text-destructive">{(error as Error).message}</p>
+      ) : isLoading ? (
+        <Skeleton className="h-64 rounded-xl" />
+      ) : documents.length > 0 ? (
+        <div className="overflow-x-auto rounded-xl border bg-card">
+          <table className="w-full text-sm">
+            <thead className="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
+              <tr>
+                <th className="px-4 py-2.5 text-right font-medium">Amount</th>
+                <th className="px-4 py-2.5 font-medium">Status</th>
+                {isInvoice && <th className="px-4 py-2.5 font-medium">Mode</th>}
+                <th className="px-4 py-2.5 font-medium">{isInvoice ? "Bill #" : "Quote #"}</th>
+                <th className="px-4 py-2.5 font-medium">Customer</th>
+                <th className="px-4 py-2.5 font-medium">Date</th>
+                <th className="px-4 py-2.5 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {shown.map((d) => {
+                const due = balanceDue(d);
+                const payable = isInvoice && canEdit && d.status === "active" && Number(due) > 0;
+                const draft = d.status === "draft";
+                return (
+                  <tr key={d.id} className="hover:bg-muted/30">
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                      <div className="font-medium tabular-nums">{formatCurrency(d.total)}</div>
+                      {isInvoice && d.status === "active" && Number(due) > 0 && Number(due) < Number(d.total) && (
+                        <div className="text-xs text-red-600 tabular-nums">{formatCurrency(due)} pending</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <StatusBadge doc={d} />
+                    </td>
+                    {isInvoice && (
+                      <td className="px-4 py-2.5 text-muted-foreground">
+                        {d.lastPaymentMode ? paymentModeLabel(d.lastPaymentMode) : "—"}
+                      </td>
+                    )}
+                    <td className="whitespace-nowrap px-4 py-2.5 font-medium">
+                      <Link href={`${base}/${d.id}`} className="text-primary hover:underline">
+                        {draft ? "Draft" : d.number}
+                      </Link>
+                    </td>
+                    <td className="max-w-[16rem] px-4 py-2.5">
+                      <div className="truncate">{d.customer?.name}</div>
+                      <div className="truncate text-xs text-muted-foreground">
+                        {d.customer?.phone || d.customer?.gstin || ""}
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5">
+                      <div>{formatDate(d.issueDate)}</div>
+                      <div className="text-xs text-muted-foreground">{timeAgo(d.createdAt)}</div>
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                      {payable && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Record payment for ${d.number}`}
+                          title="Record payment"
+                          onClick={() => setPaying(d)}
+                        >
+                          <IndianRupee className="h-4 w-4 text-emerald-600" />
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`View ${d.number}`}
+                        title="View"
+                        onClick={() => setPreviewId(d.id)}
+                      >
+                        <Eye className="h-4 w-4" />
+                      </Button>
+                      {!draft && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Send ${d.number}`}
+                          title="Send by email or WhatsApp"
+                          onClick={() => setPreviewId(d.id)}
+                        >
+                          <Send className="h-4 w-4" />
+                        </Button>
+                      )}
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon" aria-label="More actions">
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem asChild>
+                            <Link href={`${base}/${d.id}`}>Open</Link>
+                          </DropdownMenuItem>
+                          {canEdit && (draft || d.status === "active" || d.status === "open" || d.status === "declined") && (
+                            <DropdownMenuItem asChild>
+                              <Link href={`${base}/${d.id}/edit`}>Edit</Link>
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem asChild>
+                            <Link href={`${base}/${d.id}?print=1`}>Print / PDF</Link>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-2.5 text-sm">
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-muted-foreground">
+              <span>
+                Total <strong className="text-foreground tabular-nums">{formatCurrency(formatPaise(totalP))}</strong>
+              </span>
+              {isInvoice && (
+                <>
+                  <span title="Money received against these invoices">
+                    Paid{" "}
+                    <strong className="text-emerald-700 tabular-nums dark:text-emerald-400">
+                      {formatCurrency(formatPaise(paidP))}
+                    </strong>
+                  </span>
+                  <span>
+                    Pending{" "}
+                    <strong className="text-red-600 tabular-nums">{formatCurrency(formatPaise(pendingP))}</strong>
+                  </span>
+                </>
+              )}
+            </div>
+            {pages > 1 && (
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Previous page"
+                  disabled={page === 0}
+                  onClick={() => setPage(page - 1)}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <span className="tabular-nums">
+                  {page + 1}/{pages}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Next page"
+                  disabled={page >= pages - 1}
+                  onClick={() => setPage(page + 1)}
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+          </div>
+          {truncated && (
+            <p className="border-t px-4 py-2 text-xs text-muted-foreground">
+              Showing the latest {documents.length} of {tabCount}; the totals are for these. Narrow by year or
+              search to see older ones.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-dashed p-10 text-center">
+          <p className="font-medium">No {label.toLowerCase()}s here</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {status || debouncedQ
+              ? "Try another filter."
+              : fy
+                ? `Nothing in FY ${fy} yet. Pick another year, or create one.`
+                : `Create your first ${label.toLowerCase()} to see it here.`}
+          </p>
+        </div>
+      )}
+
+      <DocumentPreviewDialog
+        id={previewId}
+        open={!!previewId}
+        onOpenChange={(o) => !o && setPreviewId(null)}
+        canEdit={canEdit}
+      />
+      {paying && (
+        <RecordPaymentDialog
+          key={`${paying.id}:${paying.amountPaid}`}
+          doc={paying}
+          open
+          onOpenChange={(o) => !o && setPaying(null)}
+        />
+      )}
+    </div>
+  );
+}

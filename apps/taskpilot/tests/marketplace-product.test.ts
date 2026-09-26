@@ -20,8 +20,10 @@ import {
   plainText,
 } from "@/app/marketplace/shop/item-text";
 import ProductClient from "@/app/marketplace/shop/[id]/ProductClient";
+import { installCatalogueServer, seedItems } from "./helpers/catalogue-server";
 
-const ITEMS_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
+
 const CART_KEY = "taskpilot:marketplace:cart:v1";
 
 interface SeedItem {
@@ -74,7 +76,7 @@ function records(items: SeedItem[]) {
 
 /** Put a catalogue in the store the product page reads from. */
 function seed(items: SeedItem[]) {
-  window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records(items)));
+  return seedItems(records(items));
 }
 
 /** Two pictures for one item, named so a thumbnail can be picked out by label. */
@@ -257,8 +259,8 @@ describe("product page", () => {
     window.localStorage.clear();
   });
 
-  it("shows the item named by the id in the address", () => {
-    seed([{ item: "Desktop" }, { item: "Ear phone" }]);
+  it("shows the item named by the id in the address", async () => {
+    await seed([{ item: "Desktop" }, { item: "Ear phone" }]);
     render(createElement(ProductClient, { id: "id-2" }));
 
     expect(
@@ -267,8 +269,8 @@ describe("product page", () => {
     expect(screen.queryByRole("heading", { level: 1, name: "Desktop" })).toBeNull();
   });
 
-  it("breaks down what a unit costs", () => {
-    seed([{ item: "Desktop", primaryUnit: "PCS" }]);
+  it("breaks down what a unit costs", async () => {
+    await seed([{ item: "Desktop", primaryUnit: "PCS" }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     // The headline price and the invoice value are the same figure.
@@ -281,8 +283,8 @@ describe("product page", () => {
     expect(screen.getByText("₹18.00")).toBeTruthy();
   });
 
-  it("keeps a discount out of the figures that add up", () => {
-    seed([{ item: "Desktop", discount: "10", discountMode: "percentage" }]);
+  it("keeps a discount out of the figures that add up", async () => {
+    await seed([{ item: "Desktop", discount: "10", discountMode: "percentage" }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     // Nothing takes the discount off the cart, so it belongs with the item's
@@ -295,8 +297,8 @@ describe("product page", () => {
     expect(screen.getAllByText("₹118.00")).toHaveLength(2);
   });
 
-  it("lists the seller's codes and the description", () => {
-    seed([
+  it("lists the seller's codes and the description", async () => {
+    await seed([
       {
         item: "Desktop",
         barcode: "8901234",
@@ -313,7 +315,7 @@ describe("product page", () => {
 
   it("adds to the cart, then counts up from the stepper", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }]);
+    await seed([{ item: "Desktop" }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     await user.click(screen.getByLabelText("Add Desktop to cart"));
@@ -328,16 +330,16 @@ describe("product page", () => {
     expect(screen.getByText("2 in cart")).toBeTruthy();
   });
 
-  it("offers no add button on an item the seller never priced", () => {
-    seed([{ item: "Custom job", unpriced: true }]);
+  it("offers no add button on an item the seller never priced", async () => {
+    await seed([{ item: "Custom job", unpriced: true }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     expect(screen.queryByLabelText("Add Custom job to cart")).toBeNull();
     expect(screen.getByText(/has not put a price on this one/)).toBeTruthy();
   });
 
-  it("suggests other items below, and links each to its own page", () => {
-    seed([{ item: "Desktop" }, { item: "Ear phone" }]);
+  it("suggests other items below, and links each to its own page", async () => {
+    await seed([{ item: "Desktop" }, { item: "Ear phone" }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     const strip = within(
@@ -350,8 +352,8 @@ describe("product page", () => {
     expect(strip.queryByRole("link", { name: "Desktop" })).toBeNull();
   });
 
-  it("leaves the strip out when there is nothing else to suggest", () => {
-    seed([{ item: "Desktop" }]);
+  it("leaves the strip out when there is nothing else to suggest", async () => {
+    await seed([{ item: "Desktop" }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     expect(screen.queryByText("You might also like")).toBeNull();
@@ -359,15 +361,15 @@ describe("product page", () => {
 
   it("adds a suggested item to the cart without leaving the page", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }, { item: "Ear phone" }]);
+    await seed([{ item: "Desktop" }, { item: "Ear phone" }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     await user.click(screen.getByLabelText("Add Ear phone to cart"));
     await waitFor(() => expect(cart()).toEqual({ "id-2": 1 }));
   });
 
-  it("says so, kindly, when the id names nothing", () => {
-    seed([{ item: "Desktop" }]);
+  it("says so, kindly, when the id names nothing", async () => {
+    await seed([{ item: "Desktop" }]);
     render(createElement(ProductClient, { id: "id-does-not-exist" }));
 
     expect(screen.getByText("This item is not here")).toBeTruthy();
@@ -379,16 +381,16 @@ describe("product page", () => {
     ).toBe("/marketplace/shop");
   });
 
-  it("will not sell an item the seller took out of the shop", () => {
-    seed([{ item: "Draft item", showInOnlineStore: false }]);
+  it("will not sell an item the seller took out of the shop", async () => {
+    await seed([{ item: "Draft item", showInOnlineStore: false }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     expect(screen.getByText("Draft item is not on sale")).toBeTruthy();
     expect(screen.queryByLabelText("Add Draft item to cart")).toBeNull();
   });
 
-  it("gives a way back to the shop and the marketplace", () => {
-    seed([{ item: "Desktop" }]);
+  it("gives a way back to the shop and the marketplace", async () => {
+    await seed([{ item: "Desktop" }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
@@ -402,7 +404,7 @@ describe("product page", () => {
 
   it("starts a followed suggestion on its own first picture", async () => {
     const user = userEvent.setup();
-    seed([
+    await seed([
       { item: "Desktop", media: pics("desk") },
       { item: "Ear phone", media: pics("ear") },
     ]);
@@ -431,7 +433,7 @@ describe("product page", () => {
       configurable: true,
     });
 
-    seed([{ item: "Desktop" }]);
+    await seed([{ item: "Desktop" }]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     await user.click(screen.getByRole("button", { name: /Copy link/ }));

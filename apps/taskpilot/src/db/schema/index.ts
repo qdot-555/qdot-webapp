@@ -29,3 +29,5 @@ export * from "./doc-register";
 export * from "./task-settings";
 export * from "./vendors";
 export * from "./employee-profiles";
+export * from "./billing";
+export * from "./catalogue-collections";

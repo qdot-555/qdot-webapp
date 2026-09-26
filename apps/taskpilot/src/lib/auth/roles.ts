@@ -39,3 +39,19 @@ export function canAccessFileExplorer(role: OrgMembershipRole): boolean {
 export function canManageCustomers(role: OrgMembershipRole): boolean {
   return role === "owner" || role === "admin";
 }
+
+/**
+ * True if the role may create and edit invoices, quotations and payments.
+ * Viewers can open billing but not change it.
+ */
+export function canEditBilling(role: OrgMembershipRole): boolean {
+  return role !== "viewer";
+}
+
+/**
+ * True if the role may do what cannot be quietly undone in billing: cancel an
+ * invoice, delete a recorded payment, and change billing settings.
+ */
+export function canManageBilling(role: OrgMembershipRole): boolean {
+  return role === "owner" || role === "admin";
+}

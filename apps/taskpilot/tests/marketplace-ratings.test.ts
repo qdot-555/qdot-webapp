@@ -24,8 +24,10 @@ import { cancelOrder } from "@/app/marketplace/shop/orders-store";
 import { canCancel, isCancelled, orderStatus } from "@/app/marketplace/shop/orders";
 import OrderClient from "@/app/marketplace/shop/orders/[orderId]/OrderClient";
 import ProductClient from "@/app/marketplace/shop/[id]/ProductClient";
+import { installCatalogueServer, seedItems } from "./helpers/catalogue-server";
 
-const ITEMS_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
+
 const ORDERS_KEY = "taskpilot:marketplace:orders:v1";
 const RATINGS_KEY = "taskpilot:marketplace:ratings:v1";
 
@@ -380,9 +382,9 @@ describe("cancelling from the order page", () => {
 });
 
 describe("ratings on the product page", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     window.localStorage.clear();
-    window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records()));
+    await seedItems(records());
   });
 
   it("shows no stars at all, and says why, until a buyer has rated it", () => {
