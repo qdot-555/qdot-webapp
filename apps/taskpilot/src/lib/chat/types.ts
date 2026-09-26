@@ -10,6 +10,7 @@ export interface InboxThread {
   updatedAt: string;
   unread: boolean;
   preview: string | null;
+  archived: boolean;
   participants: Array<{
     userId: string;
     participantKind: ParticipantKind;

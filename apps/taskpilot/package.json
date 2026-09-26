@@ -35,6 +35,8 @@
     "db:apply-invitation-archive": "tsx scripts/apply-migration-0051.ts",
     "db:apply-assistant": "tsx scripts/apply-migration-0055.ts",
     "db:apply-org-chat": "tsx scripts/apply-migration-0056.ts",
+    "db:apply-org-chat-lifecycle": "tsx scripts/apply-migration-0057.ts",
+    "db:apply-org-chat-presence": "tsx scripts/apply-migration-0058.ts",
     "files:backfill-all": "tsx scripts/backfill-file-explorer.ts"
   },
   "dependencies": {

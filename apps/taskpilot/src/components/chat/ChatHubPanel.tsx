@@ -7,24 +7,56 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  Archive,
   ArrowLeft,
   Check,
   Headphones,
+  Inbox,
   MessageCircle,
+  MoreVertical,
+  PanelRight,
   Plus,
   SendHorizontal,
+  Trash2,
   Users,
   UsersRound,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { cn } from "@/lib/utils";
 import type { ChatKind, InboxThread } from "@/lib/chat/types";
 import {
+  DELETED_MESSAGE_LABEL,
+  presenceLabel,
+  presenceStatus,
+  visibleInboxThreads,
+} from "@/lib/chat/rules";
+import { CHAT_VIEW_LABEL } from "@/lib/chat/view-mode";
+import { useOrgChatPresence } from "@/lib/chat/use-org-chat-presence";
+import { useOrgChatRealtime } from "@/lib/chat/use-org-chat-realtime";
+import {
   ChatAvatar,
   ChatEmptyState,
+  ChatLoader,
   ChatSearchField,
+  DatePill,
+  DestinationCard,
   FIELD_CLASS,
   FilterChip,
   KindBadge,
@@ -32,10 +64,15 @@ import {
   SectionLabel,
   ThreadListSkeleton,
   UnreadDot,
+  ViewModeSwitch,
   avatarTone,
+  chatFrameClass,
   initials,
   kindMeta,
+  readChatViewMode,
   safePhotoUrl,
+  writeChatViewMode,
+  type ChatViewMode,
 } from "@/components/chat/chat-ui";
 
 type Filter = "all" | ChatKind;
@@ -62,7 +99,12 @@ interface MessageRow {
   body: string;
   createdAt: string;
   displayName: string | null;
+  avatarUrl?: string | null;
+  deletedAt?: string | null;
 }
+
+type InboxTab = "active" | "archived";
+type ConfirmKind = null | "hide" | "archive" | "unarchive" | { deleteMessage: string };
 
 interface ChatHubPanelProps {
   id: string;
@@ -76,7 +118,8 @@ interface ChatHubPanelProps {
   initialThreadId?: string | null;
   members: MemberOption[];
   /** Stable — load teammates only when compose needs them / cache miss. */
-  onNeedMembers: (force?: boolean) => void;
+  onNeedMembers: (force?: boolean) => Promise<boolean>;
+  membersError?: string | null;
   onUnreadChange?: (count: number) => void;
   /** Personal workspace — show switch-org empty state. */
   noOrg?: boolean;
@@ -135,6 +178,49 @@ function formatBubbleTime(iso: string): string {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+function formatDayPill(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const label = d.toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+  });
+  if (sameDay) return `Today, ${label}`;
+  return label;
+}
+
+function dayKey(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function peerOnline(
+  thread: InboxThread,
+  currentUserId: string,
+  onlineUserIds: ReadonlySet<string>
+): boolean {
+  return thread.participants.some(
+    (p) => p.userId !== currentUserId && onlineUserIds.has(p.userId)
+  );
+}
+
+function peerPresence(
+  thread: InboxThread,
+  currentUserId: string,
+  onlineUserIds: ReadonlySet<string>,
+  ready: boolean
+) {
+  return presenceStatus(
+    ready,
+    peerOnline(thread, currentUserId, onlineUserIds)
+  );
+}
+
 const MAX_BOX_HEIGHT = 120;
 
 function grow(box: HTMLTextAreaElement | null) {
@@ -143,10 +229,56 @@ function grow(box: HTMLTextAreaElement | null) {
   box.style.height = `${Math.min(box.scrollHeight, MAX_BOX_HEIGHT)}px`;
 }
 
+function confirmCopy(
+  confirm: Exclude<ConfirmKind, null>,
+  isPortal: boolean
+): { title: string; body: string; action: string; destructive: boolean } {
+  if (confirm === "archive") {
+    return {
+      title: "Archive chat",
+      body: isPortal
+        ? "Archive this chat? You can find it under Archived. Your team will still have this conversation."
+        : "Archive this chat? You can find it under Archived. The other person still has it.",
+      action: "Archive",
+      destructive: false,
+    };
+  }
+  if (confirm === "unarchive") {
+    return {
+      title: "Unarchive chat",
+      body: "Move this chat back to your inbox?",
+      action: "Unarchive",
+      destructive: false,
+    };
+  }
+  if (confirm === "hide") {
+    return {
+      title: "Remove from inbox",
+      body: isPortal
+        ? "Remove from your inbox only. Your team will still have this conversation. You may not find it again."
+        : "Remove from your inbox only. The other person still has it. You may not find it again.",
+      action: "Remove",
+      destructive: true,
+    };
+  }
+  return {
+    title: "Delete message",
+    body: "Everyone will see “Message deleted.” This cannot be undone.",
+    action: "Delete",
+    destructive: true,
+  };
+}
+
 function sameMessages(a: MessageRow[], b: MessageRow[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i]!.id !== b[i]!.id || a[i]!.body !== b[i]!.body) return false;
+    if (
+      a[i]!.id !== b[i]!.id ||
+      a[i]!.body !== b[i]!.body ||
+      a[i]!.deletedAt !== b[i]!.deletedAt
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -163,11 +295,21 @@ export default function ChatHubPanel({
   initialThreadId,
   members,
   onNeedMembers,
+  membersError = null,
   onUnreadChange,
   noOrg = false,
 }: ChatHubPanelProps) {
   const [filter, setFilter] = useState<Filter>("all");
-  const [threads, setThreads] = useState<InboxThread[]>([]);
+  const [inboxTab, setInboxTab] = useState<InboxTab>("active");
+  const [confirm, setConfirm] = useState<ConfirmKind>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [activeThreads, setActiveThreads] = useState<InboxThread[]>([]);
+  const [archivedThreads, setArchivedThreads] = useState<InboxThread[]>([]);
+  const [kindLists, setKindLists] = useState<{
+    active: Partial<Record<ChatKind, InboxThread[]>>;
+    archived: Partial<Record<ChatKind, InboxThread[]>>;
+  }>({ active: {}, archived: {} });
   const [loading, setLoading] = useState(false);
   const [listQuery, setListQuery] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -183,7 +325,13 @@ export default function ChatHubPanel({
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [messagesLoading, setMessagesLoading] = useState(false);
+  const [showDetails, setShowDetails] = useState(true);
+  const [viewMode, setViewMode] = useState<ChatViewMode>("expanded");
+  const [modeLabel, setModeLabel] = useState<string | null>(null);
+  const [bannerHidden, setBannerHidden] = useState(false);
+  const [switchingTitle, setSwitchingTitle] = useState<string | null>(null);
   const transcript = useRef<HTMLDivElement>(null);
+  const modeTimer = useRef<number | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const drafts = useRef<Record<string, string>>({});
@@ -203,19 +351,26 @@ export default function ChatHubPanel({
       inboxAbort.current?.abort();
       const ac = new AbortController();
       inboxAbort.current = ac;
+      const tab = inboxTab;
       if (!opts?.silent) setLoading(true);
       try {
         const qs = new URLSearchParams();
         if (orgId && !isPortal) qs.set("orgId", orgId);
         if (isPortal) qs.set("portal", "1");
-        if (filter !== "all") qs.set("kind", filter);
+        if (tab === "archived") qs.set("archived", "1");
         const res = await fetch(`/api/chat/threads?${qs}`, { signal: ac.signal });
-        if (res.status === 401) return;
+        if (ac.signal.aborted) return;
+        if (res.status === 401) {
+          if (!opts?.silent) setError("Your session expired. Sign in again.");
+          return;
+        }
         if (!res.ok) throw new Error("Failed to load");
         const data = (await res.json()) as { threads?: InboxThread[] };
+        if (ac.signal.aborted || inboxAbort.current !== ac) return;
         const next = data.threads ?? [];
-        setThreads(next);
-        if (filter === "all") {
+        if (tab === "archived") setArchivedThreads(next);
+        else setActiveThreads(next);
+        if (tab === "active") {
           onUnreadChangeRef.current?.(next.filter((t) => t.unread).length);
         }
       } catch (e) {
@@ -225,27 +380,70 @@ export default function ChatHubPanel({
         if (inboxAbort.current === ac) {
           inboxAbort.current = null;
         }
-        if (!opts?.silent) setLoading(false);
+        if (!opts?.silent && inboxAbort.current === null) setLoading(false);
       }
     },
-    [orgId, filter, isPortal]
+    [orgId, isPortal, inboxTab]
   );
 
-  const loadMessages = useCallback(async (threadId: string, opts?: { initial?: boolean }) => {
+  const loadKindInbox = useCallback(
+    async (kind: ChatKind, tab: InboxTab) => {
+      try {
+        const qs = new URLSearchParams();
+        if (orgId && !isPortal) qs.set("orgId", orgId);
+        if (isPortal) qs.set("portal", "1");
+        if (tab === "archived") qs.set("archived", "1");
+        qs.set("kind", kind);
+        const res = await fetch(`/api/chat/threads?${qs}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as { threads?: InboxThread[] };
+        const next = data.threads ?? [];
+        setKindLists((prev) => ({
+          ...prev,
+          [tab]: { ...prev[tab], [kind]: next },
+        }));
+      } catch {
+        /* keep the client-filtered fallback */
+      }
+    },
+    [orgId, isPortal]
+  );
+
+  const loadMessages = useCallback(async (
+    threadId: string,
+    opts?: { initial?: boolean; silent?: boolean }
+  ) => {
     messagesAbort.current?.abort();
     const ac = new AbortController();
     messagesAbort.current = ac;
     try {
-      const res = await fetch(`/api/chat/threads/${threadId}/messages`, {
-        signal: ac.signal,
-      });
+      const qs = new URLSearchParams();
+      if (opts?.initial) qs.set("markRead", "1");
+      const q = qs.toString();
+      const res = await fetch(
+        `/api/chat/threads/${threadId}/messages${q ? `?${q}` : ""}`,
+        { signal: ac.signal }
+      );
+      if (res.status === 401) {
+        if (opts?.initial) setError("Your session expired. Sign in again.");
+        return;
+      }
       if (!res.ok) {
         if (opts?.initial) setError("Couldn’t load this chat");
         return;
       }
-      const data = (await res.json()) as { messages?: MessageRow[] };
+      const data = (await res.json()) as {
+        messages?: MessageRow[];
+        hasMore?: boolean;
+        thread?: { archived?: boolean };
+      };
+      if (ac.signal.aborted || messagesAbort.current !== ac) return;
       const next = data.messages ?? [];
       setMessages((prev) => (sameMessages(prev, next) ? prev : next));
+      setHasMore(!!data.hasMore);
+      if (data.thread?.archived && inboxTab !== "archived") {
+        setInboxTab("archived");
+      }
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
     } finally {
@@ -254,7 +452,7 @@ export default function ChatHubPanel({
         setMessagesLoading(false);
       }
     }
-  }, []);
+  }, [inboxTab]);
 
   const loadCustomers = useCallback(async (force = false) => {
     if (!orgId) return;
@@ -262,20 +460,50 @@ export default function ChatHubPanel({
     setLoadingPeople(true);
     try {
       const res = await fetch(`/api/chat/customers?orgId=${orgId}`);
-      if (res.ok) {
-        const data = (await res.json()) as { customers?: CustomerOption[] };
-        setCustomers(data.customers ?? []);
-        customersLoadedFor.current = orgId;
+      if (!res.ok) {
+        setError("Couldn’t load customers. Try again.");
+        return;
       }
+      const data = (await res.json()) as { customers?: CustomerOption[] };
+      setCustomers(data.customers ?? []);
+      customersLoadedFor.current = orgId;
+    } catch {
+      setError("Couldn’t load customers. Try again.");
     } finally {
       setLoadingPeople(false);
     }
   }, [orgId]);
 
+  const refreshLive = useCallback(() => {
+    void loadInbox({ silent: true });
+    if (activeId) void loadMessages(activeId, { silent: true });
+  }, [loadInbox, loadMessages, activeId]);
+
+  const { live } = useOrgChatRealtime({
+    enabled: open && !noOrg,
+    threadId: activeId,
+    onSignal: refreshLive,
+  });
+
+  const { onlineUserIds, ready: presenceReady } = useOrgChatPresence({
+    enabled: !noOrg,
+    orgId,
+    userId: currentUserId,
+    portal: isPortal,
+  });
+
+  const tabThreads = inboxTab === "archived" ? archivedThreads : activeThreads;
+  const threads =
+    filter === "all"
+      ? tabThreads
+      : (kindLists[inboxTab][filter] ??
+        visibleInboxThreads(tabThreads, inboxTab, filter));
+
   useEffect(() => {
     if (!open || noOrg) return;
     void loadInbox();
-    const t = window.setInterval(() => void loadInbox({ silent: true }), 10_000);
+    const interval = live ? 30_000 : 10_000;
+    const t = window.setInterval(() => void loadInbox({ silent: true }), interval);
     function onFocus() {
       void loadInbox({ silent: true });
     }
@@ -284,7 +512,12 @@ export default function ChatHubPanel({
       window.clearInterval(t);
       window.removeEventListener("focus", onFocus);
     };
-  }, [open, loadInbox, noOrg]);
+  }, [open, loadInbox, noOrg, live]);
+
+  useEffect(() => {
+    if (!open || noOrg || filter === "all") return;
+    void loadKindInbox(filter, inboxTab);
+  }, [open, noOrg, filter, inboxTab, loadKindInbox]);
 
   useEffect(() => {
     if (!open || noOrg || !canCreate || isPortal || !orgId) return;
@@ -294,8 +527,14 @@ export default function ChatHubPanel({
 
   useEffect(() => {
     if (initialThreadId && open) {
-      setActiveId(initialThreadId);
       setCompose(null);
+      setPeopleQuery("");
+      setConfirm(null);
+      setMessages([]);
+      setHasMore(false);
+      setMessagesLoading(true);
+      setDraft(drafts.current[initialThreadId] ?? "");
+      setActiveId(initialThreadId);
     }
   }, [initialThreadId, open]);
 
@@ -306,7 +545,8 @@ export default function ChatHubPanel({
     setMessages([]);
     setDraft(drafts.current[threadId] ?? "");
     void loadMessages(threadId, { initial: true });
-    const t = window.setInterval(() => void loadMessages(threadId), 3_000);
+    const interval = live ? 30_000 : 3_000;
+    const t = window.setInterval(() => void loadMessages(threadId), interval);
     function onFocus() {
       void loadMessages(threadId);
     }
@@ -315,7 +555,7 @@ export default function ChatHubPanel({
       window.clearInterval(t);
       window.removeEventListener("focus", onFocus);
     };
-  }, [open, activeId, loadMessages]);
+  }, [open, activeId, loadMessages, live]);
 
   useEffect(() => {
     const el = transcript.current;
@@ -347,8 +587,12 @@ export default function ChatHubPanel({
       if (e.key === "Escape") {
         e.preventDefault();
         if (activeId || compose) {
+          messagesAbort.current?.abort();
           setActiveId(null);
           setCompose(null);
+          setMessages([]);
+          setHasMore(false);
+          setMessagesLoading(false);
           setPeopleQuery("");
         } else {
           onClose();
@@ -386,28 +630,54 @@ export default function ChatHubPanel({
   }, [open, activeId, compose]);
 
   useEffect(() => {
-    if (!open || !mobile) return;
+    setViewMode(readChatViewMode());
+    return () => {
+      if (modeTimer.current) window.clearTimeout(modeTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!messagesLoading) setSwitchingTitle(null);
+  }, [messagesLoading]);
+
+  useEffect(() => {
+    setBannerHidden(false);
+  }, [modeLabel, switchingTitle]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!mobile && viewMode === "compact") return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prev;
     };
-  }, [open, mobile]);
+  }, [open, mobile, viewMode]);
 
-  const activeThread = useMemo(
-    () => threads.find((t) => t.id === activeId) ?? null,
-    [threads, activeId]
-  );
+  const activeThread = useMemo(() => {
+    const pools = [
+      activeThreads,
+      archivedThreads,
+      ...Object.values(kindLists.active),
+      ...Object.values(kindLists.archived),
+    ];
+    for (const list of pools) {
+      const found = list?.find((t) => t.id === activeId);
+      if (found) return found;
+    }
+    return null;
+  }, [activeThreads, archivedThreads, kindLists, activeId]);
 
   const filteredThreads = useMemo(() => {
+    const scoped = visibleInboxThreads(threads, inboxTab, filter);
     const q = listQuery.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter((t) => {
+    if (!q) return scoped;
+    return scoped.filter((t) => {
       const title = threadTitle(t, currentUserId).toLowerCase();
       const preview = (t.preview || "").toLowerCase();
       return title.includes(q) || preview.includes(q);
     });
-  }, [threads, listQuery, currentUserId]);
+  }, [threads, listQuery, currentUserId, inboxTab, filter]);
 
   const teammateList = useMemo(() => {
     const q = peopleQuery.trim().toLowerCase();
@@ -437,6 +707,20 @@ export default function ChatHubPanel({
       .sort((a, b) => a.customerName.localeCompare(b.customerName));
   }, [customers, peopleQuery]);
 
+  const messageGroups = useMemo(() => {
+    const groups: { key: string; label: string; items: MessageRow[] }[] = [];
+    for (const m of messages) {
+      const key = dayKey(m.createdAt);
+      const last = groups[groups.length - 1];
+      if (!last || last.key !== key) {
+        groups.push({ key, label: formatDayPill(m.createdAt), items: [m] });
+      } else {
+        last.items.push(m);
+      }
+    }
+    return groups;
+  }, [messages]);
+
   async function send() {
     if (!activeId || !draft.trim() || sending) return;
     setSending(true);
@@ -447,6 +731,10 @@ export default function ChatHubPanel({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ body: draft }),
       });
+      if (res.status === 401) {
+        setError("Your session expired. Sign in again.");
+        return;
+      }
       if (!res.ok) throw new Error("send failed");
       setDraft("");
       if (activeId) drafts.current[activeId] = "";
@@ -459,14 +747,53 @@ export default function ChatHubPanel({
     }
   }
 
+  function changeViewMode(next: ChatViewMode) {
+    if (next === viewMode) return;
+    setViewMode(next);
+    writeChatViewMode(next);
+    setModeLabel(`Switching view to ${CHAT_VIEW_LABEL[next]}…`);
+    setBannerHidden(false);
+    if (modeTimer.current) window.clearTimeout(modeTimer.current);
+    modeTimer.current = window.setTimeout(() => setModeLabel(null), 700);
+  }
+
+  function openThread(threadId: string) {
+    setCompose(null);
+    setPeopleQuery("");
+    setError(null);
+    setConfirm(null);
+    if (threadId !== activeId) {
+      const next =
+        activeThreads.find((t) => t.id === threadId) ??
+        archivedThreads.find((t) => t.id === threadId);
+      setSwitchingTitle(next ? threadTitle(next, currentUserId) : "chat");
+      setMessages([]);
+      setHasMore(false);
+      setMessagesLoading(true);
+      setDraft(drafts.current[threadId] ?? "");
+    }
+    setActiveId(threadId);
+  }
+
+  function openComposeMenu() {
+    setCompose("menu");
+    setPickUserIds([]);
+    setGroupTitle("");
+    setPeopleQuery("");
+    setError(null);
+    setConfirm(null);
+  }
+
   async function openCompose(kind: ChatKind) {
     setCompose(kind);
     setPickUserIds([]);
     setGroupTitle("");
     setPeopleQuery("");
     setError(null);
+    setConfirm(null);
     if (kind === "dm" || kind === "group") {
-      onNeedMembers(true);
+      const ok = await onNeedMembers(true);
+      if (!ok) setError("Couldn’t load teammates. Try again.");
     }
     if (kind === "customer") {
       await loadCustomers(true);
@@ -492,10 +819,8 @@ export default function ChatHubPanel({
         setError(data.error ?? "Couldn’t start chat");
         return;
       }
-      setCompose(null);
-      setPeopleQuery("");
       await loadInbox({ silent: true });
-      setActiveId(data.thread.id);
+      openThread(data.thread.id);
     } catch {
       setError("Couldn’t start chat");
     } finally {
@@ -522,10 +847,8 @@ export default function ChatHubPanel({
         setError(data.error ?? "Couldn’t start chat");
         return;
       }
-      setCompose(null);
-      setPeopleQuery("");
       await loadInbox({ silent: true });
-      setActiveId(data.thread.id);
+      openThread(data.thread.id);
     } catch {
       setError("Couldn’t start chat");
     } finally {
@@ -561,10 +884,8 @@ export default function ChatHubPanel({
         setError(data.error ?? "Couldn’t create group");
         return;
       }
-      setCompose(null);
-      setPeopleQuery("");
       await loadInbox({ silent: true });
-      setActiveId(data.thread.id);
+      openThread(data.thread.id);
     } catch {
       setError("Couldn’t create group");
     } finally {
@@ -573,11 +894,109 @@ export default function ChatHubPanel({
   }
 
   function goBack() {
+    messagesAbort.current?.abort();
     setActiveId(null);
     setCompose(null);
+    setMessages([]);
+    setHasMore(false);
+    setMessagesLoading(false);
     setPeopleQuery("");
     setError(null);
+    setConfirm(null);
     void loadInbox();
+  }
+
+  async function loadEarlier() {
+    const first = messages[0];
+    const threadId = activeId;
+    if (!threadId || !first || loadingEarlier || !hasMore) return;
+    setLoadingEarlier(true);
+    try {
+      const res = await fetch(
+        `/api/chat/threads/${threadId}/messages?before=${first.id}`
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        messages?: MessageRow[];
+        hasMore?: boolean;
+      };
+      if (activeId !== threadId) return;
+      const older = data.messages ?? [];
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...older.filter((m) => !seen.has(m.id)), ...prev];
+      });
+      setHasMore(!!data.hasMore);
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }
+
+  async function archiveThread(archived: boolean) {
+    if (!activeId) return;
+    const res = await fetch(`/api/chat/threads/${activeId}/archive`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ archived }),
+    });
+    if (!res.ok) {
+      setError("Couldn’t update this chat");
+      return;
+    }
+    setConfirm(null);
+    if (activeId) {
+      setActiveThreads((prev) => prev.filter((t) => t.id !== activeId));
+      setArchivedThreads((prev) => prev.filter((t) => t.id !== activeId));
+      setKindLists({ active: {}, archived: {} });
+    }
+    goBack();
+  }
+
+  async function hideThread() {
+    if (!activeId) return;
+    const threadId = activeId;
+    const res = await fetch(`/api/chat/threads/${threadId}/hide`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hidden: true }),
+    });
+    if (!res.ok) {
+      setError("Couldn’t remove this chat");
+      return;
+    }
+    setConfirm(null);
+    setActiveThreads((prev) => prev.filter((t) => t.id !== threadId));
+    setArchivedThreads((prev) => prev.filter((t) => t.id !== threadId));
+    setKindLists({ active: {}, archived: {} });
+    goBack();
+    toast("Removed from your inbox", {
+      duration: 10_000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          void fetch(`/api/chat/threads/${threadId}/hide`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ hidden: false }),
+          }).then(() => void loadInbox());
+        },
+      },
+    });
+  }
+
+  async function deleteOwnMessage(messageId: string) {
+    if (!activeId) return;
+    const res = await fetch(
+      `/api/chat/threads/${activeId}/messages/${messageId}`,
+      { method: "DELETE" }
+    );
+    if (!res.ok) {
+      setError("Couldn’t delete message");
+      return;
+    }
+    setConfirm(null);
+    await loadMessages(activeId, { silent: true });
+    await loadInbox({ silent: true });
   }
 
   if (!open) return null;
@@ -612,6 +1031,14 @@ export default function ChatHubPanel({
     : activeThread
       ? [
           kindMeta(activeThread.kind).label,
+          presenceLabel(
+            peerPresence(
+              activeThread,
+              currentUserId,
+              onlineUserIds,
+              presenceReady
+            )
+          ),
           activeThread.participants.length > 2
             ? `${activeThread.participants.length} people`
             : null,
@@ -624,10 +1051,21 @@ export default function ChatHubPanel({
 
   const inThread = !!activeId && !compose;
   const inCompose = !!compose;
+  const split = !mobile && viewMode !== "compact";
+  const showRail = split || (!inThread && !inCompose);
+  const peer = activeThread?.participants.find((p) => p.userId !== currentUserId);
+  const transitionLabel = modeLabel
+    ? modeLabel
+    : switchingTitle
+      ? `Switching to ${switchingTitle}…`
+      : null;
+  const showTransition = !!transitionLabel && !bannerHidden;
+  const showBackdrop = mobile || viewMode === "expanded";
+  const confirmPrompt = confirm ? confirmCopy(confirm, isPortal) : null;
 
   return (
     <>
-      {mobile && (
+      {showBackdrop && (
         <button
           type="button"
           aria-label="Close messages"
@@ -642,13 +1080,12 @@ export default function ChatHubPanel({
         aria-modal="true"
         aria-labelledby={titleId}
         data-chat-hub="open"
+        data-chat-view={viewMode}
         className={cn(
           "fixed z-[100] flex flex-col overflow-hidden border border-border bg-card text-card-foreground shadow-[var(--elevation-3)]",
-          "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95 motion-safe:duration-200",
+          "motion-safe:transition-[width,height,inset,border-radius] motion-safe:duration-300 motion-safe:ease-out",
           "motion-reduce:animate-none",
-          mobile
-            ? "inset-x-0 bottom-0 h-[min(85dvh,720px)] rounded-t-2xl pb-[env(safe-area-inset-bottom)]"
-            : "bottom-6 right-5 h-[min(640px,calc(100dvh-5.5rem))] w-[min(400px,calc(100vw-1.5rem))] rounded-2xl"
+          chatFrameClass(viewMode, mobile)
         )}
       >
         {mobile && (
@@ -657,8 +1094,8 @@ export default function ChatHubPanel({
             aria-hidden
           />
         )}
-        <header className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2.5">
-          {(inThread || inCompose) && (
+        <header className="flex shrink-0 items-center gap-2 border-b border-border/70 bg-card/80 px-3 py-2.5">
+          {((inThread || inCompose) && !split) && (
             <Button
               type="button"
               variant="ghost"
@@ -670,15 +1107,19 @@ export default function ChatHubPanel({
               <ArrowLeft className="h-5 w-5" />
             </Button>
           )}
-          {inThread && activeThread ? (
+          {inThread && activeThread && !split ? (
             <ChatAvatar
               label={threadAvatarLabel(activeThread, currentUserId)}
               src={threadAvatarSrc(activeThread, currentUserId)}
               tone={avatarTone(activeThread.kind)}
               size="sm"
+              online={
+                presenceReady &&
+                peerOnline(activeThread, currentUserId, onlineUserIds)
+              }
             />
           ) : (
-            <span className="ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <span className="ml-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
               <MessageCircle className="h-4 w-4" aria-hidden />
             </span>
           )}
@@ -687,24 +1128,88 @@ export default function ChatHubPanel({
               id={titleId}
               className="truncate font-[family-name:var(--font-display)] text-[15px] font-semibold leading-tight text-foreground"
             >
-              {headerTitle}
+              {split && !inCompose ? "Messages" : headerTitle}
             </h2>
             <p className="truncate text-xs text-muted-foreground">
-              {headerSubtitle}
+              {split && !inCompose
+                ? isPortal
+                  ? "Support with your team"
+                  : "Teammates and customers"
+                : headerSubtitle}
             </p>
           </div>
-          {!inThread && !inCompose && canCreate && !isPortal && (
+          {split && canCreate && !isPortal && (
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-full"
+              onClick={openComposeMenu}
+            >
+              <Plus className="h-4 w-4" />
+              New chat
+            </Button>
+          )}
+          {inThread && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-9 w-9 text-muted-foreground hover:text-foreground"
+                  aria-label="Chat actions"
+                >
+                  <MoreVertical className="h-5 w-5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                {inboxTab === "archived" ? (
+                  <DropdownMenuItem onClick={() => setConfirm("unarchive")}>
+                    <Inbox className="h-4 w-4" />
+                    Unarchive
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem onClick={() => setConfirm("archive")}>
+                    <Archive className="h-4 w-4" />
+                    {isPortal ? "Archive chat" : "Archive"}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={() => setConfirm("hide")}>
+                  <Trash2 className="h-4 w-4" />
+                  {isPortal ? "Remove from inbox" : "Remove from your inbox"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {inThread && split && viewMode === "fullscreen" && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 text-muted-foreground"
+              aria-label={showDetails ? "Hide contact details" : "Show contact details"}
+              onClick={() => setShowDetails((v) => !v)}
+            >
+              <PanelRight className="h-4 w-4" />
+            </Button>
+          )}
+          {!inThread && !inCompose && !split && canCreate && !isPortal && (
             <Button
               type="button"
               variant="ghost"
               size="icon"
               className="h-9 w-9 text-primary hover:bg-primary/10 hover:text-primary"
               aria-label="New chat"
-              onClick={() => setCompose("menu")}
+              onClick={openComposeMenu}
             >
               <Plus className="h-5 w-5" />
             </Button>
           )}
+          <ViewModeSwitch
+            mode={viewMode}
+            onChange={changeViewMode}
+            labeled={split && !mobile}
+          />
           <Button
             type="button"
             variant="ghost"
@@ -717,17 +1222,66 @@ export default function ChatHubPanel({
           </Button>
         </header>
 
-        {error && (
+        {showTransition && transitionLabel && viewMode === "compact" && (
+          <ChatLoader
+            label={transitionLabel}
+            onDismiss={messagesLoading ? undefined : () => setBannerHidden(true)}
+          />
+        )}
+
+        {(error || membersError) && (
           <p
             role="alert"
             className="border-b border-destructive/20 bg-destructive/10 px-3 py-2 text-xs text-destructive"
           >
-            {error}
+            {error || membersError}
           </p>
         )}
 
-        {!inThread && !inCompose && (
-          <div className="flex min-h-0 flex-1 flex-col bg-card">
+        {confirm && confirmPrompt && (
+          <Dialog open onOpenChange={(open) => !open && setConfirm(null)}>
+            <DialogContent
+              overlayClassName="z-[110]"
+              className="z-[110] sm:max-w-md"
+              showCloseButton={false}
+            >
+              <DialogHeader>
+                <DialogTitle>{confirmPrompt.title}</DialogTitle>
+                <DialogDescription>{confirmPrompt.body}</DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setConfirm(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant={confirmPrompt.destructive ? "destructive" : "default"}
+                  onClick={() => {
+                    if (confirm === "archive") void archiveThread(true);
+                    else if (confirm === "unarchive") void archiveThread(false);
+                    else if (confirm === "hide") void hideThread();
+                    else if (typeof confirm === "object") {
+                      void deleteOwnMessage(confirm.deleteMessage);
+                    }
+                  }}
+                >
+                  {confirmPrompt.action}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
+
+        <div className={cn("flex min-h-0 flex-1", split ? "flex-row" : "flex-col")}>
+        {showRail && (
+          <div className={cn(
+            "flex min-h-0 flex-col bg-card",
+            split && "w-[300px] shrink-0 border-r border-border/70"
+          )}>
             {noOrg ? (
               <ChatEmptyState
                 title="Switch to an organization"
@@ -735,15 +1289,52 @@ export default function ChatHubPanel({
               />
             ) : (
               <>
+                <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    Conversations
+                    {filteredThreads.length > 0 ? ` · ${filteredThreads.length}` : ""}
+                  </p>
+                  <div
+                    className="flex gap-1"
+                    role="tablist"
+                    aria-label="Inbox"
+                  >
+                    <FilterChip
+                      active={inboxTab === "active"}
+                      onClick={() => {
+                        setInboxTab("active");
+                        if (activeThreads.length === 0) setLoading(true);
+                      }}
+                    >
+                      Inbox
+                    </FilterChip>
+                    <FilterChip
+                      active={inboxTab === "archived"}
+                      onClick={() => {
+                        setInboxTab("archived");
+                        if (archivedThreads.length === 0) setLoading(true);
+                      }}
+                    >
+                      Archived
+                    </FilterChip>
+                  </div>
+                </div>
+
                 <ChatSearchField
                   id={searchId}
                   value={listQuery}
                   onChange={setListQuery}
                   label="Search chats"
-                  placeholder="Search chats…"
+                  placeholder="Search chats, people…"
                 />
+                {inboxTab === "archived" && (
+                  <p className="px-3 pb-2 text-[11px] text-muted-foreground">
+                    New messages stay here and show as unread. Archive does not
+                    hide the chat from the other person.
+                  </p>
+                )}
 
-                {!isPortal && (
+                {!isPortal && inboxTab === "active" && (
                   <div
                     className="flex gap-1 overflow-x-auto px-3 pb-2"
                     role="tablist"
@@ -774,19 +1365,27 @@ export default function ChatHubPanel({
                         title={
                           listQuery
                             ? "No chats match your search"
-                            : isPortal
-                              ? "No support chats yet"
-                              : filter === "dm"
-                                ? "No internal chats yet"
-                                : filter === "customer"
-                                  ? "No customer chats yet"
-                                  : filter === "group"
-                                    ? "No groups yet"
-                                    : "No chats yet"
+                            : inboxTab === "archived"
+                              ? isPortal
+                                ? "No archived support chats"
+                                : "No archived chats"
+                              : isPortal
+                                ? "No support chats yet"
+                                : filter === "dm"
+                                  ? "No internal chats yet"
+                                  : filter === "customer"
+                                    ? "No customer chats yet"
+                                    : filter === "group"
+                                      ? "No groups yet"
+                                      : "No chats yet"
                         }
                         body={
-                          isPortal
-                            ? "Your team will start a conversation when they need you."
+                          inboxTab === "archived"
+                            ? isPortal
+                              ? "Archive a support chat to tidy this list. Your team will still have it."
+                              : "Archive to tidy your inbox. The other person still has it."
+                            : isPortal
+                              ? "Your team will start a conversation when they need you."
                             : canCreate
                               ? "Use New chat to message a teammate, a customer, or start a group."
                               : "You’ll see conversations you’re part of here."
@@ -799,9 +1398,10 @@ export default function ChatHubPanel({
                     <li key={t.id}>
                       <button
                         type="button"
-                        onClick={() => setActiveId(t.id)}
+                        onClick={() => openThread(t.id)}
                         className={cn(
                           ROW_CLASS,
+                          activeId === t.id && "bg-primary/10 ring-1 ring-primary/20",
                           t.unread &&
                             "bg-primary/10 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-primary relative"
                         )}
@@ -810,6 +1410,10 @@ export default function ChatHubPanel({
                           label={threadAvatarLabel(t, currentUserId)}
                           src={threadAvatarSrc(t, currentUserId)}
                           tone={avatarTone(t.kind)}
+                          online={
+                            presenceReady &&
+                            peerOnline(t, currentUserId, onlineUserIds)
+                          }
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline gap-2">
@@ -849,54 +1453,113 @@ export default function ChatHubPanel({
           </div>
         )}
 
+        {(inCompose || inThread || split) && (
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background/30">
+        {showTransition && transitionLabel && viewMode !== "compact" && (
+          <ChatLoader variant="pill" label={transitionLabel} />
+        )}
+        {split && inThread && activeThread && (
+          <div className="flex shrink-0 items-center gap-3 border-b border-border/70 px-4 py-3">
+            <ChatAvatar
+              label={threadAvatarLabel(activeThread, currentUserId)}
+              src={threadAvatarSrc(activeThread, currentUserId)}
+              tone={avatarTone(activeThread.kind)}
+              size="md"
+              online={
+                presenceReady &&
+                peerOnline(activeThread, currentUserId, onlineUserIds)
+              }
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <p className="truncate font-[family-name:var(--font-display)] text-sm font-semibold">
+                  {threadTitle(activeThread, currentUserId)}
+                </p>
+                <KindBadge kind={activeThread.kind} />
+              </div>
+              <p className="truncate text-xs text-muted-foreground">
+                {headerSubtitle}
+              </p>
+            </div>
+          </div>
+        )}
+        {split && !inThread && !inCompose && (
+          <ChatEmptyState
+            title="Select a conversation"
+            body="Pick a chat from the inbox, or start a new one."
+          />
+        )}
         {compose === "menu" && (
-          <div className="flex min-h-0 flex-1 flex-col bg-card">
-            <p className="px-4 py-3 text-xs text-muted-foreground">
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-6">
+            <div className={cn(split && "mx-auto w-full max-w-lg")}>
+            <h3 className="font-[family-name:var(--font-display)] text-lg font-semibold">
+              New conversation
+            </h3>
+            <p className="mb-4 mt-1 text-sm text-muted-foreground">
               Choose who you want to message
             </p>
-            <button
-              type="button"
-              onClick={() => void openCompose("dm")}
-              className={ROW_CLASS}
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-800 dark:text-emerald-200">
-                <Users className="h-5 w-5" aria-hidden />
-              </span>
-              <div>
-                <p className="text-sm font-medium">Internal</p>
-                <p className="text-xs text-muted-foreground">Message a teammate</p>
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => void openCompose("customer")}
-              className={ROW_CLASS}
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200">
-                <Headphones className="h-5 w-5" aria-hidden />
-              </span>
-              <div>
-                <p className="text-sm font-medium">Customer</p>
-                <p className="text-xs text-muted-foreground">
-                  Support chat with a portal customer
+            <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+              Select destination type
+            </p>
+            <div className="space-y-2">
+              <DestinationCard
+                icon={Users}
+                tone="bg-emerald-500/15 text-emerald-700 dark:text-emerald-200"
+                title="Internal"
+                badge="Direct"
+                body="Message a teammate"
+                onClick={() => void openCompose("dm")}
+              />
+              <DestinationCard
+                icon={Headphones}
+                tone="bg-amber-500/15 text-amber-800 dark:text-amber-200"
+                title="Customer"
+                badge="Support"
+                body="Support chat with a portal customer"
+                onClick={() => void openCompose("customer")}
+              />
+              <DestinationCard
+                icon={UsersRound}
+                tone="bg-violet-500/15 text-violet-800 dark:text-violet-200"
+                title="New group"
+                badge="Channel"
+                body="Chat with multiple teammates"
+                onClick={() => void openCompose("group")}
+              />
+            </div>
+            {teammateList.length > 0 && (
+              <div className="mt-6">
+                <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                  Quick message
                 </p>
+                <div className="flex flex-wrap gap-3">
+                  {teammateList.slice(0, 4).map((m) => {
+                    const label = m.displayName || m.email || "Member";
+                    return (
+                      <button
+                        key={m.userId}
+                        type="button"
+                        disabled={creating}
+                        onClick={() => void startDm(m.userId)}
+                        className="flex flex-col items-center gap-1.5"
+                      >
+                        <ChatAvatar
+                          label={initials(label)}
+                          src={m.avatarUrl}
+                          tone={avatarTone("person")}
+                          size="sm"
+                          online={presenceReady && onlineUserIds.has(m.userId)}
+                        />
+                        <span className="max-w-16 truncate text-[10px] text-muted-foreground">
+                          {label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => void openCompose("group")}
-              className={ROW_CLASS}
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-violet-500/20 text-violet-800 dark:text-violet-200">
-                <UsersRound className="h-5 w-5" aria-hidden />
-              </span>
-              <div>
-                <p className="text-sm font-medium">New group</p>
-                <p className="text-xs text-muted-foreground">
-                  Chat with multiple teammates
-                </p>
-              </div>
-            </button>
+            )}
+            </div>
           </div>
         )}
 
@@ -963,6 +1626,7 @@ export default function ChatHubPanel({
                           label={initials(label)}
                           src={m.avatarUrl}
                           tone={avatarTone("person")}
+                          online={presenceReady && onlineUserIds.has(m.userId)}
                         />
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[15px] font-medium">{label}</p>
@@ -1014,6 +1678,11 @@ export default function ChatHubPanel({
                           label={initials(c.customerName, "C")}
                           src={c.avatarUrl}
                           tone={avatarTone("customer")}
+                          online={
+                            presenceReady &&
+                            !!c.userId &&
+                            onlineUserIds.has(c.userId)
+                          }
                         />
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[15px] font-medium">
@@ -1059,6 +1728,7 @@ export default function ChatHubPanel({
                           label={initials(label)}
                           src={m.avatarUrl}
                           tone={avatarTone("person")}
+                          online={presenceReady && onlineUserIds.has(m.userId)}
                         />
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[15px] font-medium">{label}</p>
@@ -1103,15 +1773,27 @@ export default function ChatHubPanel({
         )}
 
         {inThread && (
-          <div className="flex min-h-0 flex-1 flex-col bg-muted">
+          <div className="flex min-h-0 flex-1 flex-col">
             <div
               ref={transcript}
-              className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3 py-3"
+              className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-4 py-4"
             >
+              {hasMore && messages.length > 0 && (
+                <div className="flex justify-center pb-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    loading={loadingEarlier}
+                    onClick={() => void loadEarlier()}
+                  >
+                    Load earlier
+                  </Button>
+                </div>
+              )}
               {messagesLoading && messages.length === 0 && (
-                <div className="space-y-2 py-4" aria-busy="true" aria-label="Loading messages">
-                  <div className="h-10 w-2/3 rounded-2xl bg-card motion-safe:animate-pulse motion-reduce:animate-none" />
-                  <div className="ml-auto h-10 w-1/2 rounded-2xl bg-card motion-safe:animate-pulse motion-reduce:animate-none" />
+                <div className="py-4" aria-busy="true" aria-label="Loading messages">
+                  <ChatLoader variant="skeleton" label="Loading messages" />
                 </div>
               )}
               {!messagesLoading && messages.length === 0 && (
@@ -1119,38 +1801,83 @@ export default function ChatHubPanel({
                   Say hello — messages appear here.
                 </p>
               )}
-              {messages.map((m) => {
-                const mine = m.authorUserId === currentUserId;
-                return (
-                  <div
-                    key={m.id}
-                    className={cn("flex", mine ? "justify-end" : "justify-start")}
-                  >
-                    <div
-                      className={cn(
-                        "max-w-[82%] px-3 py-2 text-[14px] leading-snug",
-                        mine
-                          ? "rounded-2xl rounded-br-md bg-primary/15 text-foreground"
-                          : "rounded-2xl rounded-bl-md border border-border bg-card text-foreground"
-                      )}
-                    >
-                      {!mine && (
-                        <p className="mb-0.5 text-xs font-semibold text-primary">
-                          {m.displayName || "Member"}
-                        </p>
-                      )}
-                      <p className="whitespace-pre-wrap break-words">{m.body}</p>
-                      <p className="mt-0.5 text-right text-xs tabular-nums text-muted-foreground">
-                        {formatBubbleTime(m.createdAt)}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
+              {messageGroups.map((group) => (
+                <div key={group.key}>
+                  <DatePill label={group.label} />
+                  {group.items.map((m) => {
+                    const mine = m.authorUserId === currentUserId;
+                    const deleted = !!m.deletedAt;
+                    return (
+                      <div
+                        key={m.id}
+                        className={cn(
+                          "mb-3 flex items-end gap-2",
+                          mine ? "justify-end" : "justify-start"
+                        )}
+                      >
+                        {!mine && (
+                          <ChatAvatar
+                            label={initials(m.displayName, "M")}
+                            src={m.avatarUrl}
+                            tone={avatarTone("person")}
+                            size="sm"
+                            online={presenceReady && onlineUserIds.has(m.authorUserId)}
+                          />
+                        )}
+                        <div
+                          className={cn(
+                            "max-w-[78%] px-4 py-2.5 text-[14px] leading-relaxed shadow-sm",
+                            mine
+                              ? "rounded-2xl rounded-br-md bg-primary text-primary-foreground"
+                              : "rounded-2xl rounded-bl-md border border-border/60 bg-card text-foreground"
+                          )}
+                        >
+                          {!mine && (
+                            <p className="mb-0.5 text-xs font-semibold text-muted-foreground">
+                              {m.displayName || "Member"} · {formatBubbleTime(m.createdAt)}
+                            </p>
+                          )}
+                          <p
+                            className={cn(
+                              "whitespace-pre-wrap break-words",
+                              deleted && "italic opacity-80"
+                            )}
+                          >
+                            {deleted ? DELETED_MESSAGE_LABEL : m.body}
+                          </p>
+                          {mine && (
+                            <div
+                              className={cn(
+                                "mt-1 flex items-center justify-end gap-1.5 text-[11px]",
+                                deleted ? "opacity-70" : "text-primary-foreground/80"
+                              )}
+                            >
+                              {!deleted && (
+                                <button
+                                  type="button"
+                                  className="rounded-md p-0.5 opacity-80 hover:bg-primary-foreground/15 hover:opacity-100"
+                                  aria-label="Delete message"
+                                  title="Delete message"
+                                  onClick={() => setConfirm({ deleteMessage: m.id })}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              <span className="tabular-nums">
+                                {formatBubbleTime(m.createdAt)}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
             </div>
 
             <form
-              className="shrink-0 border-t border-border bg-card p-3"
+              className="shrink-0 bg-transparent px-4 pb-3 pt-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 void send();
@@ -1159,7 +1886,12 @@ export default function ChatHubPanel({
               <label htmlFor={inputId} className="sr-only">
                 Message
               </label>
-              <div className="flex items-end gap-2">
+              <div
+                className={cn(
+                  "flex items-end gap-2 border border-border/70 bg-card px-2 py-1.5 shadow-sm",
+                  FIELD_CLASS
+                )}
+              >
                 <textarea
                   ref={composerRef}
                   id={inputId}
@@ -1178,28 +1910,99 @@ export default function ChatHubPanel({
                   }}
                   maxLength={4000}
                   placeholder="Type a message"
-                  className={cn(
-                    "max-h-[120px] min-h-[44px] min-w-0 flex-1 resize-none overflow-y-auto px-3.5 py-2.5",
-                    FIELD_CLASS
-                  )}
+                  className="max-h-[120px] min-h-[40px] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground"
                 />
                 <Button
                   type="submit"
                   size="icon"
-                  className="h-11 w-11 shrink-0 rounded-xl"
+                  className="h-10 w-10 shrink-0 rounded-full"
                   disabled={!draft.trim() || sending}
                   aria-label="Send"
                 >
                   {sending ? (
                     <LoadingSpinner size="sm" />
                   ) : (
-                    <SendHorizontal className="h-5 w-5" />
+                    <SendHorizontal className="h-4 w-4" />
                   )}
                 </Button>
               </div>
+              <p className="mt-2 px-1 text-[11px] text-muted-foreground">
+                Return to send · Shift+Return for a new line
+              </p>
             </form>
           </div>
         )}
+        </div>
+        )}
+        {split && viewMode === "fullscreen" && inThread && showDetails && activeThread && (
+          <aside className="flex w-[260px] shrink-0 flex-col items-center overflow-y-auto border-l border-border/70 bg-card/50 px-5 py-6 text-center">
+            <p className="mb-4 self-start text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Contact details
+            </p>
+            <ChatAvatar
+              label={threadAvatarLabel(activeThread, currentUserId)}
+              src={threadAvatarSrc(activeThread, currentUserId)}
+              tone={avatarTone(activeThread.kind)}
+              size="xl"
+              online={
+                presenceReady &&
+                peerOnline(activeThread, currentUserId, onlineUserIds)
+              }
+            />
+            <p className="mt-3 font-[family-name:var(--font-display)] text-sm font-semibold">
+              {threadTitle(activeThread, currentUserId)}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {peer?.displayName || kindMeta(activeThread.kind).label}
+            </p>
+            {presenceLabel(
+              peerPresence(
+                activeThread,
+                currentUserId,
+                onlineUserIds,
+                presenceReady
+              )
+            ) && (
+            <p
+              className={cn(
+                "mt-1 text-xs font-medium",
+                peerOnline(activeThread, currentUserId, onlineUserIds)
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-muted-foreground"
+              )}
+            >
+              {presenceLabel(
+                peerPresence(
+                  activeThread,
+                  currentUserId,
+                  onlineUserIds,
+                  presenceReady
+                )
+              )}
+            </p>
+            )}
+            <div className="mt-2">
+              <KindBadge kind={activeThread.kind} />
+            </div>
+            <dl className="mt-6 w-full space-y-3 text-left text-xs">
+              <div>
+                <dt className="text-muted-foreground">People</dt>
+                <dd className="mt-0.5 font-medium">
+                  {activeThread.participants.length}
+                </dd>
+              </div>
+              {live && (
+                <div>
+                  <dt className="text-muted-foreground">Connection</dt>
+                  <dd className="mt-0.5 font-medium text-emerald-600 dark:text-emerald-400">
+                    Live
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </aside>
+        )}
+        </div>
       </div>
     </>
   );

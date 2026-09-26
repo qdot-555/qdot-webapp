@@ -6,12 +6,14 @@ import {
   rateLimitHeaders,
   type RateLimitOptions,
 } from "@/lib/auth/rate-limit";
+import { requireOrgChat } from "@/lib/chat/guard";
 import {
   ChatError,
-  getThreadForUser,
+  getThreadForSend,
   listMessages,
   markThreadRead,
   postMessage,
+  resolveThreadAccess,
 } from "@/lib/chat/server";
 
 const POST_RATE: RateLimitOptions = { limit: 60, windowMs: 60_000 };
@@ -27,34 +29,45 @@ type Ctx = { params: Promise<{ id: string }> };
  * POST /api/chat/threads/[id]/messages
  */
 export async function GET(req: NextRequest, context: Ctx) {
+  const disabled = requireOrgChat();
+  if (disabled) return disabled;
+
   const user = await getServerUser();
   if (!user) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
-  const thread = await getThreadForUser(id, user.id);
-  if (!thread) {
+  const access = await resolveThreadAccess(id, user.id);
+  if (access.status !== "ok") {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
   const before = req.nextUrl.searchParams.get("before") ?? undefined;
-  const messages = await listMessages(id, before);
-  await markThreadRead(id, user.id);
+  const markRead = req.nextUrl.searchParams.get("markRead") === "1";
+  const { messages, hasMore } = await listMessages(id, before);
+  if (markRead) {
+    await markThreadRead(id, user.id);
+  }
 
   return NextResponse.json({
     ok: true,
     thread: {
-      id: thread.id,
-      orgId: thread.orgId,
-      kind: thread.kind,
-      title: thread.title,
+      id: access.thread.id,
+      orgId: access.thread.orgId,
+      kind: access.thread.kind,
+      title: access.thread.title,
+      archived: access.archived,
     },
     messages,
+    hasMore,
   });
 }
 
 export async function POST(req: NextRequest, context: Ctx) {
+  const disabled = requireOrgChat();
+  if (disabled) return disabled;
+
   const user = await getServerUser();
   if (!user) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
@@ -69,8 +82,8 @@ export async function POST(req: NextRequest, context: Ctx) {
   }
 
   const { id } = await context.params;
-  const thread = await getThreadForUser(id, user.id);
-  if (!thread) {
+  const send = await getThreadForSend(id, user.id);
+  if (!send.ok) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
@@ -96,6 +109,7 @@ export async function POST(req: NextRequest, context: Ctx) {
         authorUserId: message.authorUserId,
         body: message.body,
         createdAt: message.createdAt.toISOString(),
+        deletedAt: null,
       },
     });
   } catch (e) {

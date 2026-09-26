@@ -53,6 +53,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
     orgId ?? null
   );
   const [members, setMembers] = useState<MemberOption[]>([]);
+  const [membersError, setMembersError] = useState<string | null>(null);
   const [showTip, setShowTip] = useState(false);
 
   const membersLoadedFor = useRef<string | null>(null);
@@ -89,7 +90,11 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
 
   const refreshUnread = useCallback(async () => {
     try {
-      const res = await fetch("/api/chat/unread");
+      const qs = new URLSearchParams();
+      if (mode === "portal") qs.set("portal", "1");
+      else if (effectiveOrgId) qs.set("orgId", effectiveOrgId);
+      const q = qs.toString();
+      const res = await fetch(`/api/chat/unread${q ? `?${q}` : ""}`);
       if (!res.ok) return;
       const data = (await res.json()) as { count?: number };
       const next = data.count ?? 0;
@@ -97,7 +102,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [mode, effectiveOrgId]);
 
   // Bootstrap org context — AbortController-safe under Strict Mode remounts
   useEffect(() => {
@@ -145,11 +150,14 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
   const loadMembers = useCallback(
     async (force = false) => {
       const oid = orgId || resolvedOrgId;
-      if (!oid || mode === "portal") return;
-      if (!force && membersLoadedFor.current === oid) return;
+      if (!oid || mode === "portal") return true;
+      if (!force && membersLoadedFor.current === oid) return true;
       try {
         const res = await fetch(`${API.ORG_MEMBERS(oid)}?perPage=100`);
-        if (!res.ok) return;
+        if (!res.ok) {
+          setMembersError("Couldn’t load teammates. Try again.");
+          return false;
+        }
         const data = (await res.json()) as {
           members?: Array<{
             userId: string;
@@ -165,9 +173,12 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
           avatarUrl: m.avatarUrl ?? null,
         }));
         membersLoadedFor.current = oid;
+        setMembersError(null);
         setMembers((prev) => (membersEqual(prev, next) ? prev : next));
+        return true;
       } catch {
-        /* ignore */
+        setMembersError("Couldn’t load teammates. Try again.");
+        return false;
       }
     },
     [orgId, resolvedOrgId, mode]
@@ -231,6 +242,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
         initialThreadId={initialThreadId}
         members={members}
         onNeedMembers={loadMembers}
+        membersError={membersError}
         onUnreadChange={handleUnreadChange}
         noOrg={!hasOrgContext && mode === "staff"}
       />

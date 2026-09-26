@@ -3,6 +3,7 @@ import { and, eq, isNull, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
 import { customers, profiles } from "@/db/schema";
+import { requireOrgChat } from "@/lib/chat/guard";
 import { canCreateThreads, getOrgMembership } from "@/lib/chat/server";
 
 /**
@@ -10,6 +11,9 @@ import { canCreateThreads, getOrgMembership } from "@/lib/chat/server";
  * Returns all active customers; `userId` is null until portal access is granted.
  */
 export async function GET(req: NextRequest) {
+  const disabled = requireOrgChat();
+  if (disabled) return disabled;
+
   const user = await getServerUser();
   if (!user) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });

@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 type Notification = {
@@ -68,6 +69,7 @@ function groupByReadAndTime(items: Notification[]) {
 }
 
 export default function NotificationBell() {
+  const pathname = usePathname();
   const [activeNotifications, setActiveNotifications] = useState<Notification[]>([]);
   const [archivedNotifications, setArchivedNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -259,7 +261,10 @@ export default function NotificationBell() {
     if (n.type === "org_chat_message" || n.entityType === "org_chat_thread") {
       if (meta?.href) return meta.href;
       const threadId = meta?.threadId || n.entityId;
-      if (threadId) return `/dashboard?chat=${threadId}`;
+      if (threadId) {
+        const portal = pathname.startsWith("/portal");
+        return portal ? `/portal?chat=${threadId}` : `/dashboard?chat=${threadId}`;
+      }
     }
 
     if (n.type === "invitation" || n.entityType === "invitation") {
