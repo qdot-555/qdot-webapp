@@ -18,6 +18,7 @@ export * from "./assistant";
 export * from "./org-chat";
 export * from "./mentions";
 export * from "./user-preferences";
+export * from "./push-subscriptions";
 export * from "./workload";
 export * from "./storage";
 export * from "./file-explorer";

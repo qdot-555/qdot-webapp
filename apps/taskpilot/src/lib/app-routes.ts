@@ -17,6 +17,7 @@ export const APP_ROUTES = {
   SETTINGS: "/settings",
   SETTINGS_PROFILE: "/settings/profile",
   SETTINGS_EMPLOYEE_PROFILE: "/settings/employee-profile",
+  SETTINGS_NOTIFICATIONS: "/settings/notifications",
 
   /** Organization settings shell (scoped via ?workspace= without switching active workspace). */
   ORG_SETTINGS_HUB: "/settings/organization/hub",

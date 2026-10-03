@@ -116,6 +116,8 @@ export const API = {
   NOTIFICATIONS: "/api/notifications",
   NOTIFICATIONS_MARK_READ: "/api/notifications/mark-read",
   NOTIFICATIONS_UNARCHIVE: "/api/notifications/unarchive",
+  PUSH_VAPID_PUBLIC_KEY: "/api/push/vapid-public-key",
+  PUSH_SUBSCRIBE: "/api/push/subscribe",
   USER_PREFERENCES: "/api/user-preferences",
   PREFERENCES: "/api/preferences",
   PORTAL_BOARDS: "/api/portal/boards",

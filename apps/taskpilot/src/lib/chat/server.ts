@@ -11,6 +11,7 @@ import {
   orgChatThreads,
   profiles,
 } from "@/db/schema";
+import { createNotifications } from "@/lib/notifications/create";
 
 import type {
   ChatKind,
@@ -31,7 +32,6 @@ import {
   MAX_RECEIPT_IDS,
   MAX_THREADS,
   canCreateThreads,
-  chatNotificationHref,
   chronologicalPage,
   dmPairKey,
   isUnreadThread,
@@ -998,27 +998,22 @@ export async function postMessage(
   const who = authorProfile?.displayName?.trim() || "Someone";
 
   if (others.length > 0) {
-    try {
-      await db.insert(notifications).values(
-        others.map((o) => {
-          const href = chatNotificationHref(
-            o.participantKind === "customer" ? "customer" : "member",
-            threadId
-          );
-          return {
-            recipientUserId: o.userId,
-            type: "org_chat_message",
-            title: `${who} sent a message`,
-            body: CHAT_NOTIFICATION_BODY,
-            entityType: "org_chat_thread",
-            entityId: threadId,
-            meta: { threadId, href, messageId: message.id },
-          };
-        })
-      );
-    } catch {
-      /* best-effort after commit */
-    }
+    await createNotifications(
+      others.map((o) => {
+        const recipientKind =
+          o.participantKind === "customer" ? "customer" : "member";
+        return {
+          recipientUserId: o.userId,
+          type: "org_chat_message",
+          title: `${who} sent a message`,
+          body: CHAT_NOTIFICATION_BODY,
+          entityType: "org_chat_thread",
+          entityId: threadId,
+          recipientKind,
+          meta: { threadId, messageId: message.id },
+        };
+      })
+    );
   }
 
   return { message, delivery };

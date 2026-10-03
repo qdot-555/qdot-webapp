@@ -135,3 +135,21 @@ export async function loadCustomersForNotify(
     .from(customers)
     .where(inArray(customers.id, [...new Set(customerIds)]));
 }
+
+/** User ids that are linked to at least one customer portal account. */
+export async function loadCustomerUserIdSet(
+  db: DbExecutor,
+  userIds: string[]
+): Promise<Set<string>> {
+  const unique = [...new Set(userIds)].filter(Boolean);
+  if (unique.length === 0) return new Set();
+  const rows = await db
+    .select({ userId: customers.userId })
+    .from(customers)
+    .where(inArray(customers.userId, unique));
+  const out = new Set<string>();
+  for (const row of rows) {
+    if (row.userId) out.add(row.userId);
+  }
+  return out;
+}

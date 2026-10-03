@@ -40,6 +40,7 @@
     "db:apply-org-chat-realtime-threads": "tsx scripts/apply-migration-0059.ts",
     "db:apply-org-chat-grant-harden": "tsx scripts/apply-migration-0060.ts",
     "db:apply-org-chat-receipts": "tsx scripts/apply-migration-0061.ts",
+    "db:apply-push-subscriptions": "tsx scripts/apply-migration-0062.ts",
     "files:backfill-all": "tsx scripts/backfill-file-explorer.ts"
   },
   "dependencies": {
@@ -98,6 +99,7 @@
     "sanitize-html": "^2.17.7",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.6.0",
+    "web-push": "^3.6.7",
     "xlsx": "^0.18.5",
     "zod": "^4.6.2"
   },
@@ -114,6 +116,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/sanitize-html": "^2.16.1",
+    "@types/web-push": "^3.6.4",
     "@vitest/coverage-v8": "^4.1.10",
     "dotenv": "^17.4.2",
     "drizzle-kit": "^0.18.1",

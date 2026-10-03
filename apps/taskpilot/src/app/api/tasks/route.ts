@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { tasks, boards, columns, profiles, notifications } from "@/db/schema";
+import { tasks, boards, columns, profiles } from "@/db/schema";
+import { createNotifications } from "@/lib/notifications/create";
 import { and, count, eq } from "drizzle-orm";
 import { getServerUser, validateWorkspaceAccess, canWriteInWorkspace } from "@/lib/auth";
 import { sendTaskCreatedEmail } from "@/lib/email";
@@ -264,24 +265,25 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const createNotification = async (recipientUserId: string, notifTitle: string) => {
-      try {
-        await db.insert(notifications).values({
-          recipientUserId,
-          type: "task_created",
-          title: notifTitle,
-          body: null,
-          meta: { taskId: task.id, boardId },
-          entityType: "task",
-          entityId: task.id,
-        });
-      } catch (err) {
-        console.error("[Tasks] Failed to create notification:", err);
-      }
-    };
-    for (const assigneeId of uniqueAssigneeIds) {
-      await createNotification(assigneeId, `Task created: ${title}`);
-    }
+    const notifRows: {
+      recipientUserId: string;
+      type: string;
+      title: string;
+      body: null;
+      meta: { taskId: string; boardId: string };
+      entityType: "task";
+      entityId: string;
+      recipientKind: "member" | "customer";
+    }[] = uniqueAssigneeIds.map((assigneeId) => ({
+      recipientUserId: assigneeId,
+      type: "task_created",
+      title: `Task created: ${title}`,
+      body: null,
+      meta: { taskId: task.id, boardId },
+      entityType: "task" as const,
+      entityId: task.id,
+      recipientKind: "member" as const,
+    }));
 
     if (customerIds.length > 0 && task) {
       const custRows = await loadCustomersForNotify(db, customerIds);
@@ -309,9 +311,22 @@ export async function POST(req: NextRequest) {
         }
         if (cust.userId && !notifiedUserIds.has(cust.userId)) {
           notifiedUserIds.add(cust.userId);
-          await createNotification(cust.userId, `Task created: ${title}`);
+          notifRows.push({
+            recipientUserId: cust.userId,
+            type: "task_created",
+            title: `Task created: ${title}`,
+            body: null,
+            meta: { taskId: task.id, boardId },
+            entityType: "task",
+            entityId: task.id,
+            recipientKind: "customer",
+          });
         }
       }
+    }
+
+    if (notifRows.length > 0) {
+      await createNotifications(notifRows);
     }
 
     if (task && effectiveOrgId && descriptionHtml) {
