@@ -49,6 +49,8 @@ import {
 import { BoardColumn } from "@/components/board/BoardColumn";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
+import { useCollaborators } from "@/lib/hooks/useCollaborators";
+import type { OrgMembershipRole } from "@/lib/auth/roles";
 import { FILE_EXPLORER_ENABLED_PUBLIC } from "@/lib/files/feature";
 import type {
   ColumnDTO,
@@ -150,6 +152,10 @@ export default function BoardClient({
   taskAddMode = "inline_and_dialog",
   autoOpenSettingsTab,
   currentUserId,
+  currentUserRole,
+  delegatorInfo,
+  workspaceName,
+  boardOrgName,
 }: {
   readonly boardName: string;
   readonly columns: ColumnDTO[];
@@ -157,7 +163,17 @@ export default function BoardClient({
   readonly boardId: string;
   readonly boardOrgId: string;
   readonly boardWorkspaceId: string;
+  readonly workspaceName?: string;
+  readonly boardOrgName?: string;
   readonly currentUserId?: string;
+  readonly currentUserRole?: OrgMembershipRole;
+  readonly delegatorInfo?: {
+    userId: string;
+    displayName: string;
+    orgName?: string;
+    email?: string;
+    phoneNumber?: string;
+  } | null;
   readonly readOnly?: boolean;
   readonly canManageWorkflow?: boolean;
   /** When true, the server only returned tasks assigned to the current user. */
@@ -196,6 +212,9 @@ export default function BoardClient({
     () => sortCustomersByName(customersFromApi.map(toCustomerLite)),
     [customersFromApi]
   );
+  const { data: collaboratorsFromApi = [] } = useCollaborators(boardOrgId, {
+    enabled: !readOnly && Boolean(boardOrgId),
+  });
   const [openCreate, setOpenCreate] = useState(false);
   const [createSheetColumnId, setCreateSheetColumnId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
@@ -584,17 +603,35 @@ export default function BoardClient({
         ? parseDurationInputToMinutes(values.remainingEstimate)
         : null;
 
-      const body: Record<string, unknown> = {
-        title: values.title,
-        description: values.description || null,
-        columnId: values.columnId,
-        priority: values.priority ?? "medium",
-        assigneeUserIds: values.assigneeUserIds ?? [],
-        customerIds: values.customerIds ?? [],
-        dueDate: values.dueDate || null,
-        originalEstimateMinutes,
-        remainingEstimateMinutes,
-      };
+      const isDelegatedTask = Boolean(
+        task.isDelegated || task.delegatedFromTaskId || task.delegatedFromOrgId
+      );
+      const isCollaboratorUser = currentUserRole === "collaborator";
+
+      const validCustomerIds = (values.customerIds ?? []).filter((id) =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+      );
+
+      const body: Record<string, unknown> = {};
+      if (isDelegatedTask) {
+        body.columnId = values.columnId;
+        body.assigneeUserIds = values.assigneeUserIds ?? [];
+        body.collaboratorUserIds = values.collaboratorUserIds ?? [];
+      } else {
+        body.title = values.title;
+        body.description = values.description || null;
+        body.columnId = values.columnId;
+        body.priority = values.priority ?? "medium";
+        body.assigneeUserIds = values.assigneeUserIds ?? [];
+        body.collaboratorUserIds = values.collaboratorUserIds ?? [];
+        if (!isCollaboratorUser) {
+          body.customerIds = validCustomerIds;
+        }
+        body.dueDate = values.dueDate || null;
+        body.originalEstimateMinutes = originalEstimateMinutes;
+        body.remainingEstimateMinutes = remainingEstimateMinutes;
+      }
+
       if (delegation) {
         body.delegationReason = delegation.reason;
         body.delegationAttachments = delegation.attachments;
@@ -618,28 +655,55 @@ export default function BoardClient({
           displayName: m.displayName,
           avatarUrl: m.avatarUrl,
         }));
+      const collabIds = values.collaboratorUserIds ?? [];
+      const linkedCollaborators = collaboratorsFromApi.filter((c) =>
+        collabIds.includes(c.userId)
+      );
+      // Also include collaborators in the visual assignees list
+      const assigneeUserIdSet = new Set(assignees.map((a) => a.userId));
+      for (const c of linkedCollaborators) {
+        if (!assigneeUserIdSet.has(c.userId)) {
+          assignees.push({
+            userId: c.userId,
+            displayName: c.displayName ?? "",
+            avatarUrl: c.avatarUrl ?? null,
+          });
+          assigneeUserIdSet.add(c.userId);
+        }
+      }
       const linkedCustomers = customerList.filter((c) =>
-        (values.customerIds ?? []).includes(c.id)
+        validCustomerIds.includes(c.id)
       );
       const patched = {
-        title: values.title,
-        description: values.description || null,
+        title: isDelegatedTask ? task.title : values.title,
+        description: isDelegatedTask ? task.description : (values.description || null),
         columnId: values.columnId,
-        priority: (values.priority ?? "medium") as TaskDTO["priority"],
+        priority: (isDelegatedTask ? task.priority : (values.priority ?? "medium")) as TaskDTO["priority"],
         assignees,
-        customers: linkedCustomers.map((c) => ({
+        collaborators: linkedCollaborators.map((c) => ({
+          userId: c.userId,
+          displayName: c.displayName,
+          email: c.email,
+          avatarUrl: c.avatarUrl ?? null,
+          phoneNumber: c.phoneNumber ?? null,
+        })),
+        customers: isDelegatedTask ? task.customers : linkedCustomers.map((c) => ({
           id: c.id,
           customerName: c.customerName,
           phoneNumber: c.phoneNumber,
         })),
-        dueDate: values.dueDate || null,
-        originalEstimateMinutes,
-        remainingEstimateMinutes,
+        dueDate: isDelegatedTask ? task.dueDate : (values.dueDate || null),
+        originalEstimateMinutes: isDelegatedTask ? task.originalEstimateMinutes : originalEstimateMinutes,
+        remainingEstimateMinutes: isDelegatedTask ? task.remainingEstimateMinutes : remainingEstimateMinutes,
       };
       const stillAssignedToSelf =
         !restrictedToAssigned ||
         !currentUserId ||
-        assigneeIds.includes(currentUserId);
+        assigneeIds.includes(currentUserId) ||
+        collabIds.includes(currentUserId) ||
+        currentUserRole === "collaborator" ||
+        (task.collaborators ?? []).some((c) => c.userId === currentUserId) ||
+        (task.assignees ?? []).some((a) => a.userId === currentUserId);
 
       if (!stillAssignedToSelf) {
         setItems((prev) => prev.filter((t) => t.id !== task.id));
@@ -665,6 +729,7 @@ export default function BoardClient({
       boardId,
       members,
       customerList,
+      collaboratorsFromApi,
       restrictedToAssigned,
       currentUserId,
       searchParams,
@@ -787,16 +852,31 @@ export default function BoardClient({
     ]
   );
 
+  const isCollaborator = currentUserRole === "collaborator";
+  const displayItems = useMemo(() => {
+    if (!isCollaborator) return items;
+    const delegatorCustomer = [
+      {
+        id: "delegator-org",
+        customerName: boardOrgName || workspaceName || "Customer",
+      },
+    ];
+    return items.map((t) => ({
+      ...t,
+      customers: delegatorCustomer,
+    }));
+  }, [items, isCollaborator, boardOrgName, workspaceName]);
+
   const filteredItems = useMemo(
     () =>
-      applyBoardFilters(items, {
+      applyBoardFilters(displayItems, {
         searchQuery,
         assignee: filterAssignee,
         priority: filterPriority,
         customerId: filterCustomerId,
         due: filterDue,
       }),
-    [items, searchQuery, filterAssignee, filterPriority, filterCustomerId, filterDue]
+    [displayItems, searchQuery, filterAssignee, filterPriority, filterCustomerId, filterDue]
   );
 
   const activeFilterCount = useMemo(() => {
@@ -1595,9 +1675,14 @@ export default function BoardClient({
           boardId={boardId}
           boardOrgId={boardOrgId}
           boardWorkspaceId={boardWorkspaceId}
+          workspaceName={workspaceName}
+          boardOrgName={boardOrgName}
           columns={cols}
           members={members}
           customerList={customerList}
+          collaboratorList={collaboratorsFromApi}
+          currentUserRole={currentUserRole}
+          delegatorInfo={delegatorInfo}
           canCreateCustomer={Boolean(boardOrgId)}
           onCustomerCreated={handleCustomerCreated}
           submitting={submitting}
@@ -1611,7 +1696,8 @@ export default function BoardClient({
             const assignedToSelf =
               !restrictedToAssigned ||
               !currentUserId ||
-              (task.assignees ?? []).some((a) => a.userId === currentUserId);
+              (task.assignees ?? []).some((a) => a.userId === currentUserId) ||
+              (task.collaborators ?? []).some((c) => c.userId === currentUserId);
             if (assignedToSelf) {
               setItems((prev) => [...prev, task]);
               openTaskSheet(task);
@@ -1638,12 +1724,17 @@ export default function BoardClient({
           boardId={boardId}
           boardOrgId={boardOrgId}
           boardWorkspaceId={boardWorkspaceId}
+          workspaceName={workspaceName}
+          boardOrgName={boardOrgName}
           boardName={localBoardName}
           currentUserId={currentUserId}
+          currentUserRole={currentUserRole}
+          delegatorInfo={delegatorInfo}
           restrictedToAssigned={restrictedToAssigned}
           columns={cols}
           members={members}
           customerList={customerList}
+          collaboratorList={collaboratorsFromApi}
           canCreateCustomer={Boolean(boardOrgId)}
           onCustomerCreated={handleCustomerCreated}
           submitting={submitting}

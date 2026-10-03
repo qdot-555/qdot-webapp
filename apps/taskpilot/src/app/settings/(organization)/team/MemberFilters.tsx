@@ -35,7 +35,7 @@ import { type Branch } from "@/lib/hooks/useBranches";
 // Types
 // ============================================================================
 
-export type Role = "owner" | "admin" | "member" | "viewer";
+export type Role = "owner" | "admin" | "member" | "viewer" | "collaborator";
 
 export interface FilterState {
   roles: Role[];

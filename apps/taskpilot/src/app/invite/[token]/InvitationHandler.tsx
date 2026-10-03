@@ -62,6 +62,7 @@ const roleConfig = {
   admin: { icon: Shield, label: "Admin", color: "text-blue-500", bg: "bg-blue-500/10" },
   member: { icon: User, label: "Member", color: "text-green-500", bg: "bg-green-500/10" },
   viewer: { icon: Eye, label: "Viewer", color: "text-muted-foreground", bg: "bg-muted" },
+  collaborator: { icon: UserCheck, label: "Collaborator", color: "text-amber-500", bg: "bg-amber-500/10" },
 };
 
 type ActionStatus = "pending" | "accepting" | "declining" | "success" | "declined" | "already_member";

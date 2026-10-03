@@ -28,6 +28,7 @@
     "mcp:patch-shadcn": "node scripts/patch-shadcn-mcp.mjs"
   },
   "devDependencies": {
+    "@rolldown/binding-darwin-arm64": "^1.2.12",
     "husky": "^9.1.7",
     "lint-staged": "^17.5.1"
   },

@@ -28,7 +28,7 @@ export interface InvitationOrganization {
 export interface Invitation {
   id: string;
   email: string;
-  role: "admin" | "member" | "viewer";
+  role: "admin" | "member" | "viewer" | "collaborator";
   status: "pending" | "accepted" | "declined" | "expired" | "revoked";
   /** Present for invitee pending list and org admins so invite links can be opened/copied. */
   token?: string;
@@ -82,7 +82,7 @@ export interface BranchAssignmentInput {
 
 export interface CreateInvitationInput {
   email: string;
-  role: "admin" | "member" | "viewer";
+  role: "admin" | "member" | "viewer" | "collaborator";
   expirationDays?: number;
   branches?: BranchAssignmentInput[];
 }

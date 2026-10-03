@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { organizations, invitations, profiles, invitationBranches, branches } from "@/db/schema";
+import { organizations, invitations, profiles, invitationBranches, branches, memberships } from "@/db/schema";
 import { eq, and, or, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import {
@@ -125,10 +125,47 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const userMemberships = await db
+      .select({ orgId: memberships.orgId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.userId, user.id),
+          eq(memberships.status, "active")
+        )
+      );
+    const activeOrgIds = new Set(userMemberships.map((m) => m.orgId));
+
+    // Auto-update any lingering pending invitations for orgs where user is already an active member
+    const acceptedInvIds = userInvitations
+      .filter((inv) => activeOrgIds.has(inv.orgId) && inv.status === "pending")
+      .map((inv) => inv.id);
+
+    if (acceptedInvIds.length > 0) {
+      await db
+        .update(invitations)
+        .set({
+          status: "accepted",
+          acceptedByUserId: user.id,
+          acceptedAt: new Date(),
+          archivedAt: new Date(),
+        })
+        .where(
+          sql`${invitations.id} IN (${sql.join(
+            acceptedInvIds.map((id) => sql`${id}::uuid`),
+            sql`, `
+          )})`
+        );
+    }
+
     const mapped = userInvitations.map((inv) => {
+      const isAlreadyMember = activeOrgIds.has(inv.orgId);
       const org = orgMap.get(inv.orgId);
       const expiresAt = inv.expiresAt ? new Date(inv.expiresAt) : new Date();
-      const status = getEffectiveInvitationStatus(inv.status, expiresAt);
+      const rawStatus = isAlreadyMember ? "accepted" : inv.status;
+      const status = isAlreadyMember
+        ? "accepted"
+        : getEffectiveInvitationStatus(rawStatus, expiresAt);
 
       return {
         id: inv.id,
@@ -152,7 +189,7 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    // Default list: only effectively pending (exclude expired pending rows)
+    // Default list: only effectively pending (exclude expired pending rows and already-member orgs)
     const invitationsList = includeAll
       ? mapped
       : mapped.filter((inv) => inv.status === "pending");

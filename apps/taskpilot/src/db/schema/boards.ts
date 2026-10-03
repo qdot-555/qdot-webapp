@@ -83,6 +83,11 @@ export const tasks = pgTable(
     recurrenceConfig: jsonb("recurrence_config"),
     recurrenceTemplateId: uuid("recurrence_template_id"),
     recurrenceLastGeneratedAt: timestamp("recurrence_last_generated_at", { withTimezone: true }),
+    /** Cross-org delegation links */
+    delegatedFromTaskId: uuid("delegated_from_task_id"),
+    delegatedFromOrgId: uuid("delegated_from_org_id"),
+    delegatedToOrgId: uuid("delegated_to_org_id"),
+    delegatedToUserId: uuid("delegated_to_user_id"),
   },
   (t) => [
     index("tasks_org_idx").on(t.orgId),
@@ -96,6 +101,7 @@ export const tasks = pgTable(
     index("idx_tasks_org_completed_at").on(t.orgId, t.completedAt),
     index("idx_tasks_board_created_at").on(t.boardId, t.createdAt),
     index("idx_tasks_board_completed_at").on(t.boardId, t.completedAt),
+    index("idx_tasks_delegated_from").on(t.delegatedFromTaskId),
   ]
 );
 
@@ -177,12 +183,49 @@ export const taskAssignees = pgTable(
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     taskId: uuid("task_id").notNull(),
     userId: uuid("user_id").notNull(),
+    /** When true, this assignee was injected upstream by a delegating contractor and cannot be removed downstream */
+    isUpstreamLocked: boolean("is_upstream_locked").default(false).notNull(),
+    sourceOrgId: uuid("source_org_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("idx_task_assignees_task").on(t.taskId),
     index("idx_task_assignees_user").on(t.userId),
     uniqueIndex("idx_task_assignees_unique").on(t.taskId, t.userId),
+  ]
+);
+
+/** Many-to-many: collaborators on a task */
+export const taskCollaborators = pgTable(
+  "task_collaborators",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id").notNull(),
+    userId: uuid("user_id").notNull(),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_task_collaborators_task").on(t.taskId),
+    index("idx_task_collaborators_user").on(t.userId),
+    uniqueIndex("idx_task_collaborators_unique").on(t.taskId, t.userId),
+  ]
+);
+
+/** Pending invitations for collaborators to be auto-assigned to tasks upon accepting */
+export const taskCollaboratorInvitations = pgTable(
+  "task_collaborator_invitations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id").notNull(),
+    email: text("email").notNull(),
+    invitedByUserId: uuid("invited_by_user_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_task_collab_inv_email").on(t.email),
+    index("idx_task_collab_inv_task").on(t.taskId),
+    uniqueIndex("idx_task_collab_inv_task_email").on(t.taskId, t.email),
   ]
 );
 

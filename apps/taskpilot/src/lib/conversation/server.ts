@@ -5,7 +5,8 @@ import {
   taskConversationAttachment,
   taskConversationMessages,
 } from "@/db/schema";
-import { canManageWorkspace } from "@/lib/auth";
+import { canManageWorkspace, canWriteInWorkspace, type WorkspaceContext } from "@/lib/auth";
+import { isCollaboratorRole } from "@/lib/auth/roles";
 import { getTaskAccessContext, assertCanWrite, type TaskAccessContext } from "@/lib/worklog/server";
 import { API } from "@/lib/api-paths";
 import { richTextToPlain } from "@/lib/richtext/serialize";
@@ -14,6 +15,11 @@ import {
   decodeConversationCursor,
   encodeConversationCursor,
 } from "./cursor";
+
+import {
+  isConversationMessageVisible,
+  type ConversationViewerContext,
+} from "./boundaries";
 
 export type ConversationAttachmentDto = {
   id: string;
@@ -38,6 +44,8 @@ export type ConversationMessageDto = {
   createdAt: string;
   updatedAt: string | null;
   edited: boolean;
+  targetAudience?: string | null;
+  targetUserId?: string | null;
   attachments: ConversationAttachmentDto[];
 };
 
@@ -77,6 +85,8 @@ function toMessageDto(
     taskId: string;
     authorUserId: string;
     body: string;
+    targetAudience?: string | null;
+    targetUserId?: string | null;
     createdAt: Date;
     updatedAt: Date | null;
     authorDisplayName: string | null;
@@ -94,6 +104,8 @@ function toMessageDto(
     },
     body: row.body,
     bodyPlain: richTextToPlain(row.body),
+    targetAudience: row.targetAudience ?? "all",
+    targetUserId: row.targetUserId ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? null,
     edited: Boolean(row.updatedAt),
@@ -137,6 +149,8 @@ export async function getMessageById(
       taskId: taskConversationMessages.taskId,
       authorUserId: taskConversationMessages.authorUserId,
       body: taskConversationMessages.body,
+      targetAudience: taskConversationMessages.targetAudience,
+      targetUserId: taskConversationMessages.targetUserId,
       createdAt: taskConversationMessages.createdAt,
       updatedAt: taskConversationMessages.updatedAt,
       authorDisplayName: profiles.displayName,
@@ -160,6 +174,8 @@ export async function listConversationMessages(
     before?: string | null;
     after?: string | null;
     updatedSince?: string | null;
+    allowedAuthorUserIds?: Set<string> | string[] | null;
+    viewerContext?: ConversationViewerContext | null;
   }
 ): Promise<ConversationListResult> {
   const limit = clampConversationLimit(query.limit);
@@ -167,6 +183,20 @@ export async function listConversationMessages(
   const after = decodeConversationCursor(query.after);
 
   const conditions = [eq(taskConversationMessages.taskId, taskId)];
+
+  if (query.allowedAuthorUserIds !== undefined && query.allowedAuthorUserIds !== null) {
+    const authorIds = Array.from(query.allowedAuthorUserIds);
+    if (authorIds.length === 0) {
+      return {
+        messages: [],
+        hasMoreBefore: false,
+        hasMoreAfter: false,
+        nextBefore: null,
+        nextAfter: null,
+      };
+    }
+    conditions.push(inArray(taskConversationMessages.authorUserId, authorIds));
+  }
 
   if (query.updatedSince) {
     const since = new Date(query.updatedSince);
@@ -209,6 +239,8 @@ export async function listConversationMessages(
       taskId: taskConversationMessages.taskId,
       authorUserId: taskConversationMessages.authorUserId,
       body: taskConversationMessages.body,
+      targetAudience: taskConversationMessages.targetAudience,
+      targetUserId: taskConversationMessages.targetUserId,
       createdAt: taskConversationMessages.createdAt,
       updatedAt: taskConversationMessages.updatedAt,
       authorDisplayName: profiles.displayName,
@@ -225,8 +257,29 @@ export async function listConversationMessages(
     )
     .limit(fetchLimit);
 
-  const extra = rows.length > limit;
-  const page = extra ? rows.slice(0, limit) : rows;
+  const filteredRows = query.viewerContext
+    ? rows.filter((r) =>
+        isConversationMessageVisible({
+          viewerUserId: query.viewerContext!.callerUserId,
+          viewerIsCustomer: query.viewerContext!.isCustomer,
+          viewerIsCollaborator: query.viewerContext!.isCollaboratorRole,
+          viewerIsSubCollaborator: query.viewerContext!.isSubCollaborator,
+          viewerDelegatorUserId: query.viewerContext!.delegatorUserId,
+          regularOrgMemberIds: query.viewerContext!.regularOrgMemberIds,
+          customerUserIds: query.viewerContext!.customerUserIds,
+          inviterMap: query.viewerContext!.inviterMap,
+          message: {
+            authorUserId: r.authorUserId,
+            body: r.body,
+            targetAudience: r.targetAudience,
+            targetUserId: r.targetUserId,
+          },
+        })
+      )
+    : rows;
+
+  const extra = filteredRows.length > limit;
+  const page = extra ? filteredRows.slice(0, limit) : filteredRows;
   const chronological = newestFirst ? [...page].reverse() : page;
 
   const attMap = await attachmentsByMessageIds(
@@ -320,6 +373,11 @@ export async function assertCanDeleteMessage(
   if (row.authorUserId === userId) return row;
   if (access.workspace && canManageWorkspace(access.workspace.role)) return row;
   return null;
+}
+
+export function assertCanConverse(workspace: WorkspaceContext | null): boolean {
+  if (!workspace) return true;
+  return canWriteInWorkspace(workspace.role) || isCollaboratorRole(workspace.role);
 }
 
 export { getTaskAccessContext, assertCanWrite };

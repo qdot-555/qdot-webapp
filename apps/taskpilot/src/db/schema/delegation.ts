@@ -45,3 +45,25 @@ export const taskDelegationAttachment = pgTable(
     index("idx_task_delegation_attachment_provider").on(t.storageProvider, t.storageConnectionId),
   ]
 );
+
+export const taskEscalations = pgTable(
+  "task_escalations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id").notNull(),
+    orgId: uuid("org_id"),
+    escalatedByUserId: uuid("escalated_by_user_id").notNull(),
+    recipientUserId: uuid("recipient_user_id").notNull(),
+    recipientEmail: text("recipient_email").notNull(),
+    urgencyLevel: text("urgency_level").notNull().default("urgent"),
+    message: text("message"),
+    status: text("status").notNull().default("sent"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_task_escalations_task").on(t.taskId),
+    index("idx_task_escalations_task_created").on(t.taskId, t.createdAt),
+    index("idx_task_escalations_escalated_by").on(t.escalatedByUserId),
+    index("idx_task_escalations_recipient").on(t.recipientUserId),
+  ]
+);

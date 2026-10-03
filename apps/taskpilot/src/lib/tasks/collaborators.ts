@@ -1,0 +1,301 @@
+import { and, eq, inArray } from "drizzle-orm";
+import { memberships, profiles, taskCollaborators } from "@/db/schema";
+import type { DbExecutor } from "@/lib/clone/db-executor";
+
+export type TaskCollaboratorLite = {
+  userId: string;
+  displayName: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+  phoneNumber?: string | null;
+  notes?: string | null;
+};
+
+/**
+ * Validates that all given user IDs exist in profiles.
+ */
+export async function validateTaskCollaboratorIds(
+  db: DbExecutor,
+  userIds: string[],
+  orgId: string | null
+): Promise<string | null> {
+  if (userIds.length === 0) return null;
+  const uniqueIds = [...new Set(userIds)];
+
+  const profileRows = await db
+    .select({ userId: profiles.userId })
+    .from(profiles)
+    .where(inArray(profiles.userId, uniqueIds));
+
+  if (profileRows.length !== uniqueIds.length) {
+    return "One or more collaborators were not found";
+  }
+
+  return null;
+}
+
+/**
+ * Replace all collaborator links for a task (delete missing + insert new).
+ */
+export async function syncTaskCollaborators(
+  db: DbExecutor,
+  taskId: string,
+  userIds: string[],
+  notes?: string | null
+): Promise<void> {
+  const uniqueIds = [...new Set(userIds)];
+
+  await db.delete(taskCollaborators).where(eq(taskCollaborators.taskId, taskId));
+
+  if (uniqueIds.length === 0) return;
+
+  await db.insert(taskCollaborators).values(
+    uniqueIds.map((userId) => ({
+      taskId,
+      userId,
+      notes: notes ?? null,
+    }))
+  );
+}
+
+/**
+ * Load collaborator links for many tasks, grouped by task id (sorted by display name).
+ */
+export async function loadTaskCollaboratorsByTaskIds(
+  db: DbExecutor,
+  taskIds: string[]
+): Promise<Map<string, TaskCollaboratorLite[]>> {
+  const map = new Map<string, TaskCollaboratorLite[]>();
+  if (taskIds.length === 0) return map;
+
+  const rows = await db
+    .select({
+      taskId: taskCollaborators.taskId,
+      userId: taskCollaborators.userId,
+      notes: taskCollaborators.notes,
+      displayName: profiles.displayName,
+      avatarUrl: profiles.avatarUrl,
+      email: profiles.email,
+      phoneNumber: profiles.phoneNumber,
+    })
+    .from(taskCollaborators)
+    .leftJoin(profiles, eq(profiles.userId, taskCollaborators.userId))
+    .where(inArray(taskCollaborators.taskId, taskIds));
+
+  for (const row of rows) {
+    const list = map.get(row.taskId) ?? [];
+    list.push({
+      userId: row.userId,
+      displayName: row.displayName,
+      avatarUrl: row.avatarUrl,
+      email: row.email,
+      phoneNumber: row.phoneNumber,
+      notes: row.notes,
+    });
+    map.set(row.taskId, list);
+  }
+
+  for (const [, list] of map) {
+    list.sort((a, b) =>
+      (a.displayName ?? a.userId).localeCompare(b.displayName ?? b.userId)
+    );
+  }
+
+  return map;
+}
+
+/**
+ * Load raw collaborator user ids for a single task (no profile join).
+ */
+export async function loadCollaboratorUserIdsForTask(
+  db: DbExecutor,
+  taskId: string
+): Promise<string[]> {
+  const rows = await db
+    .select({ userId: taskCollaborators.userId })
+    .from(taskCollaborators)
+    .where(eq(taskCollaborators.taskId, taskId));
+  return rows.map((r) => r.userId);
+}
+
+/**
+ * Computes the unified list of collaborator user IDs to persist on a task when a user updates collaborators,
+ * ensuring multi-tier hierarchies are strictly preserved.
+ */
+export function computeMergedCollaboratorUserIds(params: {
+  callerUserId: string;
+  isCallerCollaborator: boolean;
+  newCollaboratorUserIds: string[];
+  existingCollaboratorUserIds: string[];
+  inviterMap: Map<string, string>;
+  regularOrgMemberIds: Set<string>;
+}): string[] {
+  const {
+    callerUserId,
+    isCallerCollaborator,
+    newCollaboratorUserIds,
+    existingCollaboratorUserIds,
+    inviterMap,
+    regularOrgMemberIds,
+  } = params;
+
+  if (isCallerCollaborator) {
+    // Caller is a Collaborator (Tier 2/3):
+    // Preserves upstream collaborators (including caller themselves) and any collaborators not invited by caller.
+    const preservedCollabs = existingCollaboratorUserIds.filter((uid) => {
+      if (uid === callerUserId) return true;
+      const inviter = inviterMap.get(uid);
+      return inviter !== callerUserId;
+    });
+
+    if (
+      existingCollaboratorUserIds.includes(callerUserId) &&
+      !preservedCollabs.includes(callerUserId)
+    ) {
+      preservedCollabs.push(callerUserId);
+    }
+
+    return [...new Set([...preservedCollabs, ...newCollaboratorUserIds])];
+  } else {
+    // Caller is an Org Member / Owner (Tier 1):
+    // Preserves downstream sub-collaborators whose inviter is still among the direct collaborators.
+    const directCollabUserIds = new Set(newCollaboratorUserIds);
+    const preservedSubCollabs = existingCollaboratorUserIds.filter((uid) => {
+      const inviter = inviterMap.get(uid);
+      if (inviter && !regularOrgMemberIds.has(inviter)) {
+        return directCollabUserIds.has(inviter);
+      }
+      return false;
+    });
+
+    return [...new Set([...newCollaboratorUserIds, ...preservedSubCollabs])];
+  }
+}
+
+/**
+ * Filters visible collaborators for a specific tier/user on the board.
+ */
+export function filterVisibleCollaboratorsForTier(params: {
+  collaborators: TaskCollaboratorLite[];
+  currentUserId: string;
+  isCollaboratorRole: boolean;
+  isSubCollaborator?: boolean;
+  delegatorUserId?: string | null;
+  inviterMap: Map<string, string>;
+  regularOrgMemberIds: Set<string>;
+}): TaskCollaboratorLite[] {
+  const {
+    collaborators,
+    currentUserId,
+    isCollaboratorRole,
+    isSubCollaborator,
+    delegatorUserId,
+    inviterMap,
+    regularOrgMemberIds,
+  } = params;
+
+  if (!isCollaboratorRole) {
+    // Main Owner / Org Member (Tier 1):
+    // Only sees direct collaborators (invited by regular org members or direct members).
+    // Sub-collaborators (invited by other collaborators) are hidden.
+    return collaborators.filter((c) => {
+      if (c.userId === currentUserId) return false;
+      const inviter = inviterMap.get(c.userId);
+      if (inviter && !regularOrgMemberIds.has(inviter)) {
+        return false;
+      }
+      return true;
+    });
+  } else if (isSubCollaborator && delegatorUserId) {
+    // Sub-collaborator (Tier 3+):
+    // Sees only collaborators they invited (excluding themselves and their delegator).
+    return collaborators.filter((c) => {
+      if (c.userId === currentUserId || c.userId === delegatorUserId) return false;
+      const inviter = inviterMap.get(c.userId);
+      return inviter === currentUserId;
+    });
+  } else {
+    // Direct Collaborator (Tier 2):
+    // Sees collaborators invited by them.
+    return collaborators.filter((c) => {
+      if (c.userId === currentUserId) return false;
+      const inviter = inviterMap.get(c.userId);
+      return inviter === currentUserId;
+    });
+  }
+}
+
+/**
+ * Filters visible assignees for a specific tier/user on the board.
+ */
+export function filterVisibleAssigneesForTier(params: {
+  mergedAssignees: Array<{
+    userId: string;
+    displayName: string | null;
+    avatarUrl: string | null;
+    isUpstreamLocked?: boolean;
+  }>;
+  currentUserId: string;
+  isCollaboratorRole: boolean;
+  isSubCollaborator?: boolean;
+  delegatorUserId?: string | null;
+  inviterMap: Map<string, string>;
+  regularOrgMemberIds: Set<string>;
+}): Array<{
+  userId: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  isUpstreamLocked?: boolean;
+}> {
+  const {
+    mergedAssignees,
+    currentUserId,
+    isCollaboratorRole,
+    isSubCollaborator,
+    delegatorUserId,
+    inviterMap,
+    regularOrgMemberIds,
+  } = params;
+
+  if (!isCollaboratorRole) {
+    return mergedAssignees.filter((a) => {
+      if (regularOrgMemberIds.has(a.userId)) return true;
+      const inviter = inviterMap.get(a.userId);
+      if (inviter && !regularOrgMemberIds.has(inviter)) {
+        return false;
+      }
+      return true;
+    });
+  } else if (isSubCollaborator && delegatorUserId) {
+    return mergedAssignees.filter(
+      (a) => a.userId === currentUserId || a.userId === delegatorUserId
+    );
+  } else {
+    return mergedAssignees;
+  }
+}
+
+/**
+ * Evaluates whether an escalation record is visible to a user.
+ * Escalation records and messages are strictly confidential between the sender and the recipient only.
+ */
+export function canUserViewEscalation(params: {
+  callerUserId: string;
+  isCustomer?: boolean;
+  isCollaboratorRole?: boolean;
+  escalationSenderUserId: string;
+  escalationRecipientUserId: string;
+  regularOrgMemberIds?: Set<string>;
+}): boolean {
+  const {
+    callerUserId,
+    escalationSenderUserId,
+    escalationRecipientUserId,
+  } = params;
+
+  return (
+    escalationSenderUserId === callerUserId ||
+    escalationRecipientUserId === callerUserId
+  );
+}
+

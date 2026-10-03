@@ -506,3 +506,183 @@ export function generateInvitationEmailHtml(
   `.trim();
 }
 
+export interface TaskEscalationEmailData {
+  recipientEmail: string;
+  recipientName: string;
+  escalatorName: string;
+  organizationName: string;
+  taskTitle: string;
+  taskId: string;
+  boardId: string;
+  dueDate?: string | null;
+  urgencyLevel: string;
+  message?: string | null;
+  isCustomerEscalation?: boolean;
+}
+
+/**
+ * Send an escalation email to a collaborator or task creator when a task requires urgent attention.
+ */
+export async function sendTaskEscalationEmail(
+  data: TaskEscalationEmailData
+): Promise<EmailResult> {
+  const {
+    recipientEmail,
+    recipientName,
+    escalatorName,
+    organizationName,
+    taskTitle,
+    taskId,
+    boardId,
+    dueDate,
+    urgencyLevel,
+    message,
+    isCustomerEscalation,
+  } = data;
+
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const taskUrl = `${appUrl}/board/${boardId}?task=${taskId}`;
+  const subject = isCustomerEscalation
+    ? `[Customer Escalation] ${escalatorName}: "${taskTitle}" requires attention`
+    : `[Escalation] Urgent: "${taskTitle}" requires your attention`;
+
+  if (process.env.NODE_ENV === "development" && !isSmtpConfigured()) {
+    console.log("\n" + "=".repeat(60));
+    console.log(isCustomerEscalation ? "🚨 CUSTOMER TASK ESCALATION EMAIL (Development Mode)" : "🚨 TASK ESCALATION EMAIL (Development Mode)");
+    console.log("=".repeat(60));
+    console.log(`To: ${recipientEmail} (${recipientName})`);
+    console.log(`Subject: ${subject}`);
+    console.log(`Escalated by: ${escalatorName} (${isCustomerEscalation ? "Customer" : organizationName})`);
+    console.log(`Urgency: ${urgencyLevel.toUpperCase()}`);
+    if (dueDate) console.log(`Due Date: ${new Date(dueDate).toLocaleDateString()}`);
+    if (message) console.log(`Note: ${message}`);
+    console.log(`Task Link: ${taskUrl}`);
+    console.log("=".repeat(60) + "\n");
+
+    return {
+      success: true,
+      messageId: `dev-escalation-${Date.now()}`,
+    };
+  }
+
+  return sendViaSMTP({
+    to: recipientEmail,
+    subject,
+    html: generateTaskEscalationEmailHtml({
+      recipientName,
+      escalatorName,
+      organizationName,
+      taskTitle,
+      taskUrl,
+      dueDate,
+      urgencyLevel,
+      message,
+      isCustomerEscalation,
+    }),
+    text: generateTaskEscalationEmailText({
+      recipientName,
+      escalatorName,
+      organizationName,
+      taskTitle,
+      taskUrl,
+      dueDate,
+      urgencyLevel,
+      message,
+      isCustomerEscalation,
+    }),
+  });
+}
+
+function generateTaskEscalationEmailText(params: {
+  recipientName: string;
+  escalatorName: string;
+  organizationName: string;
+  taskTitle: string;
+  taskUrl: string;
+  dueDate?: string | null;
+  urgencyLevel: string;
+  message?: string | null;
+  isCustomerEscalation?: boolean;
+}): string {
+  const { recipientName, escalatorName, organizationName, taskTitle, taskUrl, dueDate, urgencyLevel, message, isCustomerEscalation } = params;
+  return `
+URGENT: ${isCustomerEscalation ? "CUSTOMER TASK ESCALATION" : "TASK ESCALATION"}
+
+Hi ${recipientName},
+
+${escalatorName} ${isCustomerEscalation ? "(Customer)" : `from "${organizationName}"`} has escalated the task "${taskTitle}".
+
+Urgency Level: ${urgencyLevel.toUpperCase()}
+${dueDate ? `Due Date: ${new Date(dueDate).toLocaleDateString()}` : ""}
+${message ? `Note from Customer / Delegator:\n${message}\n` : ""}
+
+Please open the task and review:
+${taskUrl}
+
+---
+TaskPilot - Task Management & Collaboration
+  `.trim();
+}
+
+function generateTaskEscalationEmailHtml(params: {
+  recipientName: string;
+  escalatorName: string;
+  organizationName: string;
+  taskTitle: string;
+  taskUrl: string;
+  dueDate?: string | null;
+  urgencyLevel: string;
+  message?: string | null;
+  isCustomerEscalation?: boolean;
+}): string {
+  const { recipientName, escalatorName, organizationName, taskTitle, taskUrl, dueDate, urgencyLevel, message, isCustomerEscalation } = params;
+  const headline = isCustomerEscalation ? "Customer Escalation" : "Task Escalation";
+  const subText = isCustomerEscalation
+    ? `Customer <strong>${escalatorName}</strong> has sent an escalation regarding task <strong>"${taskTitle}"</strong>.`
+    : `<strong>${escalatorName}</strong> (${organizationName}) has sent an urgent escalation regarding the following task assigned to you:`;
+  return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Task Escalation</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #1f2937; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #f3f4f6;">
+  <div style="background: #dc2626; padding: 24px 30px; border-radius: 12px 12px 0 0; text-align: left;">
+    <span style="background: rgba(255,255,255,0.2); color: white; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">${headline}</span>
+    <h1 style="color: white; margin: 12px 0 0; font-size: 22px; font-weight: 700;">Action Required: ${taskTitle}</h1>
+  </div>
+  
+  <div style="background: #ffffff; padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 12px 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);">
+    <p style="font-size: 16px; margin-top: 0;">Hi <strong>${recipientName}</strong>,</p>
+    
+    <p style="font-size: 15px; color: #4b5563;">
+      ${subText}
+    </p>
+
+    <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 16px 20px; border-radius: 4px; margin: 20px 0;">
+      <p style="margin: 0 0 8px; font-size: 14px;"><strong>Task:</strong> ${taskTitle}</p>
+      <p style="margin: 0 0 8px; font-size: 14px;"><strong>Urgency:</strong> <span style="color: #dc2626; font-weight: 600; text-transform: capitalize;">${urgencyLevel}</span></p>
+      ${dueDate ? `<p style="margin: 0 0 8px; font-size: 14px;"><strong>Due Date:</strong> ${new Date(dueDate).toLocaleDateString()}</p>` : ""}
+      ${message ? `<p style="margin: 12px 0 0; font-size: 14px; color: #374151; border-top: 1px dashed #fca5a5; padding-top: 10px;"><em>"${message}"</em></p>` : ""}
+    </div>
+    
+    <div style="text-align: center; margin: 30px 0;">
+      <a href="${taskUrl}" 
+         style="display: inline-block; background: #dc2626; color: white; padding: 14px 32px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 15px; box-shadow: 0 2px 4px rgba(220,38,38,0.3);">
+        Open Task & Update Status
+      </a>
+    </div>
+    
+    <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;">
+    
+    <p style="font-size: 12px; color: #9ca3af; margin-bottom: 0; text-align: center;">
+      This escalation was generated by TaskPilot on behalf of ${organizationName}.
+    </p>
+  </div>
+</body>
+</html>
+  `.trim();
+}
+

@@ -76,7 +76,7 @@ import { toast } from "sonner";
 // Types & Constants
 // ============================================================================
 
-type Role = "owner" | "admin" | "member" | "viewer";
+type Role = "owner" | "admin" | "member" | "viewer" | "collaborator";
 
 interface Member {
   id: string;
@@ -93,6 +93,7 @@ const roleConfig: Record<Role, { label: string; icon: React.ComponentType<{ clas
   admin: { label: "Admin", icon: Shield, color: "text-blue-500" },
   member: { label: "Member", icon: User, color: "text-green-500" },
   viewer: { label: "Viewer", icon: Eye, color: "text-muted-foreground" },
+  collaborator: { label: "Collaborator", icon: Users, color: "text-amber-400" },
 };
 
 const defaultFilters: FilterState = {
@@ -670,7 +671,10 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
           animate="visible"
           className="space-y-3"
         >
-          {filteredMembers.map((member) => (
+          {filteredMembers
+            // Collaborators are managed from the COLLABORATE section, not the team list
+            .filter((m) => m.role !== "collaborator")
+            .map((member) => (
             <MemberRow
               key={member.id}
               member={member}

@@ -5,7 +5,10 @@ import type { DbExecutor } from "@/lib/clone/db-executor";
 export type TaskCustomerLite = {
   id: string;
   customerName: string;
-  phoneNumber: string;
+  companyName?: string | null;
+  email?: string | null;
+  phoneNumber?: string | null;
+  gstin?: string | null;
 };
 
 /**
@@ -81,7 +84,10 @@ export async function loadTaskCustomersByTaskIds(
       taskId: taskCustomers.taskId,
       id: customers.id,
       customerName: customers.customerName,
+      companyName: customers.companyName,
+      email: customers.email,
       phoneNumber: customers.phoneNumber,
+      gstin: customers.gstin,
     })
     .from(taskCustomers)
     .innerJoin(customers, eq(customers.id, taskCustomers.customerId))
@@ -92,7 +98,10 @@ export async function loadTaskCustomersByTaskIds(
     list.push({
       id: row.id,
       customerName: row.customerName,
+      companyName: row.companyName,
+      email: row.email,
       phoneNumber: row.phoneNumber,
+      gstin: row.gstin,
     });
     map.set(row.taskId, list);
   }

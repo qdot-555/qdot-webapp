@@ -29,7 +29,7 @@ const BranchAssignmentSchema = z.object({
 // Schema for creating an invitation
 const CreateInvitationSchema = z.object({
   email: z.string().email("Invalid email address"),
-  role: z.enum(["admin", "member", "viewer"]).default("member"),
+  role: z.enum(["admin", "member", "viewer", "collaborator"]).default("member"),
   expirationDays: z.number().min(1).max(30).optional(),
   branches: z.array(BranchAssignmentSchema).optional(),
 });
@@ -263,7 +263,7 @@ export async function POST(
     }
 
     const userRole = membership[0].role;
-    if (userRole !== "owner" && userRole !== "admin") {
+    if (userRole !== "owner" && userRole !== "admin" && !(userRole === "member" && role === "collaborator")) {
       return NextResponse.json(
         { ok: false, error: "Only admins can send invitations" },
         { status: 403 }

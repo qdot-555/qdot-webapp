@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/data/store";
 import { workspaces, memberships, profiles } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { validateWorkspaceAccess } from "@/lib/auth";
 
@@ -15,6 +15,7 @@ type RouteContext = {
  *
  * For personal workspaces: returns the owner only.
  * For organization workspaces: returns all active members.
+ * For collaborator role: returns only the collaborator and their own company's employees.
  */
 export async function GET(_req: Request, context: RouteContext) {
   const user = await getServerUser();
@@ -38,6 +39,84 @@ export async function GET(_req: Request, context: RouteContext) {
         { ok: false, error: "Workspace not found or access denied" },
         { status: 404 }
       );
+    }
+
+    // Collaborator role: Never leak delegating company's internal employees!
+    // Return only the collaborator themselves and employees of the collaborator's own organization.
+    if (workspace.role === "collaborator") {
+      const ownOrgMemberships = await db
+        .select({ orgId: memberships.orgId })
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.userId, user.id),
+            eq(memberships.status, "active"),
+            inArray(memberships.role, ["owner", "admin", "member"])
+          )
+        );
+
+      const ownOrgIds = ownOrgMemberships
+        .map((m) => m.orgId)
+        .filter((id): id is string => Boolean(id) && id !== workspace.orgId);
+
+      if (ownOrgIds.length > 0) {
+        const ownMembers = await db
+          .select({
+            userId: memberships.userId,
+            email: profiles.email,
+            displayName: profiles.displayName,
+            avatarUrl: profiles.avatarUrl,
+          })
+          .from(memberships)
+          .leftJoin(profiles, eq(profiles.userId, memberships.userId))
+          .where(
+            and(
+              inArray(memberships.orgId, ownOrgIds),
+              eq(memberships.status, "active"),
+              inArray(memberships.role, ["owner", "admin", "member"])
+            )
+          );
+
+        const uniqueMembers = Array.from(
+          new Map(ownMembers.map((m) => [m.userId, m])).values()
+        );
+
+        return NextResponse.json({
+          ok: true,
+          members: uniqueMembers.map((m) => ({
+            userId: m.userId,
+            email: m.email ?? "",
+            displayName: m.displayName ?? m.email ?? "Unknown",
+            avatarUrl: m.avatarUrl,
+          })),
+        });
+      }
+
+      // If collaborator has no separate org, return only themselves
+      const [callerProfile] = await db
+        .select({
+          userId: profiles.userId,
+          email: profiles.email,
+          displayName: profiles.displayName,
+          avatarUrl: profiles.avatarUrl,
+        })
+        .from(profiles)
+        .where(eq(profiles.userId, user.id))
+        .limit(1);
+
+      return NextResponse.json({
+        ok: true,
+        members: callerProfile
+          ? [
+              {
+                userId: callerProfile.userId,
+                email: callerProfile.email ?? "",
+                displayName: callerProfile.displayName ?? callerProfile.email ?? "Unknown",
+                avatarUrl: callerProfile.avatarUrl,
+              },
+            ]
+          : [],
+      });
     }
 
     if (workspace.workspaceType === "personal") {
@@ -78,7 +157,7 @@ export async function GET(_req: Request, context: RouteContext) {
       });
     }
 
-    // Organization workspace: get all active members
+    // Organization workspace: get all active internal members (owner, admin, member)
     const members = await db
       .select({
         userId: memberships.userId,
@@ -91,7 +170,8 @@ export async function GET(_req: Request, context: RouteContext) {
       .where(
         and(
           eq(memberships.orgId, workspace.orgId!),
-          eq(memberships.status, "active")
+          eq(memberships.status, "active"),
+          inArray(memberships.role, ["owner", "admin", "member"])
         )
       );
 

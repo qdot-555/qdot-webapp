@@ -8,6 +8,8 @@ import {
   canAccessFileExplorer,
   canAccessOrgReports,
   canViewAllTasks,
+  canManageCollaborators,
+  isCollaboratorRole,
   type OrgMembershipRole,
 } from "./auth/roles";
 import { sessionNeedsMfaChallenge } from "./auth/mfa";
@@ -15,7 +17,13 @@ import { sessionNeedsMfaChallenge } from "./auth/mfa";
 /** Must match `WORKSPACE_HEADER_NAME` in workspace-middleware (avoid circular import). */
 const WORKSPACE_HEADER_NAME = "X-Workspace-Id";
 
-export { canAccessOrgReports, canAccessFileExplorer, canViewAllTasks };
+export {
+  canAccessOrgReports,
+  canAccessFileExplorer,
+  canViewAllTasks,
+  canManageCollaborators,
+  isCollaboratorRole,
+};
 export type { OrgMembershipRole };
 
 /**
@@ -44,7 +52,7 @@ export type UserContext = {
     type: "personal" | "organization";
     name: string;
     slug: string | null;
-    role: "owner" | "admin" | "member" | "viewer";
+    role: OrgMembershipRole;
     orgId: string | null;
   } | null;
 };
@@ -56,7 +64,7 @@ export type WorkspaceContext = {
   workspaceId: string;
   workspaceType: "personal" | "organization";
   workspaceName: string;
-  role: "owner" | "admin" | "member" | "viewer";
+  role: OrgMembershipRole;
   orgId: string | null;
 };
 

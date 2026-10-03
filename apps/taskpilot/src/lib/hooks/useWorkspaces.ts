@@ -35,7 +35,7 @@ export interface Workspace {
   orgIdentifier?: string;
   /** Deep link URL for the organization (e.g., "/org/xK9mN2pQ") */
   deepLink?: string;
-  role?: "owner" | "admin" | "member" | "viewer";
+  role?: "owner" | "admin" | "member" | "viewer" | "collaborator";
   /** Organization statistics - only present for org workspaces where user is owner/admin */
   stats?: OrganizationStats;
   createdAt: string;

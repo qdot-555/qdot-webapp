@@ -2936,9 +2936,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@rolldown/binding-darwin-arm64@npm:1.2.12":
+"@rolldown/binding-darwin-arm64@npm:1.2.12, @rolldown/binding-darwin-arm64@npm:^1.2.12":
   version: 1.2.12
   resolution: "@rolldown/binding-darwin-arm64@npm:1.2.12"
+  checksum: 10c0/cd8b268a0fc369ae588034f2d7572bbbe7a9c1ac155e3129110333f225b19818cd5561f0ba33c3b0dfe93ef0bd7cf71bea612b4074d39532d30de73f9e3492f4
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
@@ -11818,6 +11819,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "task-management@workspace:."
   dependencies:
+    "@rolldown/binding-darwin-arm64": "npm:^1.2.12"
     husky: "npm:^9.1.7"
     lint-staged: "npm:^17.5.1"
   languageName: unknown

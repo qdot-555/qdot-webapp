@@ -6,6 +6,7 @@ import { RichTextContent } from "@/components/richtext/RichTextContent";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
+  AlertTriangle,
   Building2,
   CalendarDays,
   ChevronDown,
@@ -148,6 +149,9 @@ export function TaskCard({
     loggedMinutes,
     worklogCount,
     conversationMessageCount,
+    isEscalated,
+    isEscalationRecipient,
+    escalationUrgency,
   } = task;
   const loggedMinutesValue = loggedMinutes ?? 0;
   const worklogCountValue = worklogCount ?? 0;
@@ -232,6 +236,7 @@ export function TaskCard({
       : undefined;
 
   const hasCompactMeta =
+    isEscalated ||
     showPriority ||
     Boolean(customerDisplayLabel) ||
     conversationCountValue > 0 ||
@@ -261,7 +266,8 @@ export function TaskCard({
         "bg-card shadow-none",
         "transition-[box-shadow,border-color,transform] duration-200 ease-out",
         "hover:border-border hover:shadow-sm",
-        isOverdue && "border-l-2 border-l-destructive/50",
+        isEscalated && "border-l-4 border-l-rose-500 bg-rose-500/[0.04] dark:bg-rose-500/[0.08] ring-1 ring-rose-500/25 shadow-[0_1px_8px_rgba(244,63,94,0.12)]",
+        !isEscalated && isOverdue && "border-l-2 border-l-destructive/50",
         isDragging && "z-10 shadow-sm",
         isMoveSaving && "pointer-events-none",
         dragEnabled && "cursor-grab touch-none select-none active:cursor-grabbing",
@@ -291,7 +297,16 @@ export function TaskCard({
             >
               {title}
             </span>
-            <div className="flex shrink-0 items-center gap-0.5">
+            <div className="flex shrink-0 items-center gap-1">
+              {isEscalated ? (
+                <span
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase shadow-2xs shrink-0 bg-rose-600 text-white dark:bg-rose-500 dark:text-white ring-1 ring-rose-600/40"
+                  title={`This task has been escalated to you (${escalationUrgency || "urgent"})`}
+                >
+                  <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+                  <span>Escalated to you</span>
+                </span>
+              ) : null}
               {isRecurringTemplate ? (
                 <span
                   className="inline-flex rounded-md border border-border/60 bg-muted/50 p-1 text-muted-foreground"
@@ -337,6 +352,18 @@ export function TaskCard({
           {/* Compact meta — icon row */}
           {!expanded && hasCompactMeta ? (
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+              {isEscalated ? (
+                <span
+                  className="inline-flex items-center gap-1 font-semibold tabular-nums text-rose-600 dark:text-rose-400"
+                  title={`Urgency: ${escalationUrgency || "urgent"}`}
+                >
+                  <span className="relative flex h-1.5 w-1.5 shrink-0">
+                    <span className="absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping bg-rose-400" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-rose-500" />
+                  </span>
+                  <span>Escalated to you</span>
+                </span>
+              ) : null}
               {showPriority ? (
                 <span
                   className="inline-flex items-center gap-1"
@@ -389,6 +416,18 @@ export function TaskCard({
               )}
             >
               <div className="flex flex-wrap items-center gap-1.5">
+                {isEscalated ? (
+                  <MetaChip
+                    title="Escalated to you"
+                    className="font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300 ring-rose-500/30"
+                  >
+                    <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+                    <span>
+                      Escalated to you
+                      {escalationUrgency ? ` · ${escalationUrgency.toUpperCase()}` : ""}
+                    </span>
+                  </MetaChip>
+                ) : null}
                 {showPriority || priority ? (
                   <MetaChip
                     className={cn(priorityPill, "ring-0")}

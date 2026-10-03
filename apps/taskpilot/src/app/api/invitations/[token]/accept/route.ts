@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { organizations, memberships, invitations, profiles, workspaces, invitationBranches, branchMemberships, branches } from "@/db/schema";
+import { organizations, memberships, invitations, profiles, workspaces, invitationBranches, branchMemberships, branches, taskCollaboratorInvitations, taskCollaborators, taskAssignees, tasks } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import { syncCrossOrgTaskDelegation } from "@/lib/tasks/cross-org-delegation";
 import {
   validateTokenFormat,
   canAcceptInvitation,
@@ -219,6 +220,55 @@ export async function POST(
         archivedAt: new Date(),
       })
       .where(eq(invitations.id, inv.id));
+
+    // Auto-assign collaborator to any tasks they were invited to
+    const pendingTaskInvites = await db
+      .select({ taskId: taskCollaboratorInvitations.taskId })
+      .from(taskCollaboratorInvitations)
+      .where(eq(taskCollaboratorInvitations.email, userEmail));
+
+    for (const p of pendingTaskInvites) {
+      await db
+        .insert(taskCollaborators)
+        .values({
+          taskId: p.taskId,
+          userId: user.id,
+        })
+        .onConflictDoNothing();
+
+      await db
+        .insert(taskAssignees)
+        .values({
+          taskId: p.taskId,
+          userId: user.id,
+        })
+        .onConflictDoNothing();
+
+      const [taskRow] = await db
+        .select({ orgId: tasks.orgId })
+        .from(tasks)
+        .where(eq(tasks.id, p.taskId))
+        .limit(1);
+
+      if (taskRow?.orgId) {
+        try {
+          await syncCrossOrgTaskDelegation(db, {
+            sourceTaskId: p.taskId,
+            sourceOrgId: taskRow.orgId,
+            collaboratorUserIds: [user.id],
+            delegatorUserId: inv.invitedByUserId ?? user.id,
+          });
+        } catch (syncErr) {
+          console.error("Cross-org delegation sync on invite accept failed:", syncErr);
+        }
+      }
+    }
+
+    if (pendingTaskInvites.length > 0) {
+      await db
+        .delete(taskCollaboratorInvitations)
+        .where(eq(taskCollaboratorInvitations.email, userEmail));
+    }
 
     // Get organization details for response
     const org = await db

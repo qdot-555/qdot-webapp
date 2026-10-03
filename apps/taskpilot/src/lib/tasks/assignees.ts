@@ -7,6 +7,7 @@ export type TaskAssigneeLite = {
   userId: string;
   displayName: string | null;
   avatarUrl: string | null;
+  isUpstreamLocked?: boolean;
 };
 
 export type AssigneeDiff = {
@@ -102,7 +103,7 @@ export async function validateTaskAssigneeIds(
   return null;
 }
 
-/** Replace all assignee links for a task (delete missing + insert new). */
+/** Replace all assignee links for a task (delete missing + insert new, preserving upstream locked assignees). */
 export async function syncTaskAssignees(
   db: DbExecutor,
   taskId: string,
@@ -110,14 +111,31 @@ export async function syncTaskAssignees(
 ): Promise<void> {
   const uniqueIds = [...new Set(userIds)];
 
+  // Fetch any assignees on this task that are locked by upstream contractor
+  const lockedAssignees = await db
+    .select({
+      userId: taskAssignees.userId,
+      isUpstreamLocked: taskAssignees.isUpstreamLocked,
+      sourceOrgId: taskAssignees.sourceOrgId,
+    })
+    .from(taskAssignees)
+    .where(and(eq(taskAssignees.taskId, taskId), eq(taskAssignees.isUpstreamLocked, true)));
+
+  const lockedUserIds = lockedAssignees.map((l) => l.userId);
+  const finalUserIds = [...new Set([...uniqueIds, ...lockedUserIds])];
+
   await db.delete(taskAssignees).where(eq(taskAssignees.taskId, taskId));
 
-  if (uniqueIds.length === 0) return;
+  if (finalUserIds.length === 0) return;
+
+  const lockedMap = new Map(lockedAssignees.map((l) => [l.userId, l.sourceOrgId]));
 
   await db.insert(taskAssignees).values(
-    uniqueIds.map((userId) => ({
+    finalUserIds.map((userId) => ({
       taskId,
       userId,
+      isUpstreamLocked: lockedMap.has(userId),
+      sourceOrgId: lockedMap.get(userId) ?? null,
     }))
   );
 }
@@ -136,6 +154,7 @@ export async function loadTaskAssigneesByTaskIds(
       userId: taskAssignees.userId,
       displayName: profiles.displayName,
       avatarUrl: profiles.avatarUrl,
+      isUpstreamLocked: taskAssignees.isUpstreamLocked,
     })
     .from(taskAssignees)
     .leftJoin(profiles, eq(profiles.userId, taskAssignees.userId))
@@ -147,6 +166,7 @@ export async function loadTaskAssigneesByTaskIds(
       userId: row.userId,
       displayName: row.displayName,
       avatarUrl: row.avatarUrl,
+      isUpstreamLocked: row.isUpstreamLocked,
     });
     map.set(row.taskId, list);
   }

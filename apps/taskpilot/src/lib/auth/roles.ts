@@ -8,7 +8,27 @@
  */
 
 /** Organization membership role from `memberships` (same enum as workspace org role). */
-export type OrgMembershipRole = "owner" | "admin" | "member" | "viewer";
+export type OrgMembershipRole = "owner" | "admin" | "member" | "viewer" | "collaborator";
+
+/**
+ * True if role is a collaborator.
+ */
+export function isCollaboratorRole(role: OrgMembershipRole): boolean {
+  return role === "collaborator";
+}
+
+/**
+ * True if the role may manage and assign collaborators on tasks they can access.
+ * Owner, admin, member, and collaborator can manage collaborators.
+ */
+export function canManageCollaborators(role: OrgMembershipRole): boolean {
+  return (
+    role === "owner" ||
+    role === "admin" ||
+    role === "member" ||
+    role === "collaborator"
+  );
+}
 
 /**
  * True if the role may access org-wide Reports (read-only aggregates).

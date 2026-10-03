@@ -33,6 +33,7 @@
     "db:apply-done-columns": "tsx scripts/apply-migration-0049.ts",
     "db:apply-todo-columns": "tsx scripts/apply-migration-0050.ts",
     "db:apply-invitation-archive": "tsx scripts/apply-migration-0051.ts",
+    "db:apply-cross-org-delegation": "tsx scripts/apply-migration-0054.ts",
     "db:apply-assistant": "tsx scripts/apply-migration-0055.ts",
     "db:apply-org-chat": "tsx scripts/apply-migration-0056.ts",
     "db:apply-org-chat-lifecycle": "tsx scripts/apply-migration-0057.ts",
@@ -41,6 +42,8 @@
     "db:apply-org-chat-grant-harden": "tsx scripts/apply-migration-0060.ts",
     "db:apply-org-chat-receipts": "tsx scripts/apply-migration-0061.ts",
     "db:apply-push-subscriptions": "tsx scripts/apply-migration-0062.ts",
+    "db:apply-task-conversation-audience": "tsx scripts/apply-migration-0063.ts",
+    "db:apply-escalations": "tsx scripts/apply-migration-0064.ts",
     "files:backfill-all": "tsx scripts/backfill-file-explorer.ts"
   },
   "dependencies": {

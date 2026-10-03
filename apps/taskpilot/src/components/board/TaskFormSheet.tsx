@@ -88,6 +88,7 @@ import { StorageUploadHint } from "@/components/board/StorageUploadHint";
 import { TaskActivityTimeline } from "@/components/board/TaskActivityTimeline";
 import { TaskWorklogPanel } from "@/components/board/TaskWorklogPanel";
 import { TaskConversationPanel } from "@/components/board/TaskConversationPanel";
+import { TaskEscalatePanel } from "@/components/board/TaskEscalatePanel";
 import { MentionTextarea } from "@/components/mentions/MentionTextarea";
 import { RichTextEditor } from "@/components/richtext/RichTextEditor";
 import { RichTextContent } from "@/components/richtext/RichTextContent";
@@ -98,7 +99,7 @@ import {
 } from "@/components/mentions/search";
 import { MENTIONS_ENABLED } from "@/lib/mentions/feature";
 import { RICHTEXT_ENABLED } from "@/lib/richtext/feature";
-import type { Member, TaskDTO, TaskSheetTab, TaskTimeSummary } from "@/components/board/board-types";
+import type { Member, TaskDTO, TaskCollaboratorDTO, TaskSheetTab, TaskTimeSummary } from "@/components/board/board-types";
 import { TaskFormSchema, type TaskFormValues } from "@/lib/task-form-schema";
 import type { CustomerLite } from "@/lib/customer-lite";
 import type { CustomerData } from "@/lib/validations";
@@ -106,6 +107,17 @@ import { cn } from "@/lib/utils";
 import { MultiCustomerPicker } from "@/components/customers/MultiCustomerPicker";
 import { MultiAssigneePicker } from "@/components/board/MultiAssigneePicker";
 import { TaskCustomersSection } from "@/components/customers/TaskCustomersSection";
+import { TaskCollaboratorsSection } from "@/components/collaborators/TaskCollaboratorsSection";
+import {
+  MultiCollaboratorPicker,
+  type CollaboratorOption,
+} from "@/components/collaborators/MultiCollaboratorPicker";
+import { InviteCollaboratorDialog } from "@/components/collaborators/InviteCollaboratorDialog";
+import {
+  canManageCollaborators,
+  isCollaboratorRole,
+  type OrgMembershipRole,
+} from "@/lib/auth/roles";
 import { CustomerDetailDialog } from "@/components/customers/CustomerDetailDialog";
 import CustomerFormDialog from "@/app/settings/(organization)/customers/CustomerFormDialog";
 import {
@@ -131,6 +143,7 @@ function emptyCreateValues(
     columnId,
     priority: "medium",
     assigneeUserIds: selfId ? [selfId] : [],
+    collaboratorUserIds: [],
     customerIds: [],
     dueDate: "",
     originalEstimate: "",
@@ -473,9 +486,13 @@ export type TaskFormSheetProps =
       boardId: string;
       boardOrgId: string;
       boardWorkspaceId: string;
+      workspaceName?: string;
+      boardOrgName?: string;
       columns: ColumnLite[];
       members: Member[];
       customerList: CustomerLite[];
+      collaboratorList?: CollaboratorOption[];
+      currentUserRole?: OrgMembershipRole;
       canCreateCustomer?: boolean;
       onCustomerCreated?: (customer: CustomerData) => void;
       submitting: boolean;
@@ -484,6 +501,13 @@ export type TaskFormSheetProps =
       onTaskCreated: (task: TaskDTO) => void;
       onAfterMutate?: () => void;
       currentUserId?: string;
+      delegatorInfo?: {
+        userId: string;
+        displayName: string;
+        orgName?: string;
+        email?: string;
+        phoneNumber?: string;
+      } | null;
       /** When true, default-assign the creator and warn if they remove themselves. */
       restrictedToAssigned?: boolean;
     }
@@ -496,11 +520,20 @@ export type TaskFormSheetProps =
       boardId: string;
       boardName: string;
       currentUserId?: string;
+      currentUserRole?: OrgMembershipRole;
+      delegatorInfo?: {
+        userId: string;
+        displayName: string;
+        orgName?: string;
+        email?: string;
+        phoneNumber?: string;
+      } | null;
       /** When true, warn if the user removes themselves (task will disappear for them). */
       restrictedToAssigned?: boolean;
       columns: ColumnLite[];
       members: Member[];
       customerList: CustomerLite[];
+      collaboratorList?: CollaboratorOption[];
       canCreateCustomer?: boolean;
       onCustomerCreated?: (customer: CustomerData) => void;
       submitting: boolean;
@@ -533,6 +566,8 @@ export type TaskFormSheetProps =
       workflowTransitions?: TransitionEdge[];
       boardOrgId?: string;
       boardWorkspaceId?: string;
+      workspaceName?: string;
+      boardOrgName?: string;
       /** Owner/admin + feature flag; shows Browse files when customers linked. */
       canAccessFileExplorer?: boolean;
       onMoveToBoard?: () => void;
@@ -553,6 +588,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const priorityId = useId();
   const dueId = useId();
   const customerFieldId = useId();
+  const collaboratorFieldId = useId();
   const assigneeId = useId();
   const originalEstimateId = useId();
   const remainingEstimateId = useId();
@@ -573,6 +609,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const [descriptionAttachmentsRefreshKey, setDescriptionAttachmentsRefreshKey] = useState(0);
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
+  const [inviteCollaboratorOpen, setInviteCollaboratorOpen] = useState(false);
   const [viewCustomerId, setViewCustomerId] = useState<string | null>(null);
   const descriptionFileInputRef = useRef<HTMLInputElement>(null);
   const isCreate = props.mode === "create";
@@ -580,8 +617,23 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const editTask = isEdit ? props.task : null;
   const readOnly = isEdit && props.readOnly;
   const fullWindow = isEdit && Boolean(props.fullWindow);
+  const isDelegatedTask = Boolean(
+    editTask?.delegatedFromTaskId ||
+    editTask?.delegatedFromOrgId ||
+    editTask?.isDelegated ||
+    props.delegatorInfo
+  );
+
+  // Collaborators and delegated task recipients have no write access to task metadata (Due date, Estimates, Priority, Title, Description, etc.)
+  // Only the creator who created the task has access.
+  const isCollaborator = Boolean(
+    (props.currentUserRole && isCollaboratorRole(props.currentUserRole)) ||
+    isDelegatedTask
+  );
+  // effectiveReadOnly covers both the explicit readOnly prop and the collaborator/delegated role
+  const effectiveReadOnly = readOnly || isCollaborator;
   const canCreateCustomer =
-    !readOnly &&
+    !effectiveReadOnly &&
     (props.canCreateCustomer ??
       (isCreate ? Boolean(props.boardOrgId) : false));
   const [activeTab, setActiveTab] = useState<TaskSheetTab>("overview");
@@ -647,13 +699,31 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   useEffect(() => {
     if (!props.open || !isEdit || !editTask) return;
+    const rawCollaboratorIds = (editTask.collaborators ?? []).map((c) => c.userId);
+    const collaboratorIds = isCollaborator
+      ? rawCollaboratorIds.filter(
+          (id) => id !== props.currentUserId && id !== props.delegatorInfo?.userId
+        )
+      : rawCollaboratorIds;
+    const collaboratorIdSet = new Set(collaboratorIds);
+
+    // assigneeUserIds = only regular (non-collaborator) member and upstream assignee IDs
+    const regularAssigneeIds = (editTask.assignees ?? [])
+      .map((a) => a.userId)
+      .filter((id) => !collaboratorIdSet.has(id));
+
     form.reset({
       title: editTask.title,
       description: editTask.description ?? "",
       columnId: editTask.columnId,
       priority: editTask.priority ?? "medium",
-      assigneeUserIds: (editTask.assignees ?? []).map((a) => a.userId),
-      customerIds: (editTask.customers ?? []).map((c) => c.id),
+      assigneeUserIds: regularAssigneeIds,
+      customerIds: (editTask.customers ?? [])
+        .map((c) => c.id)
+        .filter((id) =>
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+        ),
+      collaboratorUserIds: collaboratorIds,
       dueDate: editTask.dueDate ? editTask.dueDate.slice(0, 10) : "",
       originalEstimate: minutesToDurationInput(editTask.originalEstimateMinutes),
       remainingEstimate: minutesToDurationInput(editTask.remainingEstimateMinutes),
@@ -661,7 +731,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       recurrenceType: "daily",
       recurrenceConfig: { interval: 1 },
     });
-    initialEditAssigneeRef.current = (editTask.assignees ?? []).map((a) => a.userId);
+    initialEditAssigneeRef.current = regularAssigneeIds;
     setDelegateConfirmOpen(false);
     setDelegationAddedNames([]);
     pendingAssigneeIdsRef.current = [];
@@ -737,27 +807,39 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const handleAssigneesChange = (nextIds: string[]) => {
     if (readOnly) return;
-    form.setValue("assigneeUserIds", nextIds, { shouldDirty: true });
+    // Strip out collaborator IDs — they are managed exclusively from COLLABORATE section
+    const currentCollabIds = new Set(form.getValues("collaboratorUserIds") ?? []);
+    // Always preserve any assignees that are locked by upstream contractor
+    const upstreamLockedIds = (editTask?.assignees ?? [])
+      .filter((a) => a.isUpstreamLocked)
+      .map((a) => a.userId);
+    const cleanIds = [
+      ...new Set([
+        ...nextIds.filter((id) => !currentCollabIds.has(id)),
+        ...upstreamLockedIds,
+      ]),
+    ];
+    form.setValue("assigneeUserIds", cleanIds, { shouldDirty: true });
 
     if (!isEdit || !editTask) return;
 
     const previous = initialEditAssigneeRef.current;
-    if (assigneeSetsEqual(previous, nextIds)) return;
+    if (assigneeSetsEqual(previous, cleanIds)) return;
 
-    const { added } = diffAssignees(previous, nextIds);
+    const { added } = diffAssignees(previous, cleanIds);
     if (added.length === 0) {
       // Removal-only or clear — apply immediately without reason
       void (async () => {
         try {
           props.setSubmitting(true);
-          const values = { ...form.getValues(), assigneeUserIds: nextIds };
+          const values = { ...form.getValues(), assigneeUserIds: cleanIds };
           const stillVisible = await props.executeEditTaskPatch(editTask, values);
           if (stillVisible === false) {
             props.onAfterMutate?.();
             return;
           }
-          initialEditAssigneeRef.current = nextIds;
-          toast.success(nextIds.length === 0 ? "Assignees cleared" : "Assignees updated");
+          initialEditAssigneeRef.current = cleanIds;
+          toast.success(cleanIds.length === 0 ? "Assignees cleared" : "Assignees updated");
           props.onAfterMutate?.();
         } catch (e: unknown) {
           form.setValue("assigneeUserIds", previous);
@@ -769,7 +851,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       return;
     }
 
-    pendingAssigneeIdsRef.current = nextIds;
+    pendingAssigneeIdsRef.current = cleanIds;
     setDelegationAddedNames(
       added.map(
         (id) => props.members.find((m) => m.userId === id)?.displayName ?? "Unknown"
@@ -882,7 +964,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const descriptionSection = (
     <section className="space-y-3">
       <TaskSheetSectionLabel>Description</TaskSheetSectionLabel>
-      {readOnly ? (
+      {effectiveReadOnly ? (
         (editTask?.description ?? "").trim() ? (
           <RichTextContent
             value={editTask?.description}
@@ -903,12 +985,12 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   );
 
   const attachmentsSection =
-    readOnly && editTask ? (
+    effectiveReadOnly && editTask ? (
       <DescriptionAttachmentsCumulative
         taskId={editTask.id}
         refreshKey={descriptionAttachmentsRefreshKey}
       />
-    ) : !readOnly ? (
+    ) : !effectiveReadOnly ? (
       <section className="space-y-3">
         <TaskSheetSectionLabel>Attachments</TaskSheetSectionLabel>
         <div className="space-y-2">
@@ -1114,13 +1196,14 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const showMoveToBoard =
     isEdit &&
-    !readOnly &&
+    !effectiveReadOnly &&
     Boolean(props.onMoveToBoard) &&
     (Boolean(editTask?.completedAt) ||
       isDoneColumnKind(props.columns.find((c) => c.id === statusColumnId)?.columnKind));
 
   const statusPicker = (
     <div className="space-y-2">
+      {/* Collaborators CAN update status; only fully readOnly hides the picker */}
       {!readOnly ? (
         <div className="space-y-1.5">
           <TaskStatusPicker
@@ -1161,6 +1244,88 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     </div>
   );
 
+  // Collaborator selections — declared before overviewRail so the Assignees section can reference them
+  const rawCollaboratorIds =
+    form.watch("collaboratorUserIds") ??
+    (editTask?.collaborators ?? []).map((c) => c.userId);
+
+  const selectedCollaboratorIds = useMemo(() => {
+    if (isCollaborator) {
+      return rawCollaboratorIds.filter(
+        (id) => id !== props.currentUserId && id !== props.delegatorInfo?.userId
+      );
+    }
+    return rawCollaboratorIds;
+  }, [isCollaborator, props.currentUserId, props.delegatorInfo?.userId, rawCollaboratorIds]);
+
+  const selectedCollaborators: TaskCollaboratorDTO[] = useMemo(() => {
+    const list = props.collaboratorList ?? [];
+    const fromList = list.filter((c) => selectedCollaboratorIds.includes(c.userId));
+    const knownFromTask = (editTask?.collaborators ?? []).filter(
+      (c) =>
+        selectedCollaboratorIds.includes(c.userId) &&
+        !fromList.some((f) => f.userId === c.userId)
+    );
+    return [...fromList, ...knownFromTask]
+      .filter(
+        (c) =>
+          c.userId !== props.currentUserId &&
+          (!props.delegatorInfo || c.userId !== props.delegatorInfo.userId)
+      )
+      .map((c) => ({
+        userId: c.userId,
+        displayName: c.displayName,
+        avatarUrl: c.avatarUrl ?? null,
+        email: c.email ?? null,
+        phoneNumber: c.phoneNumber ?? null,
+        notes: "notes" in c && typeof c.notes === "string" ? c.notes : null,
+      }));
+  }, [
+    selectedCollaboratorIds,
+    props.collaboratorList,
+    editTask?.collaborators,
+    props.currentUserId,
+    props.delegatorInfo,
+  ]);
+
+  const combinedMembers = useMemo(() => {
+    const list = [...props.members];
+    // Include all assignees present on this task so they display with avatars and lock states
+    if (editTask?.assignees) {
+      for (const a of editTask.assignees) {
+        if (!list.some((m) => m.userId === a.userId)) {
+          list.push({
+            userId: a.userId,
+            displayName: a.displayName ?? "Unknown",
+            avatarUrl: a.avatarUrl ?? null,
+          });
+        }
+      }
+    }
+    return list;
+  }, [props.members, editTask?.assignees]);
+
+  const upstreamLockedUserIds = useMemo(() => {
+    if (!editTask?.assignees) return [];
+    if (isCollaborator) {
+      // In collaborator view, lock:
+      // 1. Delegator (Contractor N-1)
+      // 2. The collaborator themselves (Contractor N cannot remove themselves from the assigned task)
+      // 3. Any upstream ancestor assignees (not members of current company)
+      return editTask.assignees
+        .filter((a) => {
+          if (a.userId === props.delegatorInfo?.userId) return true;
+          if (a.userId === props.currentUserId) return true;
+          if (!props.members.some((m) => m.userId === a.userId)) return true;
+          return Boolean(a.isUpstreamLocked);
+        })
+        .map((a) => a.userId);
+    }
+    return editTask.assignees
+      .filter((a) => a.isUpstreamLocked)
+      .map((a) => a.userId);
+  }, [editTask?.assignees, isCollaborator, props.currentUserId, props.delegatorInfo?.userId, props.members]);
+
   const overviewRail = (
     <div className="space-y-5">
       <section>
@@ -1171,7 +1336,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       <section>
         <RailSectionHeading>Properties</RailSectionHeading>
         <PropertyRow label="Priority">
-          {readOnly ? (
+          {effectiveReadOnly ? (
             <PriorityChip priority={editTask?.priority} />
           ) : (
             <Select
@@ -1206,7 +1371,14 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 id={assigneeId}
                 value={form.watch("assigneeUserIds") ?? []}
                 onChange={handleAssigneesChange}
-                members={props.members}
+                members={combinedMembers}
+                lockedUserIds={selectedCollaboratorIds}
+                lockedMembers={selectedCollaborators.map((c) => ({
+                  userId: c.userId,
+                  displayName: c.displayName ?? "",
+                  avatarUrl: c.avatarUrl ?? null,
+                }))}
+                upstreamLockedUserIds={upstreamLockedUserIds}
                 placeholder="Add assignees"
                 showChips
               />
@@ -1227,7 +1399,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </PropertyRow>
 
         <PropertyRow label="Due date">
-          {readOnly ? (
+          {effectiveReadOnly ? (
             <p className="pt-1.5 text-sm font-medium">
               {editTask?.dueDate ? new Date(editTask.dueDate).toLocaleDateString() : "—"}
             </p>
@@ -1300,7 +1472,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       <section>
         <RailSectionHeading>Estimates</RailSectionHeading>
         <PropertyRow label="Original">
-          {readOnly ? (
+          {effectiveReadOnly ? (
             <p className="pt-1.5 text-sm font-medium">
               {editTask?.originalEstimateMinutes
                 ? formatDurationShort(editTask.originalEstimateMinutes)
@@ -1321,7 +1493,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           )}
         </PropertyRow>
         <PropertyRow label="Remaining">
-          {readOnly ? (
+          {effectiveReadOnly ? (
             <p className="pt-1.5 text-sm font-medium">
               {editTask?.remainingEstimateMinutes
                 ? formatDurationShort(editTask.remainingEstimateMinutes)
@@ -1341,7 +1513,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             </div>
           )}
         </PropertyRow>
-        {isEdit && editTask && !readOnly ? (
+        {isEdit && editTask && !effectiveReadOnly ? (
           <Button
             type="button"
             variant="secondary"
@@ -1419,18 +1591,69 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       </div>
     ) : null;
 
+  // isCollaborator is derived near readOnly above; referenced here for clarity
+
   const selectedCustomerIds =
     form.watch("customerIds") ?? (editTask?.customers ?? []).map((c) => c.id);
-  const selectedCustomers = props.customerList.filter((c) =>
-    selectedCustomerIds.includes(c.id)
-  );
+  const rawCustomerList = props.customerList ?? [];
+  const taskCustomers = editTask?.customers ?? [];
+  const selectedCustomers: CustomerLite[] = rawCustomerList
+    .filter((c) => selectedCustomerIds.includes(c.id))
+    .concat(
+      taskCustomers
+        .filter((c) => selectedCustomerIds.includes(c.id) && !rawCustomerList.some((r) => r.id === c.id))
+        .map((c) => ({
+          id: c.id,
+          customerName: c.customerName,
+          companyName: c.companyName ?? null,
+          email: c.email ?? "",
+          phoneNumber: c.phoneNumber ?? "",
+          gstin: c.gstin ?? null,
+        }))
+    );
+
+  const delegatingOrgName =
+    props.delegatorInfo?.orgName ||
+    props.delegatorInfo?.displayName ||
+    props.boardOrgName ||
+    props.workspaceName ||
+    "Contractor";
+
+  const delegatorCustomer: CustomerLite[] = [
+    {
+      id: "delegator-org",
+      customerName: props.delegatorInfo?.displayName || delegatingOrgName,
+      companyName: delegatingOrgName,
+      email: props.delegatorInfo?.email ?? "",
+      phoneNumber: props.delegatorInfo?.phoneNumber ?? "",
+      gstin: null,
+    },
+  ];
+
+  // For any collaborator (Contractor 2, Contractor 3, ... Contractor N):
+  // The customer is ALWAYS the delegating contractor/organization who assigned the task to them!
+  // Collaborators never see the upstream creator's actual client customers.
+  const displayCustomers: CustomerLite[] = isCollaborator
+    ? delegatorCustomer
+    : selectedCustomers.length > 0
+      ? selectedCustomers
+      : taskCustomers.length > 0
+        ? taskCustomers.map((c) => ({
+            id: c.id,
+            customerName: c.customerName,
+            companyName: c.companyName ?? null,
+            email: c.email ?? "",
+            phoneNumber: c.phoneNumber ?? "",
+            gstin: c.gstin ?? null,
+          }))
+        : [];
 
   const customerSection = (
     <TaskCustomersSection
-      customers={selectedCustomers}
-      onViewCustomer={setViewCustomerId}
+      customers={displayCustomers}
+      onViewCustomer={isCollaborator ? undefined : setViewCustomerId}
       picker={
-        readOnly ? undefined : (
+        effectiveReadOnly ? undefined : (
           <MultiCustomerPicker
             id={customerFieldId}
             value={selectedCustomerIds}
@@ -1446,10 +1669,73 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     />
   );
 
+  // (selectedCollaboratorIds and selectedCollaborators are declared above, before overviewRail)
+
+  const handleCollaboratorChange = (userIds: string[]) => {
+    if (readOnly) return;
+    form.setValue("collaboratorUserIds", userIds, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    if (!isEdit || !editTask) return;
+    void (async () => {
+      try {
+        props.setSubmitting(true);
+        const values = { ...form.getValues(), collaboratorUserIds: userIds };
+        await props.executeEditTaskPatch(editTask, values);
+        toast.success(userIds.length === 0 ? "Collaborator removed" : "Collaborator updated");
+        props.onAfterMutate?.();
+      } catch (e: unknown) {
+        toast.error(e instanceof Error ? e.message : "Failed to update collaborator");
+      } finally {
+        props.setSubmitting(false);
+      }
+    })();
+  };
+
+  const canManageCollaborateSection =
+    !readOnly &&
+    (!props.currentUserRole || canManageCollaborators(props.currentUserRole));
+
+  const excludedCollaboratorUserIds = useMemo(() => {
+    const set = new Set<string>();
+    if (isCollaborator && props.currentUserId) {
+      set.add(props.currentUserId);
+    }
+    if (props.delegatorInfo?.userId) {
+      set.add(props.delegatorInfo.userId);
+    }
+    return Array.from(set);
+  }, [isCollaborator, props.currentUserId, props.delegatorInfo?.userId]);
+
+  const collaboratorSection = canManageCollaborateSection ? (
+    <TaskCollaboratorsSection
+      collaborators={selectedCollaborators}
+      picker={
+        readOnly ? undefined : (
+          <MultiCollaboratorPicker
+            id={collaboratorFieldId}
+            value={selectedCollaboratorIds}
+            onChange={handleCollaboratorChange}
+            collaborators={props.collaboratorList ?? []}
+            excludeUserIds={excludedCollaboratorUserIds}
+            onInviteCollaborator={
+              props.boardOrgId ? () => setInviteCollaboratorOpen(true) : undefined
+            }
+            placeholder="Add collaborators"
+            showChips
+            popoverClassName="w-80"
+          />
+        )
+      }
+    />
+  ) : null;
+
   const overviewMainColumn = (
     <>
       {createTitleBlock}
       {customerSection}
+      {collaboratorSection}
       {descriptionSection}
       {recurrenceCreateBlock}
       {editRecurrenceNotice}
@@ -1505,7 +1791,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       <div className="px-4 py-4">
         <TaskWorklogPanel
           task={editTask}
-          readOnly={readOnly}
+          readOnly={effectiveReadOnly}
           onSummaryChange={(summary) => props.onTaskTimeSummaryChange?.(editTask.id, summary)}
         />
       </div>
@@ -1524,6 +1810,15 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </TabsTrigger>
         <TabsTrigger value="activity" className={taskSheetTabTriggerClass}>
           Activity
+        </TabsTrigger>
+        <TabsTrigger value="escalate" className={cn(taskSheetTabTriggerClass, "relative flex items-center gap-1.5")}>
+          <span>Escalate</span>
+          {editTask?.isEscalationRecipient && (
+            <span
+              className="inline-flex h-2 w-2 rounded-full bg-rose-500 animate-pulse ring-2 ring-rose-500/20"
+              title="Escalated to you"
+            />
+          )}
         </TabsTrigger>
       </TabsList>
     </div>
@@ -1549,7 +1844,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           <SheetHeader className="shrink-0 space-y-2 border-b bg-muted/15 px-5 py-3 text-left">
             <div className="flex flex-wrap items-start justify-between gap-3 pr-8">
               <div className="min-w-0 flex-1 space-y-1.5">
-                {isCreate || readOnly ? (
+                {isCreate || effectiveReadOnly ? (
                   <SheetTitle className="text-left text-xl font-semibold leading-snug tracking-tight">
                     {headerTitle}
                   </SheetTitle>
@@ -1587,7 +1882,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     </span>
                   </div>
                 ) : null}
-                {!readOnly && form.formState.errors.title && !isCreate && (
+                {!effectiveReadOnly && form.formState.errors.title && !isCreate && (
                   <p className="text-xs text-red-500">{form.formState.errors.title.message}</p>
                 )}
               </div>
@@ -1657,6 +1952,16 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     refreshKey={descriptionAttachmentsRefreshKey}
                   />
                 </TabsContent>
+                <TabsContent
+                  value="escalate"
+                  className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
+                >
+                  <TaskEscalatePanel
+                    task={editTask}
+                    currentUserId={props.currentUserId}
+                    onEscalated={() => props.onAfterMutate?.()}
+                  />
+                </TabsContent>
               </Tabs>
               <SheetFooter className="shrink-0 border-t bg-background/80">
                 <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
@@ -1706,7 +2011,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         description: values.description || null,
                         priority: values.priority ?? "medium",
                         assigneeUserIds: values.assigneeUserIds ?? [],
-                        customerIds: values.customerIds ?? [],
+                        collaboratorUserIds: values.collaboratorUserIds ?? [],
+                        customerIds: (values.customerIds ?? []).filter((id) =>
+                          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+                        ),
                         dueDate: values.dueDate || null,
                         originalEstimateMinutes: estimatePayload.originalEstimateMinutes,
                         remainingEstimateMinutes: estimatePayload.remainingEstimateMinutes,
@@ -1741,15 +2049,25 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     const linkedCustomers = props.customerList.filter((c) =>
                       (values.customerIds ?? []).includes(c.id)
                     );
+                    const linkedCollaborators = (props.collaboratorList ?? []).filter((c) =>
+                      (values.collaboratorUserIds ?? []).includes(c.userId)
+                    );
                     const task: TaskDTO = {
                       ...raw,
                       priority: (raw.priority as TaskDTO["priority"]) ?? "medium",
+                      assignees,
+                      collaborators: linkedCollaborators.map((c) => ({
+                        userId: c.userId,
+                        displayName: c.displayName,
+                        email: c.email,
+                        avatarUrl: c.avatarUrl ?? null,
+                        phoneNumber: c.phoneNumber ?? null,
+                      })),
                       customers: linkedCustomers.map((c) => ({
                         id: c.id,
                         customerName: c.customerName,
                         phoneNumber: c.phoneNumber,
                       })),
-                      assignees,
                       originalEstimateMinutes: raw.originalEstimateMinutes ?? null,
                       remainingEstimateMinutes: raw.remainingEstimateMinutes ?? null,
                       loggedMinutes: 0,
@@ -1846,9 +2164,19 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     className="mt-0 min-h-0 flex-1 overflow-y-auto px-5 py-5 data-[state=inactive]:hidden"
                   >
                     <TaskActivityTimeline
-                    taskId={editTask.id}
-                    refreshKey={descriptionAttachmentsRefreshKey}
-                  />
+                      taskId={editTask.id}
+                      refreshKey={descriptionAttachmentsRefreshKey}
+                    />
+                  </TabsContent>
+                  <TabsContent
+                    value="escalate"
+                    className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden"
+                  >
+                    <TaskEscalatePanel
+                      task={editTask}
+                      currentUserId={props.currentUserId}
+                      onEscalated={() => props.onAfterMutate?.()}
+                    />
                   </TabsContent>
                 </Tabs>
               ) : (
@@ -1858,6 +2186,21 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               )}
               <SheetFooter className="mt-0 shrink-0 flex-col gap-3 border-t bg-background/80 sm:flex-row sm:items-center sm:justify-between">
                 {isEdit && editTask ? (
+                  isCollaborator ? (
+                    // Collaborators: no save/delete/duplicate — just close
+                    <div className="flex w-full items-center justify-between gap-3">
+                      <p className="text-[11px] text-muted-foreground">
+                        You can update status, assign team members, add collaborators, and participate in conversation.
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => props.onOpenChange(false)}
+                      >
+                        Close
+                      </Button>
+                    </div>
+                  ) : (
                   <>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -1934,6 +2277,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                       </Button>
                     </div>
                   </>
+                  )
                 ) : (
                   <div className="ml-auto flex w-full gap-2 sm:w-auto">
                     <Button
@@ -1963,7 +2307,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </SheetContent>
       </Sheet>
 
-      {isEdit && editTask && !readOnly && (
+      {isEdit && editTask && !effectiveReadOnly && (
         <DelegateTaskConfirmDialog
           open={delegateConfirmOpen}
           onOpenChange={(open) => {
@@ -2021,7 +2365,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           }}
         />
       )}
-      {isEdit && editTask && !readOnly && (
+      {isEdit && editTask && !effectiveReadOnly && (
         <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
           <DialogContent showCloseButton={!props.submitting}>
             <DialogHeader>
@@ -2069,7 +2413,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </Dialog>
       )}
 
-      {isEdit && editTask && !readOnly && (
+      {isEdit && editTask && !effectiveReadOnly && (
         <Dialog
           open={duplicateDialogOpen}
           onOpenChange={(next) => !dupSubmitting && setDuplicateDialogOpen(next)}
@@ -2238,6 +2582,27 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </Dialog>
       ) : null}
 
+      {props.boardOrgId ? (
+        <InviteCollaboratorDialog
+          open={inviteCollaboratorOpen}
+          onOpenChange={setInviteCollaboratorOpen}
+          orgId={props.boardOrgId}
+          taskId={isEdit && editTask ? editTask.id : undefined}
+          onCollaboratorInvited={(collaborator) => {
+            if (!collaborator.userId) return;
+            // Only update collaboratorUserIds — assigneeUserIds stays as regular members only.
+            // The backend merges both into task_assignees on save.
+            const currentCollabs = form.getValues("collaboratorUserIds") ?? [];
+            if (!currentCollabs.includes(collaborator.userId)) {
+              form.setValue(
+                "collaboratorUserIds",
+                [...currentCollabs, collaborator.userId],
+                { shouldDirty: true }
+              );
+            }
+          }}
+        />
+      ) : null}
     </>
   );
 }
