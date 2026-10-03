@@ -712,6 +712,7 @@ AS $$
 $$;
 
 REVOKE ALL ON FUNCTION public.can_select_org_chat_thread(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.can_select_org_chat_thread(UUID) FROM anon;
 GRANT EXECUTE ON FUNCTION public.can_select_org_chat_thread(UUID) TO authenticated;
 
 CREATE POLICY org_chat_threads_select ON public.org_chat_threads
@@ -726,12 +727,13 @@ CREATE POLICY org_chat_messages_select ON public.org_chat_messages
   FOR SELECT
   USING (public.can_select_org_chat_thread(thread_id));
 
-REVOKE INSERT, UPDATE, DELETE ON public.org_chat_threads FROM anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.org_chat_participants FROM anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.org_chat_messages FROM anon, authenticated;
-GRANT SELECT ON public.org_chat_threads TO authenticated;
-GRANT SELECT ON public.org_chat_participants TO authenticated;
-GRANT SELECT ON public.org_chat_messages TO authenticated;
+-- authenticated SELECT only. anon gets nothing (including TRUNCATE leftovers).
+REVOKE ALL ON TABLE public.org_chat_threads FROM anon, authenticated;
+REVOKE ALL ON TABLE public.org_chat_participants FROM anon, authenticated;
+REVOKE ALL ON TABLE public.org_chat_messages FROM anon, authenticated;
+GRANT SELECT ON TABLE public.org_chat_threads TO authenticated;
+GRANT SELECT ON TABLE public.org_chat_participants TO authenticated;
+GRANT SELECT ON TABLE public.org_chat_messages TO authenticated;
 
 ALTER TABLE IF EXISTS public.org_chat_presence ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.org_chat_presence FROM anon, authenticated;

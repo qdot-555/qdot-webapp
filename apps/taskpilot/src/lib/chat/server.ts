@@ -835,7 +835,10 @@ export async function assertOrgChatPresenceAccess(
     const orgs = await listPortalCustomerOrgs(userId);
     return orgs.some((o) => o.orgId === orgId);
   }
-  return !!(await getOrgMembership(userId, orgId));
+  if (await getOrgMembership(userId, orgId)) return true;
+  // Defense if a portal client omits portal=1: still allow linked orgs only.
+  const orgs = await listPortalCustomerOrgs(userId);
+  return orgs.some((o) => o.orgId === orgId);
 }
 
 export async function touchOrgChatPresence(userId: string, orgId: string) {

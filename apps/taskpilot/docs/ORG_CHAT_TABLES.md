@@ -6,14 +6,39 @@ Use the **HTTP APIs** below. Do not write to these tables from the mobile client
 
 ---
 
-## Why new tables
+## All conversation / chat tables in the database
 
-Existing tables already cover other conversations:
+There are **three separate products**. Do not share rows or IDs across them.
+
+| Product | Tables | What it is | Mobile inbox? |
+|---|---|---|---|
+| **Messages** (this doc) | `org_chat_threads` | One DM, group, or customer thread | **Yes** — Messages FAB |
+| | `org_chat_participants` | Who is in the thread; per-user archive / hide / unread | |
+| | `org_chat_messages` | Transcript + soft-delete | |
+| | `org_chat_presence` | “Active now” heartbeat | |
+| **Ask TaskPilot** | `assistant_conversations` | One AI thread per user + workspace | No — sparkle / Ask UI |
+| | `assistant_messages` | User + assistant turns, plans, payloads | |
+| **Task comments** | `task_conversation_messages` | Comments on a **task**, not an org inbox | No — task detail |
+| | `task_conversation_message_history` | Edit / delete history for a task comment | |
+| | `task_conversation_attachment` | Files on a task comment | |
+| **Task @mentions** | `mentions` | Index of `@` in task description or task comments (`source_type` is `task_description` or `conversation_message`). Not used by Messages. | No |
+| **Alerts (shared)** | `notifications` | Badge pings. Messages uses `type = org_chat_message`. Not a chat log. | Badge only |
+
+Supporting tables Messages **reads** but does not own: `organizations`, `memberships`, `profiles`, `customers`.
+
+There is **no** generic `comments` or `conversations` table. Older task-comment work lives only in `task_conversation_*`.
+
+---
+
+## Why Messages needed new tables
+
+Existing conversation tables already belong to other products:
 
 | Existing area | Tables | Why Messages cannot use them |
 |---|---|---|
-| Task comments | `task_conversation_*` / comments | Tied to a task. Not an org inbox. |
-| Ask TaskPilot | `assistant_conversations`, `assistant_messages` | Per-user AI threads, not teammate/customer chat. |
+| Task comments | `task_conversation_messages`, `task_conversation_message_history`, `task_conversation_attachment` | Each row is tied to a `task_id`. No org inbox, no DMs, no customer support thread. |
+| Ask TaskPilot | `assistant_conversations`, `assistant_messages` | Per-user AI threads with `role`, `payload`, `status`. Not teammate/customer chat. |
+| Mentions | `mentions` | Task-scoped `@` index. Messages does not write here. |
 | Notifications | `notifications` | Alerts only. Not a transcript. |
 
 Messages needs:
@@ -25,7 +50,7 @@ Messages needs:
 5. Unread that is per participant, not per thread.
 6. Online presence that is membership-gated (org id alone is not enough).
 
-That is why **four new tables** were added (`0056`–`0058`). They **reference** existing org, customer, and profile data. They do not replace those tables.
+That is why **four new tables** were added (`0056`–`0058`), plus Realtime publication hardening (`0059`) and grant harden (`0060`). They **reference** existing org, customer, and profile data. They do not replace those tables.
 
 ```
 organizations ──< org_chat_threads ──< org_chat_participants >── customers
@@ -142,7 +167,11 @@ Do not create parallel copies of these.
 
 ## APIs to implement against
 
-All routes require a signed-in user. Feature flag: org chat must be enabled on the server.
+All routes require a signed-in user. Org Messages defaults **on** when unset. Kill switch:
+
+- `ORG_CHAT=0` — server APIs return **404** (immediate; no rebuild).
+- `NEXT_PUBLIC_ORG_CHAT=0` — hide FAB/hub (requires rebuild/redeploy).
+- Set both for a full kill. Does not affect Ask TaskPilot.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -172,15 +201,17 @@ All routes require a signed-in user. Feature flag: org chat must be enabled on t
 { "kind": "customer", "orgId": "<uuid>", "customerId": "<uuid>", "memberUserIds": ["<uuid>"] }
 ```
 
-Portal clients should send `portal=1` on list/unread/presence and should not call create.
+Portal clients should send `portal=1` on list/unread/presence (GET and POST) and should not call create. Presence POST may also send `{ "orgId": "<uuid>", "portal": true }`.
 
 ---
 
 ## Live updates (optional)
 
-`org_chat_messages` and `org_chat_threads` are on the `supabase_realtime` publication (`REPLICA IDENTITY FULL`). Metadata only — no message body is required on the thread event.
+`org_chat_messages` and `org_chat_threads` are on the `supabase_realtime` publication (`REPLICA IDENTITY FULL`).
 
-Presence is **not** live over Realtime. Poll GET presence (web uses ~20s).
+- **Thread events** are metadata only (no message body).
+- **Message events** still include the row payload (including `body`) for authorized subscribers who pass RLS. Clients must not trust or display WAL `body` — always refetch via the Messages API. Soft-deleted rows wipe `body` to empty in the table.
+- Presence is **not** on the publication. Poll GET presence while Messages is open (web uses ~20s).
 
 If mobile skips Realtime, polling inbox + messages is enough.
 
@@ -188,7 +219,12 @@ If mobile skips Realtime, polling inbox + messages is enough.
 
 ## Do not mix with
 
-- **Ask TaskPilot** — `assistant_*` tables and `/api/assistant/…`
-- **Task activity / comments** — task-scoped; not the Messages FAB inbox
+| Product | Tables | APIs |
+|---|---|---|
+| Ask TaskPilot | `assistant_conversations`, `assistant_messages` | `/api/assistant/…` |
+| Task comments | `task_conversation_messages`, `task_conversation_message_history`, `task_conversation_attachment` | task conversation routes |
+| Task @mentions | `mentions` | written when a task description or task comment is saved |
 
-Schema source: `apps/taskpilot/src/db/schema/org-chat.ts`. Migrations: `drizzle/0056_org_chat.sql`, `0057_org_chat_lifecycle.sql`, `0058_org_chat_presence.sql`, `0059_org_chat_realtime_threads.sql`.
+Schema: `src/db/schema/org-chat.ts`, `assistant.ts`, `conversation.ts`, `mentions.ts`.  
+Messages migrations: `drizzle/0056_org_chat.sql`, `0057_org_chat_lifecycle.sql`, `0058_org_chat_presence.sql`, `0059_org_chat_realtime_threads.sql`, `0060_org_chat_grant_harden.sql`.  
+Ask TaskPilot: `0055_assistant_conversations.sql`. Task comments: `0048_task_conversation.sql`.

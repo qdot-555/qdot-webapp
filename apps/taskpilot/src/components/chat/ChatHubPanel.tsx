@@ -519,7 +519,7 @@ export default function ChatHubPanel({
   const live = threadLive || inboxLive;
 
   const { onlineUserIds, ready: presenceReady } = useOrgChatPresence({
-    enabled: !noOrg,
+    enabled: open && !noOrg,
     orgId,
     userId: currentUserId,
     portal: isPortal,

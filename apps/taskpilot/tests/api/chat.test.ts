@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 vi.mock("@/lib/auth", () => ({
   getServerUser: vi.fn(),
@@ -22,9 +22,17 @@ vi.mock("@/lib/chat/server", () => ({
   canCreateThreads: vi.fn(() => true),
   resolveThreadAccess: vi.fn(),
   getThreadForSend: vi.fn(),
+  getThreadForUser: vi.fn(),
   listMessages: vi.fn(),
   markThreadRead: vi.fn(),
   postMessage: vi.fn(),
+  setThreadArchived: vi.fn(),
+  hideThreadForUser: vi.fn(),
+  unhideThreadForUser: vi.fn(),
+  assertOrgChatPresenceAccess: vi.fn(),
+  listVisibleOnlineUserIds: vi.fn(),
+  touchOrgChatPresence: vi.fn(),
+  countUnreadForUser: vi.fn(),
   ChatError: class ChatError extends Error {
     status: number;
     constructor(message: string, status: number) {
@@ -39,18 +47,42 @@ import {
   GET as getMessages,
   POST as postMessage,
 } from "@/app/api/chat/threads/[id]/messages/route";
-import { getServerUser, getUserContext } from "@/lib/auth";
-import { requireOrgChat } from "@/lib/chat/guard";
+import { POST as archiveThread } from "@/app/api/chat/threads/[id]/archive/route";
+import { POST as hideThread } from "@/app/api/chat/threads/[id]/hide/route";
 import {
+  GET as getPresence,
+  POST as postPresence,
+} from "@/app/api/chat/presence/route";
+import { GET as getUnread } from "@/app/api/chat/unread/route";
+import { getServerUser, getUserContext } from "@/lib/auth";
+import { rateLimitChatWrite, requireOrgChat } from "@/lib/chat/guard";
+import {
+  assertOrgChatPresenceAccess,
+  countUnreadForUser,
   getThreadForSend,
+  getThreadForUser,
+  hideThreadForUser,
   listInboxForUser,
   listMessages,
   listPortalCustomerOrgs,
+  listVisibleOnlineUserIds,
   resolveThreadAccess,
+  setThreadArchived,
+  touchOrgChatPresence,
 } from "@/lib/chat/server";
+
+const ORG = "00000000-0000-4000-8000-000000000001";
 
 function req(path: string, init?: RequestInit) {
   return new NextRequest(new URL(path, "http://localhost"), init);
+}
+
+function jsonPost(path: string, body: unknown) {
+  return req(path, {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: { "content-type": "application/json" },
+  });
 }
 
 describe("GET /api/chat/threads", () => {
@@ -72,9 +104,33 @@ describe("GET /api/chat/threads", () => {
 
   it("returns 200 and calls listInboxForUser", async () => {
     vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
-    const res = await getThreads(req("/api/chat/threads?orgId=00000000-0000-0000-0000-000000000001"));
+    const res = await getThreads(req(`/api/chat/threads?orgId=${ORG}`));
     expect(res.status).toBe(200);
     expect(listInboxForUser).toHaveBeenCalled();
+  });
+
+  it("returns 404 when org chat flag is off", async () => {
+    vi.mocked(requireOrgChat).mockReturnValue(
+      NextResponse.json({ ok: false, error: "Not found" }, { status: 404 })
+    );
+    const res = await getThreads(req("/api/chat/threads"));
+    expect(res.status).toBe(404);
+  });
+
+  it("portal mode forces customer kind and portal org ids", async () => {
+    vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
+    vi.mocked(listPortalCustomerOrgs).mockResolvedValue([
+      { orgId: ORG, customerId: "cust-1" },
+    ] as never);
+    const res = await getThreads(req("/api/chat/threads?portal=1"));
+    expect(res.status).toBe(200);
+    expect(listInboxForUser).toHaveBeenCalledWith(
+      "user-1",
+      expect.objectContaining({
+        kind: "customer",
+        portalOrgIds: [ORG],
+      })
+    );
   });
 });
 
@@ -120,6 +176,7 @@ describe("POST /api/chat/threads/[id]/messages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(requireOrgChat).mockReturnValue(null);
+    vi.mocked(rateLimitChatWrite).mockReturnValue(null);
     vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
   });
 
@@ -129,13 +186,156 @@ describe("POST /api/chat/threads/[id]/messages", () => {
       status: 404,
     });
     const res = await postMessage(
-      req("/api/chat/threads/thread-1/messages", {
-        method: "POST",
-        body: JSON.stringify({ body: "hi" }),
-        headers: { "content-type": "application/json" },
-      }),
+      jsonPost("/api/chat/threads/thread-1/messages", { body: "hi" }),
       ctx
     );
     expect(res.status).toBe(404);
+  });
+});
+
+describe("POST /api/chat/threads/[id]/archive", () => {
+  const ctx = { params: Promise.resolve({ id: "thread-1" }) };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(requireOrgChat).mockReturnValue(null);
+    vi.mocked(rateLimitChatWrite).mockReturnValue(null);
+    vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
+  });
+
+  it("returns 404 when thread is not visible", async () => {
+    vi.mocked(getThreadForUser).mockResolvedValue(null);
+    const res = await archiveThread(
+      jsonPost("/api/chat/threads/thread-1/archive", { archived: true }),
+      ctx
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("archives when access ok", async () => {
+    vi.mocked(getThreadForUser).mockResolvedValue({ id: "thread-1" } as never);
+    const res = await archiveThread(
+      jsonPost("/api/chat/threads/thread-1/archive", { archived: true }),
+      ctx
+    );
+    expect(res.status).toBe(200);
+    expect(setThreadArchived).toHaveBeenCalledWith("thread-1", "user-1", true);
+  });
+
+  it("returns 429 when write rate limited", async () => {
+    vi.mocked(rateLimitChatWrite).mockReturnValue(
+      NextResponse.json({ ok: false, error: "Too many requests" }, { status: 429 })
+    );
+    const res = await archiveThread(
+      jsonPost("/api/chat/threads/thread-1/archive", { archived: true }),
+      ctx
+    );
+    expect(res.status).toBe(429);
+  });
+});
+
+describe("POST /api/chat/threads/[id]/hide", () => {
+  const ctx = { params: Promise.resolve({ id: "thread-1" }) };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(requireOrgChat).mockReturnValue(null);
+    vi.mocked(rateLimitChatWrite).mockReturnValue(null);
+    vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
+  });
+
+  it("returns 404 when hiding a missing thread", async () => {
+    vi.mocked(resolveThreadAccess).mockResolvedValue({
+      status: "missing",
+    } as never);
+    const res = await hideThread(
+      jsonPost("/api/chat/threads/thread-1/hide", { hidden: true }),
+      ctx
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("hides when access ok", async () => {
+    vi.mocked(resolveThreadAccess).mockResolvedValue({
+      status: "ok",
+    } as never);
+    const res = await hideThread(
+      jsonPost("/api/chat/threads/thread-1/hide", { hidden: true }),
+      ctx
+    );
+    expect(res.status).toBe(200);
+    expect(hideThreadForUser).toHaveBeenCalledWith("thread-1", "user-1");
+  });
+});
+
+describe("GET/POST /api/chat/presence", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(requireOrgChat).mockReturnValue(null);
+    vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
+  });
+
+  it("GET returns 404 when presence access denied", async () => {
+    vi.mocked(assertOrgChatPresenceAccess).mockResolvedValue(false);
+    const res = await getPresence(req(`/api/chat/presence?orgId=${ORG}&portal=1`));
+    expect(res.status).toBe(404);
+  });
+
+  it("GET returns online ids for portal caller", async () => {
+    vi.mocked(assertOrgChatPresenceAccess).mockResolvedValue(true);
+    vi.mocked(listVisibleOnlineUserIds).mockResolvedValue(["user-2"]);
+    const res = await getPresence(req(`/api/chat/presence?orgId=${ORG}&portal=1`));
+    expect(res.status).toBe(200);
+    expect(assertOrgChatPresenceAccess).toHaveBeenCalledWith(
+      "user-1",
+      ORG,
+      true
+    );
+    const data = await res.json();
+    expect(data.userIds).toEqual(["user-2"]);
+  });
+
+  it("POST accepts portal query and body", async () => {
+    vi.mocked(assertOrgChatPresenceAccess).mockResolvedValue(true);
+    const res = await postPresence(
+      jsonPost(`/api/chat/presence?portal=1`, { orgId: ORG, portal: true })
+    );
+    expect(res.status).toBe(200);
+    expect(assertOrgChatPresenceAccess).toHaveBeenCalledWith(
+      "user-1",
+      ORG,
+      true
+    );
+    expect(touchOrgChatPresence).toHaveBeenCalledWith("user-1", ORG);
+  });
+});
+
+describe("GET /api/chat/unread", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(requireOrgChat).mockReturnValue(null);
+    vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
+    vi.mocked(countUnreadForUser).mockResolvedValue(2);
+  });
+
+  it("scopes staff unread by orgId", async () => {
+    const res = await getUnread(req(`/api/chat/unread?orgId=${ORG}`));
+    expect(res.status).toBe(200);
+    expect(countUnreadForUser).toHaveBeenCalledWith(
+      "user-1",
+      expect.objectContaining({ orgId: ORG })
+    );
+  });
+
+  it("scopes portal unread by portal orgs", async () => {
+    vi.mocked(listPortalCustomerOrgs).mockResolvedValue([
+      { orgId: ORG, customerId: "cust-1" },
+    ] as never);
+    const res = await getUnread(req("/api/chat/unread?portal=1"));
+    expect(res.status).toBe(200);
+    expect(countUnreadForUser).toHaveBeenCalledWith(
+      "user-1",
+      expect.objectContaining({ portalOrgIds: [ORG] })
+    );
   });
 });

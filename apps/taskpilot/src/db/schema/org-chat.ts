@@ -32,7 +32,9 @@ export const orgChatThreads = pgTable(
   },
   (t) => [
     index("idx_org_chat_threads_org_last").on(t.orgId, t.lastMessageAt),
-    uniqueIndex("uq_org_chat_threads_dm_pair").on(t.orgId, t.dmPairKey),
+    uniqueIndex("uq_org_chat_threads_dm_pair")
+      .on(t.orgId, t.dmPairKey)
+      .where(sql`${t.dmPairKey} IS NOT NULL`),
   ]
 );
 

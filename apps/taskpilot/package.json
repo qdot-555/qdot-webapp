@@ -38,6 +38,7 @@
     "db:apply-org-chat-lifecycle": "tsx scripts/apply-migration-0057.ts",
     "db:apply-org-chat-presence": "tsx scripts/apply-migration-0058.ts",
     "db:apply-org-chat-realtime-threads": "tsx scripts/apply-migration-0059.ts",
+    "db:apply-org-chat-grant-harden": "tsx scripts/apply-migration-0060.ts",
     "files:backfill-all": "tsx scripts/backfill-file-explorer.ts"
   },
   "dependencies": {

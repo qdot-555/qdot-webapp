@@ -29,15 +29,15 @@ export function useOrgChatPresence(opts: {
     }
 
     const orgId = opts.orgId;
-    const portalQs = opts.portal ? "&portal=1" : "";
+    const portalQs = opts.portal ? "?portal=1" : "";
     let cancelled = false;
 
     async function heartbeat() {
       try {
-        await fetch("/api/chat/presence", {
+        await fetch(`/api/chat/presence${portalQs}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ orgId }),
+          body: JSON.stringify({ orgId, portal: opts.portal || undefined }),
         });
       } catch {
         /* best-effort */
@@ -46,9 +46,9 @@ export function useOrgChatPresence(opts: {
 
     async function refresh() {
       try {
-        const res = await fetch(
-          `/api/chat/presence?orgId=${encodeURIComponent(orgId)}${portalQs}`
-        );
+        const qs = new URLSearchParams({ orgId });
+        if (opts.portal) qs.set("portal", "1");
+        const res = await fetch(`/api/chat/presence?${qs}`);
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as { userIds?: string[] };
         if (cancelled) return;

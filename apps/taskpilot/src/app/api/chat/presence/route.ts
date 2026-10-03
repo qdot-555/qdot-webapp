@@ -16,6 +16,7 @@ import {
 const HEARTBEAT_RATE: RateLimitOptions = { limit: 40, windowMs: 60_000 };
 const Body = z.object({
   orgId: z.string().uuid(),
+  portal: z.boolean().optional(),
 });
 
 /** GET /api/chat/presence?orgId= — online user IDs the caller may see. */
@@ -72,7 +73,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid body" }, { status: 400 });
   }
 
-  const portal = req.nextUrl.searchParams.get("portal") === "1";
+  const portal =
+    parsed.data.portal === true ||
+    req.nextUrl.searchParams.get("portal") === "1";
   const allowed = await assertOrgChatPresenceAccess(
     user.id,
     parsed.data.orgId,
