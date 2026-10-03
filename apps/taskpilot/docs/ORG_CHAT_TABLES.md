@@ -15,6 +15,7 @@ There are **three separate products**. Do not share rows or IDs across them.
 | **Messages** (this doc) | `org_chat_threads` | One DM, group, or customer thread | **Yes** — Messages FAB |
 | | `org_chat_participants` | Who is in the thread; per-user archive / hide / unread | |
 | | `org_chat_messages` | Transcript + soft-delete | |
+| | `org_chat_message_receipts` | Delivered / read ticks | |
 | | `org_chat_presence` | “Active now” heartbeat | |
 | **Ask TaskPilot** | `assistant_conversations` | One AI thread per user + workspace | No — sparkle / Ask UI |
 | | `assistant_messages` | User + assistant turns, plans, payloads | |
@@ -133,6 +134,21 @@ Newest page comes from the API newest-first; web reverses it for chronological d
 
 ---
 
+### `org_chat_message_receipts`
+
+Per-recipient delivery and read (single / double ticks on the author’s bubbles).
+
+| Column | Meaning |
+|---|---|
+| `message_id` + `user_id` | Primary key — one row per recipient. |
+| `thread_id` | Denormalized for Realtime filter + RLS. |
+| `delivered_at` | Set when the message is committed (available to the recipient). |
+| `read_at` | Set when that recipient marks the thread read. |
+
+**Ticks (author only):** single ✓ = every peer has `delivered_at`; double ✓✓ = every peer has `read_at`. Hover shows Sent / Delivered / Read times.
+
+---
+
 ### `org_chat_presence`
 
 Who is “Active now” in this org.
@@ -226,5 +242,5 @@ If mobile skips Realtime, polling inbox + messages is enough.
 | Task @mentions | `mentions` | written when a task description or task comment is saved |
 
 Schema: `src/db/schema/org-chat.ts`, `assistant.ts`, `conversation.ts`, `mentions.ts`.  
-Messages migrations: `drizzle/0056_org_chat.sql`, `0057_org_chat_lifecycle.sql`, `0058_org_chat_presence.sql`, `0059_org_chat_realtime_threads.sql`, `0060_org_chat_grant_harden.sql`.  
+Messages migrations: `drizzle/0056_org_chat.sql`, `0057_org_chat_lifecycle.sql`, `0058_org_chat_presence.sql`, `0059_org_chat_realtime_threads.sql`, `0060_org_chat_grant_harden.sql`, `0061_org_chat_receipts.sql`.  
 Ask TaskPilot: `0055_assistant_conversations.sql`. Task comments: `0048_task_conversation.sql`.

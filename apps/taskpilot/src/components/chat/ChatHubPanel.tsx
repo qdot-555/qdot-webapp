@@ -10,6 +10,7 @@ import {
   Archive,
   ArrowLeft,
   Check,
+  CheckCheck,
   Headphones,
   Inbox,
   MessageCircle,
@@ -25,6 +26,11 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -32,9 +38,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { cn } from "@/lib/utils";
-import type { ChatKind, InboxThread } from "@/lib/chat/types";
+import type { ChatKind, InboxThread, MessageDelivery } from "@/lib/chat/types";
 import {
   DELETED_MESSAGE_LABEL,
+  deliveryTooltip,
+  MAX_RECEIPT_IDS,
   presenceLabel,
   presenceStatus,
   visibleInboxThreads,
@@ -93,6 +101,7 @@ interface MessageRow {
   displayName: string | null;
   avatarUrl?: string | null;
   deletedAt?: string | null;
+  delivery?: MessageDelivery | null;
 }
 
 type InboxTab = "active" | "archived";
@@ -115,6 +124,10 @@ interface ChatHubPanelProps {
   onUnreadChange?: (count: number) => void;
   /** Personal workspace — show switch-org empty state. */
   noOrg?: boolean;
+  /** Portal multi-org: notify host when the open thread's org changes. */
+  onActiveThreadOrgChange?: (orgId: string | null) => void;
+  /** Portal: all linked org ids for inbox Realtime (staff uses orgId alone). */
+  portalOrgIds?: string[] | null;
 }
 
 function threadTitle(t: InboxThread, currentUserId: string): string {
@@ -168,6 +181,52 @@ function formatBubbleTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function DeliveryTicks({
+  sentAt,
+  delivery,
+}: {
+  sentAt: string;
+  delivery?: MessageDelivery | null;
+}) {
+  if (!delivery) return null;
+  const status = delivery.status;
+  const title = deliveryTooltip({
+    sentAt,
+    deliveredAt: delivery.deliveredAt ?? null,
+    readAt: delivery.readAt ?? null,
+    formatTime: formatBubbleTime,
+  });
+  const Icon = status === "sent" ? Check : CheckCheck;
+  const read = status === "read";
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className={cn(
+            "inline-flex items-center",
+            read ? "text-sky-300" : "opacity-80"
+          )}
+          aria-label={
+            status === "read"
+              ? "Read"
+              : status === "delivered"
+                ? "Delivered"
+                : "Sent"
+          }
+        >
+          <Icon className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent
+        side="top"
+        className="whitespace-pre-line text-left text-xs"
+      >
+        {title}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 function formatDayPill(iso: string): string {
@@ -261,8 +320,11 @@ function confirmCopy(
   };
 }
 
-const INBOX_POLL_MS = { live: 12_000, fallback: 2_000 };
-const MESSAGE_POLL_MS = { live: 12_000, fallback: 2_000 };
+/**
+ * Fallback only when Supabase Realtime is not SUBSCRIBED.
+ * While live, history comes from REST once and updates from the socket.
+ */
+const SOCKET_FALLBACK_POLL_MS = 30_000;
 
 function bumpThreadPreview(
   list: InboxThread[],
@@ -283,6 +345,66 @@ function bumpThreadPreview(
   return next;
 }
 
+function clearThreadUnread(
+  list: InboxThread[],
+  threadId: string
+): InboxThread[] {
+  let changed = false;
+  const next = list.map((t) => {
+    if (t.id !== threadId || !t.unread) return t;
+    changed = true;
+    return { ...t, unread: false };
+  });
+  return changed ? next : list;
+}
+
+function clearUnreadInKindMap(
+  map: Partial<Record<ChatKind, InboxThread[]>>,
+  threadId: string
+): Partial<Record<ChatKind, InboxThread[]>> {
+  let changed = false;
+  const next: Partial<Record<ChatKind, InboxThread[]>> = {};
+  for (const kind of Object.keys(map) as ChatKind[]) {
+    const list = map[kind];
+    if (!list) continue;
+    const cleared = clearThreadUnread(list, threadId);
+    next[kind] = cleared;
+    if (cleared !== list) changed = true;
+  }
+  return changed ? next : map;
+}
+
+function patchThreadPreview(
+  list: InboxThread[],
+  threadId: string,
+  preview: string
+): InboxThread[] {
+  let changed = false;
+  const next = list.map((t) => {
+    if (t.id !== threadId || t.preview === preview) return t;
+    changed = true;
+    return { ...t, preview };
+  });
+  return changed ? next : list;
+}
+
+function patchPreviewInKindMap(
+  map: Partial<Record<ChatKind, InboxThread[]>>,
+  threadId: string,
+  preview: string
+): Partial<Record<ChatKind, InboxThread[]>> {
+  let changed = false;
+  const next: Partial<Record<ChatKind, InboxThread[]>> = {};
+  for (const kind of Object.keys(map) as ChatKind[]) {
+    const list = map[kind];
+    if (!list) continue;
+    const patched = patchThreadPreview(list, threadId, preview);
+    next[kind] = patched;
+    if (patched !== list) changed = true;
+  }
+  return changed ? next : map;
+}
+
 function mergeMessages(prev: MessageRow[], next: MessageRow[]): MessageRow[] {
   const ids = new Set(next.map((m) => m.id));
   const extras = prev.filter((m) => !ids.has(m.id));
@@ -296,13 +418,87 @@ function mergeMessages(prev: MessageRow[], next: MessageRow[]): MessageRow[] {
   return sameMessages(prev, merged) ? prev : merged;
 }
 
+function sameDelivery(
+  a: MessageDelivery | null | undefined,
+  b: MessageDelivery | null | undefined
+): boolean {
+  return (
+    a?.status === b?.status &&
+    a?.readAt === b?.readAt &&
+    a?.deliveredAt === b?.deliveredAt
+  );
+}
+
+/** Patch delivery ticks onto rows by id (for messages outside the newest page). */
+function applyDeliveries(
+  rows: MessageRow[],
+  deliveries: Record<string, MessageDelivery | null> | undefined
+): MessageRow[] {
+  if (!deliveries) return rows;
+  let changed = false;
+  const next = rows.map((m) => {
+    if (!(m.id in deliveries)) return m;
+    const d = deliveries[m.id] ?? null;
+    if (sameDelivery(m.delivery, d)) return m;
+    changed = true;
+    return { ...m, delivery: d };
+  });
+  return changed ? next : rows;
+}
+
+/** Patch body/deletedAt for held rows outside the newest page (peer tombstones). */
+function applyHydrations(
+  rows: MessageRow[],
+  hydrations:
+    | Record<string, { body: string; deletedAt: string | null }>
+    | undefined
+): MessageRow[] {
+  if (!hydrations) return rows;
+  let changed = false;
+  const next = rows.map((m) => {
+    const h = hydrations[m.id];
+    if (!h) return m;
+    if (m.body === h.body && m.deletedAt === h.deletedAt) return m;
+    changed = true;
+    return { ...m, body: h.body, deletedAt: h.deletedAt };
+  });
+  return changed ? next : rows;
+}
+
+function heldHydrateIds(rows: MessageRow[]): string[] {
+  const ids: string[] = [];
+  for (const m of rows) {
+    ids.push(m.id);
+    if (ids.length >= MAX_RECEIPT_IDS) break;
+  }
+  return ids;
+}
+
+/** Own-message ids that may sit outside the newest page and still need ticks. */
+function ownReceiptIds(
+  rows: MessageRow[],
+  userId: string,
+  pageIds?: Set<string>
+): string[] {
+  const ids: string[] = [];
+  for (const m of rows) {
+    if (m.authorUserId !== userId) continue;
+    if (pageIds?.has(m.id)) continue;
+    if (m.delivery?.status === "read") continue;
+    ids.push(m.id);
+    if (ids.length >= MAX_RECEIPT_IDS) break;
+  }
+  return ids;
+}
+
 function sameMessages(a: MessageRow[], b: MessageRow[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
     if (
       a[i]!.id !== b[i]!.id ||
       a[i]!.body !== b[i]!.body ||
-      a[i]!.deletedAt !== b[i]!.deletedAt
+      a[i]!.deletedAt !== b[i]!.deletedAt ||
+      !sameDelivery(a[i]!.delivery, b[i]!.delivery)
     ) {
       return false;
     }
@@ -325,6 +521,8 @@ export default function ChatHubPanel({
   membersError = null,
   onUnreadChange,
   noOrg = false,
+  onActiveThreadOrgChange,
+  portalOrgIds = null,
 }: ChatHubPanelProps) {
   const [filter, setFilter] = useState<Filter>("all");
   const [inboxTab, setInboxTab] = useState<InboxTab>("active");
@@ -362,11 +560,31 @@ export default function ChatHubPanel({
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const drafts = useRef<Record<string, string>>({});
+  const messagesCache = useRef<Record<string, MessageRow[]>>({});
   const customersLoadedFor = useRef<string | null>(null);
   const inboxAbort = useRef<AbortController | null>(null);
   const messagesAbort = useRef<AbortController | null>(null);
+  const messagesPendingSilent = useRef<string | null>(null);
+  const inboxPendingSilent = useRef(false);
+  const activeIdRef = useRef<string | null>(null);
+  const messagesRef = useRef<MessageRow[]>([]);
+  const openRef = useRef(open);
+  const loadInboxRef = useRef<(opts?: { silent?: boolean }) => Promise<void>>(
+    async () => undefined
+  );
+  const loadMessagesRef = useRef<
+    (
+      threadId: string,
+      opts?: { initial?: boolean; silent?: boolean }
+    ) => Promise<void>
+  >(async () => undefined);
+  const inboxSignalTimer = useRef<number | null>(null);
+  const threadSignalTimer = useRef<number | null>(null);
   const onUnreadChangeRef = useRef(onUnreadChange);
   onUnreadChangeRef.current = onUnreadChange;
+  activeIdRef.current = activeId;
+  messagesRef.current = messages;
+  openRef.current = open;
   const inputId = useId();
   const searchId = useId();
   const peopleSearchId = useId();
@@ -374,8 +592,16 @@ export default function ChatHubPanel({
 
   const loadInbox = useCallback(
     async (opts?: { silent?: boolean }) => {
-      if (opts?.silent && inboxAbort.current) return;
-      inboxAbort.current?.abort();
+      if (opts?.silent && inboxAbort.current) {
+        inboxPendingSilent.current = true;
+        return;
+      }
+      if (!opts?.silent) {
+        inboxPendingSilent.current = false;
+        inboxAbort.current?.abort();
+      } else {
+        inboxAbort.current?.abort();
+      }
       const ac = new AbortController();
       inboxAbort.current = ac;
       const tab = inboxTab;
@@ -395,10 +621,29 @@ export default function ChatHubPanel({
         const data = (await res.json()) as { threads?: InboxThread[] };
         if (ac.signal.aborted || inboxAbort.current !== ac) return;
         const next = data.threads ?? [];
+        // Kind-filtered caches go stale when the all-inbox list refreshes.
+        setKindLists({ active: {}, archived: {} });
         if (tab === "archived") setArchivedThreads(next);
         else setActiveThreads(next);
-        if (tab === "active") {
-          onUnreadChangeRef.current?.(next.filter((t) => t.unread).length);
+        // FAB unread must stay accurate even while viewing Archived.
+        try {
+          const uqs = new URLSearchParams();
+          if (isPortal) uqs.set("portal", "1");
+          else if (orgId) uqs.set("orgId", orgId);
+          const uq = uqs.toString();
+          const ures = await fetch(`/api/chat/unread${uq ? `?${uq}` : ""}`, {
+            signal: ac.signal,
+          });
+          if (ures.ok && !ac.signal.aborted) {
+            const udata = (await ures.json()) as { count?: number };
+            onUnreadChangeRef.current?.(udata.count ?? 0);
+          } else if (tab === "active") {
+            onUnreadChangeRef.current?.(next.filter((t) => t.unread).length);
+          }
+        } catch {
+          if (tab === "active" && !ac.signal.aborted) {
+            onUnreadChangeRef.current?.(next.filter((t) => t.unread).length);
+          }
         }
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
@@ -406,6 +651,11 @@ export default function ChatHubPanel({
       } finally {
         if (inboxAbort.current === ac) {
           inboxAbort.current = null;
+          const pending = inboxPendingSilent.current;
+          if (pending) {
+            inboxPendingSilent.current = false;
+            void loadInboxRef.current({ silent: true });
+          }
         }
         if (!opts?.silent && inboxAbort.current === null) setLoading(false);
       }
@@ -436,16 +686,75 @@ export default function ChatHubPanel({
     [orgId, isPortal]
   );
 
+  const markLocalThreadRead = useCallback((threadId: string) => {
+    setActiveThreads((prev) => {
+      const next = clearThreadUnread(prev, threadId);
+      if (next !== prev) {
+        onUnreadChangeRef.current?.(next.filter((t) => t.unread).length);
+      }
+      return next;
+    });
+    setArchivedThreads((prev) => clearThreadUnread(prev, threadId));
+    setKindLists((prev) => {
+      const active = clearUnreadInKindMap(prev.active, threadId);
+      const archived = clearUnreadInKindMap(prev.archived, threadId);
+      if (active === prev.active && archived === prev.archived) return prev;
+      return { active, archived };
+    });
+  }, []);
+
+  const refreshInbox = useCallback(() => {
+    if (inboxSignalTimer.current) window.clearTimeout(inboxSignalTimer.current);
+    inboxSignalTimer.current = window.setTimeout(() => {
+      inboxSignalTimer.current = null;
+      void loadInboxRef.current({ silent: true });
+    }, 400);
+  }, []);
+
+  const refreshThread = useCallback(() => {
+    const threadId = activeIdRef.current;
+    if (!threadId) return;
+    if (threadSignalTimer.current) window.clearTimeout(threadSignalTimer.current);
+    threadSignalTimer.current = window.setTimeout(() => {
+      threadSignalTimer.current = null;
+      if (activeIdRef.current !== threadId) return;
+      void loadMessagesRef.current(threadId, { silent: true });
+    }, 400);
+  }, []);
+
   const loadMessages = useCallback(async (
     threadId: string,
     opts?: { initial?: boolean; silent?: boolean }
   ) => {
-    messagesAbort.current?.abort();
+    // Silent polls must not abort in-flight work — a 2s poll was canceling
+    // ~2s message loads (HAR: net::ERR_ABORTED storm).
+    if (opts?.silent && messagesAbort.current) {
+      messagesPendingSilent.current = threadId;
+      return;
+    }
+    if (!opts?.silent) {
+      messagesPendingSilent.current = null;
+      messagesAbort.current?.abort();
+    }
     const ac = new AbortController();
     messagesAbort.current = ac;
+    const stillOpen =
+      openRef.current && activeIdRef.current === threadId;
+    // markRead on every silent Realtime refresh re-bumped threads.updatedAt
+    // → inbox socket → refetch → ~2s request storm. Only mark on open;
+    // live inbound is handled after merge via POST /read when needed.
+    const shouldMarkRead = stillOpen && !!opts?.initial;
     try {
       const qs = new URLSearchParams();
-      if (opts?.initial) qs.set("markRead", "1");
+      if (shouldMarkRead) qs.set("markRead", "1");
+      const held =
+        messagesCache.current[threadId] ??
+        (activeIdRef.current === threadId ? messagesRef.current : []);
+      const prevIds = new Set(held.map((m) => m.id));
+      const receiptIds = ownReceiptIds(held, currentUserId);
+      if (receiptIds.length > 0) qs.set("receiptIds", receiptIds.join(","));
+      const hydrateIds = heldHydrateIds(held);
+      if (hydrateIds.length > 0) qs.set("hydrateIds", hydrateIds.join(","));
       const q = qs.toString();
       const res = await fetch(
         `/api/chat/threads/${threadId}/messages${q ? `?${q}` : ""}`,
@@ -462,12 +771,49 @@ export default function ChatHubPanel({
       const data = (await res.json()) as {
         messages?: MessageRow[];
         hasMore?: boolean;
+        deliveries?: Record<string, MessageDelivery | null>;
+        hydrations?: Record<string, { body: string; deletedAt: string | null }>;
         thread?: { archived?: boolean };
       };
       if (ac.signal.aborted || messagesAbort.current !== ac) return;
+      if (activeIdRef.current !== threadId) {
+        if (shouldMarkRead) {
+          markLocalThreadRead(threadId);
+        }
+        return;
+      }
       const next = data.messages ?? [];
-      setMessages((prev) => mergeMessages(prev, next));
-      setHasMore(!!data.hasMore);
+      setMessages((prev) => {
+        // Bail inside updater — activeId can change between check and commit.
+        if (activeIdRef.current !== threadId) return prev;
+        const merged = applyHydrations(
+          applyDeliveries(mergeMessages(prev, next), data.deliveries),
+          data.hydrations
+        );
+        messagesCache.current[threadId] = merged;
+        return merged;
+      });
+      // Silent refresh only covers the newest page — don't clobber hasMore
+      // after the user loaded earlier pages (extras in merge).
+      if (!opts?.silent && activeIdRef.current === threadId) {
+        setHasMore(!!data.hasMore);
+      }
+      if (shouldMarkRead) {
+        markLocalThreadRead(threadId);
+      } else if (opts?.silent && stillOpen) {
+        const hasNewInbound = next.some(
+          (m) =>
+            m.authorUserId !== currentUserId &&
+            !prevIds.has(m.id) &&
+            !m.deletedAt
+        );
+        if (hasNewInbound) {
+          markLocalThreadRead(threadId);
+          void fetch(`/api/chat/threads/${threadId}/read`, {
+            method: "POST",
+          }).catch(() => undefined);
+        }
+      }
       if (data.thread?.archived && inboxTab !== "archived") {
         setInboxTab("archived");
       }
@@ -477,9 +823,19 @@ export default function ChatHubPanel({
       if (messagesAbort.current === ac) {
         messagesAbort.current = null;
         setMessagesLoading(false);
+        const pending = messagesPendingSilent.current;
+        if (pending && activeIdRef.current === pending) {
+          messagesPendingSilent.current = null;
+          void loadMessagesRef.current(pending, { silent: true });
+        } else if (pending) {
+          messagesPendingSilent.current = null;
+        }
       }
     }
-  }, [inboxTab]);
+  }, [currentUserId, inboxTab, markLocalThreadRead]);
+
+  loadInboxRef.current = loadInbox;
+  loadMessagesRef.current = loadMessages;
 
   const loadCustomers = useCallback(async (force = false) => {
     if (!orgId) return;
@@ -501,18 +857,11 @@ export default function ChatHubPanel({
     }
   }, [orgId]);
 
-  const refreshInbox = useCallback(() => {
-    void loadInbox({ silent: true });
-  }, [loadInbox]);
-
-  const refreshThread = useCallback(() => {
-    if (activeId) void loadMessages(activeId, { silent: true });
-  }, [loadMessages, activeId]);
-
   const { threadLive, inboxLive } = useOrgChatRealtime({
     enabled: open && !noOrg,
     threadId: activeId,
     orgId,
+    orgIds: isPortal ? portalOrgIds : orgId ? [orgId] : null,
     onThreadSignal: refreshThread,
     onInboxSignal: refreshInbox,
   });
@@ -532,20 +881,31 @@ export default function ChatHubPanel({
       : (kindLists[inboxTab][filter] ??
         visibleInboxThreads(tabThreads, inboxTab, filter));
 
+  // History: one REST load on open. Live updates: Realtime socket.
+  // Poll only if the socket is down (fallback), plus refresh on window focus.
   useEffect(() => {
     if (!open || noOrg) return;
     void loadInbox();
-    const interval = inboxLive ? INBOX_POLL_MS.live : INBOX_POLL_MS.fallback;
-    const t = window.setInterval(() => void loadInbox({ silent: true }), interval);
+  }, [open, loadInbox, noOrg]);
+
+  useEffect(() => {
+    if (!open || noOrg) return;
     function onFocus() {
-      void loadInbox({ silent: true });
+      void loadInboxRef.current({ silent: true });
     }
     window.addEventListener("focus", onFocus);
+    if (inboxLive) {
+      return () => window.removeEventListener("focus", onFocus);
+    }
+    const t = window.setInterval(
+      () => void loadInboxRef.current({ silent: true }),
+      SOCKET_FALLBACK_POLL_MS
+    );
     return () => {
       window.clearInterval(t);
       window.removeEventListener("focus", onFocus);
     };
-  }, [open, loadInbox, noOrg, inboxLive]);
+  }, [open, noOrg, inboxLive]);
 
   useEffect(() => {
     if (!open || noOrg || filter === "all") return;
@@ -553,13 +913,11 @@ export default function ChatHubPanel({
   }, [open, noOrg, filter, inboxTab, loadKindInbox]);
 
   useEffect(() => {
-    if (!open || noOrg || !canCreate || isPortal || !orgId) return;
-    onNeedMembers(true);
-    void loadCustomers(true);
-  }, [open, noOrg, canCreate, isPortal, orgId, onNeedMembers, loadCustomers]);
-
-  useEffect(() => {
     if (initialThreadId && open) {
+      markLocalThreadRead(initialThreadId);
+      void fetch(`/api/chat/threads/${initialThreadId}/read`, {
+        method: "POST",
+      }).catch(() => undefined);
       setCompose(null);
       setPeopleQuery("");
       setConfirm(null);
@@ -569,34 +927,61 @@ export default function ChatHubPanel({
       setDraft(drafts.current[initialThreadId] ?? "");
       setActiveId(initialThreadId);
     }
-  }, [initialThreadId, open]);
+  }, [initialThreadId, open, markLocalThreadRead]);
 
+  // Recorded transcript from REST when opening/switching a thread.
+  // Keep cached messages on screen so reopen doesn't flash empty for ~2s.
   useEffect(() => {
     if (!open || !activeId) return;
     const threadId = activeId;
-    setMessagesLoading(true);
-    setMessages([]);
+    const cached = messagesCache.current[threadId];
+    if (cached?.length) {
+      setMessages(cached);
+      setMessagesLoading(false);
+    } else {
+      setMessagesLoading(true);
+      setMessages([]);
+    }
     setDraft(drafts.current[threadId] ?? "");
-    void loadMessages(threadId, { initial: true });
-  }, [open, activeId, loadMessages]);
+    void loadMessagesRef.current(threadId, { initial: true });
+  }, [open, activeId]);
 
+  // While Realtime is subscribed, new messages arrive via socket → REST refetch.
+  // Poll only as a safety net when the socket is not live.
   useEffect(() => {
     if (!open || !activeId) return;
     const threadId = activeId;
-    const interval = threadLive ? MESSAGE_POLL_MS.live : MESSAGE_POLL_MS.fallback;
-    const t = window.setInterval(
-      () => void loadMessages(threadId, { silent: true }),
-      interval
-    );
     function onFocus() {
-      void loadMessages(threadId, { silent: true });
+      void loadMessagesRef.current(threadId, { silent: true });
     }
     window.addEventListener("focus", onFocus);
+    if (threadLive) {
+      return () => window.removeEventListener("focus", onFocus);
+    }
+    const t = window.setInterval(
+      () => void loadMessagesRef.current(threadId, { silent: true }),
+      SOCKET_FALLBACK_POLL_MS
+    );
     return () => {
       window.clearInterval(t);
       window.removeEventListener("focus", onFocus);
     };
-  }, [open, activeId, loadMessages, threadLive]);
+  }, [open, activeId, threadLive]);
+
+  useEffect(() => {
+    if (threadSignalTimer.current) {
+      window.clearTimeout(threadSignalTimer.current);
+      threadSignalTimer.current = null;
+    }
+    messagesPendingSilent.current = null;
+  }, [activeId]);
+
+  useEffect(() => {
+    return () => {
+      if (inboxSignalTimer.current) window.clearTimeout(inboxSignalTimer.current);
+      if (threadSignalTimer.current) window.clearTimeout(threadSignalTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     const el = transcript.current;
@@ -712,6 +1097,10 @@ export default function ChatHubPanel({
     return null;
   }, [activeThreads, archivedThreads, kindLists, activeId]);
 
+  useEffect(() => {
+    onActiveThreadOrgChange?.(activeThread?.orgId ?? null);
+  }, [activeThread?.orgId, onActiveThreadOrgChange]);
+
   const filteredThreads = useMemo(() => {
     const scoped = visibleInboxThreads(threads, inboxTab, filter);
     const q = listQuery.trim().toLowerCase();
@@ -789,6 +1178,7 @@ export default function ChatHubPanel({
           body: string;
           createdAt: string;
           deletedAt?: string | null;
+          delivery?: MessageDelivery | null;
         };
       };
       setDraft("");
@@ -806,11 +1196,18 @@ export default function ChatHubPanel({
           deletedAt: data.message.deletedAt ?? null,
           displayName: me?.displayName ?? null,
           avatarUrl: me?.avatarUrl ?? undefined,
+          delivery: data.message.delivery ?? null,
         };
-        setMessages((prev) =>
-          prev.some((m) => m.id === row.id) ? prev : [...prev, row]
-        );
+        setMessages((prev) => {
+          if (activeIdRef.current !== threadId) return prev;
+          const next = prev.some((m) => m.id === row.id) ? prev : [...prev, row];
+          messagesCache.current[threadId] = next;
+          return next;
+        });
         setActiveThreads((prev) =>
+          bumpThreadPreview(prev, threadId, row.body, row.createdAt)
+        );
+        setArchivedThreads((prev) =>
           bumpThreadPreview(prev, threadId, row.body, row.createdAt)
         );
         setKindLists((prev) => ({
@@ -830,7 +1227,32 @@ export default function ChatHubPanel({
                 )
               : prev.active.customer,
           },
-          archived: prev.archived,
+          archived: {
+            dm: prev.archived.dm
+              ? bumpThreadPreview(
+                  prev.archived.dm,
+                  threadId,
+                  row.body,
+                  row.createdAt
+                )
+              : prev.archived.dm,
+            group: prev.archived.group
+              ? bumpThreadPreview(
+                  prev.archived.group,
+                  threadId,
+                  row.body,
+                  row.createdAt
+                )
+              : prev.archived.group,
+            customer: prev.archived.customer
+              ? bumpThreadPreview(
+                  prev.archived.customer,
+                  threadId,
+                  row.body,
+                  row.createdAt
+                )
+              : prev.archived.customer,
+          },
         }));
       } else {
         void loadMessages(threadId, { silent: true });
@@ -853,6 +1275,11 @@ export default function ChatHubPanel({
   }
 
   function openThread(threadId: string) {
+    markLocalThreadRead(threadId);
+    // Durable mark-read — not tied to messagesAbort (switch/abort safe).
+    void fetch(`/api/chat/threads/${threadId}/read`, { method: "POST" }).catch(
+      () => undefined
+    );
     setCompose(null);
     setPeopleQuery("");
     setError(null);
@@ -1015,13 +1442,18 @@ export default function ChatHubPanel({
         messages?: MessageRow[];
         hasMore?: boolean;
       };
-      if (activeId !== threadId) return;
+      if (activeIdRef.current !== threadId) return;
       const older = data.messages ?? [];
       setMessages((prev) => {
+        if (activeIdRef.current !== threadId) return prev;
         const seen = new Set(prev.map((m) => m.id));
-        return [...older.filter((m) => !seen.has(m.id)), ...prev];
+        const next = [...older.filter((m) => !seen.has(m.id)), ...prev];
+        messagesCache.current[threadId] = next;
+        return next;
       });
-      setHasMore(!!data.hasMore);
+      if (activeIdRef.current === threadId) {
+        setHasMore(!!data.hasMore);
+      }
     } finally {
       setLoadingEarlier(false);
     }
@@ -1082,18 +1514,37 @@ export default function ChatHubPanel({
   async function deleteOwnMessage(messageId: string) {
     if (!activeId) return;
     const threadId = activeId;
-    setMessages((prev) =>
-      prev.map((m) =>
+    const latest = messages[messages.length - 1];
+    const isLatest = latest?.id === messageId;
+    setMessages((prev) => {
+      const next = prev.map((m) =>
         m.id === messageId
           ? { ...m, deletedAt: new Date().toISOString(), body: "" }
           : m
-      )
-    );
-    setActiveThreads((prev) =>
-      prev.map((t) =>
-        t.id === threadId ? { ...t, preview: DELETED_MESSAGE_LABEL } : t
-      )
-    );
+      );
+      messagesCache.current[threadId] = next;
+      return next;
+    });
+    if (isLatest) {
+      setActiveThreads((prev) =>
+        patchThreadPreview(prev, threadId, DELETED_MESSAGE_LABEL)
+      );
+      setArchivedThreads((prev) =>
+        patchThreadPreview(prev, threadId, DELETED_MESSAGE_LABEL)
+      );
+      setKindLists((prev) => ({
+        active: patchPreviewInKindMap(
+          prev.active,
+          threadId,
+          DELETED_MESSAGE_LABEL
+        ),
+        archived: patchPreviewInKindMap(
+          prev.archived,
+          threadId,
+          DELETED_MESSAGE_LABEL
+        ),
+      }));
+    }
     try {
       const res = await fetch(
         `/api/chat/threads/${threadId}/messages/${messageId}`,
@@ -1999,6 +2450,10 @@ export default function ChatHubPanel({
                               <span className="tabular-nums">
                                 {formatBubbleTime(m.createdAt)}
                               </span>
+                              <DeliveryTicks
+                                sentAt={m.createdAt}
+                                delivery={m.delivery}
+                              />
                             </div>
                           )}
                         </div>

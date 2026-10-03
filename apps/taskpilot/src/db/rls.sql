@@ -738,6 +738,15 @@ GRANT SELECT ON TABLE public.org_chat_messages TO authenticated;
 ALTER TABLE IF EXISTS public.org_chat_presence ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.org_chat_presence FROM anon, authenticated;
 
+-- Receipts: SELECT for thread participants (authors see peer ticks).
+ALTER TABLE IF EXISTS public.org_chat_message_receipts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS org_chat_receipts_select ON public.org_chat_message_receipts;
+CREATE POLICY org_chat_receipts_select ON public.org_chat_message_receipts
+  FOR SELECT
+  USING (public.can_select_org_chat_thread(thread_id));
+REVOKE ALL ON TABLE public.org_chat_message_receipts FROM anon, authenticated;
+GRANT SELECT ON TABLE public.org_chat_message_receipts TO authenticated;
+
 -- ============================================================================
 -- SECTION 12: AUDIT LOG POLICIES
 -- ============================================================================

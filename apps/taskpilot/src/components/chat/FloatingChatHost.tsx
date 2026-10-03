@@ -52,6 +52,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
   const [resolvedOrgId, setResolvedOrgId] = useState<string | null>(
     orgId ?? null
   );
+  const [portalOrgIds, setPortalOrgIds] = useState<string[] | null>(null);
   const [members, setMembers] = useState<MemberOption[]>([]);
   const [membersError, setMembersError] = useState<string | null>(null);
   const [showTip, setShowTip] = useState(false);
@@ -124,11 +125,25 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
           meta?: {
             canCreate?: boolean;
             activeOrgId?: string | null;
+            portalOrgIds?: string[];
           };
-          threads?: { unread?: boolean }[];
+          threads?: { unread?: boolean; orgId?: string }[];
         };
-        const active = data.meta?.activeOrgId ?? orgId ?? null;
+        // Portal bootstrap: meta.activeOrgId from API; fall back to first inbox thread.
+        const active =
+          data.meta?.activeOrgId ??
+          data.threads?.[0]?.orgId ??
+          orgId ??
+          null;
         setResolvedOrgId((prev) => (prev === active ? prev : active));
+        if (mode === "portal") {
+          const ids = data.meta?.portalOrgIds?.length
+            ? data.meta.portalOrgIds
+            : active
+              ? [active]
+              : [];
+          setPortalOrgIds(ids);
+        }
         setCanCreate(!!data.meta?.canCreate && mode === "staff");
         setUnread((data.threads ?? []).filter((t) => t.unread).length);
       } catch (e) {
@@ -210,6 +225,14 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
     setUnread((prev) => (prev === count ? prev : count));
   }, []);
 
+  const handleActiveThreadOrgChange = useCallback(
+    (threadOrgId: string | null) => {
+      if (mode !== "portal" || !threadOrgId) return;
+      setResolvedOrgId((prev) => (prev === threadOrgId ? prev : threadOrgId));
+    },
+    [mode]
+  );
+
   return (
     <>
       {showTip && !chromeHidden && !open && hasOrgContext && (
@@ -244,6 +267,10 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
         onNeedMembers={loadMembers}
         membersError={membersError}
         onUnreadChange={handleUnreadChange}
+        onActiveThreadOrgChange={
+          mode === "portal" ? handleActiveThreadOrgChange : undefined
+        }
+        portalOrgIds={mode === "portal" ? portalOrgIds : null}
         noOrg={!hasOrgContext && mode === "staff"}
       />
     </>

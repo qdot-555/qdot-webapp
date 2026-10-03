@@ -100,3 +100,27 @@ export const orgChatPresence = pgTable(
     index("idx_org_chat_presence_org_seen").on(t.orgId, t.lastSeenAt),
   ]
 );
+
+/**
+ * Per-recipient delivery / read for ticks.
+ * delivered_at set on send (server commit); read_at when recipient marks thread read.
+ */
+export const orgChatMessageReceipts = pgTable(
+  "org_chat_message_receipts",
+  {
+    messageId: uuid("message_id")
+      .notNull()
+      .references(() => orgChatMessages.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => orgChatThreads.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull(),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    readAt: timestamp("read_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.userId] }),
+    index("idx_org_chat_receipts_thread_user").on(t.threadId, t.userId),
+    index("idx_org_chat_receipts_message").on(t.messageId),
+  ]
+);

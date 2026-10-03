@@ -68,7 +68,6 @@ export async function GET(req: NextRequest) {
 
   if (portalMode) {
     portalOrgs = await listPortalCustomerOrgs(user.id);
-    activeOrgId = null;
   } else if (!orgId) {
     const ctx = await getUserContext();
     activeOrgId = ctx?.activeWorkspace?.orgId ?? null;
@@ -80,6 +79,11 @@ export async function GET(req: NextRequest) {
     archived,
     portalOrgIds: portalMode ? portalOrgs.map((o) => o.orgId) : undefined,
   });
+
+  // Portal presence/inbox Realtime need an org: prefer first inbox thread, else first linked org.
+  if (portalMode) {
+    activeOrgId = threads[0]?.orgId ?? portalOrgs[0]?.orgId ?? null;
+  }
 
   const membership = activeOrgId
     ? await getOrgMembership(user.id, activeOrgId)
@@ -93,6 +97,7 @@ export async function GET(req: NextRequest) {
       isStaff,
       isPortal: portalMode || portalOrgs.length > 0,
       activeOrgId,
+      portalOrgIds: portalMode ? portalOrgs.map((o) => o.orgId) : undefined,
       canCreate: isStaff && membership
         ? canCreateThreads(membership.role)
         : false,

@@ -131,6 +131,35 @@ describe("GET /api/chat/threads", () => {
         portalOrgIds: [ORG],
       })
     );
+    const body = (await res.json()) as {
+      meta: {
+        activeOrgId: string | null;
+        isPortal: boolean;
+        portalOrgIds?: string[];
+      };
+    };
+    // No inbox threads → fall back to first linked portal org for presence/Realtime.
+    expect(body.meta.activeOrgId).toBe(ORG);
+    expect(body.meta.isPortal).toBe(true);
+    expect(body.meta.portalOrgIds).toEqual([ORG]);
+  });
+
+  it("portal mode prefers first inbox thread org for activeOrgId", async () => {
+    const threadOrg = "00000000-0000-4000-8000-000000000099";
+    vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
+    vi.mocked(listPortalCustomerOrgs).mockResolvedValue([
+      { orgId: ORG, customerId: "cust-1" },
+    ] as never);
+    vi.mocked(listInboxForUser).mockResolvedValue([
+      { id: "t1", orgId: threadOrg, unread: false },
+    ] as never);
+    const res = await getThreads(req("/api/chat/threads?portal=1"));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      meta: { activeOrgId: string | null; portalOrgIds?: string[] };
+    };
+    expect(body.meta.activeOrgId).toBe(threadOrg);
+    expect(body.meta.portalOrgIds).toEqual([ORG]);
   });
 });
 
@@ -161,12 +190,65 @@ describe("GET /api/chat/threads/[id]/messages", () => {
       archived: false,
       thread: { id: "thread-1", orgId: "org-1", kind: "dm", title: null },
     } as never);
-    vi.mocked(listMessages).mockResolvedValue({ messages: [], hasMore: false });
+    vi.mocked(listMessages).mockResolvedValue({
+      messages: [],
+      hasMore: false,
+      deliveries: {},
+    });
     const res = await getMessages(
       req("/api/chat/threads/thread-1/messages"),
       ctx
     );
     expect(res.status).toBe(200);
+    expect(listMessages).toHaveBeenCalledWith("thread-1", {
+      before: undefined,
+      viewerId: "user-1",
+      extraMessageIds: undefined,
+    });
+  });
+
+  it("forwards receiptIds as extraMessageIds (capped)", async () => {
+    vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
+    vi.mocked(resolveThreadAccess).mockResolvedValue({
+      status: "ok",
+      archived: false,
+      thread: { id: "thread-1", orgId: "org-1", kind: "dm", title: null },
+    } as never);
+    vi.mocked(listMessages).mockResolvedValue({
+      messages: [],
+      hasMore: false,
+      deliveries: {
+        "msg-old": {
+          status: "read",
+          deliveredAt: "2026-10-03T10:00:00.000Z",
+          readAt: "2026-10-03T10:05:00.000Z",
+        },
+      },
+    });
+    const many = Array.from({ length: 120 }, (_, i) => `id-${i}`).join(",");
+    const res = await getMessages(
+      req(
+        `/api/chat/threads/thread-1/messages?markRead=1&receiptIds=${many}`
+      ),
+      ctx
+    );
+    expect(res.status).toBe(200);
+    expect(listMessages).toHaveBeenCalledWith(
+      "thread-1",
+      expect.objectContaining({
+        viewerId: "user-1",
+        extraMessageIds: expect.any(Array),
+      })
+    );
+    const opts = vi.mocked(listMessages).mock.calls[0]![1] as {
+      extraMessageIds: string[];
+    };
+    expect(opts.extraMessageIds).toHaveLength(100);
+    expect(opts.extraMessageIds[0]).toBe("id-0");
+    const body = (await res.json()) as {
+      deliveries?: Record<string, { status: string }>;
+    };
+    expect(body.deliveries?.["msg-old"]?.status).toBe("read");
   });
 });
 
