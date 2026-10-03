@@ -65,7 +65,7 @@ async function ensureSourceOrgAsCustomerInTargetOrg(
 
   const customerName = sourceOrg?.name || delegatorProfile?.displayName || "Upstream Contractor";
   const email = delegatorProfile?.email || `org-${sourceOrgId}@taskpilot.internal`;
-  const phoneNumber = delegatorProfile?.phoneNumber || "+91 00000 00000";
+  const phoneNumber = delegatorProfile?.phoneNumber || "";
 
   // Check if this source organization already exists as a customer in targetOrg
   const existingCustomers = await executor
@@ -235,34 +235,56 @@ export async function syncCrossOrgTaskDelegation(
 
     if (!existingMirrored[0]) {
       // Create mirrored task inside target contractor's workspace
-      const [newMirrored] = await executor
-        .insert(tasks)
-        .values({
-          title: sourceTask.title,
-          description: sourceTask.description,
-          priority: sourceTask.priority,
-          dueDate: sourceTask.dueDate,
-          orgId: targetOrgId,
-          workspaceId: targetBoard.workspaceId,
-          boardId: targetBoard.id,
-          columnId: targetColumn.id,
-          delegatedFromTaskId: sourceTaskId,
-          delegatedFromOrgId: sourceOrgId,
-          delegatedToOrgId: targetOrgId,
-          delegatedToUserId: collabUserId,
-        })
-        .returning({ id: tasks.id });
+      try {
+        const [newMirrored] = await executor
+          .insert(tasks)
+          .values({
+            title: sourceTask.title,
+            description: sourceTask.description,
+            priority: sourceTask.priority,
+            dueDate: sourceTask.dueDate,
+            orgId: targetOrgId,
+            workspaceId: targetBoard.workspaceId,
+            boardId: targetBoard.id,
+            columnId: targetColumn.id,
+            delegatedFromTaskId: sourceTaskId,
+            delegatedFromOrgId: sourceOrgId,
+            delegatedToOrgId: targetOrgId,
+            delegatedToUserId: collabUserId,
+          })
+          .returning({ id: tasks.id });
 
-      mirroredTaskId = newMirrored.id;
+        mirroredTaskId = newMirrored.id;
 
-      // Tag the Customer (Contractor 1) on the mirrored task
-      await executor
-        .insert(taskCustomers)
-        .values({
-          taskId: mirroredTaskId,
-          customerId: targetCustomerId,
-        })
-        .onConflictDoNothing();
+        // Tag the Customer (Contractor 1) on the mirrored task
+        await executor
+          .insert(taskCustomers)
+          .values({
+            taskId: mirroredTaskId,
+            customerId: targetCustomerId,
+          })
+          .onConflictDoNothing();
+      } catch (err: unknown) {
+        const isUniqueError =
+          (err && typeof err === "object" && "code" in err && err.code === "23505") ||
+          (err instanceof Error && err.message.includes("uq_tasks_delegated_from_org"));
+        if (isUniqueError) {
+          const [found] = await executor
+            .select({ id: tasks.id })
+            .from(tasks)
+            .where(
+              and(
+                eq(tasks.delegatedFromTaskId, sourceTaskId),
+                eq(tasks.orgId, targetOrgId)
+              )
+            )
+            .limit(1);
+          if (!found) throw err;
+          mirroredTaskId = found.id;
+        } else {
+          throw err;
+        }
+      }
     } else {
       mirroredTaskId = existingMirrored[0].id;
 
@@ -360,20 +382,18 @@ export async function getAllLinkedTaskIds(
     }
   }
 
-  // 2. Traverse downstream from all discovered tasks
+  // 2. Traverse downstream in batch
   let queue = Array.from(linked);
   while (queue.length > 0) {
+    const children = await executor
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(inArray(tasks.delegatedFromTaskId, queue));
     const nextQueue: string[] = [];
-    for (const id of queue) {
-      const children = await executor
-        .select({ id: tasks.id })
-        .from(tasks)
-        .where(eq(tasks.delegatedFromTaskId, id));
-      for (const child of children) {
-        if (!linked.has(child.id)) {
-          linked.add(child.id);
-          nextQueue.push(child.id);
-        }
+    for (const child of children) {
+      if (!linked.has(child.id)) {
+        linked.add(child.id);
+        nextQueue.push(child.id);
       }
     }
     queue = nextQueue;

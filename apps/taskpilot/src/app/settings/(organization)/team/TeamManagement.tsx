@@ -156,8 +156,7 @@ export default function TeamManagement() {
   const collaboratorCount = collaboratorsData
     ? collaboratorsData.length
     : allMembers.filter((m) => m.role === "collaborator").length;
-  // We rely on the MembersTab to know current user role; pass null and let CollaboratorsTab default to canEdit=true for owners/admins
-  const currentUserOrgRole: string | null = null;
+  const currentUserOrgRole: string | null = membersData?.currentUserRole ?? null;
   const pendingInviteCount =
     invitationsData?.invitations?.filter(
       (inv: { status: string }) => inv.status === "pending"

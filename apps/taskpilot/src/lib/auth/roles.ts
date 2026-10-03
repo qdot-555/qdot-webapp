@@ -13,21 +13,16 @@ export type OrgMembershipRole = "owner" | "admin" | "member" | "viewer" | "colla
 /**
  * True if role is a collaborator.
  */
-export function isCollaboratorRole(role: OrgMembershipRole): boolean {
+export function isCollaboratorRole(role: OrgMembershipRole | string | null | undefined): boolean {
   return role === "collaborator";
 }
 
 /**
- * True if the role may manage and assign collaborators on tasks they can access.
- * Owner, admin, member, and collaborator can manage collaborators.
+ * True if the role may manage organization-level collaborators and their memberships.
+ * Only owner and admin can manage collaborators.
  */
 export function canManageCollaborators(role: OrgMembershipRole): boolean {
-  return (
-    role === "owner" ||
-    role === "admin" ||
-    role === "member" ||
-    role === "collaborator"
-  );
+  return role === "owner" || role === "admin";
 }
 
 /**

@@ -303,11 +303,23 @@ TaskPilot - Task Management Made Simple
   `.trim();
 }
 
+export function escapeHtml(str: string | null | undefined): string {
+  if (!str) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
 function generateCustomerPortalInviteHtml(
   customerName: string,
   inviteUrl: string,
   expiresInDays: number
 ): string {
+  const safeName = escapeHtml(customerName);
+  const safeUrl = escapeHtml(inviteUrl);
   return `
 <!DOCTYPE html>
 <html>
@@ -321,10 +333,10 @@ function generateCustomerPortalInviteHtml(
     <h1 style="color: white; margin: 0; font-size: 24px;">Portal Invitation</h1>
   </div>
   <div style="background: #f9fafb; padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 10px 10px;">
-    <p style="font-size: 16px; margin-top: 0;">Hi ${customerName},</p>
+    <p style="font-size: 16px; margin-top: 0;">Hi ${safeName},</p>
     <p style="font-size: 16px;">You've been invited to access the TaskPilot Customer Portal. You can view tasks created for you and track their progress.</p>
     <div style="text-align: center; margin: 25px 0;">
-      <a href="${inviteUrl}" style="display: inline-block; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 14px 30px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">Access Portal</a>
+      <a href="${safeUrl}" style="display: inline-block; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 14px 30px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">Access Portal</a>
     </div>
     <p style="font-size: 14px; color: #6b7280;">This invitation expires in ${expiresInDays} day(s). You'll need to sign in or create an account.</p>
     <p style="font-size: 12px; color: #9ca3af; margin-bottom: 0;">TaskPilot - Task Management Made Simple</p>
@@ -341,6 +353,12 @@ function generateTaskCreatedEmailHtml(
   boardName: string | undefined,
   portalUrl: string
 ): string {
+  const safeCustomer = escapeHtml(customerName);
+  const safeTitle = escapeHtml(taskTitle);
+  const safeCreator = escapeHtml(creatorName);
+  const safeBoard = boardName ? escapeHtml(boardName) : null;
+  const safeUrl = escapeHtml(portalUrl);
+
   return `
 <!DOCTYPE html>
 <html>
@@ -354,16 +372,16 @@ function generateTaskCreatedEmailHtml(
     <h1 style="color: white; margin: 0; font-size: 24px;">Task Created</h1>
   </div>
   <div style="background: #f9fafb; padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 10px 10px;">
-    <p style="font-size: 16px; margin-top: 0;">Hi ${customerName},</p>
+    <p style="font-size: 16px; margin-top: 0;">Hi ${safeCustomer},</p>
     <p style="font-size: 16px;">A new task has been created for you. Here are the details:</p>
     <ul style="font-size: 16px;">
-      <li><strong>Task:</strong> ${taskTitle}</li>
-      <li><strong>Created by:</strong> ${creatorName}</li>
-      ${boardName ? `<li><strong>Board:</strong> ${boardName}</li>` : ""}
+      <li><strong>Task:</strong> ${safeTitle}</li>
+      <li><strong>Created by:</strong> ${safeCreator}</li>
+      ${safeBoard ? `<li><strong>Board:</strong> ${safeBoard}</li>` : ""}
     </ul>
     <p style="font-size: 14px; color: #6b7280;">You can view your tasks in the customer portal once you have access. Ask your contact to invite you to the portal.</p>
     <div style="text-align: center; margin: 20px 0;">
-      <a href="${portalUrl}" style="display: inline-block; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 14px 30px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">View Portal</a>
+      <a href="${safeUrl}" style="display: inline-block; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 14px 30px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">View Portal</a>
     </div>
     <p style="font-size: 12px; color: #9ca3af; margin-bottom: 0;">TaskPilot - Task Management Made Simple</p>
   </div>
@@ -460,13 +478,18 @@ export function generateInvitationEmailHtml(
   invitationUrl: string,
   expiresInDays: number
 ): string {
+  const safeInviter = escapeHtml(inviterName);
+  const safeOrg = escapeHtml(organizationName);
+  const safeRole = escapeHtml(role);
+  const safeUrl = escapeHtml(invitationUrl);
+
   return `
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Invitation to ${organizationName}</title>
+  <title>Invitation to ${safeOrg}</title>
 </head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
   <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 30px; border-radius: 10px 10px 0 0;">
@@ -477,12 +500,12 @@ export function generateInvitationEmailHtml(
     <p style="font-size: 16px; margin-top: 0;">Hi there!</p>
     
     <p style="font-size: 16px;">
-      <strong>${inviterName}</strong> has invited you to join 
-      <strong>${organizationName}</strong> on TaskPilot as a <strong>${role}</strong>.
+      <strong>${safeInviter}</strong> has invited you to join 
+      <strong>${safeOrg}</strong> on TaskPilot as a <strong>${safeRole}</strong>.
     </p>
     
     <div style="text-align: center; margin: 30px 0;">
-      <a href="${invitationUrl}" 
+      <a href="${safeUrl}" 
          style="display: inline-block; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 14px 30px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 16px;">
         Accept Invitation
       </a>
@@ -498,7 +521,7 @@ export function generateInvitationEmailHtml(
       If you didn't expect this invitation, you can safely ignore this email.
       <br><br>
       Can't click the button? Copy this link:<br>
-      <a href="${invitationUrl}" style="color: #667eea; word-break: break-all;">${invitationUrl}</a>
+      <a href="${safeUrl}" style="color: #667eea; word-break: break-all;">${safeUrl}</a>
     </p>
   </div>
 </body>
@@ -614,7 +637,7 @@ ${escalatorName} ${isCustomerEscalation ? "(Customer)" : `from "${organizationNa
 
 Urgency Level: ${urgencyLevel.toUpperCase()}
 ${dueDate ? `Due Date: ${new Date(dueDate).toLocaleDateString()}` : ""}
-${message ? `Note from Customer / Delegator:\n${message}\n` : ""}
+${message ? `Note:\n${message}\n` : ""}
 
 Please open the task and review:
 ${taskUrl}
@@ -636,10 +659,19 @@ function generateTaskEscalationEmailHtml(params: {
   isCustomerEscalation?: boolean;
 }): string {
   const { recipientName, escalatorName, organizationName, taskTitle, taskUrl, dueDate, urgencyLevel, message, isCustomerEscalation } = params;
+  const safeRecipient = escapeHtml(recipientName);
+  const safeEscalator = escapeHtml(escalatorName);
+  const safeOrg = escapeHtml(organizationName);
+  const safeTaskTitle = escapeHtml(taskTitle);
+  const safeUrgency = escapeHtml(urgencyLevel);
+  const safeMessage = message ? escapeHtml(message) : null;
+  const safeTaskUrl = escapeHtml(taskUrl);
+
   const headline = isCustomerEscalation ? "Customer Escalation" : "Task Escalation";
   const subText = isCustomerEscalation
-    ? `Customer <strong>${escalatorName}</strong> has sent an escalation regarding task <strong>"${taskTitle}"</strong>.`
-    : `<strong>${escalatorName}</strong> (${organizationName}) has sent an urgent escalation regarding the following task assigned to you:`;
+    ? `Customer <strong>${safeEscalator}</strong> has sent an escalation regarding task <strong>"${safeTaskTitle}"</strong>.`
+    : `<strong>${safeEscalator}</strong> (${safeOrg}) has sent an urgent escalation regarding the following task assigned to you:`;
+
   return `
 <!DOCTYPE html>
 <html>
@@ -651,25 +683,25 @@ function generateTaskEscalationEmailHtml(params: {
 <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; line-height: 1.6; color: #1f2937; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #f3f4f6;">
   <div style="background: #dc2626; padding: 24px 30px; border-radius: 12px 12px 0 0; text-align: left;">
     <span style="background: rgba(255,255,255,0.2); color: white; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">${headline}</span>
-    <h1 style="color: white; margin: 12px 0 0; font-size: 22px; font-weight: 700;">Action Required: ${taskTitle}</h1>
+    <h1 style="color: white; margin: 12px 0 0; font-size: 22px; font-weight: 700;">Action Required: ${safeTaskTitle}</h1>
   </div>
   
   <div style="background: #ffffff; padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 12px 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);">
-    <p style="font-size: 16px; margin-top: 0;">Hi <strong>${recipientName}</strong>,</p>
+    <p style="font-size: 16px; margin-top: 0;">Hi <strong>${safeRecipient}</strong>,</p>
     
     <p style="font-size: 15px; color: #4b5563;">
       ${subText}
     </p>
 
     <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 16px 20px; border-radius: 4px; margin: 20px 0;">
-      <p style="margin: 0 0 8px; font-size: 14px;"><strong>Task:</strong> ${taskTitle}</p>
-      <p style="margin: 0 0 8px; font-size: 14px;"><strong>Urgency:</strong> <span style="color: #dc2626; font-weight: 600; text-transform: capitalize;">${urgencyLevel}</span></p>
+      <p style="margin: 0 0 8px; font-size: 14px;"><strong>Task:</strong> ${safeTaskTitle}</p>
+      <p style="margin: 0 0 8px; font-size: 14px;"><strong>Urgency:</strong> <span style="color: #dc2626; font-weight: 600; text-transform: capitalize;">${safeUrgency}</span></p>
       ${dueDate ? `<p style="margin: 0 0 8px; font-size: 14px;"><strong>Due Date:</strong> ${new Date(dueDate).toLocaleDateString()}</p>` : ""}
-      ${message ? `<p style="margin: 12px 0 0; font-size: 14px; color: #374151; border-top: 1px dashed #fca5a5; padding-top: 10px;"><em>"${message}"</em></p>` : ""}
+      ${safeMessage ? `<p style="margin: 12px 0 0; font-size: 14px; color: #374151; border-top: 1px dashed #fca5a5; padding-top: 10px;"><em>"${safeMessage}"</em></p>` : ""}
     </div>
     
     <div style="text-align: center; margin: 30px 0;">
-      <a href="${taskUrl}" 
+      <a href="${safeTaskUrl}" 
          style="display: inline-block; background: #dc2626; color: white; padding: 14px 32px; text-decoration: none; border-radius: 8px; font-weight: 600; font-size: 15px; box-shadow: 0 2px 4px rgba(220,38,38,0.3);">
         Open Task & Update Status
       </a>
@@ -678,7 +710,7 @@ function generateTaskEscalationEmailHtml(params: {
     <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;">
     
     <p style="font-size: 12px; color: #9ca3af; margin-bottom: 0; text-align: center;">
-      This escalation was generated by TaskPilot on behalf of ${organizationName}.
+      This escalation was generated by TaskPilot on behalf of ${safeOrg}.
     </p>
   </div>
 </body>

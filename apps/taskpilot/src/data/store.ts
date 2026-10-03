@@ -14,8 +14,9 @@ const globalForDb = globalThis as typeof globalThis & {
 function createClient() {
   return postgres(process.env.DATABASE_URL || "", {
     prepare: false,
-    max: 15,
-    idle_timeout: 30,
+    // Keep pools small in dev — many server instances / HMR cycles share one DB.
+    max: process.env.NODE_ENV === "production" ? 10 : 3,
+    idle_timeout: 20,
     connect_timeout: 10,
     max_lifetime: 60 * 30,
   });

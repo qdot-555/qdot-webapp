@@ -175,9 +175,16 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         if (!canView) {
           return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
         }
-        if (customerIds !== undefined && customerIds.length > 0) {
+        if (
+          title !== undefined ||
+          priority !== undefined ||
+          dueDate !== undefined ||
+          originalEstimateMinutes !== undefined ||
+          remainingEstimateMinutes !== undefined ||
+          (customerIds !== undefined && customerIds.length > 0)
+        ) {
           return NextResponse.json(
-            { ok: false, error: "Collaborators cannot modify task customer relationships" },
+            { ok: false, error: "Collaborators cannot modify core task properties, due date, or customer relationships" },
             { status: 403 }
           );
         }
@@ -443,19 +450,21 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       }
 
       // Preserve collaborators across tiers
-      const allOrgMemberships = await db
-        .select({
-          userId: memberships.userId,
-          role: memberships.role,
-          invitedByUserId: memberships.invitedByUserId,
-        })
-        .from(memberships)
-        .where(
-          and(
-            eq(memberships.orgId, taskOrgId ?? ""),
-            eq(memberships.status, "active")
-          )
-        );
+      const allOrgMemberships = taskOrgId
+        ? await db
+            .select({
+              userId: memberships.userId,
+              role: memberships.role,
+              invitedByUserId: memberships.invitedByUserId,
+            })
+            .from(memberships)
+            .where(
+              and(
+                eq(memberships.orgId, taskOrgId),
+                eq(memberships.status, "active")
+              )
+            )
+        : [];
 
       const regularOrgMemberIds = new Set(
         allOrgMemberships
@@ -468,18 +477,21 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         if (m.invitedByUserId) inviterMap.set(m.userId, m.invitedByUserId);
       }
 
-      const allOrgInvitations = await db
-        .select({
-          acceptedByUserId: invitations.acceptedByUserId,
-          invitedByUserId: invitations.invitedByUserId,
-        })
-        .from(invitations)
-        .where(
-          and(
-            isNotNull(invitations.acceptedByUserId),
-            isNotNull(invitations.invitedByUserId)
-          )
-        );
+      const allOrgInvitations = taskOrgId
+        ? await db
+            .select({
+              acceptedByUserId: invitations.acceptedByUserId,
+              invitedByUserId: invitations.invitedByUserId,
+            })
+            .from(invitations)
+            .where(
+              and(
+                eq(invitations.orgId, taskOrgId),
+                isNotNull(invitations.acceptedByUserId),
+                isNotNull(invitations.invitedByUserId)
+              )
+            )
+        : [];
       for (const inv of allOrgInvitations) {
         if (inv.acceptedByUserId && inv.invitedByUserId && !inviterMap.has(inv.acceptedByUserId)) {
           inviterMap.set(inv.acceptedByUserId, inv.invitedByUserId);

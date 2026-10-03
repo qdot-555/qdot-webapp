@@ -97,14 +97,17 @@ function MetaChip({
   children,
   className,
   title,
+  suppressHydrationWarning,
 }: {
   readonly children: React.ReactNode;
   readonly className?: string;
   readonly title?: string;
+  readonly suppressHydrationWarning?: boolean;
 }) {
   return (
     <span
       title={title}
+      suppressHydrationWarning={suppressHydrationWarning}
       className={cn(
         "inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-none",
         "bg-muted/70 text-muted-foreground ring-1 ring-inset ring-border/50",
@@ -397,6 +400,7 @@ export function TaskCard({
                     dueDisplay.overdueDays != null && "text-destructive/80"
                   )}
                   title={dueDisplay.ariaLabel}
+                  suppressHydrationWarning
                 >
                   {dueDisplay.dateShort}
                   {dueDisplay.overdueDays != null
@@ -454,9 +458,10 @@ export function TaskCard({
                         ? "bg-destructive/10 text-destructive/80 ring-destructive/15"
                         : undefined
                     }
+                    suppressHydrationWarning
                   >
                     <CalendarDays className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                    <span className="tabular-nums font-normal">
+                    <span className="tabular-nums font-normal" suppressHydrationWarning>
                       {dueDisplay.dateShort}
                       {dueDisplay.overdueDays != null
                         ? ` · ${dueDisplay.overdueDays === 1 ? "1d late" : `${dueDisplay.overdueDays}d late`}`

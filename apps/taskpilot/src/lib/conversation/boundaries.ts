@@ -6,7 +6,7 @@ import {
   taskCollaborators,
   taskCustomers,
 } from "@/db/schema";
-import { isCollaboratorRole } from "@/lib/auth/roles";
+import { isCollaboratorRole, type OrgMembershipRole } from "@/lib/auth/roles";
 import { portalCustomerForUser } from "@/lib/customers/portal";
 import { parseMentionsFromHtml } from "@/lib/mentions/html";
 import { uniqueMentions } from "@/lib/mentions/token";
@@ -123,6 +123,7 @@ export function isConversationMessageVisible(params: {
   regularOrgMemberIds: Set<string>;
   customerUserIds: string[];
   inviterMap: Map<string, string>;
+  taskCollaboratorUserIds?: string[];
   message: {
     authorUserId: string;
     body?: string | null;
@@ -152,8 +153,7 @@ export function isConversationMessageVisible(params: {
     return message.targetUserId === viewerUserId;
   }
 
-  // 3. Mentions targeting: When @mentions are used in the message,
-  // the message is delivered strictly to the author and the mentioned person(s).
+  // 3. Mentions targeting: Mentioning a participant ensures they can see it
   if (message.body) {
     const mentions = isLikelyHtml(message.body)
       ? parseMentionsFromHtml(message.body)
@@ -170,9 +170,6 @@ export function isConversationMessageVisible(params: {
           return true;
         }
       }
-
-      // If mentions are present but the viewer was not mentioned, this message is private to the mentioned user
-      return false;
     }
   }
 
@@ -244,7 +241,7 @@ export function isConversationMessageVisible(params: {
     delegatorUserId: viewerDelegatorUserId,
     regularOrgMemberIds,
     inviterMap,
-    taskCollaboratorUserIds: Array.from(inviterMap.keys()),
+    taskCollaboratorUserIds: params.taskCollaboratorUserIds ?? Array.from(inviterMap.keys()),
     customerUserIds,
   });
 
@@ -344,18 +341,23 @@ export async function resolveConversationBoundaryContext(
     taskId: string;
     callerUserId: string;
     orgId: string | null;
-    workspaceRole?: string | null;
+    workspaceRole?: OrgMembershipRole | string | null;
   }
 ): Promise<ConversationViewerContext | null> {
   const { taskId, callerUserId, orgId, workspaceRole } = params;
   if (!orgId) return null;
 
-  // 1. Check if caller is a Customer
-  const myCustomerRows = await executor
-    .select({ id: customers.id, userId: customers.userId })
-    .from(customers)
-    .where(portalCustomerForUser(callerUserId));
-  const isCustomer = myCustomerRows.length > 0;
+  // 1. Find task customer user IDs
+  const taskCustRows = await executor
+    .select({ userId: customers.userId })
+    .from(taskCustomers)
+    .innerJoin(customers, eq(customers.id, taskCustomers.customerId))
+    .where(eq(taskCustomers.taskId, taskId));
+  const customerUserIds = taskCustRows
+    .map((r) => r.userId)
+    .filter((id): id is string => Boolean(id));
+
+  const isCustomer = customerUserIds.includes(callerUserId);
 
   // 2. Fetch all active memberships in org
   const allOrgMemberships = await executor
@@ -369,7 +371,7 @@ export async function resolveConversationBoundaryContext(
 
   const callerMembership = allOrgMemberships.find((m) => m.userId === callerUserId);
   const isCollab = Boolean(
-    (workspaceRole && isCollaboratorRole(workspaceRole as any)) ||
+    (workspaceRole && isCollaboratorRole(workspaceRole)) ||
     (callerMembership && isCollaboratorRole(callerMembership.role))
   );
 
@@ -410,16 +412,6 @@ export async function resolveConversationBoundaryContext(
     .from(taskCollaborators)
     .where(eq(taskCollaborators.taskId, taskId));
   const taskCollaboratorUserIds = taskCollabRows.map((r) => r.userId);
-
-  // 4. Find task customer user IDs
-  const taskCustRows = await executor
-    .select({ userId: customers.userId })
-    .from(taskCustomers)
-    .innerJoin(customers, eq(customers.id, taskCustomers.customerId))
-    .where(eq(taskCustomers.taskId, taskId));
-  const customerUserIds = taskCustRows
-    .map((r) => r.userId)
-    .filter((id): id is string => Boolean(id));
 
   // 5. Determine if caller is sub-collaborator
   const callerInviterId = inviterMap.get(callerUserId);

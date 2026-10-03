@@ -701,6 +701,21 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
     if (!toRemove) return;
     setRemoving(true);
     try {
+      // 1. Unassign from all tasks first while still a member
+      const unassign = await fetch(
+        `/api/organizations/${orgId}/collaborators/${toRemove.userId}/assign-task`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ taskIds: [] }),
+        }
+      );
+      if (!unassign.ok) {
+        const unassignData = await unassign.json().catch(() => ({}));
+        throw new Error(unassignData.error || "Could not unassign tasks");
+      }
+
+      // 2. Delete the membership
       if (toRemove.membershipId) {
         const res = await fetch(
           `/api/organizations/${orgId}/members/${toRemove.membershipId}`,
@@ -709,15 +724,7 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || "Failed to remove collaborator");
       }
-      // Also unassign from any remaining tasks in this org
-      await fetch(
-        `/api/organizations/${orgId}/collaborators/${toRemove.userId}/assign-task`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ taskIds: [] }),
-        }
-      );
+
       toast.success(`${toRemove.displayName} has been removed as a collaborator`);
       await invalidate();
       setToRemove(null);

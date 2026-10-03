@@ -148,6 +148,8 @@ export default async function BoardPage(context: {
     .where(taskVisibilityWhere)
     .orderBy(asc(tasks.position));
 
+  const activeOrgId = boardRow.orgId ?? ctx.activeWorkspace.orgId ?? null;
+
   const taskIds = taskRows.map((t) => t.id);
 
   const [
@@ -173,7 +175,15 @@ export default async function BoardPage(context: {
             createdAt: taskEscalations.createdAt,
           })
           .from(taskEscalations)
-          .where(inArray(taskEscalations.taskId, taskIds))
+          .where(
+            and(
+              inArray(taskEscalations.taskId, taskIds),
+              or(
+                eq(taskEscalations.escalatedByUserId, ctx.id),
+                eq(taskEscalations.recipientUserId, ctx.id)
+              )
+            )
+          )
           .orderBy(desc(taskEscalations.createdAt))
       : Promise.resolve([]),
     taskIds.length === 0
@@ -216,38 +226,50 @@ export default async function BoardPage(context: {
   let isSubCollaborator = false;
 
   if (boardWorkspace.role === "collaborator") {
+    const membershipConditions = [
+      eq(memberships.userId, ctx.id),
+      eq(memberships.status, "active"),
+    ];
+    if (activeOrgId) {
+      membershipConditions.push(
+        or(
+          eq(memberships.workspaceId, ctx.activeWorkspace.id),
+          eq(memberships.orgId, activeOrgId)
+        )!
+      );
+    } else {
+      membershipConditions.push(eq(memberships.workspaceId, ctx.activeWorkspace.id));
+    }
+
     const [membershipRow] = await db
       .select({
         invitedByUserId: memberships.invitedByUserId,
       })
       .from(memberships)
-      .where(
-        and(
-          eq(memberships.userId, ctx.id),
-          or(
-            eq(memberships.workspaceId, ctx.activeWorkspace.id),
-            eq(memberships.orgId, boardRow.orgId ?? ctx.activeWorkspace.orgId ?? "")
-          ),
-          eq(memberships.status, "active")
-        )
-      )
+      .where(and(...membershipConditions))
       .limit(1);
 
     const inviterId = membershipRow?.invitedByUserId;
     if (inviterId) {
+      const inviterConditions = [
+        eq(memberships.userId, inviterId),
+        eq(memberships.status, "active"),
+      ];
+      if (activeOrgId) {
+        inviterConditions.push(
+          or(
+            eq(memberships.workspaceId, ctx.activeWorkspace.id),
+            eq(memberships.orgId, activeOrgId)
+          )!
+        );
+      } else {
+        inviterConditions.push(eq(memberships.workspaceId, ctx.activeWorkspace.id));
+      }
+
       const [inviterMembership] = await db
         .select({ role: memberships.role, orgId: memberships.orgId })
         .from(memberships)
-        .where(
-          and(
-            eq(memberships.userId, inviterId),
-            or(
-              eq(memberships.workspaceId, ctx.activeWorkspace.id),
-              eq(memberships.orgId, boardRow.orgId ?? ctx.activeWorkspace.orgId ?? "")
-            ),
-            eq(memberships.status, "active")
-          )
-        )
+        .where(and(...inviterConditions))
         .limit(1);
 
       isSubCollaborator = inviterMembership?.role === "collaborator";
@@ -263,18 +285,13 @@ export default async function BoardPage(context: {
         .where(eq(profiles.userId, inviterId))
         .limit(1);
 
-      const [inviterOrg] = await db
-        .select({ name: organizations.name })
-        .from(memberships)
-        .innerJoin(organizations, eq(organizations.id, memberships.orgId))
-        .where(
-          and(
-            eq(memberships.userId, inviterId),
-            eq(memberships.status, "active"),
-            inArray(memberships.role, ["owner", "admin"])
-          )
-        )
-        .limit(1);
+      const [inviterOrg] = activeOrgId
+        ? await db
+            .select({ name: organizations.name })
+            .from(organizations)
+            .where(eq(organizations.id, activeOrgId))
+            .limit(1)
+        : [undefined];
 
       if (inviterProfile) {
         delegatorInfo = {
@@ -291,12 +308,11 @@ export default async function BoardPage(context: {
     }
 
     // If still no delegatorInfo, find the org owner of the current board workspace
-    if (!delegatorInfo && (boardRow.orgId || ctx.activeWorkspace.orgId)) {
-      const currentOrgId = boardRow.orgId ?? ctx.activeWorkspace.orgId ?? "";
+    if (!delegatorInfo && activeOrgId) {
       const [orgRow] = await db
         .select({ name: organizations.name })
         .from(organizations)
-        .where(eq(organizations.id, currentOrgId))
+        .where(eq(organizations.id, activeOrgId))
         .limit(1);
       const [ownerMember] = await db
         .select({
@@ -309,7 +325,7 @@ export default async function BoardPage(context: {
         .innerJoin(profiles, eq(profiles.userId, memberships.userId))
         .where(
           and(
-            eq(memberships.orgId, currentOrgId),
+            eq(memberships.orgId, activeOrgId),
             eq(memberships.role, "owner"),
             eq(memberships.status, "active")
           )
@@ -328,6 +344,20 @@ export default async function BoardPage(context: {
     }
   }
 
+  const orgMembershipConditions = [
+    eq(memberships.status, "active"),
+  ];
+  if (activeOrgId) {
+    orgMembershipConditions.push(
+      or(
+        eq(memberships.workspaceId, ctx.activeWorkspace.id),
+        eq(memberships.orgId, activeOrgId)
+      )!
+    );
+  } else {
+    orgMembershipConditions.push(eq(memberships.workspaceId, ctx.activeWorkspace.id));
+  }
+
   const orgMembershipRows = await db
     .select({
       userId: memberships.userId,
@@ -335,15 +365,7 @@ export default async function BoardPage(context: {
       role: memberships.role,
     })
     .from(memberships)
-    .where(
-      and(
-        or(
-          eq(memberships.workspaceId, ctx.activeWorkspace.id),
-          eq(memberships.orgId, boardRow.orgId ?? ctx.activeWorkspace.orgId ?? "")
-        ),
-        eq(memberships.status, "active")
-      )
-    );
+    .where(and(...orgMembershipConditions));
 
   const regularOrgMemberIds = new Set(
     orgMembershipRows
@@ -358,7 +380,6 @@ export default async function BoardPage(context: {
     }
   }
 
-  const activeOrgId = boardRow.orgId ?? ctx.activeWorkspace.orgId ?? null;
   if (activeOrgId) {
     const orgInvitations = await db
       .select({

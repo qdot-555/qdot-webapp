@@ -136,28 +136,6 @@ export async function GET(req: NextRequest) {
       );
     const activeOrgIds = new Set(userMemberships.map((m) => m.orgId));
 
-    // Auto-update any lingering pending invitations for orgs where user is already an active member
-    const acceptedInvIds = userInvitations
-      .filter((inv) => activeOrgIds.has(inv.orgId) && inv.status === "pending")
-      .map((inv) => inv.id);
-
-    if (acceptedInvIds.length > 0) {
-      await db
-        .update(invitations)
-        .set({
-          status: "accepted",
-          acceptedByUserId: user.id,
-          acceptedAt: new Date(),
-          archivedAt: new Date(),
-        })
-        .where(
-          sql`${invitations.id} IN (${sql.join(
-            acceptedInvIds.map((id) => sql`${id}::uuid`),
-            sql`, `
-          )})`
-        );
-    }
-
     const mapped = userInvitations.map((inv) => {
       const isAlreadyMember = activeOrgIds.has(inv.orgId);
       const org = orgMap.get(inv.orgId);

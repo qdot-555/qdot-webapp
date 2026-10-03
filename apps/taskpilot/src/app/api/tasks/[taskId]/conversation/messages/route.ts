@@ -123,6 +123,29 @@ export async function POST(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
+    const viewerContext = await resolveConversationBoundaryContext(db, {
+      taskId,
+      callerUserId: user.id,
+      orgId: access.task.orgId ?? null,
+      workspaceRole: access.workspace?.role ?? null,
+    });
+
+    if (parsed.targetAudience === "direct" && !parsed.targetUserId) {
+      return NextResponse.json(
+        { ok: false, error: "targetUserId is required when targetAudience is direct" },
+        { status: 400 }
+      );
+    }
+
+    if (parsed.targetUserId) {
+      if (viewerContext && !viewerContext.allowedAuthorUserIds.has(parsed.targetUserId)) {
+        return NextResponse.json(
+          { ok: false, error: "targetUserId is not an allowed recipient in this conversation" },
+          { status: 400 }
+        );
+      }
+    }
+
     const idempotencyKey = req.headers.get("Idempotency-Key")?.trim() || null;
     if (idempotencyKey) {
       const existing = await findIdempotentMessage(taskId, user.id, idempotencyKey);
@@ -262,13 +285,6 @@ export async function POST(req: NextRequest, context: RouteContext) {
     }
 
     const created = await getMessageById(taskId, insertedId);
-
-    const viewerContext = await resolveConversationBoundaryContext(db, {
-      taskId,
-      callerUserId: user.id,
-      orgId: access.task.orgId ?? null,
-      workspaceRole: access.workspace?.role ?? null,
-    });
 
     const isRecipientAllowed = (recipientId: string) => {
       if (!viewerContext) return true;

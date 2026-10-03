@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { memberships, organizations } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { memberships, organizations, tasks, taskCollaborators } from "@/db/schema";
+import { eq, and, inArray } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 
 type RouteContext = {
@@ -192,6 +192,23 @@ export async function DELETE(
           { status: 403 }
         );
       }
+    }
+
+    // Clean up task_collaborators if any
+    const memberTasks = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(eq(tasks.orgId, orgId));
+    if (memberTasks.length > 0) {
+      const taskIdsList = memberTasks.map((t) => t.id);
+      await db
+        .delete(taskCollaborators)
+        .where(
+          and(
+            eq(taskCollaborators.userId, targetMember[0].userId),
+            inArray(taskCollaborators.taskId, taskIdsList)
+          )
+        );
     }
 
     // Remove the member

@@ -105,6 +105,7 @@ export async function GET(req: NextRequest) {
         .from(invitations)
         .where(
           and(
+            eq(invitations.orgId, orgId),
             isNotNull(invitations.acceptedByUserId),
             isNotNull(invitations.invitedByUserId)
           )

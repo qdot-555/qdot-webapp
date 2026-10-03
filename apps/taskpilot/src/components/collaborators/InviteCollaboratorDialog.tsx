@@ -33,7 +33,6 @@ export function InviteCollaboratorDialog({
   onCollaboratorInvited,
 }: InviteCollaboratorDialogProps) {
   const [email, setEmail] = useState("");
-  const [displayName, setDisplayName] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -51,7 +50,6 @@ export function InviteCollaboratorDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: cleanEmail,
-          displayName: displayName.trim() || undefined,
           taskId: taskId || undefined,
         }),
       });
@@ -77,7 +75,6 @@ export function InviteCollaboratorDialog({
       }
 
       setEmail("");
-      setDisplayName("");
       onOpenChange(false);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to invite collaborator";
@@ -117,23 +114,6 @@ export function InviteCollaboratorDialog({
                   onChange={(e) => setEmail(e.target.value)}
                   className="pl-9 text-sm"
                   required
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="collaborator-name" className="text-xs font-medium">
-                Name / Agency (Optional)
-              </Label>
-              <div className="relative">
-                <User className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="collaborator-name"
-                  type="text"
-                  placeholder="e.g. Acme Studio / John Doe"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="pl-9 text-sm"
                 />
               </div>
             </div>

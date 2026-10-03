@@ -1,7 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { organizations, memberships, invitations, profiles, workspaces, invitationBranches, branchMemberships, branches, taskCollaboratorInvitations, taskCollaborators, taskAssignees, tasks } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import {
+  organizations,
+  memberships,
+  invitations,
+  profiles,
+  workspaces,
+  invitationBranches,
+  branchMemberships,
+  branches,
+  taskCollaboratorInvitations,
+  taskCollaborators,
+  taskAssignees,
+  tasks,
+} from "@/db/schema";
+import { eq, and, inArray } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { syncCrossOrgTaskDelegation } from "@/lib/tasks/cross-org-delegation";
 import {
@@ -54,7 +67,7 @@ export async function POST(
       );
     }
 
-    const userEmail = userProfile[0].email.toLowerCase();
+    const userEmail = userProfile[0].email.toLowerCase().trim();
 
     // Find invitation by token
     const invitation = await db
@@ -73,7 +86,7 @@ export async function POST(
     const inv = invitation[0];
 
     // Verify email matches
-    if (inv.email.toLowerCase() !== userEmail) {
+    if (inv.email.toLowerCase().trim() !== userEmail) {
       return NextResponse.json(
         {
           ok: false,
@@ -162,21 +175,7 @@ export async function POST(
       )
       .limit(1);
 
-    // Create membership (transaction would be ideal here)
-    const [newMembership] = await db
-      .insert(memberships)
-      .values({
-        orgId: inv.orgId,
-        userId: user.id,
-        workspaceId: orgWorkspace[0]?.id,
-        role: inv.role,
-        status: "active",
-        invitedByUserId: inv.invitedByUserId,
-        invitationId: inv.id,
-      })
-      .returning();
-
-    // Get branch assignments from invitation and create branch memberships
+    // Get branch assignments from invitation
     const invBranchAssignments = await db
       .select({
         branchId: invitationBranches.branchId,
@@ -188,87 +187,113 @@ export async function POST(
       .innerJoin(branches, eq(branches.id, invitationBranches.branchId))
       .where(eq(invitationBranches.invitationId, inv.id));
 
-    let assignedBranches: Array<{ id: string; name: string; role: string; isPrimary: boolean }> = [];
-
-    if (invBranchAssignments.length > 0) {
-      // Create branch memberships
-      await db.insert(branchMemberships).values(
-        invBranchAssignments.map((ba) => ({
-          branchId: ba.branchId,
-          membershipId: newMembership.id,
-          role: ba.branchRole,
-          isPrimary: ba.isPrimary,
-          assignedByUserId: inv.invitedByUserId, // The inviter assigned these branches
-        }))
+    // Find pending task invitations strictly scoped to this organization
+    const orgPendingTaskInvites = await db
+      .select({
+        id: taskCollaboratorInvitations.id,
+        taskId: taskCollaboratorInvitations.taskId,
+        invitedByUserId: taskCollaboratorInvitations.invitedByUserId,
+      })
+      .from(taskCollaboratorInvitations)
+      .innerJoin(tasks, eq(tasks.id, taskCollaboratorInvitations.taskId))
+      .where(
+        and(
+          eq(taskCollaboratorInvitations.email, userEmail),
+          eq(tasks.orgId, inv.orgId)
+        )
       );
 
-      assignedBranches = invBranchAssignments.map((ba) => ({
-        id: ba.branchId,
-        name: ba.branchName,
-        role: ba.branchRole,
-        isPrimary: ba.isPrimary,
-      }));
-    }
+    const pendingInviteIds = orgPendingTaskInvites.map((p) => p.id);
 
-    // Mark invitation as accepted
-    await db
-      .update(invitations)
-      .set({
-        status: "accepted",
-        acceptedByUserId: user.id,
-        acceptedAt: new Date(),
-        archivedAt: new Date(),
-      })
-      .where(eq(invitations.id, inv.id));
-
-    // Auto-assign collaborator to any tasks they were invited to
-    const pendingTaskInvites = await db
-      .select({ taskId: taskCollaboratorInvitations.taskId })
-      .from(taskCollaboratorInvitations)
-      .where(eq(taskCollaboratorInvitations.email, userEmail));
-
-    for (const p of pendingTaskInvites) {
-      await db
-        .insert(taskCollaborators)
+    // Run membership creation and task link updates in transaction
+    const newMembership = await db.transaction(async (tx) => {
+      // 1. Create membership
+      const [createdMembership] = await tx
+        .insert(memberships)
         .values({
-          taskId: p.taskId,
+          orgId: inv.orgId,
           userId: user.id,
+          workspaceId: orgWorkspace[0]?.id,
+          role: inv.role,
+          status: "active",
+          invitedByUserId: inv.invitedByUserId,
+          invitationId: inv.id,
         })
-        .onConflictDoNothing();
+        .returning();
 
-      await db
-        .insert(taskAssignees)
-        .values({
-          taskId: p.taskId,
-          userId: user.id,
+      // 2. Create branch memberships if any
+      if (invBranchAssignments.length > 0) {
+        await tx.insert(branchMemberships).values(
+          invBranchAssignments.map((ba) => ({
+            branchId: ba.branchId,
+            membershipId: createdMembership.id,
+            role: ba.branchRole,
+            isPrimary: ba.isPrimary,
+            assignedByUserId: inv.invitedByUserId,
+          }))
+        );
+      }
+
+      // 3. Mark invitation as accepted
+      await tx
+        .update(invitations)
+        .set({
+          status: "accepted",
+          acceptedByUserId: user.id,
+          acceptedAt: new Date(),
+          archivedAt: new Date(),
         })
-        .onConflictDoNothing();
+        .where(eq(invitations.id, inv.id));
 
-      const [taskRow] = await db
-        .select({ orgId: tasks.orgId })
-        .from(tasks)
-        .where(eq(tasks.id, p.taskId))
-        .limit(1);
+      // 4. Auto-assign collaborator to pending tasks in THIS organization
+      for (const p of orgPendingTaskInvites) {
+        await tx
+          .insert(taskCollaborators)
+          .values({
+            taskId: p.taskId,
+            userId: user.id,
+          })
+          .onConflictDoNothing({ target: [taskCollaborators.taskId, taskCollaborators.userId] });
 
-      if (taskRow?.orgId) {
-        try {
-          await syncCrossOrgTaskDelegation(db, {
-            sourceTaskId: p.taskId,
-            sourceOrgId: taskRow.orgId,
-            collaboratorUserIds: [user.id],
-            delegatorUserId: inv.invitedByUserId ?? user.id,
-          });
-        } catch (syncErr) {
-          console.error("Cross-org delegation sync on invite accept failed:", syncErr);
-        }
+        await tx
+          .insert(taskAssignees)
+          .values({
+            taskId: p.taskId,
+            userId: user.id,
+          })
+          .onConflictDoNothing({ target: [taskAssignees.taskId, taskAssignees.userId] });
+      }
+
+      // 5. Delete only this org's consumed task invitations
+      if (pendingInviteIds.length > 0) {
+        await tx
+          .delete(taskCollaboratorInvitations)
+          .where(inArray(taskCollaboratorInvitations.id, pendingInviteIds));
+      }
+
+      return createdMembership;
+    });
+
+    // 6. Trigger cross-org task delegation sync for each accepted task
+    for (const p of orgPendingTaskInvites) {
+      try {
+        await syncCrossOrgTaskDelegation(db, {
+          sourceTaskId: p.taskId,
+          sourceOrgId: inv.orgId,
+          collaboratorUserIds: [user.id],
+          delegatorUserId: p.invitedByUserId ?? inv.invitedByUserId ?? user.id,
+        });
+      } catch (syncErr) {
+        console.error("Cross-org delegation sync on invite accept failed:", syncErr);
       }
     }
 
-    if (pendingTaskInvites.length > 0) {
-      await db
-        .delete(taskCollaboratorInvitations)
-        .where(eq(taskCollaboratorInvitations.email, userEmail));
-    }
+    const assignedBranches = invBranchAssignments.map((ba) => ({
+      id: ba.branchId,
+      name: ba.branchName,
+      role: ba.branchRole,
+      isPrimary: ba.isPrimary,
+    }));
 
     // Get organization details for response
     const org = await db
@@ -308,4 +333,3 @@ export async function POST(
     );
   }
 }
-

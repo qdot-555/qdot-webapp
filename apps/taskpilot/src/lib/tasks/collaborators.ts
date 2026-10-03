@@ -11,9 +11,6 @@ export type TaskCollaboratorLite = {
   notes?: string | null;
 };
 
-/**
- * Validates that all given user IDs exist in profiles.
- */
 export async function validateTaskCollaboratorIds(
   db: DbExecutor,
   userIds: string[],
@@ -29,6 +26,23 @@ export async function validateTaskCollaboratorIds(
 
   if (profileRows.length !== uniqueIds.length) {
     return "One or more collaborators were not found";
+  }
+
+  if (orgId) {
+    const memberRows = await db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.orgId, orgId),
+          inArray(memberships.userId, uniqueIds),
+          eq(memberships.status, "active")
+        )
+      );
+
+    if (memberRows.length !== uniqueIds.length) {
+      return "One or more collaborators are not members of this organization";
+    }
   }
 
   return null;

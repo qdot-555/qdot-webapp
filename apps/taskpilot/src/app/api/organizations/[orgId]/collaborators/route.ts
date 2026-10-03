@@ -149,6 +149,7 @@ export async function GET(
         .from(invitations)
         .where(
           and(
+            eq(invitations.orgId, orgId),
             isNotNull(invitations.acceptedByUserId),
             isNotNull(invitations.invitedByUserId)
           )
@@ -329,6 +330,21 @@ export async function POST(
       }
     }
 
+    if (taskId) {
+      const [taskRow] = await db
+        .select({ id: tasks.id, orgId: tasks.orgId })
+        .from(tasks)
+        .where(and(eq(tasks.id, taskId), eq(tasks.orgId, inviteOrgId)))
+        .limit(1);
+
+      if (!taskRow) {
+        return NextResponse.json(
+          { ok: false, error: "Task not found in this organization" },
+          { status: 404 }
+        );
+      }
+    }
+
     // Check if user with this email already exists in profiles
     const [existingProfile] = await db
       .select({
@@ -336,7 +352,6 @@ export async function POST(
         displayName: profiles.displayName,
         email: profiles.email,
         avatarUrl: profiles.avatarUrl,
-        phoneNumber: profiles.phoneNumber,
       })
       .from(profiles)
       .where(eq(profiles.email, email))
@@ -392,7 +407,6 @@ export async function POST(
           displayName: existingProfile.displayName || existingProfile.email.split("@")[0],
           email: existingProfile.email,
           avatarUrl: existingProfile.avatarUrl,
-          phoneNumber: existingProfile.phoneNumber,
         },
       });
     }

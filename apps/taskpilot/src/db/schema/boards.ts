@@ -100,8 +100,10 @@ export const tasks = pgTable(
     index("idx_tasks_org_created_at").on(t.orgId, t.createdAt),
     index("idx_tasks_org_completed_at").on(t.orgId, t.completedAt),
     index("idx_tasks_board_created_at").on(t.boardId, t.createdAt),
-    index("idx_tasks_board_completed_at").on(t.boardId, t.completedAt),
     index("idx_tasks_delegated_from").on(t.delegatedFromTaskId),
+    uniqueIndex("uq_tasks_delegated_from_org")
+      .on(t.delegatedFromTaskId, t.orgId)
+      .where(sql`${t.delegatedFromTaskId} is not null`),
   ]
 );
 
@@ -191,6 +193,7 @@ export const taskAssignees = pgTable(
   (t) => [
     index("idx_task_assignees_task").on(t.taskId),
     index("idx_task_assignees_user").on(t.userId),
+    index("idx_task_assignees_source_org").on(t.sourceOrgId),
     uniqueIndex("idx_task_assignees_unique").on(t.taskId, t.userId),
   ]
 );

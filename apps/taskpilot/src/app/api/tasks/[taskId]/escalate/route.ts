@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import {
   columns,
@@ -9,15 +9,17 @@ import {
   notifications,
   organizations,
   profiles,
+  taskAssignees,
   taskCollaborators,
   taskCustomers,
   taskEscalations,
   tasks,
 } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
-import { isCollaboratorRole } from "@/lib/auth/roles";
+import { canViewAllTasks, isCollaboratorRole } from "@/lib/auth/roles";
 import { portalCustomerForUser } from "@/lib/customers/portal";
 import { sendTaskEscalationEmail } from "@/lib/email";
+import { filterEscalationsForViewer } from "@/lib/tasks/escalations";
 
 type RouteContext = {
   params: Promise<{ taskId: string }>;
@@ -38,12 +40,78 @@ export interface TargetRecipientInfo {
 }
 
 /**
+ * Verify whether the non-customer caller has permission to view/escalate this task.
+ */
+async function verifyCallerTaskAccess({
+  taskId,
+  userId,
+  taskOrgId,
+  taskWorkspaceId,
+}: {
+  taskId: string;
+  userId: string;
+  taskOrgId: string | null;
+  taskWorkspaceId?: string | null;
+}): Promise<boolean> {
+  // 1. Direct assignee
+  const [assignee] = await db
+    .select({ id: taskAssignees.id })
+    .from(taskAssignees)
+    .where(and(eq(taskAssignees.taskId, taskId), eq(taskAssignees.userId, userId)))
+    .limit(1);
+  if (assignee) return true;
+
+  // 2. Direct collaborator
+  const [collab] = await db
+    .select({ id: taskCollaborators.id })
+    .from(taskCollaborators)
+    .where(and(eq(taskCollaborators.taskId, taskId), eq(taskCollaborators.userId, userId)))
+    .limit(1);
+  if (collab) return true;
+
+  // 3. Org / Workspace membership check
+  if (taskOrgId) {
+    const [membership] = await db
+      .select({ role: memberships.role })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.orgId, taskOrgId),
+          eq(memberships.userId, userId),
+          eq(memberships.status, "active")
+        )
+      )
+      .limit(1);
+
+    if (membership && canViewAllTasks(membership.role)) {
+      return true;
+    }
+  }
+
+  if (taskWorkspaceId) {
+    const [wsMembership] = await db
+      .select({ role: memberships.role })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.workspaceId, taskWorkspaceId),
+          eq(memberships.userId, userId),
+          eq(memberships.status, "active")
+        )
+      )
+      .limit(1);
+
+    if (wsMembership && canViewAllTasks(wsMembership.role)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Computes all eligible escalation recipients for the given caller and task,
- * strictly adhering to tier boundaries:
- * - Customer: Can escalate to Org Owners and Admins (Project Leads) of the task-owning org.
- * - Tier 1 (Task Creator / Org Members): Can escalate to any Direct Collaborator assigned to the task.
- * - Tier 2 (Collaborator 1): Can escalate to any Sub-collaborator assigned to the task invited by them.
- * - Tier 3+ (Sub-collaborators): Can escalate to any Sub-collaborator assigned to the task invited by them.
+ * strictly adhering to tier boundaries.
  */
 async function getEligibleRecipients({
   taskId,
@@ -52,7 +120,7 @@ async function getEligibleRecipients({
   isCustomer,
 }: {
   taskId: string;
-  targetOrgId: string;
+  targetOrgId: string | null;
   currentUserId: string;
   isCustomer: boolean;
 }): Promise<TargetRecipientInfo[]> {
@@ -185,11 +253,6 @@ async function getEligibleRecipients({
 
 /**
  * POST /api/tasks/[taskId]/escalate
- * Sends an escalation email adhering strictly to tier boundaries:
- * - Customer: Can escalate to the Original Task Creator / Project Lead (Org Owner/Admin).
- * - Contractor 1 (Main Owner/Creator): Can ONLY escalate to Direct Collaborators.
- * - Contractor 2 (Collaborator 1): Can ONLY escalate to Direct Sub-collaborators invited by them.
- * - Only uncompleted tasks can be escalated.
  */
 export async function POST(req: NextRequest, context: RouteContext) {
   try {
@@ -225,6 +288,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
         dueDate: tasks.dueDate,
         completedAt: tasks.completedAt,
         orgId: tasks.orgId,
+        workspaceId: tasks.workspaceId,
         boardId: tasks.boardId,
         columnId: tasks.columnId,
         delegatedFromTaskId: tasks.delegatedFromTaskId,
@@ -259,7 +323,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       );
     }
 
-    const targetOrgId = task.delegatedFromOrgId ?? task.orgId ?? "";
+    const targetOrgId = task.delegatedFromOrgId ?? task.orgId ?? null;
 
     // 3. Check if caller is a Customer
     const myCustomerRows = await db
@@ -292,7 +356,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
       if (link.length === 0) {
         return NextResponse.json(
-          { ok: false, error: "Customer is not linked to this task to escalate" },
+          { ok: false, error: "You do not have access to escalate this task" },
           { status: 403 }
         );
       }
@@ -300,6 +364,21 @@ export async function POST(req: NextRequest, context: RouteContext) {
       const activeCustomer = myCustomerRows.find((c) => c.id === link[0].customerId) ?? myCustomerRows[0];
       callerDisplayName = activeCustomer.customerName || activeCustomer.email || "Customer";
     } else {
+      // Caller is a team member or collaborator: verify task access
+      const hasAccess = await verifyCallerTaskAccess({
+        taskId,
+        userId: user.id,
+        taskOrgId: targetOrgId,
+        taskWorkspaceId: task.workspaceId,
+      });
+
+      if (!hasAccess) {
+        return NextResponse.json(
+          { ok: false, error: "You do not have access to escalate this task" },
+          { status: 403 }
+        );
+      }
+
       const [callerProfile] = await db
         .select({ displayName: profiles.displayName, email: profiles.email })
         .from(profiles)
@@ -307,6 +386,26 @@ export async function POST(req: NextRequest, context: RouteContext) {
         .limit(1);
 
       callerDisplayName = callerProfile?.displayName || callerProfile?.email?.split("@")[0] || "Team Member";
+    }
+
+    // Rate Limiting: max 5 escalations per user per task in 10 minutes
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const recentEscalations = await db
+      .select({ count: sql<number>`count(*)` })
+      .from(taskEscalations)
+      .where(
+        and(
+          eq(taskEscalations.taskId, taskId),
+          eq(taskEscalations.escalatedByUserId, user.id),
+          gt(taskEscalations.createdAt, tenMinutesAgo)
+        )
+      );
+
+    if (Number(recentEscalations[0]?.count ?? 0) >= 5) {
+      return NextResponse.json(
+        { ok: false, error: "Rate limit exceeded. Please wait a few minutes before escalating again." },
+        { status: 429 }
+      );
     }
 
     // 4. Retrieve eligible recipients within boundary
@@ -343,30 +442,20 @@ export async function POST(req: NextRequest, context: RouteContext) {
       selectedRecipient = eligibleRecipients[0];
     }
 
-    const [orgRow] = await db
-      .select({ name: organizations.name })
-      .from(organizations)
-      .where(eq(organizations.id, targetOrgId))
-      .limit(1);
+    const orgRow = targetOrgId
+      ? (
+          await db
+            .select({ name: organizations.name })
+            .from(organizations)
+            .where(eq(organizations.id, targetOrgId))
+            .limit(1)
+        )[0]
+      : undefined;
 
-    // 6. Insert escalation record
-    const [escalation] = await db
-      .insert(taskEscalations)
-      .values({
-        taskId,
-        orgId: targetOrgId || null,
-        escalatedByUserId: user.id,
-        recipientUserId: selectedRecipient.userId,
-        recipientEmail: selectedRecipient.email,
-        urgencyLevel,
-        message: message || null,
-        status: "sent",
-      })
-      .returning();
-
-    // 7. Dispatch email
+    // 6. Dispatch email first or determine delivery
+    let emailSent = false;
     try {
-      await sendTaskEscalationEmail({
+      const emailResult = await sendTaskEscalationEmail({
         recipientEmail: selectedRecipient.email,
         recipientName: selectedRecipient.name,
         escalatorName: callerDisplayName,
@@ -379,9 +468,26 @@ export async function POST(req: NextRequest, context: RouteContext) {
         message,
         isCustomerEscalation,
       });
+      emailSent = emailResult.success;
     } catch (mailErr) {
       console.error("[Escalation] Failed to dispatch email:", mailErr);
+      emailSent = false;
     }
+
+    // 7. Insert escalation record with accurate status
+    const [escalation] = await db
+      .insert(taskEscalations)
+      .values({
+        taskId,
+        orgId: targetOrgId,
+        escalatedByUserId: user.id,
+        recipientUserId: selectedRecipient.userId,
+        recipientEmail: selectedRecipient.email,
+        urgencyLevel,
+        message: message || null,
+        status: emailSent ? "sent" : "failed",
+      })
+      .returning();
 
     // 8. Create in-app notification for recipient
     if (selectedRecipient.userId) {
@@ -428,7 +534,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
   } catch (err) {
     console.error("[POST /api/tasks/[taskId]/escalate] error:", err);
     return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : "Failed to send escalation" },
+      { ok: false, error: "Failed to send escalation" },
       { status: 500 }
     );
   }
@@ -436,10 +542,6 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
 /**
  * GET /api/tasks/[taskId]/escalate
- * Fetches the escalation history and eligible recipient(s) for this task adhering strictly to tier boundaries:
- * - Customer: Can only see escalations between Customer and Task Creator/Project Lead.
- * - Collaborators (Tier 2, Tier 3, ...): Only see escalations where they are the sender OR the recipient.
- * - Org Members / Creator (Tier 1): Only see escalations between Customer <-> Creator and Creator <-> Contractor 1.
  */
 export async function GET(req: NextRequest, context: RouteContext) {
   try {
@@ -450,11 +552,12 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
     const { taskId } = await context.params;
 
-    // 1. Fetch task details to get orgId
+    // 1. Fetch task details
     const [task] = await db
       .select({
         id: tasks.id,
         orgId: tasks.orgId,
+        workspaceId: tasks.workspaceId,
         delegatedFromOrgId: tasks.delegatedFromOrgId,
       })
       .from(tasks)
@@ -465,7 +568,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
     }
 
-    const targetOrgId = task.delegatedFromOrgId ?? task.orgId ?? "";
+    const targetOrgId = task.delegatedFromOrgId ?? task.orgId ?? null;
 
     // 2. Check if caller is a Customer
     const myCustomerRows = await db
@@ -478,6 +581,43 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
     const isCustomer = myCustomerRows.length > 0;
 
+    if (isCustomer) {
+      // Verify customer is linked to this task
+      const myCustomerIds = myCustomerRows.map((c) => c.id);
+      const link = await db
+        .select({ customerId: taskCustomers.customerId })
+        .from(taskCustomers)
+        .where(
+          and(
+            eq(taskCustomers.taskId, taskId),
+            inArray(taskCustomers.customerId, myCustomerIds)
+          )
+        )
+        .limit(1);
+
+      if (link.length === 0) {
+        return NextResponse.json(
+          { ok: false, error: "You do not have access to this task" },
+          { status: 403 }
+        );
+      }
+    } else {
+      // Caller is a team member or collaborator: verify task access
+      const hasAccess = await verifyCallerTaskAccess({
+        taskId,
+        userId: user.id,
+        taskOrgId: targetOrgId,
+        taskWorkspaceId: task.workspaceId,
+      });
+
+      if (!hasAccess) {
+        return NextResponse.json(
+          { ok: false, error: "You do not have access to this task" },
+          { status: 403 }
+        );
+      }
+    }
+
     // 3. Fetch eligible recipients for this user
     const eligibleRecipients = await getEligibleRecipients({
       taskId,
@@ -488,25 +628,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
     const targetRecipient = eligibleRecipients[0] ?? null;
 
-    // 4. Fetch all active memberships to filter visibility of past escalations
-    const allOrgMemberships = await db
-      .select({
-        userId: memberships.userId,
-        role: memberships.role,
-      })
-      .from(memberships)
-      .where(and(eq(memberships.orgId, targetOrgId), eq(memberships.status, "active")));
-
-    const callerMembership = allOrgMemberships.find((m) => m.userId === user.id);
-    const isCollab = Boolean(callerMembership && isCollaboratorRole(callerMembership.role));
-
-    const regularOrgMemberIds = new Set(
-      allOrgMemberships
-        .filter((m) => m.role === "owner" || m.role === "admin" || m.role === "member")
-        .map((m) => m.userId)
-    );
-
-    // 5. Fetch all raw escalation rows for this task
+    // 4. Fetch all raw escalation rows for this task
     const rows = await db
       .select({
         id: taskEscalations.id,
@@ -523,11 +645,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
       .where(eq(taskEscalations.taskId, taskId))
       .orderBy(desc(taskEscalations.createdAt));
 
-    // 6. Strict privacy filter:
-    // Escalation message history is strictly confidential and visible ONLY to the sender and recipient of the escalation.
-    const visibleRows = rows.filter(
-      (r) => r.escalatedByUserId === user.id || r.recipientUserId === user.id
-    );
+    // 5. Strict privacy filter using shared helper
+    const visibleRows = filterEscalationsForViewer(rows, user.id);
 
     if (visibleRows.length === 0) {
       return NextResponse.json({
@@ -568,7 +687,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         recipientAvatarUrl: recipient?.avatarUrl ?? null,
         escalatorName: sender?.displayName || sender?.email?.split("@")[0] || "Unknown",
         escalatorAvatarUrl: sender?.avatarUrl ?? null,
-        createdAt: r.createdAt.toISOString(),
+        createdAt: r.createdAt ? (typeof r.createdAt === "string" ? r.createdAt : r.createdAt.toISOString()) : new Date().toISOString(),
       };
     });
 
