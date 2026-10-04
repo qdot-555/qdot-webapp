@@ -11,6 +11,7 @@ import {
   organizations,
   memberships,
   profiles,
+  orgDelegationLinks,
 } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
 
@@ -178,12 +179,29 @@ export async function syncCrossOrgTaskDelegation(
         )
       );
 
-    // Pick target organization different from the source organization
-    const targetOrgMembership = targetMemberships.find((m) => m.orgId !== sourceOrgId);
-    if (!targetOrgMembership) {
-      // Collaborator does not own a separate org, they operate as a collaborator within sourceOrg
-      continue;
-    }
+    const candidateOrgIds = targetMemberships
+      .filter((m) => m.orgId !== sourceOrgId)
+      .map((m) => m.orgId);
+
+    if (candidateOrgIds.length === 0) continue;
+
+    const approvedLinks = await executor
+      .select({ targetOrgId: orgDelegationLinks.targetOrgId })
+      .from(orgDelegationLinks)
+      .where(
+        and(
+          eq(orgDelegationLinks.sourceOrgId, sourceOrgId),
+          inArray(orgDelegationLinks.targetOrgId, candidateOrgIds),
+          eq(orgDelegationLinks.status, "approved")
+        )
+      )
+      .orderBy(orgDelegationLinks.approvedAt);
+
+    const approvedOrgIds = new Set(approvedLinks.map((l) => l.targetOrgId));
+    const targetOrgMembership = targetMemberships.find((m) => approvedOrgIds.has(m.orgId));
+
+    // No approved link: the collaborator just works inside sourceOrg, nothing is created elsewhere.
+    if (!targetOrgMembership) continue;
 
     const targetOrgId = targetOrgMembership.orgId;
 
@@ -434,14 +452,35 @@ export async function propagateTaskChangesAcrossLineage(
     const [targetTask] = await executor
       .select({
         id: tasks.id,
+        orgId: tasks.orgId,
         boardId: tasks.boardId,
         columnId: tasks.columnId,
+        delegatedFromOrgId: tasks.delegatedFromOrgId,
       })
       .from(tasks)
       .where(eq(tasks.id, targetTaskId))
       .limit(1);
 
     if (!targetTask) continue;
+
+    if (targetTask.delegatedFromOrgId && targetTask.orgId) {
+      const [approvedLink] = await executor
+        .select({ id: orgDelegationLinks.id })
+        .from(orgDelegationLinks)
+        .where(
+          and(
+            eq(orgDelegationLinks.sourceOrgId, targetTask.delegatedFromOrgId),
+            eq(orgDelegationLinks.targetOrgId, targetTask.orgId),
+            eq(orgDelegationLinks.status, "approved")
+          )
+        )
+        .limit(1);
+
+      if (!approvedLink) {
+        // Link revoked or not approved: skip propagation
+        continue;
+      }
+    }
 
     const fieldsToSet: Record<string, unknown> = {
       updatedAt: new Date(),

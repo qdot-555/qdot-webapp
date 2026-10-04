@@ -100,6 +100,7 @@ export const tasks = pgTable(
     index("idx_tasks_org_created_at").on(t.orgId, t.createdAt),
     index("idx_tasks_org_completed_at").on(t.orgId, t.completedAt),
     index("idx_tasks_board_created_at").on(t.boardId, t.createdAt),
+    index("idx_tasks_board_completed_at").on(t.boardId, t.completedAt),
     index("idx_tasks_delegated_from").on(t.delegatedFromTaskId),
     uniqueIndex("uq_tasks_delegated_from_org")
       .on(t.delegatedFromTaskId, t.orgId)

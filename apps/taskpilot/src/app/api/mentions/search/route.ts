@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { and, eq, ilike, inArray, or, sql, isNull, isNotNull } from "drizzle-orm";
 import { db } from "@/data/store";
-import { customers, memberships, profiles, taskAssignees, taskCustomers, invitations } from "@/db/schema";
+import { customers, memberships, profiles, taskAssignees, taskCollaborators, taskCustomers, invitations } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
-import { isCollaboratorRole } from "@/lib/auth/roles";
+import { canViewAllTasks, isCollaboratorRole, type OrgMembershipRole } from "@/lib/auth/roles";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 
 const QuerySchema = z.object({
@@ -116,6 +116,18 @@ export async function GET(req: NextRequest) {
         }
       }
 
+      // Direct participants on this task
+      const [assigneeRows, collabRows] = await Promise.all([
+        db.select({ userId: taskAssignees.userId }).from(taskAssignees).where(eq(taskAssignees.taskId, parsed.taskId)),
+        db.select({ userId: taskCollaborators.userId }).from(taskCollaborators).where(eq(taskCollaborators.taskId, parsed.taskId)),
+      ]);
+      const participantIds = new Set([...assigneeRows, ...collabRows].map((r) => r.userId));
+      const accessibleIds = new Set(
+        allOrgMemberships
+          .filter((m) => canViewAllTasks(m.role as OrgMembershipRole) || participantIds.has(m.userId))
+          .map((m) => m.userId)
+      );
+
       // Caller's inviter (if caller is a collaborator)
       const callerInviterId = inviterMap.get(user.id);
       const isSubCollab = isCollab && Boolean(callerInviterId && !regularOrgMemberIds.has(callerInviterId));
@@ -175,6 +187,9 @@ export async function GET(req: NextRequest) {
             .map((m) => m.userId)
         );
       }
+
+      // Restrict mention search to people who can actually open/view this task
+      allowedUserIds = new Set([...allowedUserIds].filter((id) => accessibleIds.has(id)));
 
       const memberConditions = [
         inArray(memberships.userId, Array.from(allowedUserIds)),

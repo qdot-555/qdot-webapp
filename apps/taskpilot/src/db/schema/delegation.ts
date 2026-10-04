@@ -1,4 +1,4 @@
-import { pgTable, uuid, timestamp, index, text, integer, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, uuid, timestamp, index, uniqueIndex, text, integer, jsonb } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 export const taskDelegationHistory = pgTable(
@@ -65,5 +65,25 @@ export const taskEscalations = pgTable(
     index("idx_task_escalations_task_created").on(t.taskId, t.createdAt),
     index("idx_task_escalations_escalated_by").on(t.escalatedByUserId),
     index("idx_task_escalations_recipient").on(t.recipientUserId),
+  ]
+);
+
+export const orgDelegationLinks = pgTable(
+  "org_delegation_links",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    sourceOrgId: uuid("source_org_id").notNull(),
+    targetOrgId: uuid("target_org_id").notNull(),
+    status: text("status").notNull().default("pending"), // pending | approved | revoked
+    requestedByUserId: uuid("requested_by_user_id"),
+    approvedByUserId: uuid("approved_by_user_id"),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_org_delegation_links_pair").on(t.sourceOrgId, t.targetOrgId),
+    index("idx_org_delegation_links_source").on(t.sourceOrgId),
+    index("idx_org_delegation_links_target").on(t.targetOrgId),
+    index("idx_org_delegation_links_status").on(t.status),
   ]
 );

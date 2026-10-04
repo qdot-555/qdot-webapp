@@ -18,12 +18,18 @@ export function isCollaboratorRole(role: OrgMembershipRole | string | null | und
 }
 
 /**
- * True if the role may manage organization-level collaborators and their memberships.
- * Only owner and admin can manage collaborators.
+ * Org-level collaborator management: list, remove, edit profile, assign across tasks.
+ * Only owner and admin can manage org-level collaborators.
  */
-export function canManageCollaborators(role: OrgMembershipRole): boolean {
+export function canManageOrgCollaborators(role: OrgMembershipRole): boolean {
   return role === "owner" || role === "admin";
 }
+
+/**
+ * True if the role may manage organization-level collaborators and their memberships.
+ * Alias for canManageOrgCollaborators.
+ */
+export const canManageCollaborators = canManageOrgCollaborators;
 
 /**
  * True if the role may access org-wide Reports (read-only aggregates).

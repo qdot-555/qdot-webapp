@@ -32,7 +32,10 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+
+# Yarn-only repo: never commit npm lockfiles
 package-lock.json
+**/package-lock.json
 
 # env files
 .env

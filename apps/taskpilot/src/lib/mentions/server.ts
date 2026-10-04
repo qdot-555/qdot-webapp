@@ -83,9 +83,7 @@ export async function resolveAndValidateMentions(
       const role = r.role as OrgMembershipRole;
       if (
         canViewAllTasks(role) ||
-        validTaskParticipantIds.has(r.userId) ||
-        role === "collaborator" ||
-        role === "member"
+        validTaskParticipantIds.has(r.userId)
       ) {
         validMemberIds.add(r.userId);
       }

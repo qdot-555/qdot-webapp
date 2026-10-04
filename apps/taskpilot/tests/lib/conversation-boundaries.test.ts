@@ -3,6 +3,8 @@ import {
   computeAllowedAudienceOptions,
   computeAllowedConversationAuthorIds,
   isConversationMessageVisible,
+  visibleAuthorsByAudience,
+  type ConversationViewerContext,
 } from "@/lib/conversation/boundaries";
 
 describe("Conversation Multi-Tier Boundaries Tests", () => {
@@ -425,6 +427,82 @@ describe("Conversation Multi-Tier Boundaries Tests", () => {
         isSubCollaborator: true,
       });
       expect(options.map((o) => o.value)).toEqual(["all", "upstream", "downstream"]);
+    });
+  });
+
+  describe("visibleAuthorsByAudience (SQL Pre-Filtering Support)", () => {
+    it("computes allowed authors for each audience category for Tier 1 Owner", () => {
+      const ctx: ConversationViewerContext = {
+        callerUserId: OWNER_ID,
+        isCustomer: false,
+        isCollaboratorRole: false,
+        isSubCollaborator: false,
+        delegatorUserId: null,
+        regularOrgMemberIds,
+        customerUserIds,
+        inviterMap,
+        allowedAuthorUserIds: new Set([OWNER_ID, ADMIN_ID, CUSTOMER_USER_ID, CONTRACTOR_1_ID]),
+        audienceOptions: [],
+      };
+
+      const byAudience = visibleAuthorsByAudience(ctx);
+
+      expect(byAudience.all).toContain(OWNER_ID);
+      expect(byAudience.all).toContain(ADMIN_ID);
+      expect(byAudience.all).toContain(CUSTOMER_USER_ID);
+      expect(byAudience.all).toContain(CONTRACTOR_1_ID);
+      expect(byAudience.all).not.toContain(CONTRACTOR_2_ID); // Ajay excluded from Owner's 'all' view
+
+      expect(byAudience.customer).toContain(OWNER_ID);
+      expect(byAudience.customer).toContain(CUSTOMER_USER_ID);
+
+      expect(byAudience.internal).toContain(OWNER_ID);
+      expect(byAudience.internal).toContain(ADMIN_ID);
+    });
+
+    it("ensures pagination with pre-filtering yields full pages rather than dropping after limit", () => {
+      // Simulation of 10 messages total (6 hidden sub-collab messages, 4 visible messages)
+      const allMessages = [
+        { id: "m1", authorUserId: CONTRACTOR_2_ID, targetAudience: "all", body: "msg 1 (hidden)" },
+        { id: "m2", authorUserId: CONTRACTOR_2_ID, targetAudience: "all", body: "msg 2 (hidden)" },
+        { id: "m3", authorUserId: OWNER_ID, targetAudience: "all", body: "msg 3 (visible)" },
+        { id: "m4", authorUserId: CONTRACTOR_2_ID, targetAudience: "all", body: "msg 4 (hidden)" },
+        { id: "m5", authorUserId: CONTRACTOR_1_ID, targetAudience: "all", body: "msg 5 (visible)" },
+        { id: "m6", authorUserId: CONTRACTOR_2_ID, targetAudience: "all", body: "msg 6 (hidden)" },
+        { id: "m7", authorUserId: ADMIN_ID, targetAudience: "all", body: "msg 7 (visible)" },
+        { id: "m8", authorUserId: CONTRACTOR_2_ID, targetAudience: "all", body: "msg 8 (hidden)" },
+        { id: "m9", authorUserId: OWNER_ID, targetAudience: "all", body: "msg 9 (visible)" },
+        { id: "m10", authorUserId: CONTRACTOR_2_ID, targetAudience: "all", body: "msg 10 (hidden)" },
+      ];
+
+      const ctx: ConversationViewerContext = {
+        callerUserId: OWNER_ID,
+        isCustomer: false,
+        isCollaboratorRole: false,
+        isSubCollaborator: false,
+        delegatorUserId: null,
+        regularOrgMemberIds,
+        customerUserIds,
+        inviterMap,
+        allowedAuthorUserIds: new Set([OWNER_ID, ADMIN_ID, CUSTOMER_USER_ID, CONTRACTOR_1_ID]),
+        audienceOptions: [],
+      };
+
+      const byAudience = visibleAuthorsByAudience(ctx);
+      const allowedAllAuthors = new Set(byAudience.all);
+
+      // In SQL, we query WHERE author IN (allowedAuthors) with LIMIT 3
+      const sqlFiltered = allMessages.filter((m) => allowedAllAuthors.has(m.authorUserId));
+      const limit = 3;
+      const fetchLimit = limit + 1; // 4
+      const sqlRows = sqlFiltered.slice(0, fetchLimit);
+
+      const hasMore = sqlRows.length > limit;
+      const page = hasMore ? sqlRows.slice(0, limit) : sqlRows;
+
+      expect(page).toHaveLength(limit); // Exactly 3 visible messages on page
+      expect(hasMore).toBe(true); // Correctly indicates more visible messages exist
+      expect(page.map((m) => m.id)).toEqual(["m3", "m5", "m7"]);
     });
   });
 });

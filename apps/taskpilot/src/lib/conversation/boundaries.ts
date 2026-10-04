@@ -21,6 +21,8 @@ export type ConversationAudience =
   | "customer"
   | "direct";
 
+export const SCOPED_AUDIENCES = ["all", "upstream", "downstream", "internal", "customer"] as const;
+
 export type AudienceOption = {
   value: ConversationAudience;
   label: string;
@@ -463,4 +465,38 @@ export async function resolveConversationBoundaryAuthorIds(
 ): Promise<Set<string> | null> {
   const ctx = await resolveConversationBoundaryContext(executor, params);
   return ctx ? ctx.allowedAuthorUserIds : null;
+}
+
+/** For each audience, the authors whose untargeted messages this viewer may see. */
+export function visibleAuthorsByAudience(ctx: ConversationViewerContext) {
+  const candidates = new Set<string>([
+    ...ctx.regularOrgMemberIds,
+    ...ctx.customerUserIds,
+    ...ctx.inviterMap.keys(),
+    ...ctx.inviterMap.values(),
+  ]);
+
+  return Object.fromEntries(
+    SCOPED_AUDIENCES.map((audience) => [
+      audience,
+      [...candidates].filter((authorUserId) =>
+        isConversationMessageVisible({
+          viewerUserId: ctx.callerUserId,
+          viewerIsCustomer: ctx.isCustomer,
+          viewerIsCollaborator: ctx.isCollaboratorRole,
+          viewerIsSubCollaborator: ctx.isSubCollaborator,
+          viewerDelegatorUserId: ctx.delegatorUserId,
+          regularOrgMemberIds: ctx.regularOrgMemberIds,
+          customerUserIds: ctx.customerUserIds,
+          inviterMap: ctx.inviterMap,
+          message: {
+            authorUserId,
+            targetAudience: audience,
+            targetUserId: null,
+            body: null,
+          },
+        })
+      ),
+    ])
+  ) as Record<(typeof SCOPED_AUDIENCES)[number], string[]>;
 }

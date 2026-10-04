@@ -3,7 +3,9 @@ import { db } from "@/data/store";
 import { memberships, profiles, taskCollaborators, taskAssignees, taskCollaboratorInvitations, tasks, invitations, organizations } from "@/db/schema";
 import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
-import { canManageCollaborators } from "@/lib/auth/roles";
+import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/roles";
+import { canInviteToTask } from "@/lib/tasks/collaborators";
+import { canUserViewTask } from "@/lib/tasks/visibility";
 import {
   generateInvitationToken,
   calculateExpirationDate,
@@ -60,8 +62,17 @@ export async function GET(
       );
     }
 
-    const callerRole = callerMembership[0].role;
-    if (!canManageCollaborators(callerRole)) {
+    const callerRole = callerMembership[0].role as OrgMembershipRole;
+    const taskIdParam = req.nextUrl.searchParams.get("taskId");
+    if (taskIdParam) {
+      const allowed = await canUserViewTask(db, { taskId: taskIdParam, userId: user.id, role: callerRole });
+      if (!allowed) {
+        return NextResponse.json(
+          { ok: false, error: "Task not found or access denied" },
+          { status: 404 }
+        );
+      }
+    } else if (!canManageOrgCollaborators(callerRole)) {
       return NextResponse.json(
         { ok: false, error: "You do not have permission to view collaborators" },
         { status: 403 }
@@ -305,7 +316,16 @@ export async function POST(
       );
     }
 
-    if (!canManageCollaborators(callerMembership[0].role)) {
+    const callerRole = callerMembership[0].role as OrgMembershipRole;
+    if (taskId) {
+      const allowed = await canInviteToTask(db, { taskId, userId: user.id, role: callerRole });
+      if (!allowed) {
+        return NextResponse.json(
+          { ok: false, error: "You do not have permission to invite collaborators to this task" },
+          { status: 403 }
+        );
+      }
+    } else if (!canManageOrgCollaborators(callerRole)) {
       return NextResponse.json(
         { ok: false, error: "You do not have permission to invite collaborators" },
         { status: 403 }

@@ -1,6 +1,20 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { memberships, profiles, taskCollaborators } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
+import { canUserViewTask } from "@/lib/tasks/visibility";
+import type { OrgMembershipRole } from "@/lib/auth/roles";
+
+/** Task-scoped invite: owner/admin, or a member/collaborator who can open and write on this task. */
+export async function canInviteToTask(
+  db: DbExecutor,
+  args: { taskId: string; userId: string; role: OrgMembershipRole }
+): Promise<boolean> {
+  const { taskId, userId, role } = args;
+  if (role === "owner" || role === "admin") return true;
+  if (role === "viewer") return false;
+  // member / collaborator: must be an assignee or collaborator on this task
+  return canUserViewTask(db, { taskId, userId, role });
+}
 
 export type TaskCollaboratorLite = {
   userId: string;

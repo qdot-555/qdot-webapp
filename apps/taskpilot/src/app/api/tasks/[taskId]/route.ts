@@ -55,6 +55,14 @@ import { logAuditEvent } from "@/lib/audit/log";
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
 
+// Fields a collaborator may change on a task they can already view.
+const COLLABORATOR_ALLOWED_FIELDS = new Set<string>([
+  "columnId", // move through the workflow (isTransitionAllowed still applies)
+  "description",
+  "descriptionAttachments",
+  "collaboratorUserIds", // sub-delegation, scoped by the tier logic
+]);
+
 const IdParams = z.object({ taskId: z.string().uuid() });
 
 const delegationAttachmentSchema = z.object({
@@ -166,25 +174,16 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       }
       const isCollaborator = isCollaboratorRole(workspace.role);
       if (isCollaborator) {
-        // Collaborators can only access tasks they are assigned to
-        const canView = await canUserViewTask(db, {
-          taskId,
-          userId: user.id,
-          role: workspace.role,
-        });
+        const canView = await canUserViewTask(db, { taskId, userId: user.id, role: workspace.role });
         if (!canView) {
           return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
         }
-        if (
-          title !== undefined ||
-          priority !== undefined ||
-          dueDate !== undefined ||
-          originalEstimateMinutes !== undefined ||
-          remainingEstimateMinutes !== undefined ||
-          (customerIds !== undefined && customerIds.length > 0)
-        ) {
+        const forbidden = Object.entries(parsed)
+          .filter(([key, value]) => value !== undefined && !COLLABORATOR_ALLOWED_FIELDS.has(key))
+          .map(([key]) => key);
+        if (forbidden.length > 0) {
           return NextResponse.json(
-            { ok: false, error: "Collaborators cannot modify core task properties, due date, or customer relationships" },
+            { ok: false, error: `Collaborators cannot modify: ${forbidden.join(", ")}` },
             { status: 403 }
           );
         }
@@ -211,7 +210,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         dueDate !== undefined ||
         originalEstimateMinutes !== undefined ||
         remainingEstimateMinutes !== undefined ||
-        (customerIds !== undefined && customerIds.length > 0)
+        customerIds !== undefined
       ) {
         return NextResponse.json(
           { ok: false, error: "Only the task creator can modify core task properties, due date, and estimates" },

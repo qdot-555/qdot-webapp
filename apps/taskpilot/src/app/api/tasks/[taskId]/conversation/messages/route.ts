@@ -92,7 +92,6 @@ export async function GET(req: NextRequest, context: RouteContext) {
       before: searchParams.get("before"),
       after: searchParams.get("after"),
       updatedSince: searchParams.get("updatedSince"),
-      allowedAuthorUserIds: viewerContext?.allowedAuthorUserIds,
       viewerContext,
     });
 

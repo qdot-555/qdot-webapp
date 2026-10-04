@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/data/store";
 import {
   profiles,
@@ -18,6 +18,7 @@ import {
 
 import {
   isConversationMessageVisible,
+  visibleAuthorsByAudience,
   type ConversationViewerContext,
 } from "./boundaries";
 
@@ -167,6 +168,35 @@ export async function getMessageById(
   return toMessageDto(row, atts.get(row.id) ?? []);
 }
 
+function audienceVisibilityCondition(ctx: ConversationViewerContext): SQL {
+  const m = taskConversationMessages;
+  const byAudience = visibleAuthorsByAudience(ctx);
+  const audienceClauses = (Object.keys(byAudience) as Array<keyof typeof byAudience>)
+    .filter((a) => byAudience[a].length > 0)
+    .map((a) =>
+      and(
+        a === "all" ? or(isNull(m.targetAudience), eq(m.targetAudience, "all")) : eq(m.targetAudience, a),
+        inArray(m.authorUserId, byAudience[a])
+      )!
+    );
+
+  return or(
+    eq(m.authorUserId, ctx.callerUserId), // my own messages
+    eq(m.targetUserId, ctx.callerUserId), // addressed to me
+    // @mentioned (untargeted messages only).
+    and(
+      isNull(m.targetUserId),
+      sql`exists (
+        select 1 from mentions mn
+        where mn.source_type = 'conversation_message'
+          and mn.source_id = ${m.id}
+          and mn.mentioned_user_id = ${ctx.callerUserId}::uuid
+      )`
+    ),
+    audienceClauses.length > 0 ? and(isNull(m.targetUserId), or(...audienceClauses)) : undefined
+  )!;
+}
+
 export async function listConversationMessages(
   taskId: string,
   query: {
@@ -184,7 +214,9 @@ export async function listConversationMessages(
 
   const conditions = [eq(taskConversationMessages.taskId, taskId)];
 
-  if (query.allowedAuthorUserIds !== undefined && query.allowedAuthorUserIds !== null) {
+  if (query.viewerContext) {
+    conditions.push(audienceVisibilityCondition(query.viewerContext));
+  } else if (query.allowedAuthorUserIds !== undefined && query.allowedAuthorUserIds !== null) {
     const authorIds = Array.from(query.allowedAuthorUserIds);
     if (authorIds.length === 0) {
       return {
@@ -257,29 +289,8 @@ export async function listConversationMessages(
     )
     .limit(fetchLimit);
 
-  const filteredRows = query.viewerContext
-    ? rows.filter((r) =>
-        isConversationMessageVisible({
-          viewerUserId: query.viewerContext!.callerUserId,
-          viewerIsCustomer: query.viewerContext!.isCustomer,
-          viewerIsCollaborator: query.viewerContext!.isCollaboratorRole,
-          viewerIsSubCollaborator: query.viewerContext!.isSubCollaborator,
-          viewerDelegatorUserId: query.viewerContext!.delegatorUserId,
-          regularOrgMemberIds: query.viewerContext!.regularOrgMemberIds,
-          customerUserIds: query.viewerContext!.customerUserIds,
-          inviterMap: query.viewerContext!.inviterMap,
-          message: {
-            authorUserId: r.authorUserId,
-            body: r.body,
-            targetAudience: r.targetAudience,
-            targetUserId: r.targetUserId,
-          },
-        })
-      )
-    : rows;
-
-  const extra = filteredRows.length > limit;
-  const page = extra ? filteredRows.slice(0, limit) : filteredRows;
+  const extra = rows.length > limit;
+  const page = extra ? rows.slice(0, limit) : rows;
   const chronological = newestFirst ? [...page].reverse() : page;
 
   const attMap = await attachmentsByMessageIds(

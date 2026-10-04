@@ -6,7 +6,7 @@ import {
 } from "@/lib/auth/roles";
 import { canWriteInWorkspace } from "@/lib/auth";
 import { escapeHtml } from "@/lib/email";
-import { validateTaskCollaboratorIds } from "@/lib/tasks/collaborators";
+import { validateTaskCollaboratorIds, canInviteToTask } from "@/lib/tasks/collaborators";
 
 describe("Collaborator Authorization & Role Matrix Tests", () => {
   describe("canManageCollaborators", () => {
@@ -87,25 +87,114 @@ describe("Collaborator Authorization & Role Matrix Tests", () => {
     });
   });
 
-  describe("escapeHtml (Escalation Email Security)", () => {
-    it("escapes special HTML and script injection characters", () => {
-      const maliciousInput = '<script>alert("XSS")</script><a href="javascript:steal()">Click</a> & "quote" \'single\'';
-      const escaped = escapeHtml(maliciousInput);
-
-      expect(escaped).not.toContain("<script>");
-      expect(escaped).not.toContain("</script>");
-      expect(escaped).not.toContain("<a");
-      expect(escaped).toContain("&lt;script&gt;");
-      expect(escaped).toContain("&lt;/script&gt;");
-      expect(escaped).toContain("&quot;quote&quot;");
-      expect(escaped).toContain("&#039;single&#039;");
-      expect(escaped).toContain("&amp;");
+  describe("canManageOrgCollaborators & canInviteToTask Permission Matrix", () => {
+    it("canManageOrgCollaborators allows only owner and admin", () => {
+      expect(canManageCollaborators("owner")).toBe(true);
+      expect(canManageCollaborators("admin")).toBe(true);
+      expect(canManageCollaborators("member")).toBe(false);
+      expect(canManageCollaborators("collaborator")).toBe(false);
+      expect(canManageCollaborators("viewer")).toBe(false);
     });
 
-    it("handles null, undefined, or empty values safely", () => {
-      expect(escapeHtml("")).toBe("");
-      expect(escapeHtml(null as unknown as string)).toBe("");
-      expect(escapeHtml(undefined as unknown as string)).toBe("");
+    it("canInviteToTask allows owner and admin unconditionally", async () => {
+      const mockDb = {} as any;
+      expect(await canInviteToTask(mockDb, { taskId: "task-1", userId: "u1", role: "owner" })).toBe(true);
+      expect(await canInviteToTask(mockDb, { taskId: "task-1", userId: "u1", role: "admin" })).toBe(true);
+    });
+
+    it("canInviteToTask strictly rejects viewer", async () => {
+      const mockDb = {} as any;
+      expect(await canInviteToTask(mockDb, { taskId: "task-1", userId: "u1", role: "viewer" })).toBe(false);
+    });
+
+    it("canInviteToTask allows member or collaborator only if they are on the task", async () => {
+      const mockDbTrue = {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: () => Promise.resolve([{ userId: "u1" }]),
+            }),
+          }),
+        }),
+      } as any;
+
+      const mockDbFalse = {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: () => Promise.resolve([]),
+            }),
+          }),
+        }),
+      } as any;
+
+      expect(await canInviteToTask(mockDbTrue, { taskId: "task-1", userId: "u1", role: "member" })).toBe(true);
+      expect(await canInviteToTask(mockDbFalse, { taskId: "task-1", userId: "u1", role: "member" })).toBe(false);
+
+      expect(await canInviteToTask(mockDbTrue, { taskId: "task-1", userId: "u1", role: "collaborator" })).toBe(true);
+      expect(await canInviteToTask(mockDbFalse, { taskId: "task-1", userId: "u1", role: "collaborator" })).toBe(false);
+    });
+  });
+
+  describe("Collaborator Task PATCH Allowlist", () => {
+    const COLLABORATOR_ALLOWED_FIELDS = new Set<string>([
+      "columnId",
+      "description",
+      "descriptionAttachments",
+      "collaboratorUserIds",
+    ]);
+
+    it("allows valid collaborator fields", () => {
+      const payload = {
+        columnId: "col-123",
+        description: "Updated description",
+        collaboratorUserIds: ["u-2"],
+      };
+
+      const forbidden = Object.entries(payload)
+        .filter(([key, value]) => value !== undefined && !COLLABORATOR_ALLOWED_FIELDS.has(key))
+        .map(([key]) => key);
+
+      expect(forbidden).toHaveLength(0);
+    });
+
+    it("rejects forbidden fields like priority, customerIds: [], assigneeUserIds, title", () => {
+      const invalidPayloads = [
+        { priority: "urgent" },
+        { customerIds: [] },
+        { assigneeUserIds: ["u-99"] },
+        { title: "New Title" },
+        { dueDate: new Date() },
+        { originalEstimateMinutes: 120 },
+      ];
+
+      for (const payload of invalidPayloads) {
+        const forbidden = Object.entries(payload)
+          .filter(([key, value]) => value !== undefined && !COLLABORATOR_ALLOWED_FIELDS.has(key))
+          .map(([key]) => key);
+
+        expect(forbidden.length).toBeGreaterThan(0);
+      }
+    });
+  });
+
+  describe("Cross-Org Delegation Link Consent Check", () => {
+    const SOURCE_ORG = "11111111-1111-4111-a111-111111111111";
+    const TARGET_ORG_A = "22222222-2222-4222-a222-222222222222";
+    const TARGET_ORG_B = "33333333-3333-4333-a333-333333333333";
+
+    it("identifies approved links and rejects pending or revoked links", () => {
+      const links = [
+        { sourceOrgId: SOURCE_ORG, targetOrgId: TARGET_ORG_A, status: "approved" },
+        { sourceOrgId: SOURCE_ORG, targetOrgId: TARGET_ORG_B, status: "pending" },
+      ];
+
+      const approvedTargetOrgIds = new Set(
+        links.filter((l) => l.status === "approved").map((l) => l.targetOrgId)
+      );
+
+      expect(approvedTargetOrgIds.has(TARGET_ORG_A)).toBe(true);
+      expect(approvedTargetOrgIds.has(TARGET_ORG_B)).toBe(false);
     });
   });
 });

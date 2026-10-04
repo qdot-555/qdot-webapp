@@ -194,27 +194,22 @@ export async function DELETE(
       }
     }
 
-    // Clean up task_collaborators if any
-    const memberTasks = await db
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(eq(tasks.orgId, orgId));
-    if (memberTasks.length > 0) {
-      const taskIdsList = memberTasks.map((t) => t.id);
-      await db
-        .delete(taskCollaborators)
-        .where(
-          and(
-            eq(taskCollaborators.userId, targetMember[0].userId),
-            inArray(taskCollaborators.taskId, taskIdsList)
+    await db.transaction(async (tx) => {
+      await tx.delete(taskCollaborators).where(
+        and(
+          eq(taskCollaborators.userId, targetMember[0].userId),
+          inArray(
+            taskCollaborators.taskId,
+            tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.orgId, orgId))
           )
-        );
-    }
+        )
+      );
 
-    // Remove the member
-    await db
-      .delete(memberships)
-      .where(eq(memberships.id, memberId));
+      // Remove the member
+      await tx
+        .delete(memberships)
+        .where(eq(memberships.id, memberId));
+    });
 
     return NextResponse.json({
       ok: true,
