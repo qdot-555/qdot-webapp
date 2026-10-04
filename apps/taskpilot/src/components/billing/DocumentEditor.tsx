@@ -267,10 +267,11 @@ export function DocumentEditor({
               ? `${label} updated`
               : `${label} created`
       );
+      // `saving` stays set: the buttons stay disabled until the page changes,
+      // so a second click cannot save the document again.
       router.push(mode === "print" ? `${base}/${res.id}?print=1` : `${base}/${res.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save");
-    } finally {
       setSaving(null);
     }
   };

@@ -93,7 +93,7 @@ export default function BillingDashboardPage() {
             sub="Unpaid across all years"
             icon={IndianRupee}
             tone="bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-400"
-            href="/billing/invoices?status=unpaid"
+            href="/billing/invoices?status=unpaid&fy="
           />
           <Tile
             label="Overdue"
@@ -101,7 +101,7 @@ export default function BillingDashboardPage() {
             sub={`${data.summary.overdueCount} invoice${data.summary.overdueCount === 1 ? "" : "s"} past due`}
             icon={AlertTriangle}
             tone="bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400"
-            href="/billing/invoices?status=overdue"
+            href="/billing/invoices?status=overdue&fy="
           />
         </div>
       )}

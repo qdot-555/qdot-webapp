@@ -14,7 +14,7 @@ ALTER TABLE IF EXISTS public.billing_org_sequences ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS public.catalogue_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS public.catalogue_collections ENABLE ROW LEVEL SECURITY;
 
--- DROP POLICY IF EXISTS / CREATE POLICY fail when the table is missing, so each
+-- CREATE POLICY fails when the table is missing, so each
 -- pair only runs if its table exists.
 DO $$
 DECLARE

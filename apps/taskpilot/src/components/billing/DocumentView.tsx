@@ -25,7 +25,7 @@ import {
 
 export function DocumentView({ id, type }: { id: string; type: BillingDocType }) {
   const router = useRouter();
-  const { data: doc, isLoading, error } = useBillingDocument(id);
+  const { data: doc, isLoading, isFetching, error } = useBillingDocument(id);
   const perms = useBillingSettings().data;
   const action = useDocumentAction(id);
   const convert = useConvertQuotation(id);
@@ -36,18 +36,20 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
 
   const base = type === "invoice" ? "/billing/invoices" : "/billing/quotations";
 
-  // "Save and print" lands here with ?print=1: print once the sheet is on the page.
+  // "Save and print" lands here with ?print=1: print once the sheet is on the
+  // page. Wait out any refetch, so a cached copy from before a payment or an
+  // edit is never what gets printed.
   const printed = useRef(false);
   const wantsPrint = params.get("print") === "1";
   useEffect(() => {
-    if (!wantsPrint || !doc || printed.current) return;
+    if (!wantsPrint || !doc || isFetching || printed.current) return;
     printed.current = true;
     const t = setTimeout(() => {
       printAs(doc.number);
       router.replace(`${base}/${doc.id}`);
     }, 300);
     return () => clearTimeout(t);
-  }, [wantsPrint, doc, router, base]);
+  }, [wantsPrint, doc, isFetching, router, base]);
 
   if (isLoading) {
     return (

@@ -111,6 +111,13 @@ function mulDiv(a: number, b: number, d: number): number {
 interface LinePaise {
   gross: number;
   discount: number;
+  /**
+   * `gross` and `discount` without tax: the same as them on a line priced
+   * without tax. On a tax-inclusive line they are what the bill's summary
+   * adds up, so that subtotal less discount is the taxable value.
+   */
+  grossExTax: number;
+  discountExTax: number;
   /** Share of the extra discount. */
   extra: number;
   taxable: number;
@@ -141,7 +148,16 @@ function linePaise(line: LineInput, interstate: boolean): LinePaise {
   const net = gross - discount;
 
   if (!line.priceIncludesTax) {
-    return { gross, discount, extra: 0, taxable: net, rateBp, ...taxOn(net, rateBp, interstate) };
+    return {
+      gross,
+      discount,
+      grossExTax: gross,
+      discountExTax: discount,
+      extra: 0,
+      taxable: net,
+      rateBp,
+      ...taxOn(net, rateBp, interstate),
+    };
   }
 
   // The price is what the buyer pays; the taxable value is backed out of it
@@ -159,7 +175,21 @@ function linePaise(line: LineInput, interstate: boolean): LinePaise {
     cgst = mulDiv(taxable, rateBp, 20000);
     taxable = net - cgst - cgst;
   }
-  return { gross, discount, extra: 0, taxable, rateBp, cgst, sgst: cgst, igst, total: net };
+  // The discount takes whatever is left, so the two always add up to `taxable`.
+  const grossExTax = mulDiv(gross, 10000, 10000 + rateBp);
+  return {
+    gross,
+    discount,
+    grossExTax,
+    discountExTax: grossExTax - taxable,
+    extra: 0,
+    taxable,
+    rateBp,
+    cgst,
+    sgst: cgst,
+    igst,
+    total: net,
+  };
 }
 
 /**
@@ -275,8 +305,10 @@ export function computeDocument(
   const exact = taxable + cgst + sgst + igst;
   // To the nearest rupee, as most Indian invoices are billed.
   const rounded = options.roundOff ? Math.round(exact / 100) * 100 : exact;
-  const subtotal = sum((p) => p.gross, parts);
-  const discountTotal = sum((p) => p.discount, parts);
+  // Without tax, so the summary reads subtotal − discount = taxable value on a
+  // bill with tax-inclusive prices too.
+  const subtotal = sum((p) => p.grossExTax, parts);
+  const discountTotal = sum((p) => p.discountExTax, parts);
   // Every amount that is stored, per line and in total. A 100% discount can
   // leave a tiny total under a subtotal far too big for the column.
   const tooLarge =

@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import { isValidFyKey } from "@/lib/fy/indian";
+import { FOREIGN_COUNTRY, isGstStateCode } from "./gst-states";
 import type { BankDetails } from "./types";
 
 export const BILLING_SETTINGS_KEY = "billing";
@@ -46,7 +47,10 @@ export const billingSettingsSchema = z.object({
   invoicePrefix: prefix,
   quotationPrefix: prefix,
   /** Seller's GST state. Blank means "read it off the company GSTIN". */
-  stateCode: z.union([z.literal(""), z.string().regex(/^\d{2}$/, "Pick a state")]),
+  stateCode: z.union([
+    z.literal(""),
+    z.string().refine((c) => isGstStateCode(c) && c !== FOREIGN_COUNTRY, "Pick a state"),
+  ]),
   defaultDueDays: z.number().int().min(0).max(365),
   quotationValidDays: z.number().int().min(0).max(365),
   roundOff: z.boolean(),
@@ -132,17 +136,6 @@ export function readBillingSettings(orgSettings: unknown): BillingSettings {
     ...readFields({ ...shape, invoicePrefix: storedPrefix, quotationPrefix: storedPrefix }, raw, defaults),
     bank: readFields(shape.bank.shape, asRecord(raw.bank), defaultBank),
   };
-}
-
-export function writeBillingSettings(
-  orgSettings: unknown,
-  billing: BillingSettings
-): Record<string, unknown> {
-  const base =
-    orgSettings && typeof orgSettings === "object"
-      ? { ...(orgSettings as Record<string, unknown>) }
-      : {};
-  return { ...base, [BILLING_SETTINGS_KEY]: billing };
 }
 
 /**

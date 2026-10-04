@@ -5,6 +5,7 @@ import { useAppMutation } from "@/lib/hooks/useAppMutation";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
+import { itemsChangedElsewhere } from "@/app/catalogue/products-and-services/items-store";
 import type { BillingSettings } from "@/lib/billing/settings";
 import type {
   BillingDocType,
@@ -248,6 +249,8 @@ export function useCreateCatalogueItem() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: billingKeys.items() });
+      // Products & Services keeps its own copy, outside react-query.
+      itemsChangedElsewhere();
       toast.success("Item added to Products & Services");
     },
     onError: (e: Error) => toast.error(e.message),

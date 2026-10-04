@@ -26,8 +26,8 @@ import {
   numberFor,
   type Tx,
 } from "./numbering";
-import { loadBillingSettings, loadDocument, type DocumentRow } from "./read";
-import { writeBillingSettings, type BillingSettings } from "./settings";
+import { findDocumentRow, loadBillingSettings, loadDocument, type DocumentRow } from "./read";
+import { BILLING_SETTINGS_KEY, type BillingSettings } from "./settings";
 import {
   DRAFT_NUMBER_PREFIX,
   todayIst,
@@ -100,19 +100,22 @@ export async function requireBillingContext(): Promise<
 
 // --- Settings ---------------------------------------------------------------
 
-/** Replace the billing key, leaving everything else in the settings blob alone. */
+/**
+ * Replace the billing key, leaving everything else in the settings blob alone.
+ * One UPDATE with jsonb_set, not a read and a write: a save of another key at
+ * the same time (catalogue access) is never overwritten with a stale copy.
+ */
 export async function saveBillingSettings(orgId: string, billing: BillingSettings) {
-  const [row] = await db
-    .select({ settings: organizations.settings })
-    .from(organizations)
-    .where(eq(organizations.id, orgId))
-    .limit(1);
-  if (!row) return false;
-  await db
+  const current = sql`CASE WHEN jsonb_typeof(${organizations.settings}) = 'object' THEN ${organizations.settings} ELSE '{}'::jsonb END`;
+  const updated = await db
     .update(organizations)
-    .set({ settings: writeBillingSettings(row.settings, billing), updatedAt: new Date() })
-    .where(eq(organizations.id, orgId));
-  return true;
+    .set({
+      settings: sql`jsonb_set(${current}, ARRAY[${BILLING_SETTINGS_KEY}::text], ${JSON.stringify(billing)}::jsonb)`,
+      updatedAt: new Date(),
+    })
+    .where(eq(organizations.id, orgId))
+    .returning({ id: organizations.id });
+  return updated.length > 0;
 }
 
 // --- Parties ------------------------------------------------------------------
@@ -177,16 +180,23 @@ async function customerSnapshot(
 
 // --- Saving -------------------------------------------------------------------
 
-/** What a save reads before it starts: the settings, the customer, and the seller as of today. */
+/**
+ * What a save reads before it starts: the settings, the customer, and the
+ * seller as of today. The customer is null when it is gone from the workspace;
+ * an issued document that keeps its own snapshot does not need it.
+ */
 async function gather(ctx: BillingContext, input: BillingDocumentInput) {
   const settings = await loadBillingSettings(ctx.orgId);
   const customer = await customerSnapshot(ctx.workspaceId, input.customerId);
-  if (!customer) throw new BillingInputError("That customer was not found in this workspace.");
   const seller = await sellerSnapshot(ctx.orgId, settings);
   return { settings, customer, seller };
 }
 
-type Gathered = Awaited<ReturnType<typeof gather>>;
+
+function requireCustomer(customer: PartySnapshot | null): PartySnapshot {
+  if (!customer) throw new BillingInputError("That customer was not found in this workspace.");
+  return customer;
+}
 
 export const NO_SELLER_STATE_MESSAGE =
   "Your GST state is not set, so it is not known whether CGST + SGST or IGST applies. " +
@@ -204,6 +214,28 @@ function keptSeller(doc: DocumentRow, today: SellerSnapshot): SellerSnapshot {
 }
 
 /**
+ * The customer an issued document keeps: the snapshot taken when it was
+ * issued, so a later change to the customer (or their removal) does not alter
+ * an invoice already sent. Picking a different customer takes theirs as of now.
+ */
+export function keptCustomer(doc: DocumentRow, input: BillingDocumentInput, today: PartySnapshot | null): PartySnapshot {
+  if (doc.customer && doc.customerId === input.customerId) return doc.customer as PartySnapshot;
+  return requireCustomer(today);
+}
+
+/**
+ * Whether an issued document rounds its total: as it did when issued, not as
+ * today's setting says. A round-off on record means it was on. With none, a
+ * total in paise means it was off; a whole-rupee total cannot tell, so today's
+ * setting decides, which leaves that total as it is either way.
+ */
+export function keptRoundOff(doc: DocumentRow, today: boolean): boolean {
+  if (toPaise(doc.roundOff) !== 0) return true;
+  if (toPaise(doc.total) % 100 !== 0) return false;
+  return today;
+}
+
+/**
  * Everything but the ids: the snapshots, the place of supply and the totals,
  * worked out here from the input so the browser's arithmetic is never trusted.
  *
@@ -213,15 +245,17 @@ function keptSeller(doc: DocumentRow, today: SellerSnapshot): SellerSnapshot {
  */
 function prepare(
   input: BillingDocumentInput,
-  { settings, customer }: Gathered,
-  seller: SellerSnapshot,
+  settings: BillingSettings,
+  parties: { customer: PartySnapshot; seller: SellerSnapshot },
+  roundOff: boolean,
   issued: boolean
 ) {
+  const { customer, seller } = parties;
   if (issued && !seller.stateCode) throw new BillingInputError(NO_SELLER_STATE_MESSAGE);
   const isInterstate = !!seller.stateCode && seller.stateCode !== input.placeOfSupply;
   const computed = computeDocument(input.lines, {
     interstate: isInterstate,
-    roundOff: settings.roundOff,
+    roundOff,
     charges: input.charges,
     extraDiscount: input.extraDiscount,
   });
@@ -312,7 +346,13 @@ export async function createDocument(
   const gathered = await gather(ctx, input);
   const fy = fyOf(input.issueDate);
   const draft = !!input.draft && !sourceDocumentId;
-  const prepared = prepare(input, gathered, gathered.seller, !draft);
+  const prepared = prepare(
+    input,
+    gathered.settings,
+    { customer: requireCustomer(gathered.customer), seller: gathered.seller },
+    gathered.settings.roundOff,
+    !draft
+  );
   const payment = checkOpeningPayment(docType, input, prepared.values.total);
 
   return db.transaction(async (tx) => {
@@ -437,10 +477,13 @@ export function inputFromDocument(doc: BillingDocument): BillingDocumentInput {
  * seller as of now: that is the snapshot the issued document keeps.
  */
 export async function finalizeDraft(ctx: BillingContext, id: string): Promise<string> {
+  // Taken before the copy is read: a save in between or after shows as a newer
+  // `updatedAt` under the lock, and the issue stops rather than undo that save.
+  const readAt = (await findDocumentRow(ctx, id))?.updatedAt.toISOString();
   const doc = await loadDocument(ctx, id);
-  if (!doc) throw new BillingInputError("Document not found.");
+  if (!doc || !readAt) throw new BillingInputError("Document not found.");
   if (doc.status !== "draft") throw new BillingInputError(`${doc.number} has already been issued.`);
-  return saveDocument(ctx, id, { ...inputFromDocument(doc), draft: false }, true);
+  return saveDocument(ctx, id, { ...inputFromDocument(doc), draft: false }, { onlyDraft: true, readAt });
 }
 
 /**
@@ -453,7 +496,7 @@ export async function updateDocument(
   id: string,
   input: BillingDocumentInput
 ): Promise<void> {
-  await saveDocument(ctx, id, input, false);
+  await saveDocument(ctx, id, input);
 }
 
 /** `updateDocument`, returning the number the document ends up with. */
@@ -461,7 +504,12 @@ async function saveDocument(
   ctx: BillingContext,
   id: string,
   input: BillingDocumentInput,
-  onlyDraft: boolean
+  /**
+   * `onlyDraft`: refuse a document already issued. `readAt`: the `updatedAt` of
+   * the copy the input was built from; a save since then means that copy is
+   * stale, and saving it would undo the other save.
+   */
+  { onlyDraft = false, readAt }: { onlyDraft?: boolean; readAt?: string } = {}
 ): Promise<string> {
   const gathered = await gather(ctx, input);
 
@@ -474,6 +522,9 @@ async function saveDocument(
       .limit(1);
     if (!doc) throw new BillingInputError("Document not found.");
     if (onlyDraft && doc.status !== "draft") throw new BillingInputError(`${doc.number} has already been issued.`);
+    if (readAt && doc.updatedAt.toISOString() !== readAt) {
+      throw new BillingInputError(`${doc.number} was changed while it was being issued. Check it and issue it again.`);
+    }
     if (doc.status === "cancelled" || doc.status === "converted") {
       throw new BillingInputError(`A ${doc.status} document cannot be edited.`);
     }
@@ -487,8 +538,11 @@ async function saveDocument(
     }
     // A draft is printed with the seller as it is today, and issuing one takes
     // that as its snapshot; an issued document keeps the one it was issued with.
+    // The same goes for the customer and the round-off.
     const seller = wasDraft ? gathered.seller : keptSeller(doc, gathered.seller);
-    const prepared = prepare(input, gathered, seller, !(wasDraft && input.draft));
+    const customer = wasDraft ? requireCustomer(gathered.customer) : keptCustomer(doc, input, gathered.customer);
+    const roundOff = wasDraft ? gathered.settings.roundOff : keptRoundOff(doc, gathered.settings.roundOff);
+    const prepared = prepare(input, gathered.settings, { customer, seller }, roundOff, !(wasDraft && input.draft));
 
     // A draft has no number yet, so its date is free to move between years.
     if (!wasDraft && fyOf(input.issueDate) !== doc.fy) {

@@ -25,7 +25,7 @@ const MAX_IDS = 5000;
  *   kind: "category" | "group" | "price_list"
  *   upserts?: { id: string, ... }[]  // new or changed rows
  *   baseUpdatedAt?: { [id]: string | null }  // the updatedAt last seen; null = a create
- *   remove?: string[]                // take out of the list
+ *   remove?: string[]                // take out of the list (checked against baseUpdatedAt too)
  *   order?: string[]                 // every id, in display order (an import: the imported ids)
  *   importOnly?: boolean             // legacy import: never overwrite what is here
  * }
@@ -34,7 +34,8 @@ const MAX_IDS = 5000;
  *
  * The same rules as the items (`isConflict()`). Removing stamps `deletedAt`
  * rather than deleting, so an edit from a tab that has not seen the removal is
- * refused instead of bringing the row back.
+ * refused instead of bringing the row back. A removal cannot be undone, so one
+ * from a tab that has not seen the latest edit is refused as a conflict too.
  */
 export async function POST(req: NextRequest) {
   const { ctx, response } = await requireCatalogueContext();
@@ -56,6 +57,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return catalogueError("Invalid request.", 400);
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return catalogueError("Invalid request.", 400);
   const mismatch = workspaceMismatch(ctx, body.workspaceId);
   if (mismatch) return mismatch;
 
@@ -163,9 +165,9 @@ export async function POST(req: NextRequest) {
       }
 
       if (remove.length > 0) {
-        await tx
-          .update(catalogueCollections)
-          .set({ deletedAt: now, updatedAt: now, updatedByUserId: ctx.userId })
+        const here = await tx
+          .select({ id: catalogueCollections.id, updatedAt: catalogueCollections.updatedAt })
+          .from(catalogueCollections)
           .where(
             and(
               inWorkspace,
@@ -173,7 +175,24 @@ export async function POST(req: NextRequest) {
               inArray(catalogueCollections.id, remove),
               isNull(catalogueCollections.deletedAt)
             )
-          );
+          )
+          .for("update");
+        // Changed since this tab last saw it: keep it, and say so. A tab that
+        // sends no base (an older client) removes as before.
+        const removable = here
+          .filter((r) => {
+            const base = bases.get(r.id);
+            const stale = typeof base === "string" && !(r.updatedAt.getTime() <= Date.parse(base));
+            if (stale) conflicts.push(r.id);
+            return !stale;
+          })
+          .map((r) => r.id);
+        if (removable.length > 0) {
+          await tx
+            .update(catalogueCollections)
+            .set({ deletedAt: now, updatedAt: now, updatedByUserId: ctx.userId })
+            .where(and(inWorkspace, inArray(catalogueCollections.id, removable)));
+        }
       }
 
       if (order && order.length > 0 && !importOnly) {

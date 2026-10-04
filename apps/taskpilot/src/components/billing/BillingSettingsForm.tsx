@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { GST_STATES, gstStateLabel } from "@/lib/billing/gst-states";
+import { FOREIGN_COUNTRY, GST_STATES, gstStateLabel } from "@/lib/billing/gst-states";
 import {
   MAX_PREFIX_LENGTH,
   billingSettingsSchema,
@@ -135,7 +135,8 @@ export function BillingSettingsForm() {
               Your GST state
               <select className={selectClass} value={form.stateCode} onChange={(e) => set("stateCode", e.target.value)}>
                 <option value="">From company GSTIN</option>
-                {GST_STATES.map((s) => (
+                {/* "Foreign Country" is a place of supply for exports, never the seller's state. */}
+                {GST_STATES.filter((s) => s.code !== FOREIGN_COUNTRY).map((s) => (
                   <option key={s.code} value={s.code}>
                     {s.code} · {s.name}
                   </option>

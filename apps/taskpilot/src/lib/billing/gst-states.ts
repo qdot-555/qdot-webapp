@@ -40,10 +40,15 @@ export const GST_STATES: ReadonlyArray<{ code: string; name: string }> = [
   { code: "36", name: "Telangana" },
   { code: "37", name: "Andhra Pradesh" },
   { code: "38", name: "Ladakh" },
+  // Exports: place of supply outside India, so IGST.
+  { code: "96", name: "Foreign Country" },
   { code: "97", name: "Other Territory" },
 ];
 
 const BY_CODE = new Map(GST_STATES.map((s) => [s.code, s.name]));
+
+/** Place of supply for an export. */
+export const FOREIGN_COUNTRY = "96";
 
 export function isGstStateCode(code: string | null | undefined): code is string {
   return !!code && BY_CODE.has(code);

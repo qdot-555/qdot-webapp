@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
-import { TAX_RATE_GROUPS, taxBreakdown } from "@/lib/tax-rates";
+import { deriveAmounts, TAX_RATE_GROUPS, taxBreakdown } from "@/lib/tax-rates";
 import { UNITS } from "@/lib/units";
 import {
   goodsServiceFormDefaults,
@@ -193,6 +193,9 @@ function AddItemSheet({
       hsn: form.hsn,
       purchasePrice: form.purchasePrice.trim(),
       category: form.category.trim(),
+      // The catalogue's Taxable, Tax, Invoice value and Total columns, worked
+      // out the way its own form does on save.
+      ...deriveAmounts(form.sellingPrice.trim(), form.sellingPriceTaxMode, form.taxRate),
     };
     try {
       await create.mutateAsync(record);

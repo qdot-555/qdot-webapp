@@ -82,8 +82,25 @@ vi.mock("@/data/store", () => {
     select: (shape: Record<string, unknown>) =>
       chain(() => ("max" in shape ? [{ max: fake.rows.size - 1 }] : [...fake.rows.values()])),
     insert,
-    delete: () => chain(() => undefined),
-    update: () => chain(() => undefined),
+    // A purge: only binned rows go (the fake ignores which ids were named).
+    delete: () =>
+      chain(() => undefined, {
+        returning: async () => {
+          const gone = [...fake.rows.values()].filter((r) => r.deletedAt !== null);
+          for (const r of gone) fake.rows.delete(r.id);
+          fake.written.push({ op: "purge", values: gone.map((r) => ({ id: r.id })) });
+          return gone.map((r) => ({ id: r.id }));
+        },
+      }),
+    update: () => {
+      const c = chain(() => undefined, {
+        set: (values: Record<string, unknown>) => {
+          if ("deletedAt" in values) fake.written.push({ op: "remove", values: [] });
+          return c;
+        },
+      });
+      return c;
+    },
     execute: async () => [],
   };
   return { db: { transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } };
@@ -301,6 +318,22 @@ describe("POST /api/catalogue/entries/batch", () => {
     expect(fake.written).toEqual([]);
   });
 
+  it("purges a binned item but not one restored since, which comes back as a conflict", async () => {
+    fake.rows.set("binned", { id: "binned", updatedAt: T0, deletedAt: T0 });
+    fake.rows.set("restored", { id: "restored", updatedAt: T1, deletedAt: null });
+    const { status, body } = await saveItems({ workspaceId: WS, purge: ["binned", "restored"] });
+    expect(status).toBe(200);
+    expect(body.conflicts).toEqual(["restored"]);
+    expect([...fake.rows.keys()]).toEqual(["restored"]);
+  });
+
+  it("refuses a body that is not an object with a 400", async () => {
+    for (const body of [null, [], "x"]) {
+      expect((await saveItems(body)).status).toBe(400);
+      expect((await saveCollections(body)).status).toBe(400);
+    }
+  });
+
   it("refuses the same id twice with a 400 instead of failing in Postgres", async () => {
     fake.rows.set("a", { id: "a", updatedAt: T0, deletedAt: null });
     const { status, body } = await saveItems({
@@ -354,6 +387,33 @@ describe("POST /api/catalogue/collections/batch", () => {
       baseUpdatedAt: { c1: T0.toISOString() },
     });
     expect(body.conflicts).toEqual(["c1"]);
+  });
+
+  it("keeps a row edited since the remover last saw it, and reports it", async () => {
+    fake.rows.set("c1", { id: "c1", kind: "category", updatedAt: T1, deletedAt: null });
+    const { body } = await saveCollections({
+      kind: "category",
+      remove: ["c1"],
+      baseUpdatedAt: { c1: T0.toISOString() },
+    });
+    expect(body.conflicts).toEqual(["c1"]);
+    expect(fake.written).toEqual([]);
+  });
+
+  it("removes an up-to-date row, and one sent without a base by an older tab", async () => {
+    fake.rows.set("c1", { id: "c1", kind: "category", updatedAt: T0, deletedAt: null });
+    const { body } = await saveCollections({
+      kind: "category",
+      remove: ["c1"],
+      baseUpdatedAt: { c1: T0.toISOString() },
+    });
+    expect(body.conflicts).toEqual([]);
+    expect(fake.written).toEqual([{ op: "remove", values: [] }]);
+
+    fake.written = [];
+    const old = await saveCollections({ kind: "category", remove: ["c1"] });
+    expect(old.body.conflicts).toEqual([]);
+    expect(fake.written).toEqual([{ op: "remove", values: [] }]);
   });
 
   it("an id belongs to one kind: a group cannot overwrite a category", async () => {

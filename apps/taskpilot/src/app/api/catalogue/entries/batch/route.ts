@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { catalogueEntries } from "@/db/schema";
 import {
@@ -61,6 +61,7 @@ export async function POST(req: NextRequest) {
   } catch {
     return catalogueError("Invalid request.", 400);
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return catalogueError("Invalid request.", 400);
   const mismatch = workspaceMismatch(ctx, body.workspaceId);
   if (mismatch) return mismatch;
 
@@ -203,9 +204,26 @@ export async function POST(req: NextRequest) {
       }
 
       if (purge.length > 0) {
-        await tx
+        // Only from the Deleted tab: an item restored since this tab loaded is
+        // live again, and is left alone rather than deleted for good.
+        const purged = await tx
           .delete(catalogueEntries)
-          .where(and(eq(catalogueEntries.workspaceId, ctx.workspaceId), inArray(catalogueEntries.id, purge)));
+          .where(
+            and(
+              eq(catalogueEntries.workspaceId, ctx.workspaceId),
+              inArray(catalogueEntries.id, purge),
+              isNotNull(catalogueEntries.deletedAt)
+            )
+          )
+          .returning({ id: catalogueEntries.id });
+        if (purged.length < purge.length) {
+          // Any of them still here is live; one already gone needs no word.
+          const live = await tx
+            .select({ id: catalogueEntries.id })
+            .from(catalogueEntries)
+            .where(and(eq(catalogueEntries.workspaceId, ctx.workspaceId), inArray(catalogueEntries.id, purge)));
+          for (const { id } of live) if (!conflicts.includes(id)) conflicts.push(id);
+        }
       }
 
       if (order && order.length > 0 && !importOnly) {

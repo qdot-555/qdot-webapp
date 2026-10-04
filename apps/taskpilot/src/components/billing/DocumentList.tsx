@@ -86,7 +86,9 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   const status = params.get("status") ?? "";
   const [q, setQ] = useState(params.get("q") ?? "");
   const [debouncedQ, setDebouncedQ] = useState(q);
-  const [fy, setFy] = useState(currentIndianFyKey());
+  // `?fy=` (empty) is all years: the dashboard's "To collect" and "Overdue"
+  // count unpaid invoices from every year.
+  const [fy, setFy] = useState(params.get("fy") ?? currentIndianFyKey());
   const [pageWanted, setPage] = useState(0);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [paying, setPaying] = useState<BillingDocumentSummary | null>(null);

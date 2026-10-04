@@ -883,52 +883,31 @@ $$;
 -- bypasses RLS). Deny-all, no FORCE, same as storage_connections above.
 -- ============================================================================
 
-ALTER TABLE IF EXISTS public.billing_documents ENABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.billing_document_lines ENABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.billing_payments ENABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.billing_sequences ENABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.billing_org_sequences ENABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.catalogue_entries ENABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.catalogue_collections ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS billing_documents_deny_all ON public.billing_documents;
-CREATE POLICY billing_documents_deny_all ON public.billing_documents
-  FOR ALL
-  USING (false)
-  WITH CHECK (false);
-
-DROP POLICY IF EXISTS billing_document_lines_deny_all ON public.billing_document_lines;
-CREATE POLICY billing_document_lines_deny_all ON public.billing_document_lines
-  FOR ALL
-  USING (false)
-  WITH CHECK (false);
-
-DROP POLICY IF EXISTS billing_payments_deny_all ON public.billing_payments;
-CREATE POLICY billing_payments_deny_all ON public.billing_payments
-  FOR ALL
-  USING (false)
-  WITH CHECK (false);
-
-DROP POLICY IF EXISTS billing_sequences_deny_all ON public.billing_sequences;
-CREATE POLICY billing_sequences_deny_all ON public.billing_sequences
-  FOR ALL
-  USING (false)
-  WITH CHECK (false);
-
-DROP POLICY IF EXISTS billing_org_sequences_deny_all ON public.billing_org_sequences;
-CREATE POLICY billing_org_sequences_deny_all ON public.billing_org_sequences
-  FOR ALL
-  USING (false)
-  WITH CHECK (false);
-
-DROP POLICY IF EXISTS catalogue_entries_deny_all ON public.catalogue_entries;
-CREATE POLICY catalogue_entries_deny_all ON public.catalogue_entries
-  FOR ALL
-  USING (false)
-  WITH CHECK (false);
-
-DROP POLICY IF EXISTS catalogue_collections_deny_all ON public.catalogue_collections;
-CREATE POLICY catalogue_collections_deny_all ON public.catalogue_collections
-  FOR ALL
-  USING (false)
-  WITH CHECK (false);
+-- CREATE POLICY fails on a missing table, so each table is done only if it
+-- exists: this file then still applies to a database without 0057-0061.
+DO $$
+DECLARE
+  t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[
+    'billing_documents',
+    'billing_document_lines',
+    'billing_payments',
+    'billing_sequences',
+    'billing_org_sequences',
+    'catalogue_entries',
+    'catalogue_collections'
+  ]
+  LOOP
+    IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+      EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_deny_all', t);
+      EXECUTE format(
+        'CREATE POLICY %I ON public.%I FOR ALL USING (false) WITH CHECK (false)',
+        t || '_deny_all',
+        t
+      );
+    END IF;
+  END LOOP;
+END
+$$;

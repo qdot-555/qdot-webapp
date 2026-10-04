@@ -151,14 +151,16 @@ function startListening() {
 
 async function fetchItems(gen: number, quiet: boolean) {
   if (!quiet) setStatus("loading");
+  const writesAtStart = sync.writes;
   try {
     const body = await readJson(
       await fetch(API.CATALOGUE_ITEMS, { credentials: "same-origin", cache: "no-store" })
     );
     // Started before a workspace switch, so this is the old workspace's list.
     if (!sync.isCurrent(gen)) return;
-    // A save queued while this was in flight is newer than what came back.
-    if (sync.pending > 0) return;
+    // A save queued while this was in flight is newer than what came back,
+    // whether it is still going or already done.
+    if (sync.pending > 0 || sync.writes !== writesAtStart) return;
     workspaceId = body.workspaceId ?? null;
     workspaceName = typeof body.workspaceName === "string" ? body.workspaceName : "";
     permissions = body.permissions ?? NO_PERMISSIONS;
@@ -189,6 +191,15 @@ export function ensureItemsLoaded(): Promise<void> {
 /** Fetch it again — after a workspace switch, or when a save was refused. */
 export function reloadItems({ quiet = false }: { quiet?: boolean } = {}): Promise<void> {
   return sync.load(quiet);
+}
+
+/**
+ * Items were saved by something other than this store (the invoice editor
+ * adds products straight to the server). Pick them up if the list is loaded;
+ * if not, the next visit loads it anyway.
+ */
+export function itemsChangedElsewhere(): void {
+  if (status === "ready") void reloadItems({ quiet: true });
 }
 
 /** Start over, as a fresh page load would. Only for tests. */

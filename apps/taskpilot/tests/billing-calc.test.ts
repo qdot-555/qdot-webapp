@@ -101,6 +101,15 @@ describe("computeDocument", () => {
     expect(totals.total).toBe("17.00");
   });
 
+  it("sums a tax-inclusive bill's subtotal and discount without tax", () => {
+    const { totals } = computeDocument([line({ unitPrice: "118", priceIncludesTax: true, discountPercent: "10" })], {
+      interstate: false,
+      roundOff: false,
+    });
+    // 118 less 10% = 106.20 paid, of which 90.00 is taxable: 100.00 − 10.00.
+    expect(totals).toMatchObject({ subtotal: "100.00", discountTotal: "10.00", taxableTotal: "90.00", total: "106.20" });
+  });
+
   it("leaves the exact total alone without round-off", () => {
     const { totals } = computeDocument([line({ unitPrice: "10.10" })], { interstate: true, roundOff: false });
     expect(totals).toMatchObject({ igstTotal: "1.82", roundOff: "0.00", total: "11.92" });
@@ -200,6 +209,14 @@ describe("helpers", () => {
     );
   });
 
+  it("takes the seller's state from the list, never Foreign Country", () => {
+    const ok = (stateCode: string) => billingSettingsSchema.safeParse({ ...DEFAULT_BILLING_SETTINGS, stateCode }).success;
+    expect(ok("")).toBe(true);
+    expect(ok("29")).toBe(true);
+    expect(ok("96")).toBe(false);
+    expect(ok("00")).toBe(false);
+  });
+
   it("numbers documents per financial year", () => {
     expect(formatDocumentNumber("INV", "2025-26", 7)).toBe("INV/25-26/0007");
   });
@@ -265,6 +282,13 @@ describe("dates", () => {
     expect(isIsoDate("2026-02-30")).toBe(false);
     expect(isIsoDate("2026-13-45")).toBe(false);
     expect(isIsoDate("2026-4-1")).toBe(false);
+  });
+
+  it("refuses a year no invoice could have", () => {
+    expect(isIsoDate("1900-01-01")).toBe(true);
+    expect(isIsoDate("2099-12-31")).toBe(true);
+    expect(isIsoDate("0026-04-01")).toBe(false);
+    expect(isIsoDate("9999-04-01")).toBe(false);
   });
 
   it("refuses an impossible date on a document or a payment", () => {

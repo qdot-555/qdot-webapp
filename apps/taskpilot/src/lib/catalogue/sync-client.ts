@@ -69,6 +69,12 @@ export class CatalogueSync {
   generation = 0;
   /** Saves queued in this generation and not finished yet. */
   pending = 0;
+  /**
+   * Every save ever queued, never reset. A load notes it when it starts: if it
+   * moved by the time the answer lands, a save went through (or is on its way)
+   * since that answer was read, even if `pending` is back to 0.
+   */
+  writes = 0;
   private needsReload = false;
   private chain: Promise<unknown> = Promise.resolve();
   private loading: { gen: number; promise: Promise<void> } | null = null;
@@ -111,6 +117,7 @@ export class CatalogueSync {
   enqueue(task: (gen: number) => Promise<void>): Promise<boolean> {
     const gen = this.generation;
     this.pending++;
+    this.writes++;
     let ok = true;
     const entry = this.chain
       .then(() => {

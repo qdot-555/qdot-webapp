@@ -142,11 +142,13 @@ async function fetchCollections(gen: number, quiet: boolean) {
     status = "loading";
     notify();
   }
+  const writesAtStart = sync.writes;
   try {
     const body = await readJson(
       await fetch(API.CATALOGUE_COLLECTIONS, { credentials: "same-origin", cache: "no-store" })
     );
-    if (!sync.isCurrent(gen) || sync.pending > 0) return;
+    // Older than a save made while it was in flight, finished or not.
+    if (!sync.isCurrent(gen) || sync.pending > 0 || sync.writes !== writesAtStart) return;
     workspaceId = body.workspaceId ?? null;
     workspaceName = typeof body.workspaceName === "string" ? body.workspaceName : "";
     canEdit = body.permissions?.edit === true;
@@ -201,6 +203,7 @@ interface Batch {
 
 async function send(kind: CollectionKind, batch: Batch, gen: number, tag: string | null) {
   const upserts = batch.upserts ?? [];
+  const remove = batch.remove ?? [];
   const result = readBatchResult(
     await readJson(
       await fetch(API.CATALOGUE_COLLECTIONS_BATCH, {
@@ -211,8 +214,12 @@ async function send(kind: CollectionKind, batch: Batch, gen: number, tag: string
           workspaceId: tag ?? undefined,
           kind,
           upserts,
-          baseUpdatedAt: Object.fromEntries(upserts.map((r) => [r.id, versions.get(r.id) ?? null])),
-          remove: batch.remove,
+          // Removes carry the version too, so one from a stale tab is refused.
+          baseUpdatedAt: Object.fromEntries([
+            ...upserts.map((r) => [r.id, versions.get(r.id) ?? null]),
+            ...remove.filter((id) => versions.has(id)).map((id) => [id, versions.get(id)]),
+          ]),
+          remove,
           order: batch.order,
           importOnly: batch.importOnly,
         }),
@@ -221,7 +228,9 @@ async function send(kind: CollectionKind, batch: Batch, gen: number, tag: string
   );
   if (!sync.isCurrent(gen)) return;
   for (const [id, at] of Object.entries(result.saved)) versions.set(id, at);
-  batch.remove?.forEach((id) => versions.delete(id));
+  remove.forEach((id) => {
+    if (!result.conflicts.includes(id)) versions.delete(id);
+  });
   if (result.conflicts.length > 0) {
     toast.error(CONFLICT_MESSAGE);
     sync.markStale();
