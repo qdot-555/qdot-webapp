@@ -25,6 +25,7 @@ export type TaskCollaboratorDTO = {
   email?: string | null;
   phoneNumber?: string | null;
   notes?: string | null;
+  isPending?: boolean;
 };
 
 export type TaskCustomerDTO = {

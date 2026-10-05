@@ -14,7 +14,7 @@ import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 import { loadTaskCollaboratorsByTaskIds, canUserViewEscalation } from "@/lib/tasks/collaborators";
-import { restrictTasksWhere } from "@/lib/tasks/visibility";
+import { restrictTasksWhere, taskAssigneeVisibilityCondition } from "@/lib/tasks/visibility";
 
 function firstSearchParam(
   value: string | string[] | undefined
@@ -93,6 +93,29 @@ export default async function BoardPage(context: {
         boardName={boardRow.name}
       />
     );
+  }
+
+  if (boardWorkspace.role === "collaborator") {
+    const hasTasksOnBoard = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .where(
+        and(
+          eq(tasks.boardId, boardId),
+          taskAssigneeVisibilityCondition(ctx.id)
+        )
+      )
+      .limit(1);
+
+    if (hasTasksOnBoard.length === 0) {
+      return (
+        <BoardAccessDenied
+          reason="no_access"
+          resource={arrivedViaTaskLink ? "task" : "board"}
+          boardName={boardRow.name}
+        />
+      );
+    }
   }
 
   // User has access but is in a different active workspace — switch then reload.
@@ -473,49 +496,36 @@ export default async function BoardPage(context: {
       });
     }
 
-    const assigneeUserIdSet = new Set(baseAssignees.map((a) => a.userId));
-    const selfCollab = rawCollaborators.find((c) => c.userId === ctx.id);
-    if (selfCollab && !assigneeUserIdSet.has(ctx.id)) {
-      baseAssignees.push({
-        userId: selfCollab.userId,
-        displayName: selfCollab.displayName,
-        avatarUrl: selfCollab.avatarUrl ?? null,
-        isUpstreamLocked: false,
-      });
-      assigneeUserIdSet.add(ctx.id);
-    }
-
-    const mergedAssignees = [
-      ...baseAssignees,
-      ...collaborators
-        .filter((c) => !assigneeUserIdSet.has(c.userId))
-        .map((c) => ({
-          userId: c.userId,
-          displayName: c.displayName,
-          avatarUrl: c.avatarUrl ?? null,
-          isUpstreamLocked: false,
-        })),
-    ];
-
-    let filteredAssignees: typeof mergedAssignees;
+    let filteredAssignees: typeof baseAssignees;
     if (!isCollaborator) {
-      // Main owner / org member: only see direct org members and direct collaborators.
-      // Sub-collaborators (e.g. ajay) are excluded from assignees.
-      filteredAssignees = mergedAssignees.filter((a) => {
-        if (regularOrgMemberIds.has(a.userId)) return true;
-        const inviter = collaboratorInvitedByMap.get(a.userId);
-        if (inviter && !regularOrgMemberIds.has(inviter)) {
-          return false;
-        }
-        return true;
-      });
-    } else if (isSubCollaborator && delegatorInfo) {
-      // Sub-collaborator (Tier 3+): sees only themselves and direct delegator.
-      filteredAssignees = mergedAssignees.filter(
-        (a) => a.userId === ctx.id || a.userId === delegatorInfo.userId
-      );
+      // Main owner / org member: only see direct org members as assignees.
+      // Collaborators should NEVER be shown in assignees to the main owner.
+      filteredAssignees = baseAssignees.filter((a) => regularOrgMemberIds.has(a.userId));
     } else {
-      filteredAssignees = mergedAssignees;
+      // Collaborator viewing the task:
+      // The collaborator themselves is assigned to work on this task.
+      const selfCollab = rawCollaborators.find((c) => c.userId === ctx.id);
+      const hasSelf = baseAssignees.some((a) => a.userId === ctx.id);
+      const withSelf = selfCollab && !hasSelf
+        ? [
+            ...baseAssignees,
+            {
+              userId: selfCollab.userId,
+              displayName: selfCollab.displayName,
+              avatarUrl: selfCollab.avatarUrl ?? null,
+              isUpstreamLocked: true,
+            },
+          ]
+        : baseAssignees;
+
+      if (isSubCollaborator && delegatorInfo) {
+        // Sub-collaborator (Tier 3+): sees only themselves and direct delegator in assignees.
+        filteredAssignees = withSelf.filter(
+          (a) => a.userId === ctx.id || a.userId === delegatorInfo.userId
+        );
+      } else {
+        filteredAssignees = withSelf;
+      }
     }
 
     // For any collaborator (Contractor 2, Contractor 3, ...), their customer is ALWAYS Contractor N-1 (delegatorCustomerList).

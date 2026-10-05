@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { tasks, boards, columns, customers, taskCustomers } from "@/db/schema";
+import { tasks, boards, columns, customers, taskCustomers, memberships } from "@/db/schema";
 import { eq, and, inArray, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
@@ -78,10 +78,24 @@ export async function GET(_req: Request, context: RouteContext) {
             .orderBy(asc(tasks.position));
 
     const taskIds = taskRows.map((t) => t.id);
-    const [customersByTaskId, assigneesByTaskId] = await Promise.all([
+    const [customersByTaskId, assigneesByTaskId, orgMembers] = await Promise.all([
       loadTaskCustomersByTaskIds(db, taskIds),
       loadTaskAssigneesByTaskIds(db, taskIds),
+      boardRow.orgId
+        ? db
+            .select({ userId: memberships.userId })
+            .from(memberships)
+            .where(
+              and(
+                eq(memberships.orgId, boardRow.orgId),
+                eq(memberships.status, "active"),
+                inArray(memberships.role, ["owner", "admin", "member", "viewer"])
+              )
+            )
+        : Promise.resolve([]),
     ]);
+
+    const regularOrgMemberIds = new Set(orgMembers.map((m) => m.userId));
 
     const tasksForCustomer = taskRows.map((t) => ({
       id: t.id,
@@ -90,7 +104,9 @@ export async function GET(_req: Request, context: RouteContext) {
       columnId: t.columnId,
       position: t.position,
       priority: t.priority,
-      assignees: assigneesByTaskId.get(t.id) ?? [],
+      assignees: (assigneesByTaskId.get(t.id) ?? []).filter((a) =>
+        regularOrgMemberIds.has(a.userId)
+      ),
       customers: customersByTaskId.get(t.id) ?? [],
       dueDate: t.dueDate?.toISOString() ?? null,
     }));

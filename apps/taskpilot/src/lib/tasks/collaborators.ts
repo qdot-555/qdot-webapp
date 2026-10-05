@@ -1,5 +1,5 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { memberships, profiles, taskCollaborators } from "@/db/schema";
+import { and, eq, inArray, or } from "drizzle-orm";
+import { memberships, profiles, taskCollaborators, taskCollaboratorInvitations, invitations } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
 import { canUserViewTask } from "@/lib/tasks/visibility";
 import type { OrgMembershipRole } from "@/lib/auth/roles";
@@ -23,6 +23,7 @@ export type TaskCollaboratorLite = {
   avatarUrl: string | null;
   phoneNumber?: string | null;
   notes?: string | null;
+  isPending?: boolean;
 };
 
 export async function validateTaskCollaboratorIds(
@@ -31,30 +32,65 @@ export async function validateTaskCollaboratorIds(
   orgId: string | null
 ): Promise<string | null> {
   if (userIds.length === 0) return null;
-  const uniqueIds = [...new Set(userIds)];
+  const uniqueIds = [...new Set(userIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return null;
 
-  const profileRows = await db
-    .select({ userId: profiles.userId })
-    .from(profiles)
-    .where(inArray(profiles.userId, uniqueIds));
+  const pendingEmailIds = uniqueIds.filter(
+    (id) => id.startsWith("pending-") || id.includes("@")
+  );
+  const potentialUuidIds = uniqueIds.filter(
+    (id) => !id.startsWith("pending-") && !id.includes("@")
+  );
 
-  if (profileRows.length !== uniqueIds.length) {
-    return "One or more collaborators were not found";
+  let validProfileUserIds = new Set<string>();
+  if (potentialUuidIds.length > 0) {
+    const profileRows = await db
+      .select({ userId: profiles.userId })
+      .from(profiles)
+      .where(inArray(profiles.userId, potentialUuidIds));
+    validProfileUserIds = new Set(profileRows.map((p) => p.userId));
   }
 
-  if (orgId) {
+  const remainingIds = potentialUuidIds.filter((id) => !validProfileUserIds.has(id));
+  if (remainingIds.length > 0) {
+    const pendingInvRows = await db
+      .select({ id: invitations.id, email: invitations.email })
+      .from(invitations)
+      .where(
+        and(
+          inArray(invitations.id, remainingIds),
+          eq(invitations.status, "pending")
+        )
+      );
+    const validInvIds = new Set(pendingInvRows.map((i) => i.id));
+
+    const pendingTaskInvRows = await db
+      .select({ id: taskCollaboratorInvitations.id, email: taskCollaboratorInvitations.email })
+      .from(taskCollaboratorInvitations)
+      .where(inArray(taskCollaboratorInvitations.id, remainingIds));
+    const validTaskInvIds = new Set(pendingTaskInvRows.map((i) => i.id));
+
+    const stillMissing = remainingIds.filter(
+      (id) => !validInvIds.has(id) && !validTaskInvIds.has(id)
+    );
+
+    if (stillMissing.length > 0) {
+      return "One or more collaborators were not found";
+    }
+  }
+
+  if (orgId && validProfileUserIds.size > 0) {
     const memberRows = await db
       .select({ userId: memberships.userId })
       .from(memberships)
       .where(
         and(
-          eq(memberships.orgId, orgId),
-          inArray(memberships.userId, uniqueIds),
+          inArray(memberships.userId, Array.from(validProfileUserIds)),
           eq(memberships.status, "active")
         )
       );
-
-    if (memberRows.length !== uniqueIds.length) {
+    const validMemberUserIds = new Set(memberRows.map((m) => m.userId));
+    if (validMemberUserIds.size !== validProfileUserIds.size) {
       return "One or more collaborators are not members of this organization";
     }
   }
@@ -69,21 +105,97 @@ export async function syncTaskCollaborators(
   db: DbExecutor,
   taskId: string,
   userIds: string[],
-  notes?: string | null
+  notes?: string | null,
+  actorUserId?: string
 ): Promise<void> {
-  const uniqueIds = [...new Set(userIds)];
+  const uniqueIds = [...new Set(userIds.filter(Boolean))];
 
-  await db.delete(taskCollaborators).where(eq(taskCollaborators.taskId, taskId));
+  const emailIds = uniqueIds
+    .filter((id) => id.startsWith("pending-") || id.includes("@"))
+    .map((id) => id.replace(/^pending-/, "").toLowerCase());
 
-  if (uniqueIds.length === 0) return;
-
-  await db.insert(taskCollaborators).values(
-    uniqueIds.map((userId) => ({
-      taskId,
-      userId,
-      notes: notes ?? null,
-    }))
+  const potentialUuidIds = uniqueIds.filter(
+    (id) => !id.startsWith("pending-") && !id.includes("@")
   );
+
+  const profileRows = potentialUuidIds.length > 0
+    ? await db
+        .select({ userId: profiles.userId, email: profiles.email })
+        .from(profiles)
+        .where(inArray(profiles.userId, potentialUuidIds))
+    : [];
+  const activeProfileUserIds = new Set(profileRows.map((p) => p.userId));
+  const activeProfileEmailByUserId = new Map(profileRows.map((p) => [p.userId, p.email]));
+
+  const pendingUserInvs = potentialUuidIds.length > 0
+    ? await db
+        .select({ id: invitations.id, email: invitations.email, invitedByUserId: invitations.invitedByUserId, status: invitations.status })
+        .from(invitations)
+        .where(inArray(invitations.id, potentialUuidIds))
+    : [];
+
+  const pendingTaskInvs = potentialUuidIds.length > 0
+    ? await db
+        .select({ id: taskCollaboratorInvitations.id, email: taskCollaboratorInvitations.email, invitedByUserId: taskCollaboratorInvitations.invitedByUserId })
+        .from(taskCollaboratorInvitations)
+        .where(inArray(taskCollaboratorInvitations.id, potentialUuidIds))
+    : [];
+
+  const activeIdsToInsert = potentialUuidIds.filter((id) => activeProfileUserIds.has(id));
+
+  // 1. Sync active taskCollaborators
+  await db.delete(taskCollaborators).where(eq(taskCollaborators.taskId, taskId));
+  await db.delete(taskCollaboratorInvitations).where(eq(taskCollaboratorInvitations.taskId, taskId));
+
+  if (activeIdsToInsert.length > 0) {
+    await db.insert(taskCollaborators).values(
+      activeIdsToInsert.map((userId) => ({
+        taskId,
+        userId,
+        notes: notes ?? null,
+      }))
+    );
+  }
+
+  // 2. Sync pending taskCollaboratorInvitations
+  const pendingEmailsToInsert = new Set<string>(emailIds);
+  for (const inv of pendingUserInvs) {
+    if (inv.email) pendingEmailsToInsert.add(inv.email.toLowerCase());
+  }
+  for (const tinv of pendingTaskInvs) {
+    if (tinv.email) pendingEmailsToInsert.add(tinv.email.toLowerCase());
+  }
+
+  if (activeIdsToInsert.length > 0) {
+    const activeEmails = activeIdsToInsert
+      .map((uid) => activeProfileEmailByUserId.get(uid))
+      .filter(Boolean) as string[];
+    if (activeEmails.length > 0) {
+      const activePendingInvs = await db
+        .select({ email: invitations.email })
+        .from(invitations)
+        .where(
+          and(
+            inArray(invitations.email, activeEmails),
+            eq(invitations.status, "pending")
+          )
+        );
+      for (const pi of activePendingInvs) {
+        pendingEmailsToInsert.add(pi.email.toLowerCase());
+      }
+    }
+  }
+
+  for (const email of pendingEmailsToInsert) {
+    await db
+      .insert(taskCollaboratorInvitations)
+      .values({
+        taskId,
+        email,
+        invitedByUserId: actorUserId ?? null,
+      })
+      .onConflictDoNothing();
+  }
 }
 
 /**
@@ -119,8 +231,39 @@ export async function loadTaskCollaboratorsByTaskIds(
       email: row.email,
       phoneNumber: row.phoneNumber,
       notes: row.notes,
+      isPending: false,
     });
     map.set(row.taskId, list);
+  }
+
+  // Also include pending task collaborator invitations (invited by email, pending acceptance)
+  const pendingRows = await db
+    .select({
+      taskId: taskCollaboratorInvitations.taskId,
+      email: taskCollaboratorInvitations.email,
+      userId: profiles.userId,
+      displayName: profiles.displayName,
+      avatarUrl: profiles.avatarUrl,
+      phoneNumber: profiles.phoneNumber,
+    })
+    .from(taskCollaboratorInvitations)
+    .leftJoin(profiles, eq(profiles.email, taskCollaboratorInvitations.email))
+    .where(inArray(taskCollaboratorInvitations.taskId, taskIds));
+
+  for (const row of pendingRows) {
+    const list = map.get(row.taskId) ?? [];
+    if (!list.some((c) => c.email?.toLowerCase() === row.email.toLowerCase())) {
+      list.push({
+        userId: row.userId || `pending-${row.email}`,
+        displayName: row.displayName || row.email.split("@")[0],
+        avatarUrl: row.avatarUrl ?? null,
+        email: row.email,
+        phoneNumber: row.phoneNumber ?? null,
+        notes: null,
+        isPending: true,
+      });
+      map.set(row.taskId, list);
+    }
   }
 
   for (const [, list] of map) {

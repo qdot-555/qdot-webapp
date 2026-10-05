@@ -64,12 +64,21 @@ export function TaskCollaboratorsSection({
                       <p className="text-sm font-semibold text-foreground leading-none truncate">
                         {displayName}
                       </p>
-                      <Badge
-                        variant="secondary"
-                        className="text-[10px] text-muted-foreground bg-muted font-normal shrink-0"
-                      >
-                        Collaborator
-                      </Badge>
+                      {collaborator.isPending ? (
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10 font-normal shrink-0"
+                        >
+                          Pending
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] text-muted-foreground bg-muted font-normal shrink-0"
+                        >
+                          Collaborator
+                        </Badge>
+                      )}
                     </div>
 
                     <div className="grid gap-2 sm:grid-cols-2 pt-1 text-xs text-muted-foreground">

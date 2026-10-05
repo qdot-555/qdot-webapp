@@ -26,6 +26,7 @@ export type CollaboratorOption = {
   email: string | null;
   avatarUrl?: string | null;
   phoneNumber?: string | null;
+  isPending?: boolean;
 };
 
 interface MultiCollaboratorPickerProps {
@@ -213,9 +214,19 @@ export function MultiCollaboratorPicker({
                           </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0">
-                          <p className="text-sm font-medium leading-none truncate">
-                            {c.displayName || c.email}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-sm font-medium leading-none truncate">
+                              {c.displayName || c.email}
+                            </p>
+                            {c.isPending ? (
+                              <Badge
+                                variant="outline"
+                                className="text-[9px] px-1 py-0 text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10 font-normal"
+                              >
+                                Pending
+                              </Badge>
+                            ) : null}
+                          </div>
                           {c.displayName && c.email ? (
                             <p className="text-xs text-muted-foreground truncate mt-0.5">
                               {c.email}

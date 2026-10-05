@@ -114,6 +114,19 @@ export async function POST(req: NextRequest, context: RouteContext) {
     .limit(1);
 
   if (existing) {
+    if (existing.status === "revoked") {
+      const [reopened] = await db
+        .update(orgDelegationLinks)
+        .set({
+          status: "pending",
+          requestedByUserId: user.id,
+          approvedByUserId: null,
+          approvedAt: null,
+        })
+        .where(eq(orgDelegationLinks.id, existing.id))
+        .returning();
+      return NextResponse.json({ ok: true, link: reopened });
+    }
     return NextResponse.json({ ok: true, link: existing });
   }
 

@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
-import { customers, memberships, mentions, taskAssignees, taskCollaborators, tasks } from "@/db/schema";
+import { customers, memberships, mentions, taskAssignees, taskCollaborators, taskCustomers, tasks } from "@/db/schema";
 import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
 import { uniqueMentions, type MentionEntity } from "@/lib/mentions/token";
 import { parseMentionsFromHtml } from "@/lib/mentions/html";
@@ -92,18 +92,33 @@ export async function resolveAndValidateMentions(
 
   const validCustomers = new Map<string, string | null>();
   if (customerIds.length > 0) {
-    const conditions = [
-      eq(customers.orgId, ctx.orgId),
-      eq(customers.isActive, true),
-      isNull(customers.removedAt),
-      inArray(customers.id, customerIds),
-    ];
-    if (ctx.workspaceId) conditions.push(eq(customers.workspaceId, ctx.workspaceId));
-    const rows = await db
-      .select({ id: customers.id, userId: customers.userId })
-      .from(customers)
-      .where(and(...conditions));
-    for (const r of rows) validCustomers.set(r.id, r.userId ?? null);
+    let allowedCustomerIds: string[] | null = null;
+    if (ctx.taskId) {
+      const taskCustRows = await db
+        .select({ customerId: taskCustomers.customerId })
+        .from(taskCustomers)
+        .where(eq(taskCustomers.taskId, ctx.taskId));
+      allowedCustomerIds = taskCustRows.map((r) => r.customerId);
+    }
+
+    const filteredCustomerIds = allowedCustomerIds !== null
+      ? customerIds.filter((id) => allowedCustomerIds!.includes(id))
+      : customerIds;
+
+    if (filteredCustomerIds.length > 0) {
+      const conditions = [
+        eq(customers.orgId, ctx.orgId),
+        eq(customers.isActive, true),
+        isNull(customers.removedAt),
+        inArray(customers.id, filteredCustomerIds),
+      ];
+      if (ctx.workspaceId) conditions.push(eq(customers.workspaceId, ctx.workspaceId));
+      const rows = await db
+        .select({ id: customers.id, userId: customers.userId })
+        .from(customers)
+        .where(and(...conditions));
+      for (const r of rows) validCustomers.set(r.id, r.userId ?? null);
+    }
   }
 
   const resolved: ResolvedMention[] = [];

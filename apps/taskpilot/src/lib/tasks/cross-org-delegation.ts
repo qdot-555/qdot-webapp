@@ -128,12 +128,34 @@ export async function syncCrossOrgTaskDelegation(
 
   if (!sourceTask) return;
 
-  // If no collaborators are assigned, return
+  // 1. Find existing mirrored tasks delegated from sourceTaskId
+  const existingMirroredTasks = await executor
+    .select({
+      id: tasks.id,
+      delegatedToUserId: tasks.delegatedToUserId,
+    })
+    .from(tasks)
+    .where(eq(tasks.delegatedFromTaskId, sourceTaskId));
+
+  const allowedCollabSet = new Set(collaboratorUserIds);
+  const mirroredTasksToDelete = existingMirroredTasks.filter(
+    (m) => !m.delegatedToUserId || !allowedCollabSet.has(m.delegatedToUserId)
+  );
+
+  for (const t of mirroredTasksToDelete) {
+    const linkedIds = await getAllLinkedTaskIds(executor, t.id);
+    const downstreamIds = linkedIds.filter((id) => id !== sourceTaskId);
+    if (downstreamIds.length > 0) {
+      await executor.delete(tasks).where(inArray(tasks.id, downstreamIds));
+    }
+  }
+
+  // If no collaborators are assigned, return after cleaning up
   if (collaboratorUserIds.length === 0) {
     return;
   }
 
-  // 1. Find all assignees currently on sourceTaskId
+  // 2. Find all assignees currently on sourceTaskId
   const sourceAssigneeRows = await executor
     .select({
       userId: taskAssignees.userId,

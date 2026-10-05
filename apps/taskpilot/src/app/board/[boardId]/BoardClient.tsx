@@ -613,7 +613,7 @@ export default function BoardClient({
       );
 
       const body: Record<string, unknown> = {};
-      if (isDelegatedTask) {
+      if (isDelegatedTask || isCollaboratorUser) {
         body.columnId = values.columnId;
         body.assigneeUserIds = values.assigneeUserIds ?? [];
         body.collaboratorUserIds = values.collaboratorUserIds ?? [];
@@ -624,9 +624,7 @@ export default function BoardClient({
         body.priority = values.priority ?? "medium";
         body.assigneeUserIds = values.assigneeUserIds ?? [];
         body.collaboratorUserIds = values.collaboratorUserIds ?? [];
-        if (!isCollaboratorUser) {
-          body.customerIds = validCustomerIds;
-        }
+        body.customerIds = validCustomerIds;
         body.dueDate = values.dueDate || null;
         body.originalEstimateMinutes = originalEstimateMinutes;
         body.remainingEstimateMinutes = remainingEstimateMinutes;
@@ -656,9 +654,20 @@ export default function BoardClient({
           avatarUrl: m.avatarUrl,
         }));
       const collabIds = values.collaboratorUserIds ?? [];
-      const linkedCollaborators = collaboratorsFromApi.filter((c) =>
-        collabIds.includes(c.userId)
-      );
+      const linkedCollaborators = collabIds.map((cid) => {
+        const fromApi = collaboratorsFromApi.find((c) => c.userId === cid);
+        if (fromApi) return fromApi;
+        const fromExisting = (task.collaborators ?? []).find((c) => c.userId === cid);
+        if (fromExisting) return fromExisting;
+        return {
+          userId: cid,
+          displayName: "Collaborator",
+          avatarUrl: null,
+          email: null,
+          phoneNumber: null,
+          isPending: false,
+        };
+      });
       // Also include collaborators in the visual assignees list
       const assigneeUserIdSet = new Set(assignees.map((a) => a.userId));
       for (const c of linkedCollaborators) {
@@ -686,6 +695,7 @@ export default function BoardClient({
           email: c.email,
           avatarUrl: c.avatarUrl ?? null,
           phoneNumber: c.phoneNumber ?? null,
+          isPending: "isPending" in c ? Boolean(c.isPending) : false,
         })),
         customers: isDelegatedTask ? task.customers : linkedCustomers.map((c) => ({
           id: c.id,

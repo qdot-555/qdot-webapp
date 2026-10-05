@@ -49,7 +49,6 @@ export function DelegateTaskConfirmDialog({
   const [reason, setReason] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
-  const [reasonError, setReasonError] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const addedLabel =
@@ -61,7 +60,6 @@ export function DelegateTaskConfirmDialog({
     if (open) {
       setReason("");
       setFiles([]);
-      setReasonError(false);
     }
   }, [open, taskId]);
 
@@ -69,12 +67,8 @@ export function DelegateTaskConfirmDialog({
     setFiles((prev) => prev.filter((_, idx) => idx !== i));
   }
 
-  async function handleConfirm() {
-    if (!reason.trim()) {
-      setReasonError(true);
-      return;
-    }
-    setReasonError(false);
+  async function handleConfirm(optionalReason?: string) {
+    const finalReason = optionalReason !== undefined ? optionalReason.trim() : reason.trim();
     setBusy(true);
     try {
       const attachments: DelegationUploadedFile[] = [];
@@ -115,7 +109,7 @@ export function DelegateTaskConfirmDialog({
           fellBackToPlatform: data.file.fellBackToPlatform,
         });
       }
-      await onConfirm({ reason: reason.trim(), attachments });
+      await onConfirm({ reason: finalReason, attachments });
       onOpenChange(false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Delegation failed");
@@ -133,25 +127,20 @@ export function DelegateTaskConfirmDialog({
           </DialogTitle>
           <DialogDescription>
             {addedLabel
-              ? `Add a reason for assigning this task to ${addedLabel}. You can attach supporting files.`
-              : "Add a reason for the assignee change. You can attach supporting files."}
+              ? `Add a note for assigning this task to ${addedLabel} (optional). You can attach supporting files.`
+              : "Add a note for the assignee change (optional). You can attach supporting files."}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-1.5">
-            <Label htmlFor="delegation-reason">Reason</Label>
+            <Label htmlFor="delegation-reason">Reason (Optional)</Label>
             <Textarea
               id="delegation-reason"
               value={reason}
-              onChange={(e) => {
-                setReason(e.target.value);
-                if (reasonError && e.target.value.trim()) setReasonError(false);
-              }}
-              placeholder="Why are you delegating this task?"
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Why are you delegating this task? (Optional)"
               rows={3}
-              className={reasonError ? "border-destructive" : undefined}
             />
-            {reasonError && <p className="text-xs text-destructive">Reason is required.</p>}
           </div>
           <div className="space-y-1.5">
             <Label>Attachments</Label>

@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
-import { tasks, boards, columns, customers, taskCustomers, taskEscalations } from "@/db/schema";
+import { tasks, boards, columns, customers, taskCustomers, taskEscalations, memberships } from "@/db/schema";
 import { eq, and, or, inArray, asc, desc } from "drizzle-orm";
 import BoardClient from "@/app/board/[boardId]/BoardClient";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
@@ -80,9 +80,21 @@ export default async function PortalBoardPage(context: PageContext) {
           .orderBy(asc(tasks.position));
 
   const taskIds = taskRows.map((t) => t.id);
-  const [customersByTaskId, assigneesByTaskId, rawEscalations] = await Promise.all([
+  const [customersByTaskId, assigneesByTaskId, orgMembers, rawEscalations] = await Promise.all([
     loadTaskCustomersByTaskIds(db, taskIds),
     loadTaskAssigneesByTaskIds(db, taskIds),
+    boardRow.orgId
+      ? db
+          .select({ userId: memberships.userId })
+          .from(memberships)
+          .where(
+            and(
+              eq(memberships.orgId, boardRow.orgId),
+              eq(memberships.status, "active"),
+              inArray(memberships.role, ["owner", "admin", "member", "viewer"])
+            )
+          )
+      : Promise.resolve([]),
     taskIds.length > 0
       ? db
           .select({
@@ -108,6 +120,8 @@ export default async function PortalBoardPage(context: PageContext) {
       : Promise.resolve([]),
   ]);
 
+  const regularOrgMemberIds = new Set(orgMembers.map((m) => m.userId));
+
   const escalationsByTaskId = new Map<string, typeof rawEscalations>();
   for (const esc of rawEscalations) {
     const list = escalationsByTaskId.get(esc.taskId) ?? [];
@@ -130,7 +144,9 @@ export default async function PortalBoardPage(context: PageContext) {
       columnId: t.columnId,
       position: t.position,
       priority: t.priority,
-      assignees: assigneesByTaskId.get(t.id) ?? [],
+      assignees: (assigneesByTaskId.get(t.id) ?? []).filter((a) =>
+        regularOrgMemberIds.has(a.userId)
+      ),
       customers: customersByTaskId.get(t.id) ?? [],
       dueDate: t.dueDate?.toISOString() ?? null,
       isEscalated,

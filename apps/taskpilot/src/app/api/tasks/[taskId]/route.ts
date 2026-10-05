@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { boards, columns, tasks, taskCollaborators, memberships, invitations } from "@/db/schema";
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, inArray } from "drizzle-orm";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
 import { isCollaboratorRole } from "@/lib/auth/roles";
@@ -44,6 +44,7 @@ import {
   syncTaskCollaborators,
   validateTaskCollaboratorIds,
 } from "@/lib/tasks/collaborators";
+import { createNotifications } from "@/lib/notifications/create";
 import {
   syncCrossOrgTaskDelegation,
   propagateTaskStatusUpstream,
@@ -58,9 +59,10 @@ const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
 // Fields a collaborator may change on a task they can already view.
 const COLLABORATOR_ALLOWED_FIELDS = new Set<string>([
   "columnId", // move through the workflow (isTransitionAllowed still applies)
-  "description",
-  "descriptionAttachments",
+  "assigneeUserIds", // assigning their own team members to the task
   "collaboratorUserIds", // sub-delegation, scoped by the tier logic
+  "delegationReason",
+  "delegationAttachments",
 ]);
 
 const IdParams = z.object({ taskId: z.string().uuid() });
@@ -93,7 +95,7 @@ const UpdateBody = z
           /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
         )
       ),
-    collaboratorUserIds: z.array(z.string().uuid()).max(1, "A task can have at most 1 collaborator").optional(),
+    collaboratorUserIds: z.array(z.string().min(1).max(255)).max(1, "A task can have at most 1 collaborator").optional(),
     dueDate: z.string().nullable().optional(),
     originalEstimateMinutes: estimateMinutesSchema.nullable().optional(),
     remainingEstimateMinutes: estimateMinutesSchema.nullable().optional(),
@@ -142,6 +144,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
 
     const current = await db
       .select({
+        title: tasks.title,
         boardId: tasks.boardId,
         columnId: tasks.columnId,
         workspaceId: tasks.workspaceId,
@@ -268,19 +271,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         return NextResponse.json({ ok: false, error: assigneeError }, { status: 400 });
       }
 
-      // Reason required only when the set gains someone new
-      if (addedAssignees.length > 0) {
-        const r = delegationReason != null ? String(delegationReason).trim() : "";
-        if (!r) {
-          return NextResponse.json(
-            {
-              ok: false,
-              error: "Delegation reason is required when adding assignees",
-            },
-            { status: 400 }
-          );
-        }
-      }
       const atts = delegationAttachments ?? [];
       for (const att of atts) {
         if (att.stagingToken) continue;
@@ -440,6 +430,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     let newDescriptionMentionKeys = new Set<string>();
 
     let finalCollaboratorUserIds: string[] | undefined = undefined;
+    let existingCollabs: Array<{ userId: string }> = [];
     if (collaboratorUserIds !== undefined) {
       if (collaboratorUserIds.length > 0) {
         const err = await validateTaskCollaboratorIds(db, collaboratorUserIds, taskOrgId);
@@ -497,7 +488,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         }
       }
 
-      const existingCollabs = await db
+      existingCollabs = await db
         .select({ userId: taskCollaborators.userId })
         .from(taskCollaborators)
         .where(eq(taskCollaborators.taskId, taskId));
@@ -558,7 +549,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
           customersSynced = customerIds;
         }
         if (finalCollaboratorUserIds !== undefined) {
-          await syncTaskCollaborators(tx, taskId, finalCollaboratorUserIds);
+          await syncTaskCollaborators(tx, taskId, finalCollaboratorUserIds, undefined, user.id);
         }
         if (assigneesChanged) {
           await syncTaskAssignees(tx, taskId, nextAssigneeIds);
@@ -643,6 +634,60 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       console.error("[file-explorer] index after task update failed", explorerErr);
     }
 
+    const removedCollabUserIds = finalCollaboratorUserIds !== undefined
+      ? existingCollabs.map((c) => c.userId).filter((uid) => !finalCollaboratorUserIds!.includes(uid) && uid !== user.id)
+      : [];
+    const removedAssigneeUserIds = assigneesChanged
+      ? oldAssigneeIds.filter((uid) => !nextAssigneeIds.includes(uid) && uid !== user.id)
+      : [];
+    const allRemovedFromTask = Array.from(new Set([...removedCollabUserIds, ...removedAssigneeUserIds]));
+
+    if (allRemovedFromTask.length > 0) {
+      const taskTitle = title ?? current[0].title ?? "Task";
+      const notifs = allRemovedFromTask.map((uid) => ({
+        recipientUserId: uid,
+        type: "task_collaborator_removed",
+        title: "Removed from task",
+        body: `You have been removed from the task "${taskTitle}"`,
+        recipientKind: "member" as const,
+        meta: {
+          taskId,
+          boardId,
+          orgId: taskOrgId ?? null,
+        },
+        entityType: "task",
+        entityId: taskId,
+      }));
+      await createNotifications(notifs);
+    }
+
+    const addedCollabUserIds = finalCollaboratorUserIds !== undefined
+      ? finalCollaboratorUserIds.filter((uid) => !existingCollabs.map((c) => c.userId).includes(uid) && uid !== user.id)
+      : [];
+    const addedAssigneeUserIds = assigneesChanged
+      ? nextAssigneeIds.filter((uid) => !oldAssigneeIds.includes(uid) && uid !== user.id)
+      : [];
+    const allAddedToTask = Array.from(new Set([...addedCollabUserIds, ...addedAssigneeUserIds]));
+
+    if (allAddedToTask.length > 0) {
+      const taskTitle = title ?? current[0].title ?? "Task";
+      const notifs = allAddedToTask.map((uid) => ({
+        recipientUserId: uid,
+        type: "task_assigned",
+        title: "Assigned to task",
+        body: `You have been assigned to collaborate on "${taskTitle}"`,
+        recipientKind: "member" as const,
+        meta: {
+          taskId,
+          boardId,
+          orgId: taskOrgId ?? null,
+        },
+        entityType: "task",
+        entityId: taskId,
+      }));
+      await createNotifications(notifs);
+    }
+
     if (newDescriptionMentionKeys.size > 0) {
       await notifyNewMentions({
         resolved: resolvedDescriptionMentions,
@@ -659,18 +704,16 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         .select({ userId: taskCollaborators.userId })
         .from(taskCollaborators)
         .where(eq(taskCollaborators.taskId, taskId));
-      const collabIds = collaboratorUserIds ?? currentCollaborators.map((c) => c.userId);
-      if (collabIds.length > 0) {
-        try {
-          await syncCrossOrgTaskDelegation(db, {
-            sourceTaskId: taskId,
-            sourceOrgId: taskOrgId,
-            collaboratorUserIds: collabIds,
-            delegatorUserId: user.id,
-          });
-        } catch (delegationErr) {
-          console.error("[Tasks] Cross-org delegation sync failed:", delegationErr);
-        }
+      const collabIds = finalCollaboratorUserIds ?? collaboratorUserIds ?? currentCollaborators.map((c) => c.userId);
+      try {
+        await syncCrossOrgTaskDelegation(db, {
+          sourceTaskId: taskId,
+          sourceOrgId: taskOrgId,
+          collaboratorUserIds: collabIds,
+          delegatorUserId: user.id,
+        });
+      } catch (delegationErr) {
+        console.error("[Tasks] Cross-org delegation sync failed:", delegationErr);
       }
     }
 

@@ -38,6 +38,29 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: false, error: "Link not found" }, { status: 404 });
   }
 
+  if (orgId !== link.sourceOrgId && orgId !== link.targetOrgId) {
+    return NextResponse.json({ ok: false, error: "Link not found in this organization" }, { status: 404 });
+  }
+
+  const callerMembership = await db
+    .select({ role: memberships.role })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.orgId, orgId),
+        eq(memberships.userId, user.id),
+        eq(memberships.status, "active")
+      )
+    )
+    .limit(1);
+
+  if (!callerMembership[0] || !canManageOrgCollaborators(callerMembership[0].role as OrgMembershipRole)) {
+    return NextResponse.json(
+      { ok: false, error: "Only an owner or admin can update delegation links" },
+      { status: 403 }
+    );
+  }
+
   const body = await req.json();
   const parsed = UpdateLinkSchema.safeParse(body);
   if (!parsed.success) {
@@ -47,20 +70,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   const { status } = parsed.data;
 
   if (status === "approved") {
-    // Must be owner or admin of the TARGET organization
-    const targetMembership = await db
-      .select({ role: memberships.role })
-      .from(memberships)
-      .where(
-        and(
-          eq(memberships.orgId, link.targetOrgId),
-          eq(memberships.userId, user.id),
-          eq(memberships.status, "active")
-        )
-      )
-      .limit(1);
-
-    if (!targetMembership[0] || !canManageOrgCollaborators(targetMembership[0].role as OrgMembershipRole)) {
+    // Only the TARGET organization can approve a delegation link (consent)
+    if (orgId !== link.targetOrgId) {
       return NextResponse.json(
         { ok: false, error: "Only an owner or admin of the target organization can approve delegation links" },
         { status: 403 }
@@ -79,30 +90,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ ok: true, link: updated });
   } else {
-    // Revocation: allowed by owner/admin in either source or target organization
-    const callerMemberships = await db
-      .select({ orgId: memberships.orgId, role: memberships.role })
-      .from(memberships)
-      .where(
-        and(
-          eq(memberships.userId, user.id),
-          eq(memberships.status, "active")
-        )
-      );
-
-    const canRevoke = callerMemberships.some(
-      (m) =>
-        (m.orgId === link.sourceOrgId || m.orgId === link.targetOrgId) &&
-        canManageOrgCollaborators(m.role as OrgMembershipRole)
-    );
-
-    if (!canRevoke) {
-      return NextResponse.json(
-        { ok: false, error: "You do not have permission to revoke this delegation link" },
-        { status: 403 }
-      );
-    }
-
+    // Revocation: allowed by owner/admin in either source or target organization (orgId)
     const [updated] = await db
       .update(orgDelegationLinks)
       .set({

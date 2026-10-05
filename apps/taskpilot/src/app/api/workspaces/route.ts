@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { workspaces, memberships, profiles, organizations, branches, boards } from "@/db/schema";
-import { eq, and, or, sql } from "drizzle-orm";
+import { workspaces, memberships, profiles, organizations, branches, boards, tasks, taskCollaborators } from "@/db/schema";
+import { eq, and, or, sql, inArray } from "drizzle-orm";
 import { getServerUser, getUserContext } from "@/lib/auth";
 
 // ============================================================================
@@ -89,12 +89,41 @@ export async function GET() {
         )
       );
 
+    // For collaborator memberships, only retain workspaces where user has at least 1 assigned task
+    const collaboratorOrgIds = orgWorkspaces
+      .filter((w) => w.role === "collaborator")
+      .map((w) => w.orgId);
+
+    const activeCollabOrgIds = new Set<string>();
+    if (collaboratorOrgIds.length > 0) {
+      const activeCollabTasks = await db
+        .select({ orgId: tasks.orgId })
+        .from(taskCollaborators)
+        .innerJoin(tasks, eq(tasks.id, taskCollaborators.taskId))
+        .where(
+          and(
+            inArray(tasks.orgId, collaboratorOrgIds),
+            eq(taskCollaborators.userId, user.id)
+          )
+        );
+      for (const t of activeCollabTasks) {
+        if (t.orgId) activeCollabOrgIds.add(t.orgId);
+      }
+    }
+
+    const filteredOrgWorkspaces = orgWorkspaces.filter((w) => {
+      if (w.role === "collaborator") {
+        return activeCollabOrgIds.has(w.orgId);
+      }
+      return true;
+    });
+
     // =========================================================================
     // Fetch Organization Statistics (only for owner/admin users)
     // =========================================================================
 
     // Get org IDs where user has owner or admin role
-    const adminOrgIds = orgWorkspaces
+    const adminOrgIds = filteredOrgWorkspaces
       .filter((w) => w.role === "owner" || w.role === "admin")
       .map((w) => w.orgId);
 
@@ -169,7 +198,7 @@ export async function GET() {
         isActive: w.id === activeWorkspaceId,
         createdAt: w.createdAt?.toISOString(),
       })),
-      ...orgWorkspaces.map((w) => ({
+      ...filteredOrgWorkspaces.map((w) => ({
         id: w.id,
         type: w.type,
         name: w.name,

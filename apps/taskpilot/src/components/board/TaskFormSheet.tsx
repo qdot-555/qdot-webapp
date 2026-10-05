@@ -610,6 +610,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [customerDialogOpen, setCustomerDialogOpen] = useState(false);
   const [inviteCollaboratorOpen, setInviteCollaboratorOpen] = useState(false);
+  const [invitedCollaborators, setInvitedCollaborators] = useState<CollaboratorOption[]>([]);
   const [viewCustomerId, setViewCustomerId] = useState<string | null>(null);
   const descriptionFileInputRef = useRef<HTMLInputElement>(null);
   const isCreate = props.mode === "create";
@@ -1259,7 +1260,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   }, [isCollaborator, props.currentUserId, props.delegatorInfo?.userId, rawCollaboratorIds]);
 
   const selectedCollaborators: TaskCollaboratorDTO[] = useMemo(() => {
-    const list = props.collaboratorList ?? [];
+    const list = [...(props.collaboratorList ?? []), ...invitedCollaborators];
     const fromList = list.filter((c) => selectedCollaboratorIds.includes(c.userId));
     const knownFromTask = (editTask?.collaborators ?? []).filter(
       (c) =>
@@ -1278,11 +1279,13 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         avatarUrl: c.avatarUrl ?? null,
         email: c.email ?? null,
         phoneNumber: c.phoneNumber ?? null,
+        isPending: "isPending" in c ? Boolean(c.isPending) : false,
         notes: "notes" in c && typeof c.notes === "string" ? c.notes : null,
       }));
   }, [
     selectedCollaboratorIds,
     props.collaboratorList,
+    invitedCollaborators,
     editTask?.collaborators,
     props.currentUserId,
     props.delegatorInfo,
@@ -1693,9 +1696,14 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     })();
   };
 
-  const canManageCollaborateSection =
+  const canEditCollaborators =
     !readOnly &&
-    (!props.currentUserRole || canManageCollaborators(props.currentUserRole));
+    (!props.currentUserRole ||
+      canManageCollaborators(props.currentUserRole) ||
+      isCollaboratorRole(props.currentUserRole));
+
+  const showCollaboratorSection =
+    canEditCollaborators || selectedCollaborators.length > 0;
 
   const excludedCollaboratorUserIds = useMemo(() => {
     const set = new Set<string>();
@@ -1708,16 +1716,16 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     return Array.from(set);
   }, [isCollaborator, props.currentUserId, props.delegatorInfo?.userId]);
 
-  const collaboratorSection = canManageCollaborateSection ? (
+  const collaboratorSection = showCollaboratorSection ? (
     <TaskCollaboratorsSection
       collaborators={selectedCollaborators}
       picker={
-        readOnly ? undefined : (
+        canEditCollaborators ? (
           <MultiCollaboratorPicker
             id={collaboratorFieldId}
             value={selectedCollaboratorIds}
             onChange={handleCollaboratorChange}
-            collaborators={props.collaboratorList ?? []}
+            collaborators={[...(props.collaboratorList ?? []), ...invitedCollaborators]}
             excludeUserIds={excludedCollaboratorUserIds}
             onInviteCollaborator={
               props.boardOrgId ? () => setInviteCollaboratorOpen(true) : undefined
@@ -1726,7 +1734,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             showChips
             popoverClassName="w-80"
           />
-        )
+        ) : undefined
       }
     />
   ) : null;
@@ -2307,7 +2315,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </SheetContent>
       </Sheet>
 
-      {isEdit && editTask && !effectiveReadOnly && (
+      {isEdit && editTask && !readOnly && (
         <DelegateTaskConfirmDialog
           open={delegateConfirmOpen}
           onOpenChange={(open) => {
@@ -2590,16 +2598,16 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           taskId={isEdit && editTask ? editTask.id : undefined}
           onCollaboratorInvited={(collaborator) => {
             if (!collaborator.userId) return;
-            // Only update collaboratorUserIds — assigneeUserIds stays as regular members only.
-            // The backend merges both into task_assignees on save.
-            const currentCollabs = form.getValues("collaboratorUserIds") ?? [];
-            if (!currentCollabs.includes(collaborator.userId)) {
-              form.setValue(
-                "collaboratorUserIds",
-                [...currentCollabs, collaborator.userId],
-                { shouldDirty: true }
-              );
-            }
+            setInvitedCollaborators((prev) => [
+              ...prev.filter((p) => p.userId !== collaborator.userId),
+              collaborator,
+            ]);
+            const nextCollabs = [collaborator.userId];
+            form.setValue("collaboratorUserIds", nextCollabs, {
+              shouldDirty: true,
+              shouldValidate: true,
+            });
+            handleCollaboratorChange(nextCollabs);
           }}
         />
       ) : null}

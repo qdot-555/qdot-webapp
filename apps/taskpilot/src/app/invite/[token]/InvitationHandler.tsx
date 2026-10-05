@@ -90,6 +90,7 @@ function InvitationDetailsCard({
   expiresAt,
   branches,
   inviterName,
+  taskTitle,
 }: {
   organizationName?: string;
   role: keyof typeof roleConfig;
@@ -97,6 +98,7 @@ function InvitationDetailsCard({
   expiresAt?: string;
   branches?: BranchAssignment[];
   inviterName?: string;
+  taskTitle?: string | null;
 }) {
   const roleInfo = roleConfig[role] || roleConfig.member;
   const RoleIcon = roleInfo.icon;
@@ -110,12 +112,24 @@ function InvitationDetailsCard({
           animate="visible"
           className="space-y-4"
         >
+          {taskTitle ? (
+            <motion.div variants={staggerItem} className="flex items-center gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10">
+                <CheckCircle2 className="h-6 w-6 text-indigo-600 dark:text-indigo-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm text-muted-foreground">Collaborating on Task</p>
+                <p className="font-semibold text-lg truncate">{taskTitle}</p>
+              </div>
+            </motion.div>
+          ) : null}
+
           <motion.div variants={staggerItem} className="flex items-center gap-3">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-blue-500/10">
               <Building2 className="h-6 w-6 text-blue-600 dark:text-blue-400" />
             </div>
             <div className="min-w-0">
-              <p className="text-sm text-muted-foreground">Organization</p>
+              <p className="text-sm text-muted-foreground">Workspace / Organization</p>
               <p className="font-semibold text-lg truncate">{organizationName}</p>
               {inviterName ? (
                 <p className="text-xs text-muted-foreground mt-0.5">
@@ -246,6 +260,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
     name: string;
     workspaceId?: string | null;
     orgIdentifier?: string | null;
+    redirectUrl?: string | null;
   } | null>(null);
   const hasShownWelcomeToast = useRef(false);
 
@@ -260,6 +275,8 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
   const role = (invitation?.role as keyof typeof roleConfig) || "member";
   const inviteEmail = invitation?.email;
   const inviteStatus = invitation?.status;
+  const taskTitle = invitation?.taskTitle;
+  const taskRedirectUrl = invitation?.redirectUrl;
 
   const isAuthenticated = viewer?.authenticated ?? false;
   const userEmail = viewer?.email ?? null;
@@ -298,9 +315,10 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
         name: organization?.name || "the organization",
         workspaceId: viewer?.workspaceId,
         orgIdentifier: viewer?.orgIdentifier ?? organization?.orgIdentifier,
+        redirectUrl: taskRedirectUrl,
       });
     }
-  }, [alreadyMember, status, organization?.name, organization?.orgIdentifier, viewer?.workspaceId, viewer?.orgIdentifier]);
+  }, [alreadyMember, status, organization?.name, organization?.orgIdentifier, viewer?.workspaceId, viewer?.orgIdentifier, taskRedirectUrl]);
 
   const storeInviteContext = () => {
     sessionStorage.setItem(INVITATION_CONTEXT_KEY, token);
@@ -315,6 +333,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
   const openOrganization = async (opts?: {
     workspaceId?: string | null;
     orgIdentifier?: string | null;
+    redirectUrl?: string | null;
   }) => {
     const workspaceId = opts?.workspaceId ?? successOrg?.workspaceId ?? viewer?.workspaceId;
     const orgIdentifier =
@@ -322,6 +341,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
       successOrg?.orgIdentifier ??
       viewer?.orgIdentifier ??
       organization?.orgIdentifier;
+    const redirectUrl = opts?.redirectUrl ?? successOrg?.redirectUrl ?? taskRedirectUrl;
 
     if (workspaceId) {
       try {
@@ -329,6 +349,11 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
       } catch {
         // Navigation still proceeds
       }
+    }
+
+    if (redirectUrl) {
+      router.push(redirectUrl);
+      return;
     }
 
     if (orgIdentifier) {
@@ -359,11 +384,13 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
     setActionError(null);
     try {
       const result = await acceptInvitation.mutateAsync(token);
+      const targetRedirect = result.redirectUrl || taskRedirectUrl;
       setSuccessOrg({
         name: result.membership?.organization?.name || organization?.name || "the organization",
         workspaceId: result.membership?.workspaceId,
         orgIdentifier:
           result.membership?.organization?.orgIdentifier || organization?.orgIdentifier,
+        redirectUrl: targetRedirect,
       });
       setStatus("success");
       sessionStorage.removeItem(INVITATION_CONTEXT_KEY);
@@ -382,6 +409,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
           workspaceId: membership?.workspaceId,
           orgIdentifier:
             membership?.organization?.orgIdentifier || organization?.orgIdentifier,
+          redirectUrl: (apiErr.data as any)?.redirectUrl || taskRedirectUrl,
         });
         setStatus("already_member");
         return;
@@ -488,10 +516,12 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
         <p className="text-muted-foreground mb-8">
           You&apos;ve successfully joined{" "}
           <span className="font-medium text-foreground">{successOrg.name}</span>.
-          You can now access the organization&apos;s workspaces and collaborate with your team.
+          {successOrg.redirectUrl
+            ? " You can now start collaborating on your assigned task."
+            : " You can now access the organization's workspaces and collaborate with your team."}
         </p>
         <Button size="lg" className="w-full" onClick={() => openOrganization()}>
-          Open {successOrg.name}
+          {successOrg.redirectUrl ? `Open Task in ${successOrg.name}` : `Open ${successOrg.name}`}
           <ArrowRight className="ml-2 h-4 w-4" />
         </Button>
       </InviteShell>
@@ -512,7 +542,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
         }
       >
         <Button size="lg" className="w-full" onClick={() => openOrganization()}>
-          Open {successOrg.name}
+          {successOrg.redirectUrl ? `Open Task in ${successOrg.name}` : `Open ${successOrg.name}`}
           <ArrowRight className="ml-2 h-4 w-4" />
         </Button>
       </TerminalState>
@@ -641,7 +671,15 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
         </motion.div>
         <h1 className="text-2xl font-bold mb-2">You&apos;re invited!</h1>
         <p className="text-muted-foreground">
-          {inviter?.displayName || "Someone"} has invited you to join their team
+          {inviter?.displayName || "Someone"} has invited you to{" "}
+          {taskTitle ? (
+            <>
+              collaborate on <span className="font-semibold text-foreground">&quot;{taskTitle}&quot;</span> in{" "}
+              <span className="font-semibold text-foreground">{organization?.name}</span>
+            </>
+          ) : (
+            "join their team"
+          )}
         </p>
       </div>
 
@@ -652,6 +690,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
         expiresAt={invitation?.expiresAt}
         branches={invitation?.branches}
         inviterName={inviter?.displayName || undefined}
+        taskTitle={taskTitle}
       />
 
       {justAuthenticated && showReadyActions ? (

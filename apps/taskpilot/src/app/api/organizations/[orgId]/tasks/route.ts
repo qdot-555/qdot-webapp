@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
 import { tasks, boards, columns, taskCollaborators, profiles, memberships } from "@/db/schema";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, ne, desc, inArray, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { canManageCollaborators } from "@/lib/auth/roles";
 
@@ -41,15 +41,15 @@ export async function GET(req: NextRequest, context: RouteContext) {
       );
     }
 
-    if (!canManageCollaborators(callerMembership[0].role)) {
+    if (!canManageCollaborators(callerMembership[0].role) && callerMembership[0].role !== "collaborator") {
       return NextResponse.json(
         { ok: false, error: "You do not have permission to view tasks" },
         { status: 403 }
       );
     }
 
-    // Fetch tasks for this organization
-    const taskRows = await db
+    // 1. Fetch tasks for this organization
+    const orgTaskRows = await db
       .select({
         id: tasks.id,
         title: tasks.title,
@@ -67,18 +67,58 @@ export async function GET(req: NextRequest, context: RouteContext) {
       .orderBy(desc(tasks.createdAt))
       .limit(300);
 
-    // Fetch assigned collaborators on any task in this org
-    const collabRows = await db
+    // 2. Also fetch any upstream delegated tasks assigned to the caller
+    const assignedUpstreamRows = await db
       .select({
-        taskId: taskCollaborators.taskId,
-        userId: taskCollaborators.userId,
-        displayName: profiles.displayName,
-        email: profiles.email,
+        id: tasks.id,
+        title: tasks.title,
+        priority: tasks.priority,
+        completedAt: tasks.completedAt,
+        boardId: tasks.boardId,
+        boardName: boards.name,
+        columnId: tasks.columnId,
+        columnName: columns.name,
       })
-      .from(taskCollaborators)
-      .innerJoin(profiles, eq(profiles.userId, taskCollaborators.userId))
-      .innerJoin(tasks, eq(tasks.id, taskCollaborators.taskId))
-      .where(eq(tasks.orgId, orgId));
+      .from(tasks)
+      .innerJoin(boards, eq(boards.id, tasks.boardId))
+      .innerJoin(columns, eq(columns.id, tasks.columnId))
+      .innerJoin(taskCollaborators, eq(taskCollaborators.taskId, tasks.id))
+      .where(
+        and(
+          eq(taskCollaborators.userId, user.id),
+          tasks.orgId ? sql`${tasks.orgId} != ${orgId}` : sql`1=1`
+        )
+      )
+      .orderBy(desc(tasks.createdAt))
+      .limit(300);
+
+    const dedupedTaskMap = new Map<string, typeof orgTaskRows[0]>();
+    for (const t of [...orgTaskRows, ...assignedUpstreamRows]) {
+      if (!dedupedTaskMap.has(t.id)) {
+        dedupedTaskMap.set(t.id, t);
+      }
+    }
+    const taskRows = Array.from(dedupedTaskMap.values());
+    const allTaskIds = taskRows.map((t) => t.id);
+
+    // Fetch assigned sub-collaborators on any of these tasks
+    const collabRows = allTaskIds.length > 0
+      ? await db
+          .select({
+            taskId: taskCollaborators.taskId,
+            userId: taskCollaborators.userId,
+            displayName: profiles.displayName,
+            email: profiles.email,
+          })
+          .from(taskCollaborators)
+          .innerJoin(profiles, eq(profiles.userId, taskCollaborators.userId))
+          .where(
+            and(
+              inArray(taskCollaborators.taskId, allTaskIds),
+              sql`${taskCollaborators.userId} != ${user.id}`
+            )
+          )
+      : [];
 
     const collaboratorMap = new Map<string, { userId: string; displayName: string }>();
     for (const row of collabRows) {

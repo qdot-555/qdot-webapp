@@ -472,6 +472,7 @@ export function visibleAuthorsByAudience(ctx: ConversationViewerContext) {
   const candidates = new Set<string>([
     ...ctx.regularOrgMemberIds,
     ...ctx.customerUserIds,
+    ...ctx.allowedAuthorUserIds,
     ...ctx.inviterMap.keys(),
     ...ctx.inviterMap.values(),
   ]);

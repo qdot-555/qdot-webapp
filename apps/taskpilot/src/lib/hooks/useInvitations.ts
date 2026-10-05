@@ -41,6 +41,9 @@ export interface Invitation {
     email?: string;
     avatarUrl?: string;
   };
+  taskTitle?: string | null;
+  taskOrgName?: string | null;
+  redirectUrl?: string | null;
   organization?: InvitationOrganization | null;
   branches?: BranchAssignment[];
 }

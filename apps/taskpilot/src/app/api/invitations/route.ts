@@ -27,14 +27,12 @@ export async function GET(req: NextRequest) {
       .where(eq(profiles.userId, user.id))
       .limit(1);
 
-    if (!userProfile[0]) {
-      return NextResponse.json(
-        { ok: false, error: "User profile not found" },
-        { status: 404 }
-      );
+    const emailCandidate = userProfile[0]?.email || user.email;
+    if (!emailCandidate) {
+      return NextResponse.json({ ok: true, invitations: [] });
     }
 
-    const userEmail = userProfile[0].email.toLowerCase();
+    const userEmail = emailCandidate.toLowerCase().trim();
 
     const url = new URL(req.url);
     const statusFilter = url.searchParams.get("status");

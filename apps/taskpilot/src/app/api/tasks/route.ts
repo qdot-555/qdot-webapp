@@ -64,7 +64,7 @@ const CreateBody = z.object({
     .max(TASK_ASSIGNEES.maxPerTask)
     .optional()
     .default([]),
-  collaboratorUserIds: z.array(z.string().uuid()).max(1, "A task can have at most 1 collaborator").optional().default([]),
+  collaboratorUserIds: z.array(z.string().min(1).max(255)).max(1, "A task can have at most 1 collaborator").optional().default([]),
   customerIds: z.array(z.string().uuid()).max(50).optional().default([]),
   dueDate: z.string().optional().nullable(),
   originalEstimateMinutes: estimateMinutesSchema.optional().nullable(),
@@ -100,9 +100,8 @@ export async function POST(req: NextRequest) {
       recurrenceConfig,
     } = parsed;
 
-    // Collaborators are automatically included in the assignees list
     const uniqueAssigneeIds = [
-      ...new Set([...(assigneeUserIds ?? []), ...(collaboratorUserIds ?? [])]),
+      ...new Set(assigneeUserIds ?? []),
     ];
 
     const preparedDesc = prepareRichText(description, {
@@ -291,20 +290,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const allAssignedUserIds = Array.from(
+      new Set([...uniqueAssigneeIds, ...collaboratorUserIds])
+    ).filter((uid) => uid !== user.id);
+
     const notifRows: {
       recipientUserId: string;
       type: string;
       title: string;
-      body: null;
+      body: string | null;
       meta: { taskId: string; boardId: string };
       entityType: "task";
       entityId: string;
       recipientKind: "member" | "customer";
-    }[] = uniqueAssigneeIds.map((assigneeId) => ({
+    }[] = allAssignedUserIds.map((assigneeId) => ({
       recipientUserId: assigneeId,
-      type: "task_created",
-      title: `Task created: ${title}`,
-      body: null,
+      type: "task_assigned",
+      title: "Assigned to task",
+      body: `You have been assigned to collaborate on "${title}"`,
       meta: { taskId: task.id, boardId },
       entityType: "task" as const,
       entityId: task.id,

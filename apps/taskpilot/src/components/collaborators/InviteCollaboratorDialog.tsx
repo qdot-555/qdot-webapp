@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
 import { Mail, User, ShieldCheck } from "lucide-react";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
@@ -32,6 +33,7 @@ export function InviteCollaboratorDialog({
   taskId,
   onCollaboratorInvited,
 }: InviteCollaboratorDialogProps) {
+  const queryClient = useQueryClient();
   const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -65,12 +67,15 @@ export function InviteCollaboratorDialog({
           : `${cleanEmail} added as collaborator`
       );
 
+      await queryClient.invalidateQueries({ queryKey: ["collaborators"] });
+
       if (data.collaborator && data.collaborator.userId) {
         onCollaboratorInvited?.({
           userId: data.collaborator.userId,
           displayName: data.collaborator.displayName,
           email: data.collaborator.email,
           avatarUrl: data.collaborator.avatarUrl,
+          isPending: Boolean(data.collaborator.isPending),
         });
       }
 

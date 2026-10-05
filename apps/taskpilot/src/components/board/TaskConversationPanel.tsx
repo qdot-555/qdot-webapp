@@ -624,6 +624,7 @@ export function TaskConversationPanel({
                                 {m.edited ? " · edited" : ""}
                               </span>
                               {(() => {
+                                if (!mine) return null;
                                 const badge = getAudienceBadge(m.targetAudience);
                                 if (!badge) return null;
                                 return (

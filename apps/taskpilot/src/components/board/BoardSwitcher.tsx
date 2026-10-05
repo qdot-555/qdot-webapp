@@ -29,6 +29,7 @@ interface BoardSwitcherProps {
   currentBoardName: string;
   /** Opens the duplicate-board dialog (parent owns `DuplicateBoardDialog`). */
   onDuplicateBoard?: () => void;
+  canManageWorkflow?: boolean;
   className?: string;
 }
 
@@ -36,6 +37,7 @@ export function BoardSwitcher({
   currentBoardId,
   currentBoardName,
   onDuplicateBoard,
+  canManageWorkflow = true,
   className,
 }: BoardSwitcherProps) {
   const [open, setOpen] = useState(false);
@@ -193,34 +195,36 @@ export function BoardSwitcher({
                     );
                   })}
                 </div>
-                <div className="mt-2 border-t pt-2 space-y-1">
-                  {onDuplicateBoard ? (
+                {canManageWorkflow && (
+                  <div className="mt-2 border-t pt-2 space-y-1">
+                    {onDuplicateBoard ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="w-full justify-start text-muted-foreground hover:text-foreground"
+                        onClick={() => {
+                          setOpen(false);
+                          onDuplicateBoard();
+                        }}
+                      >
+                        <Copy className="h-4 w-4 mr-2" />
+                        Duplicate board
+                      </Button>
+                    ) : null}
                     <Button
                       variant="ghost"
                       size="sm"
                       className="w-full justify-start text-muted-foreground hover:text-foreground"
                       onClick={() => {
                         setOpen(false);
-                        onDuplicateBoard();
+                        setCreateOpen(true);
                       }}
                     >
-                      <Copy className="h-4 w-4 mr-2" />
-                      Duplicate board
+                      <Plus className="h-4 w-4 mr-2" />
+                      Create board
                     </Button>
-                  ) : null}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="w-full justify-start text-muted-foreground hover:text-foreground"
-                    onClick={() => {
-                      setOpen(false);
-                      setCreateOpen(true);
-                    }}
-                  >
-                    <Plus className="h-4 w-4 mr-2" />
-                    Create board
-                  </Button>
-                </div>
+                  </div>
+                )}
               </>
             )}
           </div>

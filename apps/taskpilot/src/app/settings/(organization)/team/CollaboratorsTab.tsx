@@ -32,6 +32,13 @@ import { staggerContainer, staggerItem } from "@/lib/animations";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { canManageCollaborators, OrgMembershipRole } from "@/lib/auth/roles";
 
 // ============================================================================
@@ -50,6 +57,7 @@ interface Collaborator {
   email: string;
   avatarUrl: string | null;
   phoneNumber?: string | null;
+  isPending?: boolean;
   tasks?: CollaboratorTask[];
   assignedTasks?: CollaboratorTask[];
 }
@@ -366,13 +374,22 @@ function ManageTaskDialog({
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-sm truncate">{collaborator.displayName}</span>
-                <Badge
-                  variant="secondary"
-                  className="text-[10px] px-1.5 py-0"
-                >
-                  <ShieldCheck className="mr-1 h-3 w-3" />
-                  Collaborator
-                </Badge>
+                {collaborator.isPending ? (
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] px-1.5 py-0 text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10 font-normal"
+                  >
+                    Pending
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="secondary"
+                    className="text-[10px] px-1.5 py-0"
+                  >
+                    <ShieldCheck className="mr-1 h-3 w-3" />
+                    Collaborator
+                  </Badge>
+                )}
               </div>
               <p className="text-xs text-muted-foreground truncate mt-0.5">{collaborator.email}</p>
             </div>
@@ -596,13 +613,22 @@ function CollaboratorRow({
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-sm truncate">{collaborator.displayName}</span>
-          <Badge
-            variant="secondary"
-            className="text-[10px] px-1.5 py-0"
-          >
-            <ShieldCheck className="mr-1 h-3 w-3" />
-            Collaborator
-          </Badge>
+          {collaborator.isPending ? (
+            <Badge
+              variant="outline"
+              className="text-[10px] px-1.5 py-0 text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10 font-normal"
+            >
+              Pending
+            </Badge>
+          ) : (
+            <Badge
+              variant="secondary"
+              className="text-[10px] px-1.5 py-0"
+            >
+              <ShieldCheck className="mr-1 h-3 w-3" />
+              Collaborator
+            </Badge>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -674,6 +700,7 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
   const queryClient = useQueryClient();
   const [removing, setRemoving] = useState(false);
   const [toRemove, setToRemove] = useState<Collaborator | null>(null);
+  const [replacementUserId, setReplacementUserId] = useState<string>("none");
   const [toManageTask, setToManageTask] = useState<Collaborator | null>(null);
   const [showInvite, setShowInvite] = useState(false);
 
@@ -701,39 +728,78 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
     if (!toRemove) return;
     setRemoving(true);
     try {
-      // 1. Unassign from all tasks first while still a member
-      const unassign = await fetch(
-        `/api/organizations/${orgId}/collaborators/${toRemove.userId}/assign-task`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ taskIds: [] }),
+      const assignedTasks = toRemove.tasks ?? toRemove.assignedTasks ?? [];
+      const assignedTaskIds = assignedTasks.map((t) => t.taskId);
+
+      // 1. If user selected a replacement collaborator, transfer the assigned tasks
+      if (replacementUserId && replacementUserId !== "none" && assignedTaskIds.length > 0) {
+        const replacementCollab = collaborators?.find((c) => c.userId === replacementUserId);
+        const replacementExisting = (
+          replacementCollab?.tasks ?? replacementCollab?.assignedTasks ?? []
+        ).map((t) => t.taskId);
+        const mergedTaskIds = [...new Set([...replacementExisting, ...assignedTaskIds])];
+
+        const reassignRes = await fetch(
+          `/api/organizations/${orgId}/collaborators/${replacementUserId}/assign-task`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ taskIds: mergedTaskIds }),
+          }
+        );
+        const reassignData = await reassignRes.json().catch(() => ({}));
+        if (!reassignRes.ok || !reassignData.ok) {
+          throw new Error(reassignData.error || "Failed to reassign tasks to the replacement collaborator");
         }
-      );
-      if (!unassign.ok) {
-        const unassignData = await unassign.json().catch(() => ({}));
-        throw new Error(unassignData.error || "Could not unassign tasks");
       }
 
-      // 2. Delete the membership
-      if (toRemove.membershipId) {
+      // 2. Remove / revoke the collaborator
+      if (toRemove.isPending) {
+        // Pending invitation: revoke directly
         const res = await fetch(
-          `/api/organizations/${orgId}/members/${toRemove.membershipId}`,
+          `/api/organizations/${orgId}/invitations/${toRemove.userId}`,
+          { method: "DELETE" }
+        );
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || "Failed to cancel invitation");
+      } else {
+        // Active collaborator: call unified deletion endpoint
+        const res = await fetch(
+          `/api/organizations/${orgId}/collaborators/${toRemove.userId}`,
           { method: "DELETE" }
         );
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || "Failed to remove collaborator");
       }
 
-      toast.success(`${toRemove.displayName} has been removed as a collaborator`);
+      if (replacementUserId && replacementUserId !== "none" && assignedTaskIds.length > 0) {
+        const replacementName =
+          collaborators?.find((c) => c.userId === replacementUserId)?.displayName || "collaborator";
+        toast.success(
+          `${toRemove.displayName} removed. ${assignedTaskIds.length} task${
+            assignedTaskIds.length !== 1 ? "s" : ""
+          } reassigned to ${replacementName}.`
+        );
+      } else {
+        toast.success(`${toRemove.displayName} has been removed`);
+      }
+
       await invalidate();
       setToRemove(null);
+      setReplacementUserId("none");
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "Failed to remove collaborator");
     } finally {
       setRemoving(false);
     }
   };
+
+  const removeAssignedTasks = toRemove
+    ? toRemove.tasks ?? toRemove.assignedTasks ?? []
+    : [];
+  const otherCollaborators = (collaborators ?? []).filter(
+    (c) => c.userId !== toRemove?.userId
+  );
 
   if (isLoading) {
     return (
@@ -815,7 +881,10 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
               key={c.userId}
               collaborator={c}
               onManageTasks={setToManageTask}
-              onRemove={setToRemove}
+              onRemove={(collab) => {
+                setReplacementUserId("none");
+                setToRemove(collab);
+              }}
             />
           ))}
         </motion.div>
@@ -842,9 +911,17 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
         }}
       />
 
-      {/* Remove Confirmation Dialog */}
-      <Dialog open={!!toRemove} onOpenChange={(open) => !open && setToRemove(null)}>
-        <DialogContent className="sm:max-w-[420px]">
+      {/* Remove Confirmation Dialog with optional task reassignment */}
+      <Dialog
+        open={!!toRemove}
+        onOpenChange={(open) => {
+          if (!open) {
+            setToRemove(null);
+            setReplacementUserId("none");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-[460px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Trash2 className="h-5 w-5 text-destructive" />
@@ -854,23 +931,78 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
               Are you sure you want to remove{" "}
               <span className="font-semibold text-foreground">{toRemove?.displayName}</span>{" "}
               as a collaborator?
-              {toRemove && (toRemove.tasks ?? toRemove.assignedTasks ?? []).length > 0 ? (
-                <span className="block mt-2 text-muted-foreground text-xs">
-                  They are currently assigned to{" "}
-                  <span className="font-medium text-foreground">
-                    {(toRemove.tasks ?? toRemove.assignedTasks ?? []).length} task{(toRemove.tasks ?? toRemove.assignedTasks ?? []).length !== 1 ? "s" : ""}
-                  </span>.
-                  They will lose access to these tasks immediately.
-                </span>
-              ) : null}
             </DialogDescription>
           </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            {removeAssignedTasks.length > 0 ? (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2 text-xs">
+                <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-semibold">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>
+                    Currently assigned to {removeAssignedTasks.length} task{removeAssignedTasks.length !== 1 ? "s" : ""}:
+                  </span>
+                </div>
+                <ul className="pl-6 list-disc space-y-0.5 text-muted-foreground">
+                  {removeAssignedTasks.slice(0, 3).map((t) => (
+                    <li key={t.taskId} className="truncate font-medium text-foreground">
+                      {t.taskTitle}
+                    </li>
+                  ))}
+                  {removeAssignedTasks.length > 3 ? (
+                    <li className="italic text-muted-foreground">
+                      +{removeAssignedTasks.length - 3} more task{removeAssignedTasks.length - 3 !== 1 ? "s" : ""}
+                    </li>
+                  ) : null}
+                </ul>
+              </div>
+            ) : null}
+
+            {/* Optional Reassign Selector */}
+            {removeAssignedTasks.length > 0 ? (
+              <div className="space-y-2 pt-1">
+                <Label htmlFor="reassign-collaborator-select" className="text-xs font-semibold text-foreground">
+                  Reassign tasks to another collaborator (Optional)
+                </Label>
+                <Select
+                  value={replacementUserId}
+                  onValueChange={setReplacementUserId}
+                  disabled={removing}
+                >
+                  <SelectTrigger id="reassign-collaborator-select" className="text-xs h-9">
+                    <SelectValue placeholder="Select a collaborator" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none" className="text-xs">
+                      None (Unassign tasks)
+                    </SelectItem>
+                    {otherCollaborators.map((c) => (
+                      <SelectItem key={c.userId} value={c.userId} className="text-xs">
+                        {c.displayName} {c.isPending ? "(Pending)" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  {replacementUserId !== "none"
+                    ? `Tasks will be transferred to ${
+                        otherCollaborators.find((c) => c.userId === replacementUserId)?.displayName || "the selected collaborator"
+                      } upon removal.`
+                    : "Tasks will become unassigned from this collaborator."}
+                </p>
+              </div>
+            ) : null}
+          </div>
+
           <DialogFooter className="gap-2 sm:gap-0">
             <Button
               type="button"
               variant="outline"
               disabled={removing}
-              onClick={() => setToRemove(null)}
+              onClick={() => {
+                setToRemove(null);
+                setReplacementUserId("none");
+              }}
             >
               Cancel
             </Button>
@@ -885,6 +1017,8 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
                   <LoadingSpinner size="sm" className="mr-2" />
                   Removing…
                 </>
+              ) : replacementUserId !== "none" && removeAssignedTasks.length > 0 ? (
+                "Reassign & Remove"
               ) : (
                 "Remove collaborator"
               )}
