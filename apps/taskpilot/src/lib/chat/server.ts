@@ -1,34 +1,67 @@
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import {
   customers,
   memberships,
   notifications,
   orgChatMessages,
+  orgChatMessageReceipts,
   orgChatParticipants,
+  orgChatPresence,
   orgChatThreads,
   profiles,
 } from "@/db/schema";
+import { createNotifications } from "@/lib/notifications/create";
 
-import type { ChatKind, InboxThread, ParticipantKind } from "./types";
+import type {
+  ChatKind,
+  InboxThread,
+  MessageDelivery,
+  ParticipantKind,
+} from "./types";
 import {
+  CHAT_NOTIFICATION_BODY,
+  CHAT_NOTIFICATION_REDACTED,
+  DELETED_MESSAGE_LABEL,
+  PRESENCE_TTL_MS,
+  aggregateMessageDelivery,
+  deliveryFromEligibleReceiptRows,
+  intersectIds,
   MAX_MESSAGE_BODY,
   MAX_MESSAGES_PAGE,
+  MAX_RECEIPT_IDS,
   MAX_THREADS,
   canCreateThreads,
-  chatNotificationHref,
+  chronologicalPage,
   dmPairKey,
   isUnreadThread,
+  tombstoneBody,
 } from "./rules";
 
-export type { ChatKind, InboxThread, ParticipantKind };
+export type { ChatKind, InboxThread, MessageDelivery, ParticipantKind };
 export {
   MAX_MESSAGE_BODY,
   MAX_MESSAGES_PAGE,
+  MAX_RECEIPT_IDS,
   MAX_THREADS,
   canCreateThreads,
   dmPairKey,
 };
+
+export class ChatError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ChatError";
+    this.status = status;
+  }
+}
+
+export type ThreadAccess =
+  | { status: "ok"; thread: typeof orgChatThreads.$inferSelect; archived: boolean }
+  | { status: "missing" }
+  | { status: "hidden" }
+  | { status: "revoked" };
 
 export async function getOrgMembership(
   userId: string,
@@ -59,32 +92,82 @@ export async function listPortalCustomerOrgs(userId: string) {
     .where(and(eq(customers.userId, userId), isNull(customers.removedAt)));
 }
 
-export async function isParticipant(
+async function isEligibleParticipant(opts: {
+  userId: string;
+  orgId: string;
+  participantKind: string;
+  customerId: string | null;
+}): Promise<boolean> {
+  if (opts.participantKind === "customer") {
+    if (!opts.customerId) return false;
+    const [row] = await db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.id, opts.customerId),
+          eq(customers.orgId, opts.orgId),
+          eq(customers.userId, opts.userId),
+          isNull(customers.removedAt)
+        )
+      )
+      .limit(1);
+    return !!row;
+  }
+  const membership = await getOrgMembership(opts.userId, opts.orgId);
+  return !!membership;
+}
+
+export async function resolveThreadAccess(
   threadId: string,
   userId: string
-): Promise<boolean> {
+): Promise<ThreadAccess> {
   const [row] = await db
-    .select({ id: orgChatParticipants.id })
-    .from(orgChatParticipants)
-    .where(
+    .select({
+      thread: orgChatThreads,
+      hiddenAt: orgChatParticipants.hiddenAt,
+      archivedAt: orgChatParticipants.archivedAt,
+      participantKind: orgChatParticipants.participantKind,
+      customerId: orgChatParticipants.customerId,
+    })
+    .from(orgChatThreads)
+    .innerJoin(
+      orgChatParticipants,
       and(
-        eq(orgChatParticipants.threadId, threadId),
+        eq(orgChatParticipants.threadId, orgChatThreads.id),
         eq(orgChatParticipants.userId, userId)
       )
     )
-    .limit(1);
-  return !!row;
-}
-
-export async function getThreadForUser(threadId: string, userId: string) {
-  const [thread] = await db
-    .select()
-    .from(orgChatThreads)
     .where(eq(orgChatThreads.id, threadId))
     .limit(1);
-  if (!thread) return null;
-  if (!(await isParticipant(threadId, userId))) return null;
-  return thread;
+
+  if (!row) return { status: "missing" };
+  if (row.hiddenAt) return { status: "hidden" };
+
+  const eligible = await isEligibleParticipant({
+    userId,
+    orgId: row.thread.orgId,
+    participantKind: row.participantKind,
+    customerId: row.customerId,
+  });
+  if (!eligible) return { status: "revoked" };
+  return {
+    status: "ok",
+    thread: row.thread,
+    archived: !!row.archivedAt,
+  };
+}
+
+/** GET-by-id: hidden / missing / revoked all look like 404. */
+export async function getThreadForUser(threadId: string, userId: string) {
+  const access = await resolveThreadAccess(threadId, userId);
+  return access.status === "ok" ? access.thread : null;
+}
+
+export async function getThreadForSend(threadId: string, userId: string) {
+  const access = await resolveThreadAccess(threadId, userId);
+  if (access.status === "ok") return { ok: true as const, thread: access.thread };
+  return { ok: false as const, status: 404 as const };
 }
 
 async function loadParticipants(threadIds: string[]) {
@@ -106,33 +189,120 @@ async function loadParticipants(threadIds: string[]) {
 
 export async function listInboxForUser(
   userId: string,
-  opts?: { orgId?: string; kind?: ChatKind }
+  opts?: {
+    orgId?: string;
+    kind?: ChatKind;
+    archived?: boolean;
+    portalOrgIds?: string[];
+  }
 ): Promise<InboxThread[]> {
-  const myParts = await db
+  const staffOrgId =
+    opts?.orgId && !opts?.portalOrgIds ? opts.orgId : undefined;
+
+  // Staff org-scoped inbox: one membership check up front (skip portal lookup).
+  if (staffOrgId) {
+    const membership = await getOrgMembership(userId, staffOrgId);
+    if (!membership) return [];
+  }
+
+  const conditions = [
+    eq(orgChatParticipants.userId, userId),
+    isNull(orgChatParticipants.hiddenAt),
+    opts?.archived
+      ? isNotNull(orgChatParticipants.archivedAt)
+      : isNull(orgChatParticipants.archivedAt),
+  ];
+  if (staffOrgId) conditions.push(eq(orgChatThreads.orgId, staffOrgId));
+  if (opts?.kind) conditions.push(eq(orgChatThreads.kind, opts.kind));
+  if (opts?.portalOrgIds) {
+    if (opts.portalOrgIds.length === 0) return [];
+    conditions.push(inArray(orgChatThreads.orgId, opts.portalOrgIds));
+  }
+
+  const rows = await db
     .select({
-      threadId: orgChatParticipants.threadId,
+      id: orgChatThreads.id,
+      orgId: orgChatThreads.orgId,
+      kind: orgChatThreads.kind,
+      title: orgChatThreads.title,
+      lastMessageAt: orgChatThreads.lastMessageAt,
+      updatedAt: orgChatThreads.updatedAt,
       lastReadAt: orgChatParticipants.lastReadAt,
+      archivedAt: orgChatParticipants.archivedAt,
+      myKind: orgChatParticipants.participantKind,
+      myCustomerId: orgChatParticipants.customerId,
     })
     .from(orgChatParticipants)
-    .where(eq(orgChatParticipants.userId, userId));
-
-  if (myParts.length === 0) return [];
-
-  const threadIds = myParts.map((p) => p.threadId);
-  const readMap = new Map(myParts.map((p) => [p.threadId, p.lastReadAt]));
-
-  const conditions = [inArray(orgChatThreads.id, threadIds)];
-  if (opts?.orgId) conditions.push(eq(orgChatThreads.orgId, opts.orgId));
-  if (opts?.kind) conditions.push(eq(orgChatThreads.kind, opts.kind));
-
-  const threads = await db
-    .select()
-    .from(orgChatThreads)
+    .innerJoin(
+      orgChatThreads,
+      eq(orgChatThreads.id, orgChatParticipants.threadId)
+    )
     .where(and(...conditions))
     .orderBy(desc(orgChatThreads.lastMessageAt), desc(orgChatThreads.updatedAt))
     .limit(MAX_THREADS);
 
-  const parts = await loadParticipants(threads.map((t) => t.id));
+  if (rows.length === 0) return [];
+
+  const needsPortalCheck = rows.some((r) => r.myKind === "customer");
+  const needsMemberOrgs =
+    !staffOrgId &&
+    !opts?.portalOrgIds &&
+    rows.some((r) => r.myKind === "member");
+
+  const [portalCustomers, memberOrgs] = await Promise.all([
+    needsPortalCheck ? listPortalCustomerOrgs(userId) : Promise.resolve([]),
+    needsMemberOrgs
+      ? db
+          .select({ orgId: memberships.orgId })
+          .from(memberships)
+          .where(
+            and(eq(memberships.userId, userId), eq(memberships.status, "active"))
+          )
+      : Promise.resolve([] as { orgId: string }[]),
+  ]);
+  const linkedCustomerIds = new Set(
+    opts?.portalOrgIds
+      ? portalCustomers
+          .filter((c) => opts.portalOrgIds!.includes(c.orgId))
+          .map((c) => c.customerId)
+      : portalCustomers.map((c) => c.customerId)
+  );
+  const memberOrgSet = new Set(memberOrgs.map((r) => r.orgId));
+
+  // Portal mode already scoped orgs; still require a live customer link.
+  // Staff org mode: membership already verified — keep member rows.
+  const visible = rows.filter((r) => {
+    if (r.myKind === "customer") {
+      return !!r.myCustomerId && linkedCustomerIds.has(r.myCustomerId);
+    }
+    if (staffOrgId) return true;
+    if (opts?.portalOrgIds) return false;
+    return memberOrgSet.has(r.orgId);
+  });
+
+  if (visible.length === 0) return [];
+
+  const threadIds = visible.map((t) => t.id);
+  const [parts, previewResult] = await Promise.all([
+    loadParticipants(threadIds),
+    db.execute<{
+      thread_id: string;
+      body: string;
+      deleted_at: Date | string | null;
+    }>(sql`
+      SELECT DISTINCT ON (thread_id)
+        thread_id,
+        body,
+        deleted_at
+      FROM org_chat_messages
+      WHERE thread_id IN (${sql.join(
+        threadIds.map((id) => sql`${id}::uuid`),
+        sql`, `
+      )})
+      ORDER BY thread_id, created_at DESC, id DESC
+    `),
+  ]);
+
   const partsByThread = new Map<string, typeof parts>();
   for (const p of parts) {
     const list = partsByThread.get(p.threadId) ?? [];
@@ -140,30 +310,24 @@ export async function listInboxForUser(
     partsByThread.set(p.threadId, list);
   }
 
-  // Last message preview per thread (simple fetch of recent messages)
+  const previewList = (
+    Array.isArray(previewResult)
+      ? previewResult
+      : ((previewResult as { rows?: unknown }).rows ?? [])
+  ) as Array<{
+    thread_id: string;
+    body: string;
+    deleted_at: Date | string | null;
+  }>;
   const previews = new Map<string, string>();
-  if (threads.length > 0) {
-    const recent = await db
-      .select({
-        threadId: orgChatMessages.threadId,
-        body: orgChatMessages.body,
-        createdAt: orgChatMessages.createdAt,
-      })
-      .from(orgChatMessages)
-      .where(inArray(orgChatMessages.threadId, threads.map((t) => t.id)))
-      .orderBy(desc(orgChatMessages.createdAt))
-      .limit(threads.length * 3);
-
-    for (const row of recent) {
-      if (!previews.has(row.threadId)) {
-        previews.set(row.threadId, row.body);
-      }
-    }
+  for (const row of previewList) {
+    previews.set(
+      row.thread_id,
+      row.deleted_at ? DELETED_MESSAGE_LABEL : row.body
+    );
   }
 
-  return threads.map((t) => {
-    const lastRead = readMap.get(t.id);
-    const unread = isUnreadThread(t.lastMessageAt, lastRead);
+  return visible.map((t) => {
     const plist = partsByThread.get(t.id) ?? [];
     return {
       id: t.id,
@@ -172,8 +336,9 @@ export async function listInboxForUser(
       title: t.title,
       lastMessageAt: t.lastMessageAt?.toISOString() ?? null,
       updatedAt: t.updatedAt.toISOString(),
-      unread,
+      unread: isUnreadThread(t.lastMessageAt, t.lastReadAt),
       preview: previews.get(t.id) ?? null,
+      archived: !!t.archivedAt,
       participants: plist.map((p) => ({
         userId: p.userId,
         participantKind: p.participantKind as ParticipantKind,
@@ -183,6 +348,22 @@ export async function listInboxForUser(
       })),
     };
   });
+}
+
+async function restoreVisibleForUser(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db,
+  threadId: string,
+  userId: string
+) {
+  await tx
+    .update(orgChatParticipants)
+    .set({ hiddenAt: null })
+    .where(
+      and(
+        eq(orgChatParticipants.threadId, threadId),
+        eq(orgChatParticipants.userId, userId)
+      )
+    );
 }
 
 export async function findOrCreateDm(
@@ -202,7 +383,10 @@ export async function findOrCreateDm(
       and(eq(orgChatThreads.orgId, orgId), eq(orgChatThreads.dmPairKey, key))
     )
     .limit(1);
-  if (existing) return existing;
+  if (existing) {
+    await restoreVisibleForUser(db, existing.id, creatorUserId);
+    return existing;
+  }
 
   try {
     return await db.transaction(async (tx) => {
@@ -238,7 +422,10 @@ export async function findOrCreateDm(
         and(eq(orgChatThreads.orgId, orgId), eq(orgChatThreads.dmPairKey, key))
       )
       .limit(1);
-    if (again) return again;
+    if (again) {
+      await restoreVisibleForUser(db, again.id, creatorUserId);
+      return again;
+    }
     throw new ChatError("Could not create DM", 500);
   }
 }
@@ -307,8 +494,78 @@ export async function createCustomerThread(
 
   const members = Array.from(new Set([creatorUserId, ...memberUserIds]));
 
-  return db.transaction(async (tx) => {
-    const [existing] = await tx
+  const attachExisting = async (
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    existing: typeof orgChatThreads.$inferSelect
+  ) => {
+    await tx
+      .insert(orgChatParticipants)
+      .values({
+        threadId: existing.id,
+        userId: creatorUserId,
+        participantKind: "member",
+      })
+      .onConflictDoNothing({
+        target: [orgChatParticipants.threadId, orgChatParticipants.userId],
+      });
+    await restoreVisibleForUser(tx, existing.id, creatorUserId);
+    return existing;
+  };
+
+  try {
+    return await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({
+          id: orgChatThreads.id,
+          orgId: orgChatThreads.orgId,
+          kind: orgChatThreads.kind,
+          title: orgChatThreads.title,
+          dmPairKey: orgChatThreads.dmPairKey,
+          createdByUserId: orgChatThreads.createdByUserId,
+          createdAt: orgChatThreads.createdAt,
+          updatedAt: orgChatThreads.updatedAt,
+          lastMessageAt: orgChatThreads.lastMessageAt,
+        })
+        .from(orgChatParticipants)
+        .innerJoin(orgChatThreads, eq(orgChatParticipants.threadId, orgChatThreads.id))
+        .where(
+          and(
+            eq(orgChatThreads.orgId, orgId),
+            eq(orgChatThreads.kind, "customer"),
+            eq(orgChatParticipants.customerId, customerId)
+          )
+        )
+        .limit(1);
+
+      if (existing) return attachExisting(tx, existing);
+
+      const [thread] = await tx
+        .insert(orgChatThreads)
+        .values({
+          orgId,
+          kind: "customer",
+          title: customer.customerName,
+          createdByUserId: creatorUserId,
+        })
+        .returning();
+
+      await tx.insert(orgChatParticipants).values([
+        ...members.map((userId) => ({
+          threadId: thread.id,
+          userId,
+          participantKind: "member" as const,
+        })),
+        {
+          threadId: thread.id,
+          userId: customer.userId!,
+          participantKind: "customer" as const,
+          customerId: customer.id,
+        },
+      ]);
+      return thread;
+    });
+  } catch {
+    const [again] = await db
       .select({
         id: orgChatThreads.id,
         orgId: orgChatThreads.orgId,
@@ -330,106 +587,288 @@ export async function createCustomerThread(
         )
       )
       .limit(1);
-
-    if (existing) {
-      await tx
-        .insert(orgChatParticipants)
-        .values({
-          threadId: existing.id,
-          userId: creatorUserId,
-          participantKind: "member",
-        })
-        .onConflictDoNothing({
-          target: [orgChatParticipants.threadId, orgChatParticipants.userId],
-        });
-      return existing;
+    if (again) {
+      await restoreVisibleForUser(db, again.id, creatorUserId);
+      return again;
     }
-    const [thread] = await tx
-      .insert(orgChatThreads)
-      .values({
-        orgId,
-        kind: "customer",
-        title: customer.customerName,
-        createdByUserId: creatorUserId,
-      })
-      .returning();
-
-    await tx.insert(orgChatParticipants).values([
-      ...members.map((userId) => ({
-        threadId: thread.id,
-        userId,
-        participantKind: "member" as const,
-      })),
-      {
-        threadId: thread.id,
-        userId: customer.userId!,
-        participantKind: "customer" as const,
-        customerId: customer.id,
-      },
-    ]);
-    return thread;
-  });
+    throw new ChatError("Could not start customer chat", 500);
+  }
 }
 
-export async function listMessages(threadId: string, before?: string) {
-  let rows;
-  if (before) {
-    const [anchor] = await db
-      .select()
-      .from(orgChatMessages)
-      .where(eq(orgChatMessages.id, before))
-      .limit(1);
-    if (anchor) {
-      rows = await db
-        .select({
-          id: orgChatMessages.id,
-          threadId: orgChatMessages.threadId,
-          authorUserId: orgChatMessages.authorUserId,
-          body: orgChatMessages.body,
-          createdAt: orgChatMessages.createdAt,
-          displayName: profiles.displayName,
-          avatarUrl: profiles.avatarUrl,
-        })
+const messageSelect = {
+  id: orgChatMessages.id,
+  threadId: orgChatMessages.threadId,
+  authorUserId: orgChatMessages.authorUserId,
+  body: orgChatMessages.body,
+  createdAt: orgChatMessages.createdAt,
+  deletedAt: orgChatMessages.deletedAt,
+  displayName: profiles.displayName,
+  avatarUrl: profiles.avatarUrl,
+};
+
+export type ListMessagesOpts = {
+  before?: string;
+  viewerId?: string;
+  /** Own-message ids outside the page that still need delivery ticks. */
+  extraMessageIds?: string[];
+  /** Any held message ids to refresh body/deletedAt (tombstones outside newest page). */
+  hydrateIds?: string[];
+};
+
+async function touchThreadUpdatedAt(threadId: string) {
+  await db
+    .update(orgChatThreads)
+    .set({ updatedAt: new Date() })
+    .where(eq(orgChatThreads.id, threadId));
+}
+
+/** Peer user ids still eligible to count toward delivery / read ticks. */
+async function listEligiblePeerUserIds(
+  threadId: string,
+  excludeUserId: string
+): Promise<Set<string>> {
+  const [thread] = await db
+    .select({ orgId: orgChatThreads.orgId })
+    .from(orgChatThreads)
+    .where(eq(orgChatThreads.id, threadId))
+    .limit(1);
+  if (!thread) return new Set();
+
+  const peers = await db
+    .select({
+      userId: orgChatParticipants.userId,
+      participantKind: orgChatParticipants.participantKind,
+      customerId: orgChatParticipants.customerId,
+    })
+    .from(orgChatParticipants)
+    .where(
+      and(
+        eq(orgChatParticipants.threadId, threadId),
+        ne(orgChatParticipants.userId, excludeUserId)
+      )
+    );
+
+  const eligible = new Set<string>();
+  await Promise.all(
+    peers.map(async (p) => {
+      const ok = await isEligibleParticipant({
+        userId: p.userId,
+        orgId: thread.orgId,
+        participantKind: p.participantKind,
+        customerId: p.customerId,
+      });
+      if (ok) eligible.add(p.userId);
+    })
+  );
+  return eligible;
+}
+
+/**
+ * Resolve delivery for viewer-authored message ids in a thread.
+ * Extra ids are filtered to this thread + author=viewer (max {@link MAX_RECEIPT_IDS}).
+ * Revoked peers do not block read ticks.
+ */
+async function deliveriesForOwnMessages(
+  threadId: string,
+  viewerId: string,
+  pageOwnIds: string[],
+  extraMessageIds?: string[]
+): Promise<{
+  deliveryByMessage: Map<string, MessageDelivery>;
+  extraDeliveries: Record<string, MessageDelivery | null>;
+}> {
+  const pageOwn = new Set(pageOwnIds);
+  const enrichIds = new Set(pageOwnIds);
+
+  if (extraMessageIds?.length) {
+    const candidates = [
+      ...new Set(
+        extraMessageIds.filter(
+          (id) => typeof id === "string" && id.length > 0 && !pageOwn.has(id)
+        )
+      ),
+    ].slice(0, MAX_RECEIPT_IDS);
+    if (candidates.length > 0) {
+      const owned = await db
+        .select({ id: orgChatMessages.id })
         .from(orgChatMessages)
-        .leftJoin(profiles, eq(profiles.userId, orgChatMessages.authorUserId))
         .where(
           and(
             eq(orgChatMessages.threadId, threadId),
-            sql`${orgChatMessages.createdAt} < ${anchor.createdAt}`
+            eq(orgChatMessages.authorUserId, viewerId),
+            inArray(orgChatMessages.id, candidates)
+          )
+        );
+      for (const row of owned) enrichIds.add(row.id);
+    }
+  }
+
+  const deliveryByMessage = new Map<string, MessageDelivery>();
+  if (enrichIds.size === 0) {
+    return { deliveryByMessage, extraDeliveries: {} };
+  }
+
+  const ids = [...enrichIds];
+  const [receipts, eligiblePeers] = await Promise.all([
+    db
+      .select({
+        messageId: orgChatMessageReceipts.messageId,
+        userId: orgChatMessageReceipts.userId,
+        deliveredAt: orgChatMessageReceipts.deliveredAt,
+        readAt: orgChatMessageReceipts.readAt,
+      })
+      .from(orgChatMessageReceipts)
+      .where(inArray(orgChatMessageReceipts.messageId, ids)),
+    listEligiblePeerUserIds(threadId, viewerId),
+  ]);
+
+  const byMessage = new Map<string, typeof receipts>();
+  for (const r of receipts) {
+    const list = byMessage.get(r.messageId) ?? [];
+    list.push(r);
+    byMessage.set(r.messageId, list);
+  }
+  for (const id of ids) {
+    const delivery = deliveryFromEligibleReceiptRows(
+      byMessage.get(id) ?? [],
+      eligiblePeers
+    );
+    if (delivery) deliveryByMessage.set(id, delivery);
+  }
+
+  const extraDeliveries: Record<string, MessageDelivery | null> = {};
+  for (const id of ids) {
+    if (pageOwn.has(id)) continue;
+    extraDeliveries[id] = deliveryByMessage.get(id) ?? null;
+  }
+
+  return { deliveryByMessage, extraDeliveries };
+}
+
+/** Refresh body/deletedAt for held ids outside the newest page (peer tombstones). */
+async function hydrateHeldMessages(
+  threadId: string,
+  hydrateIds: string[] | undefined
+): Promise<Record<string, { body: string; deletedAt: string | null }>> {
+  if (!hydrateIds?.length) return {};
+  const ids = [
+    ...new Set(hydrateIds.filter((id) => typeof id === "string" && id.length > 0)),
+  ].slice(0, MAX_RECEIPT_IDS);
+  if (ids.length === 0) return {};
+
+  const rows = await db
+    .select({
+      id: orgChatMessages.id,
+      body: orgChatMessages.body,
+      deletedAt: orgChatMessages.deletedAt,
+    })
+    .from(orgChatMessages)
+    .where(
+      and(
+        eq(orgChatMessages.threadId, threadId),
+        inArray(orgChatMessages.id, ids)
+      )
+    );
+
+  const out: Record<string, { body: string; deletedAt: string | null }> = {};
+  for (const r of rows) {
+    out[r.id] = {
+      body: tombstoneBody(r.deletedAt, r.body),
+      deletedAt: r.deletedAt?.toISOString() ?? null,
+    };
+  }
+  return out;
+}
+
+export async function listMessages(
+  threadId: string,
+  opts?: ListMessagesOpts
+) {
+  const before = opts?.before;
+  const viewerId = opts?.viewerId;
+  const base = db
+    .select(messageSelect)
+    .from(orgChatMessages)
+    .leftJoin(profiles, eq(profiles.userId, orgChatMessages.authorUserId));
+
+  let newestFirst;
+  if (before) {
+    const [anchor] = await db
+      .select({
+        id: orgChatMessages.id,
+        threadId: orgChatMessages.threadId,
+        createdAt: orgChatMessages.createdAt,
+      })
+      .from(orgChatMessages)
+      .where(eq(orgChatMessages.id, before))
+      .limit(1);
+
+    if (anchor && anchor.threadId === threadId) {
+      newestFirst = await base
+        .where(
+          and(
+            eq(orgChatMessages.threadId, threadId),
+            or(
+              lt(orgChatMessages.createdAt, anchor.createdAt),
+              and(
+                eq(orgChatMessages.createdAt, anchor.createdAt),
+                lt(orgChatMessages.id, anchor.id)
+              )
+            )
           )
         )
-        .orderBy(asc(orgChatMessages.createdAt), asc(orgChatMessages.id))
+        .orderBy(desc(orgChatMessages.createdAt), desc(orgChatMessages.id))
         .limit(MAX_MESSAGES_PAGE);
     }
   }
 
-  if (!rows) {
-    rows = await db
-      .select({
-        id: orgChatMessages.id,
-        threadId: orgChatMessages.threadId,
-        authorUserId: orgChatMessages.authorUserId,
-        body: orgChatMessages.body,
-        createdAt: orgChatMessages.createdAt,
-        displayName: profiles.displayName,
-        avatarUrl: profiles.avatarUrl,
-      })
-      .from(orgChatMessages)
-      .leftJoin(profiles, eq(profiles.userId, orgChatMessages.authorUserId))
+  if (!newestFirst) {
+    newestFirst = await base
       .where(eq(orgChatMessages.threadId, threadId))
-      .orderBy(asc(orgChatMessages.createdAt), asc(orgChatMessages.id))
+      .orderBy(desc(orgChatMessages.createdAt), desc(orgChatMessages.id))
       .limit(MAX_MESSAGES_PAGE);
   }
 
-  return rows.map((r) => ({
-    id: r.id,
-    threadId: r.threadId,
-    authorUserId: r.authorUserId,
-    body: r.body,
-    createdAt: r.createdAt.toISOString(),
-    displayName: r.displayName,
-    avatarUrl: r.avatarUrl,
-  }));
+  const rows = chronologicalPage(newestFirst);
+  const pageOwnIds = viewerId
+    ? rows.filter((r) => r.authorUserId === viewerId).map((r) => r.id)
+    : [];
+
+  const pageIds = new Set(rows.map((r) => r.id));
+  const hydrateOnly = (opts?.hydrateIds ?? []).filter((id) => !pageIds.has(id));
+
+  const [{ deliveryByMessage, extraDeliveries }, hydrations] =
+    await Promise.all([
+      viewerId
+        ? deliveriesForOwnMessages(
+            threadId,
+            viewerId,
+            pageOwnIds,
+            opts?.extraMessageIds
+          )
+        : Promise.resolve({
+            deliveryByMessage: new Map<string, MessageDelivery>(),
+            extraDeliveries: {} as Record<string, MessageDelivery | null>,
+          }),
+      hydrateHeldMessages(threadId, hydrateOnly),
+    ]);
+
+  return {
+    messages: rows.map((r) => ({
+      id: r.id,
+      threadId: r.threadId,
+      authorUserId: r.authorUserId,
+      body: tombstoneBody(r.deletedAt, r.body),
+      createdAt: r.createdAt.toISOString(),
+      deletedAt: r.deletedAt?.toISOString() ?? null,
+      displayName: r.displayName,
+      avatarUrl: r.avatarUrl,
+      delivery: deliveryByMessage.get(r.id) ?? null,
+    })),
+    hasMore: newestFirst.length === MAX_MESSAGES_PAGE,
+    deliveries: extraDeliveries,
+    hydrations,
+  };
 }
 
 export async function postMessage(
@@ -443,47 +882,112 @@ export async function postMessage(
     throw new ChatError("Message is too long", 400);
   }
 
-  const [message] = await db
-    .insert(orgChatMessages)
-    .values({
-      threadId,
-      authorUserId,
-      body: trimmed,
-    })
-    .returning();
+  const { message, delivery, recipients: others } = await db.transaction(
+    async (tx) => {
+    const [inserted] = await tx
+      .insert(orgChatMessages)
+      .values({
+        threadId,
+        authorUserId,
+        body: trimmed,
+      })
+      .returning();
 
-  await db
-    .update(orgChatThreads)
-    .set({
-      lastMessageAt: message.createdAt,
-      updatedAt: new Date(),
-    })
-    .where(eq(orgChatThreads.id, threadId));
+    await tx
+      .update(orgChatThreads)
+      .set({
+        lastMessageAt: inserted.createdAt,
+        updatedAt: new Date(),
+      })
+      .where(eq(orgChatThreads.id, threadId));
 
-  // Author has read up to now
-  await db
-    .update(orgChatParticipants)
-    .set({ lastReadAt: message.createdAt })
-    .where(
-      and(
-        eq(orgChatParticipants.threadId, threadId),
-        eq(orgChatParticipants.userId, authorUserId)
-      )
+    await tx
+      .update(orgChatParticipants)
+      .set({ lastReadAt: inserted.createdAt })
+      .where(
+        and(
+          eq(orgChatParticipants.threadId, threadId),
+          eq(orgChatParticipants.userId, authorUserId)
+        )
+      );
+
+    const [threadRow] = await tx
+      .select({ orgId: orgChatThreads.orgId })
+      .from(orgChatThreads)
+      .where(eq(orgChatThreads.id, threadId))
+      .limit(1);
+
+    const recipientRows = await tx
+      .select({
+        userId: orgChatParticipants.userId,
+        participantKind: orgChatParticipants.participantKind,
+        customerId: orgChatParticipants.customerId,
+      })
+      .from(orgChatParticipants)
+      .where(
+        and(
+          eq(orgChatParticipants.threadId, threadId),
+          ne(orgChatParticipants.userId, authorUserId)
+        )
+      );
+
+    // Skip revoked members / unlinked customers — they must not get receipts
+    // that permanently block author read ticks.
+    const recipients: typeof recipientRows = [];
+    if (threadRow) {
+      for (const r of recipientRows) {
+        const ok = await isEligibleParticipant({
+          userId: r.userId,
+          orgId: threadRow.orgId,
+          participantKind: r.participantKind,
+          customerId: r.customerId,
+        });
+        if (ok) recipients.push(r);
+      }
+    }
+
+    // Inbound unhides eligible recipients only (they keep archive).
+    if (recipients.length > 0) {
+      await tx
+        .update(orgChatParticipants)
+        .set({ hiddenAt: null })
+        .where(
+          and(
+            eq(orgChatParticipants.threadId, threadId),
+            inArray(
+              orgChatParticipants.userId,
+              recipients.map((r) => r.userId)
+            )
+          )
+        );
+    }
+
+    // Semantics A: delivered on server commit (available to recipients).
+    if (recipients.length > 0) {
+      await tx.insert(orgChatMessageReceipts).values(
+        recipients.map((r) => ({
+          messageId: inserted.id,
+          threadId,
+          userId: r.userId,
+          deliveredAt: inserted.createdAt,
+          readAt: null,
+        }))
+      );
+    }
+
+    const deliveryStatus = aggregateMessageDelivery(
+      recipients.map(() => ({
+        deliveredAt: inserted.createdAt,
+        readAt: null,
+      }))
     );
 
-  // Notify other participants (portal customers deep-link to /portal)
-  const others = await db
-    .select({
-      userId: orgChatParticipants.userId,
-      participantKind: orgChatParticipants.participantKind,
-    })
-    .from(orgChatParticipants)
-    .where(
-      and(
-        eq(orgChatParticipants.threadId, threadId),
-        ne(orgChatParticipants.userId, authorUserId)
-      )
-    );
+    return {
+      message: inserted,
+      delivery: deliveryStatus,
+      recipients,
+    };
+  });
 
   const [authorProfile] = await db
     .select({ displayName: profiles.displayName })
@@ -492,56 +996,255 @@ export async function postMessage(
     .limit(1);
 
   const who = authorProfile?.displayName?.trim() || "Someone";
-  const preview =
-    trimmed.length > 80 ? `${trimmed.slice(0, 77)}…` : trimmed;
 
   if (others.length > 0) {
-    await db.insert(notifications).values(
+    await createNotifications(
       others.map((o) => {
-        const href = chatNotificationHref(
-          o.participantKind === "customer" ? "customer" : "member",
-          threadId
-        );
+        const recipientKind =
+          o.participantKind === "customer" ? "customer" : "member";
         return {
           recipientUserId: o.userId,
           type: "org_chat_message",
           title: `${who} sent a message`,
-          body: preview,
+          body: CHAT_NOTIFICATION_BODY,
           entityType: "org_chat_thread",
           entityId: threadId,
-          meta: { threadId, href },
+          recipientKind,
+          meta: { threadId, messageId: message.id },
         };
       })
     );
   }
 
-  return message;
+  return { message, delivery };
 }
 
 export async function markThreadRead(threadId: string, userId: string) {
+  const now = new Date();
+
+  const [participant] = await db
+    .select({
+      lastReadAt: orgChatParticipants.lastReadAt,
+    })
+    .from(orgChatParticipants)
+    .where(
+      and(
+        eq(orgChatParticipants.threadId, threadId),
+        eq(orgChatParticipants.userId, userId)
+      )
+    )
+    .limit(1);
+
+  const [thread] = await db
+    .select({ lastMessageAt: orgChatThreads.lastMessageAt })
+    .from(orgChatThreads)
+    .where(eq(orgChatThreads.id, threadId))
+    .limit(1);
+
+  const alreadyCaughtUp =
+    !!participant?.lastReadAt &&
+    !!thread?.lastMessageAt &&
+    participant.lastReadAt.getTime() >= thread.lastMessageAt.getTime();
+
+  const stamped = await db
+    .update(orgChatMessageReceipts)
+    .set({ readAt: now })
+    .where(
+      and(
+        eq(orgChatMessageReceipts.threadId, threadId),
+        eq(orgChatMessageReceipts.userId, userId),
+        isNull(orgChatMessageReceipts.readAt)
+      )
+    )
+    .returning({ messageId: orgChatMessageReceipts.messageId });
+
+  if (!alreadyCaughtUp) {
+    await db
+      .update(orgChatParticipants)
+      .set({ lastReadAt: now })
+      .where(
+        and(
+          eq(orgChatParticipants.threadId, threadId),
+          eq(orgChatParticipants.userId, userId)
+        )
+      );
+  }
+
+  // Only bump threads (inbox Realtime) when read state actually changed.
+  // Re-marking an already-read open thread must not refetch forever.
+  if (!alreadyCaughtUp || stamped.length > 0) {
+    await touchThreadUpdatedAt(threadId);
+  }
+}
+
+export async function setThreadArchived(
+  threadId: string,
+  userId: string,
+  archived: boolean
+) {
   await db
     .update(orgChatParticipants)
-    .set({ lastReadAt: new Date() })
+    .set({ archivedAt: archived ? new Date() : null })
     .where(
       and(
         eq(orgChatParticipants.threadId, threadId),
         eq(orgChatParticipants.userId, userId)
       )
     );
+  await touchThreadUpdatedAt(threadId);
 }
 
-export async function countUnreadForUser(userId: string): Promise<number> {
-  const inbox = await listInboxForUser(userId);
+export async function hideThreadForUser(threadId: string, userId: string) {
+  await db
+    .update(orgChatParticipants)
+    .set({ hiddenAt: new Date() })
+    .where(
+      and(
+        eq(orgChatParticipants.threadId, threadId),
+        eq(orgChatParticipants.userId, userId)
+      )
+    );
+  await touchThreadUpdatedAt(threadId);
+}
+
+export async function unhideThreadForUser(threadId: string, userId: string) {
+  const [row] = await db
+    .select({ id: orgChatParticipants.id })
+    .from(orgChatParticipants)
+    .where(
+      and(
+        eq(orgChatParticipants.threadId, threadId),
+        eq(orgChatParticipants.userId, userId)
+      )
+    )
+    .limit(1);
+  if (!row) return false;
+  await db
+    .update(orgChatParticipants)
+    .set({ hiddenAt: null })
+    .where(
+      and(
+        eq(orgChatParticipants.threadId, threadId),
+        eq(orgChatParticipants.userId, userId)
+      )
+    );
+  return true;
+}
+
+export async function deleteMessageForAuthor(
+  threadId: string,
+  messageId: string,
+  userId: string
+) {
+  const [row] = await db
+    .select()
+    .from(orgChatMessages)
+    .where(
+      and(eq(orgChatMessages.id, messageId), eq(orgChatMessages.threadId, threadId))
+    )
+    .limit(1);
+  if (!row) throw new ChatError("Not found", 404);
+  if (row.authorUserId !== userId) throw new ChatError("Forbidden", 403);
+  if (row.deletedAt) return row;
+
+  const [updated] = await db
+    .update(orgChatMessages)
+    .set({ deletedAt: new Date(), body: "" })
+    .where(eq(orgChatMessages.id, messageId))
+    .returning();
+
+  // Inbox Realtime only watches org_chat_threads — bump so peers refetch
+  // and pick up DELETED_MESSAGE_LABEL when this was the latest message.
+  await touchThreadUpdatedAt(threadId);
+
+  await db
+    .update(notifications)
+    .set({ body: CHAT_NOTIFICATION_REDACTED })
+    .where(
+      and(
+        eq(notifications.type, "org_chat_message"),
+        eq(notifications.entityType, "org_chat_thread"),
+        eq(notifications.entityId, threadId),
+        sql`${notifications.meta} ->> 'messageId' = ${messageId}`
+      )
+    );
+
+  return updated;
+}
+
+export async function countUnreadForUser(
+  userId: string,
+  opts?: { orgId?: string; portalOrgIds?: string[] }
+): Promise<number> {
+  const inbox = await listInboxForUser(userId, {
+    archived: false,
+    orgId: opts?.portalOrgIds ? undefined : opts?.orgId,
+    kind: opts?.portalOrgIds ? "customer" : undefined,
+    portalOrgIds: opts?.portalOrgIds,
+  });
   return inbox.filter((t) => t.unread).length;
 }
 
-export class ChatError extends Error {
-  status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = "ChatError";
-    this.status = status;
+export async function assertOrgChatPresenceAccess(
+  userId: string,
+  orgId: string,
+  portal: boolean
+): Promise<boolean> {
+  if (portal) {
+    const orgs = await listPortalCustomerOrgs(userId);
+    return orgs.some((o) => o.orgId === orgId);
   }
+  if (await getOrgMembership(userId, orgId)) return true;
+  // Defense if a portal client omits portal=1: still allow linked orgs only.
+  const orgs = await listPortalCustomerOrgs(userId);
+  return orgs.some((o) => o.orgId === orgId);
+}
+
+export async function touchOrgChatPresence(userId: string, orgId: string) {
+  await db
+    .insert(orgChatPresence)
+    .values({ userId, orgId, lastSeenAt: new Date() })
+    .onConflictDoUpdate({
+      target: [orgChatPresence.userId, orgChatPresence.orgId],
+      set: { lastSeenAt: new Date() },
+    });
+}
+
+export async function listVisibleOnlineUserIds(
+  viewerId: string,
+  orgId: string,
+  portal: boolean
+): Promise<string[]> {
+  const since = new Date(Date.now() - PRESENCE_TTL_MS);
+  const online = await db
+    .select({ userId: orgChatPresence.userId })
+    .from(orgChatPresence)
+    .where(
+      and(
+        eq(orgChatPresence.orgId, orgId),
+        gt(orgChatPresence.lastSeenAt, since)
+      )
+    );
+  const onlineIds = online.map((r) => r.userId);
+
+  let allowed: string[];
+  if (portal) {
+    const inbox = await listInboxForUser(viewerId, {
+      orgId,
+      kind: "customer",
+      portalOrgIds: [orgId],
+    });
+    allowed = inbox.flatMap((t) => t.participants.map((p) => p.userId));
+  } else {
+    const members = await db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(eq(memberships.orgId, orgId), eq(memberships.status, "active"))
+      );
+    allowed = members.map((m) => m.userId);
+  }
+  return intersectIds(onlineIds, allowed);
 }
 
 /** Ensure all user ids are active org members. */

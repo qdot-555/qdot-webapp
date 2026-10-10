@@ -16,6 +16,7 @@ import {
 import AppDrawer from "@/components/AppDrawer";
 import NavbarShortcuts from "@/components/NavbarShortcuts";
 import NotificationBell from "@/components/NotificationBell";
+import BrowserPushProvider from "@/components/push/BrowserPushProvider";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { HeaderToolbarGroup } from "@/components/layout/HeaderToolbar";
 import { useProductTour } from "@/components/tour/ProductTourProvider";
@@ -54,6 +55,7 @@ export default function HeaderActions({
 
   return (
     <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+      <BrowserPushProvider />
       {showWelcome && (
         <span className="hidden text-sm text-muted-foreground md:inline">
           Welcome,{" "}

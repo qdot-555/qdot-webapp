@@ -21,6 +21,7 @@ import {
   User,
   LayoutGrid,
   Plug,
+  Bell,
   type LucideIcon,
 } from "lucide-react";
 import { APP_ROUTES } from "@/lib/app-routes";
@@ -89,6 +90,13 @@ export const accountItems: NavItem[] = [
     icon: User,
     description: "Photo, contact, identity verification, and bank info",
     keywords: ["avatar", "banner", "pan", "identity", "bank", "appearance", "theme", "dark"],
+  },
+  {
+    title: "Notifications",
+    href: APP_ROUTES.SETTINGS_NOTIFICATIONS,
+    icon: Bell,
+    description: "Browser push alerts for Messages, tasks, and mentions",
+    keywords: ["push", "alerts", "browser", "messages", "permission"],
   },
   {
     title: "Employee Profile",

@@ -1,11 +1,27 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHAT_NOTIFICATION_BODY,
   canCreateThreads,
   chatNotificationHref,
+  chronologicalPage,
   dmPairKey,
   filterKindParam,
+  idsFromPresence,
+  intersectIds,
+  isDeletedMessage,
+  matchesInboxKind,
+  presenceLabel,
+  presenceStatus,
+  matchesInboxTab,
+  visibleInboxThreads,
   isUnreadThread,
   MAX_MESSAGE_BODY,
+  MAX_MESSAGES_PAGE,
+  tombstoneBody,
+  aggregateMessageDelivery,
+  deliveryFromReceiptRows,
+  deliveryFromEligibleReceiptRows,
+  deliveryTooltip,
 } from "@/lib/chat/rules";
 import { isOrgChatEnabled } from "@/lib/chat/feature-flag";
 import {
@@ -157,6 +173,178 @@ describe("org chat feature flag", () => {
     process.env.NEXT_PUBLIC_ORG_CHAT = "0";
     expect(isOrgChatEnabled()).toBe(false);
     process.env.NEXT_PUBLIC_ORG_CHAT = prev;
+  });
+});
+
+describe("newest-page display order", () => {
+  it("reverses DESC pages into chronological order", () => {
+    const newestFirst = [
+      { id: "c", createdAt: "2026-01-03" },
+      { id: "b", createdAt: "2026-01-02" },
+      { id: "a", createdAt: "2026-01-01" },
+    ];
+    expect(chronologicalPage(newestFirst).map((r) => r.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("pages 50 messages", () => {
+    expect(MAX_MESSAGES_PAGE).toBe(50);
+  });
+});
+
+describe("tombstone mapping", () => {
+  it("wipes body when deleted", () => {
+    expect(tombstoneBody(new Date(), "secret")).toBe("");
+    expect(isDeletedMessage(new Date())).toBe(true);
+  });
+
+  it("keeps body when live", () => {
+    expect(tombstoneBody(null, "hello")).toBe("hello");
+    expect(isDeletedMessage(null)).toBe(false);
+  });
+
+  it("never stores plaintext in notification copy", () => {
+    expect(CHAT_NOTIFICATION_BODY).not.toMatch(/secret|hello/);
+  });
+});
+
+describe("inbox tab isolation", () => {
+  it("hides active threads on the archived tab", () => {
+    expect(matchesInboxTab(false, "archived")).toBe(false);
+    expect(matchesInboxTab(true, "archived")).toBe(true);
+  });
+
+  it("hides archived threads on the inbox tab", () => {
+    expect(matchesInboxTab(true, "active")).toBe(false);
+    expect(matchesInboxTab(false, "active")).toBe(true);
+  });
+
+  it("filters kind immediately without mixing lists", () => {
+    expect(matchesInboxKind("dm", "all")).toBe(true);
+    expect(matchesInboxKind("dm", "customer")).toBe(false);
+    expect(matchesInboxKind("group", "group")).toBe(true);
+    const rows = [
+      { archived: false, kind: "dm" as const },
+      { archived: false, kind: "customer" as const },
+      { archived: true, kind: "dm" as const },
+    ];
+    expect(visibleInboxThreads(rows, "active", "dm")).toEqual([rows[0]]);
+    expect(visibleInboxThreads(rows, "archived", "all")).toEqual([rows[2]]);
+  });
+});
+
+describe("presence ids", () => {
+  it("reads keys and userId metas only", () => {
+    const ids = idsFromPresence({
+      "user-a": [{ userId: "user-a" }],
+      "user-b": [{}],
+    });
+    expect([...ids].sort()).toEqual(["user-a", "user-b"]);
+  });
+
+  it("intersects online ids with allowed peers", () => {
+    expect(intersectIds(["a", "b", "c"], ["b", "c", "d"])).toEqual(["b", "c"]);
+  });
+
+  it("hides Offline until presence is ready", () => {
+    expect(presenceStatus(false, false)).toBe("unknown");
+    expect(presenceLabel(presenceStatus(false, false))).toBeNull();
+    expect(presenceStatus(true, false)).toBe("offline");
+    expect(presenceStatus(true, true)).toBe("online");
+  });
+});
+
+
+describe("message delivery ticks", () => {
+  it("is sent with no receipts", () => {
+    // Intentionally "sent" for postMessage / callers that pass empty on purpose.
+    expect(aggregateMessageDelivery([])).toEqual({
+      status: "sent",
+      deliveredAt: null,
+      readAt: null,
+    });
+  });
+
+  it("list enrichment hides ticks when there are no receipt rows", () => {
+    // listMessages must use deliveryFromReceiptRows — empty ≠ displayable "sent".
+    expect(deliveryFromReceiptRows([])).toBeNull();
+    const d = "2026-10-03T10:00:00.000Z";
+    expect(
+      deliveryFromReceiptRows([{ deliveredAt: d, readAt: null }])
+    ).toEqual({ status: "delivered", deliveredAt: d, readAt: null });
+  });
+
+  it("is delivered when all peers have delivered_at", () => {
+    const d = "2026-10-03T10:00:00.000Z";
+    expect(
+      aggregateMessageDelivery([
+        { deliveredAt: d, readAt: null },
+        { deliveredAt: d, readAt: null },
+      ])
+    ).toEqual({ status: "delivered", deliveredAt: d, readAt: null });
+  });
+
+  it("is read when all peers have read_at (uses latest times)", () => {
+    expect(
+      aggregateMessageDelivery([
+        {
+          deliveredAt: "2026-10-03T10:00:00.000Z",
+          readAt: "2026-10-03T10:01:00.000Z",
+        },
+        {
+          deliveredAt: "2026-10-03T10:00:05.000Z",
+          readAt: "2026-10-03T10:05:00.000Z",
+        },
+      ])
+    ).toEqual({
+      status: "read",
+      deliveredAt: "2026-10-03T10:00:05.000Z",
+      readAt: "2026-10-03T10:05:00.000Z",
+    });
+  });
+
+  it("stays delivered if any peer has not read", () => {
+    const d = "2026-10-03T10:00:00.000Z";
+    expect(
+      aggregateMessageDelivery([
+        { deliveredAt: d, readAt: "2026-10-03T10:01:00.000Z" },
+        { deliveredAt: d, readAt: null },
+      ]).status
+    ).toBe("delivered");
+  });
+
+  it("ignores revoked peers so they cannot block read ticks", () => {
+    const d = "2026-10-03T10:00:00.000Z";
+    const read = "2026-10-03T10:02:00.000Z";
+    expect(
+      deliveryFromEligibleReceiptRows(
+        [
+          { userId: "active", deliveredAt: d, readAt: read },
+          { userId: "revoked", deliveredAt: d, readAt: null },
+        ],
+        new Set(["active"])
+      )
+    ).toEqual({ status: "read", deliveredAt: d, readAt: read });
+  });
+
+  it("treats all-revoked receipt peers as read (vacuous)", () => {
+    const d = "2026-10-03T10:00:00.000Z";
+    expect(
+      deliveryFromEligibleReceiptRows(
+        [{ userId: "gone", deliveredAt: d, readAt: null }],
+        new Set()
+      )
+    ).toEqual({ status: "read", deliveredAt: d, readAt: d });
+  });
+
+  it("builds a tooltip with sent / delivered / read lines", () => {
+    expect(
+      deliveryTooltip({
+        sentAt: "2026-10-03T10:00:00.000Z",
+        deliveredAt: "2026-10-03T10:00:00.000Z",
+        readAt: "2026-10-03T10:05:00.000Z",
+        formatTime: (iso) => iso.slice(11, 16),
+      })
+    ).toBe(["Sent 10:00", "Delivered 10:00", "Read 10:05"].join("\n"));
   });
 });
 

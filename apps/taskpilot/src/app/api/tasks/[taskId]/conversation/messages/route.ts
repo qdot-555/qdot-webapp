@@ -3,12 +3,12 @@ import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { db } from "@/data/store";
 import {
-  notifications,
   taskConversationAttachment,
   taskConversationMessages,
   tasks,
 } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
+import { createNotifications } from "@/lib/notifications/create";
 import { insertConversationHistory } from "@/lib/conversation/history";
 import {
   assertCanWrite,
@@ -243,26 +243,23 @@ export async function POST(req: NextRequest, context: RouteContext) {
     if (assigneeIdsToNotify.length > 0) {
       const title = taskMeta?.title ?? "Task";
       const preview = mentionPreview(body);
-      for (const assigneeId of assigneeIdsToNotify) {
-        try {
-          await db.insert(notifications).values({
-            recipientUserId: assigneeId,
-            type: "task_conversation_message",
-            title: `New message on ${title}`,
-            body: preview,
-            meta: {
-              boardId: access.task.boardId,
-              taskId,
-              messageId: insertedId,
-              tab: "conversation",
-            },
-            entityType: "task",
-            entityId: taskId,
-          });
-        } catch (err) {
-          console.error("[Conversation] Failed to create notification:", err);
-        }
-      }
+      await createNotifications(
+        assigneeIdsToNotify.map((assigneeId) => ({
+          recipientUserId: assigneeId,
+          type: "task_conversation_message",
+          title: `New message on ${title}`,
+          body: preview,
+          recipientKind: "member" as const,
+          meta: {
+            boardId: access.task.boardId,
+            taskId,
+            messageId: insertedId,
+            tab: "conversation",
+          },
+          entityType: "task",
+          entityId: taskId,
+        }))
+      );
     }
 
     if (newMentionKeys.size > 0) {

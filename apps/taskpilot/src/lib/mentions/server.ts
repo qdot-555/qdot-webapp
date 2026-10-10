@@ -1,10 +1,12 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
-import { customers, memberships, mentions, notifications, taskAssignees, tasks } from "@/db/schema";
+import { customers, memberships, mentions, taskAssignees, tasks } from "@/db/schema";
 import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
 import { uniqueMentions, type MentionEntity } from "@/lib/mentions/token";
 import { parseMentionsFromHtml } from "@/lib/mentions/html";
+import { createNotifications } from "@/lib/notifications/create";
 import { isLikelyHtml, richTextToPlain } from "@/lib/richtext/serialize";
+import { loadCustomerUserIdSet } from "@/lib/tasks/customers";
 
 type DbExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -212,29 +214,29 @@ export async function notifyNewMentions(params: {
     recipients.add(m.recipientUserId);
   }
 
-  for (const recipientUserId of recipients) {
-    try {
-      await db.insert(notifications).values({
-        recipientUserId,
-        type,
-        title:
-          sourceType === "conversation_message"
-            ? `You were mentioned in a conversation on ${taskTitle}`
-            : `You were mentioned on ${taskTitle}`,
-        body: null,
-        meta: {
-          boardId,
-          taskId,
-          tab,
-          ...(messageId ? { messageId } : {}),
-        },
-        entityType: "task",
-        entityId: taskId,
-      });
-    } catch (err) {
-      console.error("[Mentions] Failed to create notification:", err);
-    }
-  }
+  if (recipients.size === 0) return;
+
+  const customerUserIds = await loadCustomerUserIdSet(db, [...recipients]);
+  await createNotifications(
+    [...recipients].map((recipientUserId) => ({
+      recipientUserId,
+      type,
+      title:
+        sourceType === "conversation_message"
+          ? `You were mentioned in a conversation on ${taskTitle}`
+          : `You were mentioned on ${taskTitle}`,
+      body: null,
+      recipientKind: customerUserIds.has(recipientUserId) ? "customer" : "member",
+      meta: {
+        boardId,
+        taskId,
+        tab,
+        ...(messageId ? { messageId } : {}),
+      },
+      entityType: "task",
+      entityId: taskId,
+    }))
+  );
 }
 
 /** Convenience preview used by callers that want plain-text excerpts. */

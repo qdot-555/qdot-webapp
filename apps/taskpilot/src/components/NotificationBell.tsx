@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { resolveNotificationHref } from "@/lib/notifications/href";
 import { cn } from "@/lib/utils";
 
 type Notification = {
@@ -68,6 +70,7 @@ function groupByReadAndTime(items: Notification[]) {
 }
 
 export default function NotificationBell() {
+  const pathname = usePathname();
   const [activeNotifications, setActiveNotifications] = useState<Notification[]>([]);
   const [archivedNotifications, setArchivedNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -245,55 +248,14 @@ export default function NotificationBell() {
     }
   };
 
-  const getLink = (n: Notification) => {
-    const meta = n.meta as {
-      boardId?: string;
-      taskId?: string;
-      tab?: string;
-      href?: string;
-      token?: string;
-      messageId?: string;
-      threadId?: string;
-    } | null;
-
-    if (n.type === "org_chat_message" || n.entityType === "org_chat_thread") {
-      if (meta?.href) return meta.href;
-      const threadId = meta?.threadId || n.entityId;
-      if (threadId) return `/dashboard?chat=${threadId}`;
-    }
-
-    if (n.type === "invitation" || n.entityType === "invitation") {
-      if (meta?.href) return meta.href;
-      if (meta?.token) return `/invite/${meta.token}`;
-    }
-
-    if (meta?.boardId && meta?.taskId) {
-      const tab =
-        meta.tab === "comments" ||
-        meta.tab === "conversation" ||
-        meta.tab === "activity" ||
-        meta.tab === "time"
-          ? `&tab=${meta.tab === "comments" ? "conversation" : meta.tab}`
-          : meta.tab === "details" || meta.tab === "overview"
-            ? "&tab=overview"
-            : n.type === "task_comment" ||
-                n.type === "mention_comment" ||
-                n.type === "task_conversation_message" ||
-                n.type === "mention_conversation_message"
-              ? "&tab=conversation"
-              : "";
-      const messageQs =
-        typeof meta.messageId === "string" && meta.messageId
-          ? `&message=${meta.messageId}`
-          : "";
-      return `/board/${meta.boardId}?task=${meta.taskId}${tab}${messageQs}`;
-    }
-    if (meta?.boardId) return `/board/${meta.boardId}`;
-    if (n.entityType === "task" && n.entityId && meta?.boardId) {
-      return `/board/${meta.boardId}?task=${n.entityId}`;
-    }
-    return "/dashboard";
-  };
+  const getLink = (n: Notification) =>
+    resolveNotificationHref({
+      type: n.type,
+      entityType: n.entityType,
+      entityId: n.entityId,
+      meta: (n.meta ?? null) as Record<string, unknown> | null,
+      recipientKind: pathname.startsWith("/portal") ? "customer" : "member",
+    });
 
   const showAnimations = unreadCount > 0 && !hasOpenedDropdown;
 

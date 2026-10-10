@@ -23,6 +23,14 @@ const plusJakarta = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: process.env.APP_NAME || "TaskPilot",
   description: "JIRA-like task management",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: process.env.APP_NAME || "TaskPilot",
+  },
+  icons: {
+    apple: "/icons/icon-192.png",
+  },
 };
 
 import Providers from "./providers";

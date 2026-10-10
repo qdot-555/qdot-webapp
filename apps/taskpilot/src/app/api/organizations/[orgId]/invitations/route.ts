@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { organizations, memberships, invitations, profiles, branches, invitationBranches, notifications } from "@/db/schema";
+import { organizations, memberships, invitations, profiles, branches, invitationBranches } from "@/db/schema";
+import { createNotification } from "@/lib/notifications/create";
 import { eq, and, or, sql, isNull, isNotNull } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import {
@@ -460,24 +461,21 @@ export async function POST(
       .limit(1);
 
     if (inviteeProfile[0]?.userId) {
-      try {
-        await db.insert(notifications).values({
-          recipientUserId: inviteeProfile[0].userId,
-          type: "invitation",
-          title: `You've been invited to join ${organizationName}`,
-          body: `${inviterName} invited you as ${role}`,
-          meta: {
-            invitationId: invitation.id,
-            token,
-            orgId,
-            href: `/invite/${token}`,
-          },
-          entityType: "invitation",
-          entityId: invitation.id,
-        });
-      } catch (err) {
-        console.error("Failed to create invitation notification:", err);
-      }
+      await createNotification({
+        recipientUserId: inviteeProfile[0].userId,
+        type: "invitation",
+        title: `You've been invited to join ${organizationName}`,
+        body: `${inviterName} invited you as ${role}`,
+        recipientKind: "member",
+        meta: {
+          invitationId: invitation.id,
+          token,
+          orgId,
+          href: `/invite/${token}`,
+        },
+        entityType: "invitation",
+        entityId: invitation.id,
+      });
     }
 
     logAuditEvent({

@@ -426,3 +426,57 @@
     transform: scale(1.04);
   }
 }
+
+/* Nocturne collab tokens, scoped to the adaptive chatbot shell. */
+.nocturne-chat {
+  color-scheme: dark;
+  --background: #070e1d;
+  --foreground: #dce2f7;
+  --card: #0f192e;
+  --card-foreground: #dce2f7;
+  --popover: #131f38;
+  --popover-foreground: #dce2f7;
+  --primary: #4f46e5;
+  --primary-foreground: #f8f7ff;
+  --secondary: #172238;
+  --secondary-foreground: #dce2f7;
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+  --accent: #1e293b;
+  --accent-foreground: #e2e8f0;
+  --destructive: #ffb4ab;
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.1);
+  --ring: #6366f1;
+}
+
+.nocturne-chat .chat-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.nocturne-chat .chat-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.nocturne-chat .chat-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+@keyframes chat-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.chat-shimmer {
+  animation: chat-shimmer 1.8s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-shimmer {
+    animation: none;
+  }
+}

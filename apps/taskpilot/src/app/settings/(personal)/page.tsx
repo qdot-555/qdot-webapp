@@ -8,6 +8,7 @@ import {
   type NavItem,
 } from "@/config/settings-navigation";
 import { AppearanceSettings } from "@/components/theme/AppearanceSettings";
+import { NotificationSettings } from "@/components/push/NotificationSettings";
 import { APP_ROUTES } from "@/lib/app-routes";
 
 export default function PersonalSettingsPage() {
@@ -33,6 +34,7 @@ export default function PersonalSettingsPage() {
       </section>
 
       <AppearanceSettings />
+      <NotificationSettings />
 
       <section className="space-y-8" data-tour="settings-sections">
         {personalSettingsNavSections.map((section) => (

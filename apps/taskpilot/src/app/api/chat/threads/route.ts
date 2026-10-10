@@ -6,6 +6,7 @@ import {
   rateLimitHeaders,
   type RateLimitOptions,
 } from "@/lib/auth/rate-limit";
+import { requireOrgChat } from "@/lib/chat/guard";
 import {
   ChatError,
   assertActiveMembers,
@@ -45,6 +46,9 @@ const CreateSchema = z.discriminatedUnion("kind", [
  * POST /api/chat/threads — create DM / group / customer thread (staff only)
  */
 export async function GET(req: NextRequest) {
+  const disabled = requireOrgChat();
+  if (disabled) return disabled;
+
   const user = await getServerUser();
   if (!user) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
@@ -52,48 +56,59 @@ export async function GET(req: NextRequest) {
 
   const orgId = req.nextUrl.searchParams.get("orgId") ?? undefined;
   const portalMode = req.nextUrl.searchParams.get("portal") === "1";
+  const archived = req.nextUrl.searchParams.get("archived") === "1";
   const kindParam = req.nextUrl.searchParams.get("kind");
   const kind =
     kindParam === "dm" || kindParam === "group" || kindParam === "customer"
       ? kindParam
       : undefined;
 
-  // Portal users: only their threads (optionally scoped to one org)
-  const portalOrgs = await listPortalCustomerOrgs(user.id);
-  const ctx = await getUserContext();
-  const activeOrgId = ctx?.activeWorkspace?.orgId ?? null;
+  let portalOrgs: Awaited<ReturnType<typeof listPortalCustomerOrgs>> = [];
+  let activeOrgId: string | null = orgId ?? null;
 
-  // Do not force staff active-org filter for portal inbox (or explicit portal=1)
-  let scopeOrg = orgId;
-  if (!scopeOrg && activeOrgId && !portalMode) scopeOrg = activeOrgId;
+  if (portalMode) {
+    portalOrgs = await listPortalCustomerOrgs(user.id);
+  } else if (!orgId) {
+    const ctx = await getUserContext();
+    activeOrgId = ctx?.activeWorkspace?.orgId ?? null;
+  }
 
-  // Personal workspace / no org: if only portal, don't force org filter
   const threads = await listInboxForUser(user.id, {
-    orgId: scopeOrg,
-    kind,
+    orgId: portalMode ? undefined : activeOrgId ?? undefined,
+    kind: portalMode ? "customer" : kind,
+    archived,
+    portalOrgIds: portalMode ? portalOrgs.map((o) => o.orgId) : undefined,
   });
 
-  // Portal-only users shouldn't see staff-only create
-  const isStaff =
-    !!activeOrgId && !!(await getOrgMembership(user.id, activeOrgId));
+  // Portal presence/inbox Realtime need an org: prefer first inbox thread, else first linked org.
+  if (portalMode) {
+    activeOrgId = threads[0]?.orgId ?? portalOrgs[0]?.orgId ?? null;
+  }
+
+  const membership = activeOrgId
+    ? await getOrgMembership(user.id, activeOrgId)
+    : null;
+  const isStaff = !!membership;
 
   return NextResponse.json({
     ok: true,
     threads,
     meta: {
       isStaff,
-      isPortal: portalOrgs.length > 0,
+      isPortal: portalMode || portalOrgs.length > 0,
       activeOrgId,
-      canCreate: isStaff && activeOrgId
-        ? canCreateThreads(
-            (await getOrgMembership(user.id, activeOrgId))!.role
-          )
+      portalOrgIds: portalMode ? portalOrgs.map((o) => o.orgId) : undefined,
+      canCreate: isStaff && membership
+        ? canCreateThreads(membership.role)
         : false,
     },
   });
 }
 
 export async function POST(req: NextRequest) {
+  const disabled = requireOrgChat();
+  if (disabled) return disabled;
+
   const user = await getServerUser();
   if (!user) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });

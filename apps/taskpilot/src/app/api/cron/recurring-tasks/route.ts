@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { tasks, boards, notifications, taskCustomers } from "@/db/schema";
+import { tasks, boards, taskCustomers } from "@/db/schema";
 import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { sendTaskCreatedEmail } from "@/lib/email";
+import { createNotifications } from "@/lib/notifications/create";
 import {
   getNextOccurrence,
   isOccurrenceDue,
@@ -109,25 +110,27 @@ export async function GET(req: NextRequest) {
 
     created++;
 
-    // Notifications (fire-and-forget)
-    const createNotification = async (recipientUserId: string, title: string) => {
-      try {
-        await db.insert(notifications).values({
-          recipientUserId,
-          type: "task_created",
-          title,
-          body: null,
-          meta: { taskId: inserted.id, boardId: template.boardId },
-          entityType: "task",
-          entityId: inserted.id,
-        });
-      } catch (err) {
-        console.error("[Cron] Failed to create notification:", err);
-      }
-    };
-    for (const assigneeId of templateAssigneeIds) {
-      await createNotification(assigneeId, `Task created: ${template.title}`);
-    }
+    // Notifications (insert + async Web Push via after())
+    const notifRows: {
+      recipientUserId: string;
+      type: string;
+      title: string;
+      body: null;
+      meta: { taskId: string; boardId: string };
+      entityType: "task";
+      entityId: string;
+      recipientKind: "member" | "customer";
+    }[] = templateAssigneeIds.map((assigneeId) => ({
+      recipientUserId: assigneeId,
+      type: "task_created",
+      title: `Task created: ${template.title}`,
+      body: null,
+      meta: { taskId: inserted.id, boardId: template.boardId },
+      entityType: "task" as const,
+      entityId: inserted.id,
+      recipientKind: "member" as const,
+    }));
+
     if (templateCustomerIds.length > 0) {
       const custRows = await loadCustomersForNotify(db, templateCustomerIds);
       const [boardRow] = await db
@@ -139,7 +142,16 @@ export async function GET(req: NextRequest) {
       for (const cust of custRows) {
         if (cust.userId && !notifiedUserIds.has(cust.userId)) {
           notifiedUserIds.add(cust.userId);
-          await createNotification(cust.userId, `Task created: ${template.title}`);
+          notifRows.push({
+            recipientUserId: cust.userId,
+            type: "task_created",
+            title: `Task created: ${template.title}`,
+            body: null,
+            meta: { taskId: inserted.id, boardId: template.boardId },
+            entityType: "task",
+            entityId: inserted.id,
+            recipientKind: "customer",
+          });
         }
         if (cust.email) {
           sendTaskCreatedEmail({
@@ -151,6 +163,10 @@ export async function GET(req: NextRequest) {
           }).catch((err) => console.error("[Cron] Failed to send email:", err));
         }
       }
+    }
+
+    if (notifRows.length > 0) {
+      await createNotifications(notifRows);
     }
   }
 
