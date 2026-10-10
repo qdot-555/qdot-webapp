@@ -16,6 +16,12 @@ import { parseItemRecords, type StoredGoodsServiceRecord } from "@/lib/catalogue
 /** Images ride inside the records as data URLs; the client splits bigger saves. */
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_IDS = 5000;
+/**
+ * `order` is every id in the catalogue, sent whenever an item is added or
+ * removed, so it may be far longer than one save's upserts. Ids are short, and
+ * each is one query parameter (Postgres allows 65535).
+ */
+const MAX_ORDER = 50_000;
 
 /**
  * POST /api/catalogue/entries/batch
@@ -44,7 +50,7 @@ export async function POST(req: NextRequest) {
   if (!ctx) return response;
 
   const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) {
+  if (Buffer.byteLength(text) > MAX_BODY_BYTES) {
     return catalogueError("That save is too large. Try fewer or smaller images.", 413);
   }
   let body: {
@@ -72,7 +78,7 @@ export async function POST(req: NextRequest) {
   const bases = readBases(body.baseUpdatedAt);
   const importOnly = body.importOnly === true;
 
-  if (upserts.length > MAX_IDS || purge.length > MAX_IDS || (order?.length ?? 0) > MAX_IDS) {
+  if (upserts.length > MAX_IDS || purge.length > MAX_IDS || (order?.length ?? 0) > MAX_ORDER) {
     return catalogueError("Too many items in one save.", 413);
   }
   if ((upserts.length > 0 || order) && !ctx.edit) {

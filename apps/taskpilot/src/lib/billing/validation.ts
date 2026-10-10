@@ -11,10 +11,10 @@ import { PAYMENT_MODES } from "./types";
  */
 export function isIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  // Postgres refuses year 0, and a two-digit financial year ("25-26") only
-  // reads one way inside these two centuries.
+  // Invoice numbers carry the financial year in two digits ("25-26"), which
+  // only reads one way inside one century: 1925 would share 2025's numbers.
   const year = Number(value.slice(0, 4));
-  if (year < 1900 || year > 2099) return false;
+  if (year < 2000 || year > 2099) return false;
   const d = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }

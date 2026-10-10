@@ -8,6 +8,7 @@ import {
   loadDocument,
   requireBillingContext,
 } from "@/lib/billing/server";
+import { findDocumentRow } from "@/lib/billing/read";
 import { addDays, todayIst } from "@/lib/billing/types";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -26,8 +27,11 @@ export async function POST(_req: NextRequest, context: RouteContext) {
   if (!isUuid(id)) return billingError("Document not found.", 404);
 
   try {
+    // Taken before the copy is read, as issuing a draft does: a save in
+    // between shows as a newer `updatedAt` and the claim refuses it.
+    const readAt = (await findDocumentRow(ctx, id))?.updatedAt;
     const quotation = await loadDocument(ctx, id);
-    if (!quotation || quotation.docType !== "quotation") {
+    if (!quotation || !readAt || quotation.docType !== "quotation") {
       return billingError("Quotation not found.", 404);
     }
     if (quotation.status !== "open") {
@@ -67,7 +71,7 @@ export async function POST(_req: NextRequest, context: RouteContext) {
         transport: quotation.transport,
         customNumber: null,
       },
-      quotation.id
+      { id: quotation.id, readAt }
     );
     return NextResponse.json({ ok: true, id: invoiceId }, { status: 201 });
   } catch (e) {

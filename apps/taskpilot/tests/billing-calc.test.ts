@@ -7,7 +7,7 @@ import {
   parseScaled,
   toPaise,
 } from "@/lib/billing/calc";
-import { paymentStatus } from "@/lib/billing/types";
+import { addDays, paymentStatus } from "@/lib/billing/types";
 import {
   formatDocumentNumber,
   parseSeriesNumber,
@@ -108,6 +108,19 @@ describe("computeDocument", () => {
     });
     // 118 less 10% = 106.20 paid, of which 90.00 is taxable: 100.00 − 10.00.
     expect(totals).toMatchObject({ subtotal: "100.00", discountTotal: "10.00", taxableTotal: "90.00", total: "106.20" });
+  });
+
+  it("never shows a discount on a tax-inclusive bill that has none", () => {
+    for (let paise = 1; paise <= 20000; paise += 7) {
+      for (const interstate of [false, true]) {
+        const { totals } = computeDocument(
+          [line({ unitPrice: (paise / 100).toFixed(2), priceIncludesTax: true })],
+          { interstate, roundOff: false }
+        );
+        expect(totals.discountTotal).toBe("0.00");
+        expect(totals.subtotal).toBe(totals.taxableTotal);
+      }
+    }
   });
 
   it("leaves the exact total alone without round-off", () => {
@@ -284,9 +297,16 @@ describe("dates", () => {
     expect(isIsoDate("2026-4-1")).toBe(false);
   });
 
+  it("adds days to a date, and gives nothing for a half-typed one", () => {
+    expect(addDays("2026-03-25", 15)).toBe("2026-04-09");
+    expect(addDays("", 15)).toBe("");
+  });
+
   it("refuses a year no invoice could have", () => {
-    expect(isIsoDate("1900-01-01")).toBe(true);
+    expect(isIsoDate("2000-01-01")).toBe(true);
     expect(isIsoDate("2099-12-31")).toBe(true);
+    // Its number would read as FY 2025-26's.
+    expect(isIsoDate("1925-06-01")).toBe(false);
     expect(isIsoDate("0026-04-01")).toBe(false);
     expect(isIsoDate("9999-04-01")).toBe(false);
   });

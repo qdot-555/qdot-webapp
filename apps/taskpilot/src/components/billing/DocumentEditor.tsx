@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Trash2 } from "lucide-react";
@@ -13,7 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useCustomers } from "@/lib/hooks/useCustomers";
 import { formatCurrency } from "@/lib/format-currency";
 import { TAX_RATE_VALUES } from "@/lib/tax-rates";
-import { computeDocument, formatPaise, parseScaled, toPaise } from "@/lib/billing/calc";
+import { computeDocument, formatPaise, keptRoundOff, parseScaled, toPaise } from "@/lib/billing/calc";
 import { GST_STATES, gstStateLabel, stateCodeFromGstin } from "@/lib/billing/gst-states";
 import {
   DOC_TYPE_LABEL,
@@ -109,6 +109,7 @@ export function DocumentEditor({
   const [transportOpen, setTransportOpen] = useState(() => !!existing?.transport);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<EditorSaveMode | null>(null);
+  const submitting = useRef(false);
 
   // Money received as the invoice is raised. New invoices only; later
   // payments are recorded against the issued invoice.
@@ -154,7 +155,10 @@ export function DocumentEditor({
   };
 
   const interstate = !!sellerState && !!placeOfSupply && sellerState !== placeOfSupply;
-  const roundOff = settings?.roundOff ?? true;
+  // An issued document keeps the round-off it was issued with, as the server does.
+  const roundOff = issuedDoc
+    ? keptRoundOff(existing, settings?.roundOff ?? true)
+    : (settings?.roundOff ?? true);
   const { computed, extraAmount } = useMemo(() => {
     const opts = { interstate, roundOff, charges: chargesForCalc(charges) };
     // A percentage is of the taxable total before the discount (it comes off
@@ -189,6 +193,8 @@ export function DocumentEditor({
   const qtyTotal = lines.reduce((acc, l) => acc + (Number(calcSafe(l).quantity) || 0), 0);
 
   const submit = async (mode: EditorSaveMode) => {
+    // Two clicks in one tick both get here before `saving` re-renders.
+    if (submitting.current) return;
     setError(null);
     // Caught here rather than by the schema, which would save a bad discount as
     // none and name no field for a bad charge.
@@ -256,6 +262,7 @@ export function DocumentEditor({
       return;
     }
     setSaving(mode);
+    submitting.current = true;
     try {
       const res = await save.mutateAsync(parsed.data);
       toast.success(
@@ -273,6 +280,7 @@ export function DocumentEditor({
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save");
       setSaving(null);
+      submitting.current = false;
     }
   };
 
@@ -600,7 +608,7 @@ export function DocumentEditor({
         label={label}
         isDraft={isDraftDoc}
         canDraft={!existing || isDraftDoc}
-        pending={save.isPending}
+        pending={save.isPending || saving !== null}
         saving={saving}
         onCancel={() => router.back()}
         onSubmit={submit}

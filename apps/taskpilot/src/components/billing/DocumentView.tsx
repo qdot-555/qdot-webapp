@@ -43,8 +43,10 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
   const wantsPrint = params.get("print") === "1";
   useEffect(() => {
     if (!wantsPrint || !doc || isFetching || printed.current) return;
-    printed.current = true;
+    // Marked only once it prints: a re-run (a refetch starting, or Strict
+    // Mode in dev) cancels this timer and must be free to start another.
     const t = setTimeout(() => {
+      printed.current = true;
       printAs(doc.number);
       router.replace(`${base}/${doc.id}`);
     }, 300);

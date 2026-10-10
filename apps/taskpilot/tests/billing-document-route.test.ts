@@ -48,6 +48,7 @@ vi.mock("@/lib/auth", () => ({ getServerUser: vi.fn(), getUserContext: vi.fn() }
 
 import { GET, PUT } from "@/app/api/billing/documents/[id]/route";
 import { getServerUser, getUserContext } from "@/lib/auth";
+import { createDocument } from "@/lib/billing/server";
 import { createMockRequest } from "./helpers/request";
 
 const DOC_ID = "00000000-0000-4000-8000-0000000000d1";
@@ -152,5 +153,29 @@ describe("PUT /api/billing/documents/[id]", () => {
     queueGather({});
     fake.queue.push([draft]);
     expect((await put(body({ draft: true }))).status).toBe(200);
+  });
+});
+
+describe("converting a quotation", () => {
+  const ctx = { userId: "user-1", orgId: "org-1", workspaceId: "ws-1", role: "member", canEdit: true, canManage: false } as const;
+  const readAt = new Date("2026-05-01T10:00:00.000Z");
+
+  it("claims only the copy that was read, and stops if it was saved since", async () => {
+    queueGather({ stateCode: "29" });
+    fake.queue.push([]); // the claim matches no row: changed, or converted already
+    await expect(createDocument(ctx, "invoice", body(), { id: DOC_ID, readAt })).rejects.toThrow(
+      "This quotation was changed or converted while it was being converted"
+    );
+    // The claim's WHERE names the version read (a drizzle SQL tree, so walk it).
+    const where = fake.calls.filter((c) => c.op === "where").at(-1);
+    const seen = new Set<unknown>();
+    const names = (v: unknown): boolean => {
+      if (v === readAt) return true;
+      if (!v || typeof v !== "object" || seen.has(v)) return false;
+      seen.add(v);
+      return Object.values(v).some(names);
+    };
+    expect(names(where?.args)).toBe(true);
+    expect(fake.calls.some((c) => c.op === "insert")).toBe(false);
   });
 });

@@ -29,7 +29,8 @@ export async function GET() {
       .orderBy(asc(catalogueEntries.position), asc(catalogueEntries.createdAt));
 
     let items = rows.map((r) => r.data as GoodsServiceRecord);
-    const versions = Object.fromEntries(rows.map((r) => [r.id, r.updatedAt.toISOString()]));
+    // Only for those who can save: a shopper is not told what hidden items exist.
+    const versions = ctx.view ? Object.fromEntries(rows.map((r) => [r.id, r.updatedAt.toISOString()])) : {};
     if (!ctx.view) {
       items = items.filter((r) => !r.deletedAt && isBuyable(r)).map(forShopper);
     }

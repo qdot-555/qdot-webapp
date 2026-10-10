@@ -18,6 +18,7 @@
 import { afterEach, beforeEach } from "vitest";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
 import { parseCollectionRecords, parseItemRecords } from "@/lib/catalogue/records";
+import { isConflict } from "@/lib/catalogue/server";
 import {
   __resetItemsStoreForTests,
   ensureItemsLoaded,
@@ -76,21 +77,34 @@ interface BatchBody {
   importOnly?: boolean;
 }
 
+/** A row as `isConflict` sees it: its version, and whether it is in the bin. */
+function current(row: Row | undefined) {
+  if (!row) return undefined;
+  const deletedAt = typeof row.deletedAt === "string" && row.deletedAt ? new Date(row.deletedAt) : null;
+  return { updatedAt: new Date(server.versions.get(row.id) ?? 0), deletedAt };
+}
+
 /**
- * The batch routes' rules, in miniature: no base is a create and conflicts
- * with a row already there; an edit conflicts when the row is gone or has
- * changed since. An import skips what is there instead. `upserts` has already
- * been through the routes' own validation (`parseRecords`).
+ * The batch routes' rules, through the same `isConflict` they use: no base is
+ * a create and conflicts with a row already there; an edit conflicts when the
+ * row is gone, has changed since, or is in the bin and the write neither
+ * deletes nor restores it. An import skips what is there instead. A purge only
+ * takes binned items, and a removal from a stale copy is refused; both report
+ * the row as a conflict. `upserts` has already been through the routes' own
+ * validation (`parseRecords`).
  */
 function applyBatch(list: Row[], body: BatchBody, upserts: Row[]) {
   const saved: Record<string, string> = {};
   const conflicts: string[] = [];
   const next = [...list];
+  const restore = new Set(body.restore ?? []);
   for (const record of upserts) {
     const base = body.baseUpdatedAt?.[record.id] ?? null;
     const at = next.findIndex((r) => r.id === record.id);
-    const stale =
-      base === null ? at >= 0 : at < 0 || server.versions.get(record.id) !== base;
+    const stale = isConflict(current(next[at]), base, {
+      deleting: typeof record.deletedAt === "string" && !!record.deletedAt,
+      restoring: restore.has(record.id),
+    });
     if (stale) {
       if (!body.importOnly) conflicts.push(record.id);
       continue;
@@ -101,7 +115,18 @@ function applyBatch(list: Row[], body: BatchBody, upserts: Row[]) {
     server.versions.set(record.id, version);
     saved[record.id] = version;
   }
-  const gone = new Set([...(body.purge ?? []), ...(body.remove ?? [])]);
+  const gone = new Set<string>();
+  for (const id of body.purge ?? []) {
+    const row = next.find((r) => r.id === id);
+    if (row && !current(row)?.deletedAt) conflicts.push(id);
+    else gone.add(id);
+  }
+  for (const id of body.remove ?? []) {
+    const base = body.baseUpdatedAt?.[id];
+    const row = current(next.find((r) => r.id === id));
+    if (row && typeof base === "string" && !(row.updatedAt.getTime() <= Date.parse(base))) conflicts.push(id);
+    else gone.add(id);
+  }
   let result = next.filter((r) => !gone.has(r.id));
   if (body.order && !body.importOnly) {
     const position = new Map(body.order.map((id, i) => [id, i]));

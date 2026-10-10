@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   if (!ctx) return response;
 
   const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) return catalogueError("That save is too large.", 413);
+  if (Buffer.byteLength(text) > MAX_BODY_BYTES) return catalogueError("That save is too large.", 413);
   let body: {
     workspaceId?: unknown;
     kind?: unknown;

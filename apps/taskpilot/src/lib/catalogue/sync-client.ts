@@ -77,7 +77,7 @@ export class CatalogueSync {
   writes = 0;
   private needsReload = false;
   private chain: Promise<unknown> = Promise.resolve();
-  private loading: { gen: number; promise: Promise<void> } | null = null;
+  private loading: { gen: number; writes: number; promise: Promise<void> } | null = null;
 
   constructor(private fetcher: (gen: number, quiet: boolean) => Promise<void>) {}
 
@@ -85,14 +85,19 @@ export class CatalogueSync {
     return gen === this.generation;
   }
 
-  /** Load, or join the load already running in this generation. */
+  /**
+   * Load, or join the load already running in this generation. Not one started
+   * before a save was queued: its answer is dropped as older than that save, so
+   * a reload asked for after it (a conflict, a failure) would never happen.
+   */
   load(quiet = false): Promise<void> {
-    if (this.loading && this.loading.gen === this.generation) return this.loading.promise;
+    const running = this.loading;
+    if (running && running.gen === this.generation && running.writes === this.writes) return running.promise;
     const gen = this.generation;
     const promise: Promise<void> = this.fetcher(gen, quiet).finally(() => {
       if (this.loading?.promise === promise) this.loading = null;
     });
-    this.loading = { gen, promise };
+    this.loading = { gen, writes: this.writes, promise };
     return promise;
   }
 

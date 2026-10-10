@@ -175,13 +175,14 @@ function linePaise(line: LineInput, interstate: boolean): LinePaise {
     cgst = mulDiv(taxable, rateBp, 20000);
     taxable = net - cgst - cgst;
   }
-  // The discount takes whatever is left, so the two always add up to `taxable`.
-  const grossExTax = mulDiv(gross, 10000, 10000 + rateBp);
+  // The discount has its tax backed out on its own, so no discount stays 0.00,
+  // and the gross takes whatever is left, so the two always add up to `taxable`.
+  const discountExTax = mulDiv(discount, 10000, 10000 + rateBp);
   return {
     gross,
     discount,
-    grossExTax,
-    discountExTax: grossExTax - taxable,
+    grossExTax: taxable + discountExTax,
+    discountExTax,
     extra: 0,
     taxable,
     rateBp,
@@ -344,6 +345,23 @@ export function computeDocument(
       total: formatPaise(rounded),
     },
   };
+}
+
+/**
+ * Whether an issued document rounds its total: as it did when issued, not as
+ * today's setting says. A round-off on record means it was on. With none, a
+ * total in paise means it was off; a whole-rupee total cannot tell, so today's
+ * setting decides, which leaves that total as it is either way.
+ *
+ * The server saves with this and the editor shows with it, so the two agree.
+ */
+export function keptRoundOff(
+  doc: { roundOff: string | null; total: string | null },
+  today: boolean
+): boolean {
+  if (toPaise(doc.roundOff) !== 0) return true;
+  if (toPaise(doc.total) % 100 !== 0) return false;
+  return today;
 }
 
 /** Rupees in words, Indian style: "One Lakh Twenty Thousand Rupees and Fifty Paise Only". */

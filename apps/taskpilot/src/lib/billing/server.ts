@@ -16,7 +16,7 @@ import {
 } from "@/db/schema";
 import { getServerUser, getUserContext } from "@/lib/auth";
 import { canEditBilling, canManageBilling, type OrgMembershipRole } from "@/lib/auth/roles";
-import { computeDocument, toPaise } from "./calc";
+import { computeDocument, keptRoundOff, toPaise } from "./calc";
 import { stateCodeFromGstin } from "./gst-states";
 import {
   BillingInputError,
@@ -224,18 +224,6 @@ export function keptCustomer(doc: DocumentRow, input: BillingDocumentInput, toda
 }
 
 /**
- * Whether an issued document rounds its total: as it did when issued, not as
- * today's setting says. A round-off on record means it was on. With none, a
- * total in paise means it was off; a whole-rupee total cannot tell, so today's
- * setting decides, which leaves that total as it is either way.
- */
-export function keptRoundOff(doc: DocumentRow, today: boolean): boolean {
-  if (toPaise(doc.roundOff) !== 0) return true;
-  if (toPaise(doc.total) % 100 !== 0) return false;
-  return today;
-}
-
-/**
  * Everything but the ids: the snapshots, the place of supply and the totals,
  * worked out here from the input so the browser's arithmetic is never trusted.
  *
@@ -341,11 +329,12 @@ export async function createDocument(
   ctx: BillingContext,
   docType: BillingDocType,
   input: BillingDocumentInput,
-  sourceDocumentId: string | null = null
+  /** The quotation this converts, as it was when its lines were read. */
+  source: { id: string; readAt: Date } | null = null
 ): Promise<string> {
   const gathered = await gather(ctx, input);
   const fy = fyOf(input.issueDate);
-  const draft = !!input.draft && !sourceDocumentId;
+  const draft = !!input.draft && !source;
   const prepared = prepare(
     input,
     gathered.settings,
@@ -356,23 +345,27 @@ export async function createDocument(
   const payment = checkOpeningPayment(docType, input, prepared.values.total);
 
   return db.transaction(async (tx) => {
-    if (sourceDocumentId) {
+    if (source) {
       // Claim the quotation first, so two people converting it at once cannot
-      // both get an invoice out of it.
+      // both get an invoice out of it. Only the copy that was read: one saved
+      // since would give an invoice with lines the quotation no longer has.
       const claimed = await tx
         .update(billingDocuments)
         .set({ status: "converted", updatedAt: new Date(), updatedByUserId: ctx.userId })
         .where(
           and(
-            eq(billingDocuments.id, sourceDocumentId),
+            eq(billingDocuments.id, source.id),
             eq(billingDocuments.workspaceId, ctx.workspaceId),
             eq(billingDocuments.docType, "quotation"),
-            eq(billingDocuments.status, "open")
+            eq(billingDocuments.status, "open"),
+            eq(billingDocuments.updatedAt, source.readAt)
           )
         )
         .returning({ id: billingDocuments.id });
       if (claimed.length === 0) {
-        throw new BillingInputError("Only an open quotation can be converted to an invoice.");
+        throw new BillingInputError(
+          "This quotation was changed or converted while it was being converted. Check it and try again."
+        );
       }
     }
 
@@ -390,7 +383,7 @@ export async function createDocument(
         number,
         fy,
         sequence,
-        sourceDocumentId,
+        sourceDocumentId: source?.id ?? null,
         createdByUserId: ctx.userId,
         ...prepared.values,
       })

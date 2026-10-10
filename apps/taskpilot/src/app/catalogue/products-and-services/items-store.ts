@@ -54,6 +54,8 @@ const LEGACY_DECISIONS_KEY = "taskpilot:goods-services:v1:legacy-decisions";
 
 /** Keeps each request under the server's limit, with room for the JSON around it. */
 const BATCH_BYTES = 3 * 1024 * 1024;
+/** Under the server's 5000 records a save, however small each one is. */
+const BATCH_RECORDS = 2000;
 
 export type ItemsStatus = "idle" | "loading" | "ready" | "error";
 
@@ -281,13 +283,13 @@ interface Batch {
   importOnly?: boolean;
 }
 
-/** Split the upserts so no one request carries more than `BATCH_BYTES`. */
+/** Split the upserts so no one request carries more than `BATCH_BYTES` or `BATCH_RECORDS`. */
 function chunk(upserts: GoodsServiceRecord[], sizes: number[]): GoodsServiceRecord[][] {
   const chunks: GoodsServiceRecord[][] = [];
   let current: GoodsServiceRecord[] = [];
   let bytes = 0;
   upserts.forEach((record, i) => {
-    if (current.length > 0 && bytes + sizes[i] > BATCH_BYTES) {
+    if (current.length > 0 && (bytes + sizes[i] > BATCH_BYTES || current.length >= BATCH_RECORDS)) {
       chunks.push(current);
       current = [];
       bytes = 0;
@@ -312,7 +314,9 @@ async function send(
   serialized?: Map<GoodsServiceRecord, string>
 ) {
   const upserts = batch.upserts ?? [];
-  const sizes = upserts.map((r) => (serialized?.get(r) ?? JSON.stringify(r)).length);
+  // In bytes, as the server counts them: Hindi or Tamil text is 3 bytes a letter.
+  const encoder = new TextEncoder();
+  const sizes = upserts.map((r) => encoder.encode(serialized?.get(r) ?? JSON.stringify(r)).length);
   const chunks = upserts.length > 0 ? chunk(upserts, sizes) : [[]];
   let conflicted = false;
 

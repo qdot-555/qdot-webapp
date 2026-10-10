@@ -327,6 +327,14 @@ describe("POST /api/catalogue/entries/batch", () => {
     expect([...fake.rows.keys()]).toEqual(["restored"]);
   });
 
+  it("takes the whole order of a catalogue bigger than one save's 5000 records", async () => {
+    const order = Array.from({ length: 6000 }, (_, i) => `id-${i}`);
+    const { status } = await saveItems({ workspaceId: WS, upserts: [item("new")], baseUpdatedAt: { new: null }, order });
+    expect(status).toBe(200);
+    const tooMany = await saveItems({ workspaceId: WS, upserts: Array.from({ length: 5001 }, (_, i) => item(`n${i}`)) });
+    expect(tooMany.status).toBe(413);
+  });
+
   it("refuses a body that is not an object with a 400", async () => {
     for (const body of [null, [], "x"]) {
       expect((await saveItems(body)).status).toBe(400);

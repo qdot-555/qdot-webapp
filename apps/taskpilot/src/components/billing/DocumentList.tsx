@@ -86,9 +86,9 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   const status = params.get("status") ?? "";
   const [q, setQ] = useState(params.get("q") ?? "");
   const [debouncedQ, setDebouncedQ] = useState(q);
-  // `?fy=` (empty) is all years: the dashboard's "To collect" and "Overdue"
-  // count unpaid invoices from every year.
-  const [fy, setFy] = useState(params.get("fy") ?? currentIndianFyKey());
+  // From the URL, so a reload or a link keeps it. `?fy=` (empty) is all years:
+  // the dashboard's "To collect" and "Overdue" count unpaid invoices from every year.
+  const fy = params.get("fy") ?? currentIndianFyKey();
   const [pageWanted, setPage] = useState(0);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [paying, setPaying] = useState<BillingDocumentSummary | null>(null);
@@ -115,6 +115,16 @@ export function DocumentList({ type }: { type: BillingDocType }) {
 
   const base = type === "invoice" ? "/billing/invoices" : "/billing/quotations";
   const label = DOC_TYPE_LABEL[type];
+  /** Change one filter in the URL and keep the others. */
+  const setFilter = (key: "status" | "fy", value: string) => {
+    const next = new URLSearchParams(params.toString());
+    if (key === "status" && !value) next.delete("status");
+    else next.set(key, value);
+    if (debouncedQ) next.set("q", debouncedQ);
+    else next.delete("q");
+    const query = next.toString();
+    router.replace(query ? `${base}?${query}` : base);
+  };
   const isInvoice = type === "invoice";
   const documents = data?.documents ?? [];
   const counts = data?.counts ?? {};
@@ -157,7 +167,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
             <button
               key={tab.value}
               type="button"
-              onClick={() => router.replace(tab.value ? `${base}?status=${tab.value}` : base)}
+              onClick={() => setFilter("status", tab.value)}
               className={cn(
                 "-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors",
                 status === tab.value
@@ -189,7 +199,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
           aria-label="Financial year"
           className="h-9 rounded-md border bg-background px-2 text-sm"
           value={fy}
-          onChange={(e) => setFy(e.target.value)}
+          onChange={(e) => setFilter("fy", e.target.value)}
         >
           {fyOptions().map((k) => (
             <option key={k} value={k}>
