@@ -1,5 +1,5 @@
 /**
- * Apply drizzle/0057_billing.sql
+ * Apply drizzle/0063_billing.sql
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -11,7 +11,7 @@ dotenv.config({ path: resolve(__dirname, "../.env.local") });
 async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is required");
-  const sqlPath = resolve(__dirname, "../drizzle/0057_billing.sql");
+  const sqlPath = resolve(__dirname, "../drizzle/0063_billing.sql");
   const body = readFileSync(sqlPath, "utf8");
   const sql = postgres(url, { max: 1, ssl: { rejectUnauthorized: false } });
   try {
@@ -25,7 +25,7 @@ async function main() {
         )
       ORDER BY table_name
     `;
-    console.log("Applied 0057_billing.sql", rows.map((r) => r.table_name));
+    console.log("Applied 0063_billing.sql", rows.map((r) => r.table_name));
   } finally {
     await sql.end({ timeout: 5 });
   }

@@ -3,7 +3,7 @@
 -- Additive only, and every statement is idempotent so the apply script can be
 -- re-run. The old per-workspace billing_sequences table is left in place.
 
--- 0057 already created org_id as NOT NULL; this only matters for a database
+-- 0063 already created org_id as NOT NULL; this only matters for a database
 -- that somehow has the table without it.
 ALTER TABLE "billing_documents" ADD COLUMN IF NOT EXISTS "org_id" uuid;
 
@@ -64,7 +64,7 @@ END $$;
 
 -- Row level security: the app uses DATABASE_URL (table owner, bypasses RLS);
 -- the Supabase Data API gets nothing. Same as storage_connections in
--- src/db/rls.sql. Re-applied for every billing table by 0061.
+-- src/db/rls.sql. Re-applied for every billing table by 0067.
 ALTER TABLE IF EXISTS public.billing_org_sequences ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS billing_org_sequences_deny_all ON public.billing_org_sequences;
 CREATE POLICY billing_org_sequences_deny_all ON public.billing_org_sequences

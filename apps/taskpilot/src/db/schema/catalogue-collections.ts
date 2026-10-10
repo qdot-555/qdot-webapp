@@ -1,7 +1,7 @@
 import { pgTable, uuid, text, timestamp, index, integer, jsonb, primaryKey, check } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
-/** What a row in `catalogue_collections` is. Matches the CHECK in 0060. */
+/** What a row in `catalogue_collections` is. Matches the CHECK in 0066. */
 export const CATALOGUE_COLLECTION_KINDS = ["category", "group", "price_list"] as const;
 export type CatalogueCollectionKind = (typeof CATALOGUE_COLLECTION_KINDS)[number];
 
@@ -34,7 +34,7 @@ export const catalogueCollections = pgTable(
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.id] }),
     index("idx_catalogue_collections_workspace_kind").on(t.workspaceId, t.kind, t.deletedAt),
-    // Postgres' default name for the inline CHECK on "kind" in 0060.
+    // Postgres' default name for the inline CHECK on "kind" in 0066.
     check("catalogue_collections_kind_check", sql`${t.kind} IN ('category', 'group', 'price_list')`),
   ]
 );

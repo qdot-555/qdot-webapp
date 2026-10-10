@@ -877,14 +877,14 @@ $$;
 
 
 -- ============================================================================
--- SECTION 16: BILLING AND PRODUCTS & SERVICES (drizzle/0057-0061)
+-- SECTION 16: BILLING AND PRODUCTS & SERVICES (drizzle/0063-0067)
 -- Invoices, payments, seller bank details and the catalogue must be unreachable
 -- from client Supabase sessions. App access uses DATABASE_URL (table owner,
 -- bypasses RLS). Deny-all, no FORCE, same as storage_connections above.
 -- ============================================================================
 
 -- CREATE POLICY fails on a missing table, so each table is done only if it
--- exists: this file then still applies to a database without 0057-0061.
+-- exists: this file then still applies to a database without 0063-0067.
 DO $$
 DECLARE
   t text;

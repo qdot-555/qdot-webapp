@@ -119,14 +119,14 @@ export const billingDocuments = pgTable(
   (t) => [
     uniqueIndex("idx_billing_documents_number").on(t.workspaceId, t.docType, t.number),
     // GST wants one series per GSTIN, so numbers are unique across the org's
-    // workspaces too (0059). Partial, as the migration writes it.
+    // workspaces too (0065). Partial, as the migration writes it.
     uniqueIndex("idx_billing_documents_org_number")
       .on(t.orgId, t.docType, t.number)
       .where(sql`${t.orgId} IS NOT NULL`),
     index("idx_billing_documents_list").on(t.workspaceId, t.docType, t.issueDate),
     index("idx_billing_documents_customer").on(t.customerId),
     index("idx_billing_documents_source").on(t.sourceDocumentId),
-    // Written inline in 0057; Postgres named it after the table and column.
+    // Written inline in 0063; Postgres named it after the table and column.
     check("billing_documents_doc_type_check", sql`${t.docType} IN ('invoice', 'quotation')`),
   ]
 );

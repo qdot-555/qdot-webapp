@@ -1,5 +1,5 @@
 /**
- * Apply drizzle/0059_billing_org_numbers.sql
+ * Apply drizzle/0065_billing_org_numbers.sql
  *
  * The SQL skips idx_billing_documents_org_number (with a notice) when two
  * workspaces of one organization already share a number, so it stays
@@ -16,7 +16,7 @@ dotenv.config({ path: resolve(__dirname, "../.env.local") });
 async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is required");
-  const sqlPath = resolve(__dirname, "../drizzle/0059_billing_org_numbers.sql");
+  const sqlPath = resolve(__dirname, "../drizzle/0065_billing_org_numbers.sql");
   const body = readFileSync(sqlPath, "utf8");
   const sql = postgres(url, { max: 1, ssl: { rejectUnauthorized: false } });
   try {
@@ -30,7 +30,7 @@ async function main() {
           WHERE schemaname = 'public' AND indexname = 'idx_billing_documents_org_number'
         ) AS org_number_index
     `;
-    console.log("Applied 0059_billing_org_numbers.sql", row);
+    console.log("Applied 0065_billing_org_numbers.sql", row);
 
     if (!row?.org_number_index) {
       const duplicates = await sql`

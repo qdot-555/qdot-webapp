@@ -1,5 +1,5 @@
 /**
- * Apply drizzle/0061_billing_catalogue_rls.sql
+ * Apply drizzle/0067_billing_catalogue_rls.sql
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -21,7 +21,7 @@ const TABLES = [
 async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is required");
-  const sqlPath = resolve(__dirname, "../drizzle/0061_billing_catalogue_rls.sql");
+  const sqlPath = resolve(__dirname, "../drizzle/0067_billing_catalogue_rls.sql");
   const body = readFileSync(sqlPath, "utf8");
   const sql = postgres(url, { max: 1, ssl: { rejectUnauthorized: false } });
   try {
@@ -38,7 +38,7 @@ async function main() {
       WHERE n.nspname = 'public' AND c.relname IN ${sql(TABLES)}
       ORDER BY c.relname
     `;
-    console.log("Applied 0061_billing_catalogue_rls.sql");
+    console.log("Applied 0067_billing_catalogue_rls.sql");
     console.table(rows);
     const missing = TABLES.filter((t) => !rows.some((r) => r.table === t));
     if (missing.length > 0) console.log("Tables not present (skipped):", missing.join(", "));

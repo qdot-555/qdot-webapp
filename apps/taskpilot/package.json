@@ -35,11 +35,11 @@
     "db:apply-invitation-archive": "tsx scripts/apply-migration-0051.ts",
     "db:apply-assistant": "tsx scripts/apply-migration-0055.ts",
     "db:apply-org-chat": "tsx scripts/apply-migration-0056.ts",
-    "db:apply-billing": "tsx scripts/apply-migration-0057.ts",
-    "db:apply-billing-extras": "tsx scripts/apply-migration-0058.ts",
-    "db:apply-billing-org-numbers": "tsx scripts/apply-migration-0059.ts",
-    "db:apply-catalogue-collections": "tsx scripts/apply-migration-0060.ts",
-    "db:apply-billing-rls": "tsx scripts/apply-migration-0061.ts",
+    "db:apply-billing": "tsx scripts/apply-migration-0063.ts",
+    "db:apply-billing-extras": "tsx scripts/apply-migration-0064.ts",
+    "db:apply-billing-org-numbers": "tsx scripts/apply-migration-0065.ts",
+    "db:apply-catalogue-collections": "tsx scripts/apply-migration-0066.ts",
+    "db:apply-billing-rls": "tsx scripts/apply-migration-0067.ts",
     "files:backfill-all": "tsx scripts/backfill-file-explorer.ts"
   },
   "dependencies": {
