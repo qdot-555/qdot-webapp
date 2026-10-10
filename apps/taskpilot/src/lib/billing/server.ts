@@ -206,11 +206,12 @@ export const NO_SELLER_STATE_MESSAGE =
 /**
  * The seller an issued document keeps: the snapshot taken when it was issued,
  * not today's company profile. One saved before the state was recorded takes
- * it from its own GSTIN, or failing that from today's settings.
+ * it from its own GSTIN, never from today's settings: the tax split it was
+ * issued with is kept anyway (see `prepare`).
  */
-function keptSeller(doc: DocumentRow, today: SellerSnapshot): SellerSnapshot {
+export function keptSeller(doc: DocumentRow): SellerSnapshot {
   const stored = (doc.seller ?? {}) as SellerSnapshot;
-  return { ...stored, stateCode: stored.stateCode || stateCodeFromGstin(stored.gstin) || today.stateCode || null };
+  return { ...stored, stateCode: stored.stateCode || stateCodeFromGstin(stored.gstin) || null };
 }
 
 /**
@@ -229,18 +230,20 @@ export function keptCustomer(doc: DocumentRow, input: BillingDocumentInput, toda
  *
  * `issued` is whether the document is (or is becoming) more than a draft. Such
  * a document needs the seller's state: without it, CGST + SGST would be charged
- * on every sale, interstate ones included.
+ * on every sale, interstate ones included. `keptInterstate` is the split an
+ * already issued document has, which an edit keeps rather than works out again.
  */
 function prepare(
   input: BillingDocumentInput,
   settings: BillingSettings,
   parties: { customer: PartySnapshot; seller: SellerSnapshot },
   roundOff: boolean,
-  issued: boolean
+  issued: boolean,
+  keptInterstate?: boolean
 ) {
   const { customer, seller } = parties;
-  if (issued && !seller.stateCode) throw new BillingInputError(NO_SELLER_STATE_MESSAGE);
-  const isInterstate = !!seller.stateCode && seller.stateCode !== input.placeOfSupply;
+  if (issued && keptInterstate === undefined && !seller.stateCode) throw new BillingInputError(NO_SELLER_STATE_MESSAGE);
+  const isInterstate = keptInterstate ?? (!!seller.stateCode && seller.stateCode !== input.placeOfSupply);
   const computed = computeDocument(input.lines, {
     interstate: isInterstate,
     roundOff,
@@ -358,7 +361,9 @@ export async function createDocument(
             eq(billingDocuments.workspaceId, ctx.workspaceId),
             eq(billingDocuments.docType, "quotation"),
             eq(billingDocuments.status, "open"),
-            eq(billingDocuments.updatedAt, source.readAt)
+            // A row never edited has Postgres's now(), in microseconds; the
+            // copy read came back in milliseconds.
+            sql`date_trunc('milliseconds', ${billingDocuments.updatedAt}) = ${source.readAt}`
           )
         )
         .returning({ id: billingDocuments.id });
@@ -532,10 +537,24 @@ async function saveDocument(
     // A draft is printed with the seller as it is today, and issuing one takes
     // that as its snapshot; an issued document keeps the one it was issued with.
     // The same goes for the customer and the round-off.
-    const seller = wasDraft ? gathered.seller : keptSeller(doc, gathered.seller);
+    const seller = wasDraft ? gathered.seller : keptSeller(doc);
     const customer = wasDraft ? requireCustomer(gathered.customer) : keptCustomer(doc, input, gathered.customer);
     const roundOff = wasDraft ? gathered.settings.roundOff : keptRoundOff(doc, gathered.settings.roundOff);
-    const prepared = prepare(input, gathered.settings, { customer, seller }, roundOff, !(wasDraft && input.draft));
+    // The place of supply decides CGST + SGST or IGST, so an issued document
+    // keeps it, and the split it was issued with.
+    if (!wasDraft && input.placeOfSupply !== doc.placeOfSupply) {
+      throw new BillingInputError(
+        `${doc.number} has been issued, so its place of supply can't change. Cancel it and issue a new one.`
+      );
+    }
+    const prepared = prepare(
+      input,
+      gathered.settings,
+      { customer, seller },
+      roundOff,
+      !(wasDraft && input.draft),
+      wasDraft ? undefined : doc.isInterstate
+    );
 
     // A draft has no number yet, so its date is free to move between years.
     if (!wasDraft && fyOf(input.issueDate) !== doc.fy) {

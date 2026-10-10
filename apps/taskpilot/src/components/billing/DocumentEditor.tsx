@@ -150,11 +150,15 @@ export function DocumentEditor({
   const chooseCustomer = (c: { id: string; gstin?: string | null }) => {
     setCustomerId(c.id);
     // Place of supply follows the buyer's GSTIN; without one it is left as is.
+    // An issued document keeps its own, as the server does.
     const state = stateCodeFromGstin(c.gstin);
-    if (state) setPlaceOfSupply(state);
+    if (state && !issuedDoc) setPlaceOfSupply(state);
   };
 
-  const interstate = !!sellerState && !!placeOfSupply && sellerState !== placeOfSupply;
+  // An issued document keeps the tax split it was issued with.
+  const interstate = issuedDoc
+    ? existing.isInterstate
+    : !!sellerState && !!placeOfSupply && sellerState !== placeOfSupply;
   // An issued document keeps the round-off it was issued with, as the server does.
   const roundOff = issuedDoc
     ? keptRoundOff(existing, settings?.roundOff ?? true)
@@ -317,7 +321,7 @@ export function DocumentEditor({
         )}
       </div>
 
-      {!sellerState && (
+      {!sellerState && !issuedDoc && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           Your GST state is not set. You can save a draft, but it must be set before the {label.toLowerCase()}{" "}
           can be issued, so the right tax (CGST + SGST or IGST) is charged. Add your GSTIN in{" "}
@@ -381,6 +385,7 @@ export function DocumentEditor({
               className={`${fieldClass} mt-1`}
               value={placeOfSupply}
               onChange={(e) => setPlaceOfSupply(e.target.value)}
+              disabled={issuedDoc}
             >
               <option value="">Select a state</option>
               {GST_STATES.map((s) => (
@@ -390,7 +395,9 @@ export function DocumentEditor({
               ))}
             </select>
             <span className="mt-1 block text-xs font-normal text-muted-foreground">
-              {placeOfSupply
+              {issuedDoc
+                ? `Kept as issued. To change it, cancel this ${label.toLowerCase()} and issue a new one.`
+                : placeOfSupply
                 ? interstate
                   ? "Interstate supply: IGST applies."
                   : "Within the state: CGST + SGST apply."

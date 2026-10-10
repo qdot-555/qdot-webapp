@@ -73,6 +73,8 @@ const issued = {
   number: "OLD INV#1",
   fy: "2026-27",
   amountPaid: "0",
+  placeOfSupply: "29",
+  isInterstate: false,
   seller: { name: "Old Name", gstin: null, stateCode: "29", signatureUrl: null },
 };
 
@@ -140,6 +142,30 @@ describe("PUT /api/billing/documents/[id]", () => {
     expect(set).toMatchObject({ isInterstate: false, cgstTotal: "90.00", igstTotal: "0.00" });
   });
 
+  it("refuses a new place of supply on an issued invoice, which would change its tax", async () => {
+    signedIn("member");
+    queueGather({ stateCode: "29" });
+    fake.queue.push([issued]);
+    const res = await put(body({ placeOfSupply: "27" }));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(/place of supply can't change/);
+    expect(fake.calls.some((c) => c.op === "set")).toBe(false);
+  });
+
+  it("keeps the tax split of an issued invoice with no seller state, whatever the state is today", async () => {
+    signedIn("member");
+    // Issued as interstate before seller states were recorded; today's state
+    // (29, the place of supply) would make it CGST + SGST.
+    const legacy = { ...issued, isInterstate: true, seller: { name: "Old Name", gstin: null, signatureUrl: null } };
+    queueGather({ stateCode: "29" });
+    fake.queue.push([legacy], [{ paidOn: null }]);
+    const res = await put(body({ customNumber: null }));
+    expect(res.status).toBe(200);
+    const set = fake.calls.find((c) => c.op === "set")?.args[0] as Record<string, unknown>;
+    expect(set).toMatchObject({ isInterstate: true, igstTotal: "180.00", cgstTotal: "0.00" });
+    expect((set.seller as { stateCode: unknown }).stateCode).toBeNull();
+  });
+
   it("will not issue a draft while the seller's GST state is unknown, but saves it as a draft", async () => {
     signedIn("member");
     const draft = { ...issued, status: "draft", number: "DRAFT-ABCD1234" };
@@ -166,16 +192,21 @@ describe("converting a quotation", () => {
     await expect(createDocument(ctx, "invoice", body(), { id: DOC_ID, readAt })).rejects.toThrow(
       "This quotation was changed or converted while it was being converted"
     );
-    // The claim's WHERE names the version read (a drizzle SQL tree, so walk it).
+    // The claim's WHERE names the version read (a drizzle SQL tree, so walk
+    // it), compared in milliseconds: a quotation never edited has Postgres's
+    // now() in microseconds, which would never equal the copy read.
     const where = fake.calls.filter((c) => c.op === "where").at(-1);
     const seen = new Set<unknown>();
+    const text: string[] = [];
     const names = (v: unknown): boolean => {
       if (v === readAt) return true;
+      if (typeof v === "string") text.push(v);
       if (!v || typeof v !== "object" || seen.has(v)) return false;
       seen.add(v);
-      return Object.values(v).some(names);
+      return Object.values(v).map(names).some(Boolean);
     };
     expect(names(where?.args)).toBe(true);
+    expect(text.join("")).toContain("date_trunc('milliseconds', ");
     expect(fake.calls.some((c) => c.op === "insert")).toBe(false);
   });
 });

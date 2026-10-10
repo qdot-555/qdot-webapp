@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/data/store", () => ({ db: {} }));
 
-import { keptCustomer } from "@/lib/billing/server";
+import { keptCustomer, keptSeller } from "@/lib/billing/server";
 import { keptRoundOff } from "@/lib/billing/calc";
 import type { DocumentRow } from "@/lib/billing/read";
 import type { BillingDocumentInput } from "@/lib/billing/validation";
@@ -30,6 +30,23 @@ describe("keptCustomer", () => {
   it("takes a different customer as they are today, and refuses one not found", () => {
     expect(keptCustomer(issuedTo, input(B), party("Other"))).toEqual(party("Other"));
     expect(() => keptCustomer(issuedTo, input(B), null)).toThrow("That customer was not found");
+  });
+});
+
+describe("keptSeller", () => {
+  const seller = (over: Record<string, unknown>) =>
+    doc({ seller: { name: "As issued", gstin: null, signatureUrl: null, ...over } as DocumentRow["seller"] });
+
+  it("keeps the state the document was issued with", () => {
+    expect(keptSeller(seller({ stateCode: "29" })).stateCode).toBe("29");
+  });
+
+  it("reads a missing state from the snapshot's own GSTIN", () => {
+    expect(keptSeller(seller({ gstin: "27ABCDE1234F1Z5" })).stateCode).toBe("27");
+  });
+
+  it("never fills one in from today's settings", () => {
+    expect(keptSeller(seller({})).stateCode).toBeNull();
   });
 });
 
