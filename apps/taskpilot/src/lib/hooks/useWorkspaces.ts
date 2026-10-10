@@ -97,6 +97,9 @@ export const organizationKeys = {
   invitations: (id: string) => [...organizationKeys.all, "invitations", id] as const,
 };
 
+/** Root of every billing query (billingKeys.all in components/billing/hooks). */
+const BILLING_QUERY_ROOT = ["billing"] as const;
+
 // ============================================================================
 // Hooks
 // ============================================================================
@@ -130,6 +133,12 @@ export function useSwitchWorkspace() {
         queryClient.invalidateQueries({ queryKey: organizationKeys.all }),
         queryClient.invalidateQueries({ queryKey: customerKeys.all }),
       ]);
+      // Billing data belongs to one organization: drop what the old workspace
+      // loaded so nothing from it shows, or saves, in the new one. Reset rather
+      // than invalidate, so screens show loading instead of the old org's data.
+      queryClient.resetQueries({ queryKey: BILLING_QUERY_ROOT });
+      // Stores outside react-query (the catalogue) reload on this.
+      window.dispatchEvent(new Event("taskpilot:workspace-switched"));
       toast.success("Workspace switched");
     },
     onError: (error: Error) => {

@@ -18,8 +18,10 @@ import {
   type StockMovement,
 } from "@/app/catalogue/products-and-services/stock-store";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
+import { installCatalogueServer, seedItems } from "./helpers/catalogue-server";
 
-const ITEMS_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
+
 const STOCK_KEY = "taskpilot:goods-services:stock:v1";
 
 function seed(overrides: Partial<GoodsServiceRecord> = {}) {
@@ -42,7 +44,7 @@ function seed(overrides: Partial<GoodsServiceRecord> = {}) {
     total: "100.00",
     ...overrides,
   };
-  window.localStorage.setItem(ITEMS_KEY, JSON.stringify([record]));
+  return seedItems([record as GoodsServiceRecord]);
 }
 
 function movements(): StockMovement[] {
@@ -144,14 +146,14 @@ describe("stock in and stock out", () => {
   }
 
   it("says nothing about a shelf until the seller counts it", async () => {
-    seed();
+    await seed();
     render(createElement(GoodsServicesClient));
     expect(screen.getByText("Not counted")).toBeTruthy();
   });
 
   it("writes what came in, and shows it on the item", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     await openMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: "Stock In" }));
 
@@ -173,7 +175,7 @@ describe("stock in and stock out", () => {
 
   it("takes what went out back off the shelf", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     move([{ kind: "in", quantity: "10" }]);
     await openMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: "Stock Out" }));
@@ -191,7 +193,7 @@ describe("stock in and stock out", () => {
    */
   it("refuses to take out more than is on hand", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     move([{ kind: "in", quantity: "3" }]);
     await openMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: "Stock Out" }));
@@ -206,7 +208,7 @@ describe("stock in and stock out", () => {
   });
 
   it("says a counted-down item is out of stock rather than hiding it", async () => {
-    seed();
+    await seed();
     move([
       { id: "a", kind: "in", quantity: "2" },
       { id: "b", kind: "out", quantity: "2" },
@@ -217,8 +219,8 @@ describe("stock in and stock out", () => {
     expect(screen.getByText("Copper pipe")).toBeTruthy();
   });
 
-  it("warns when the level drops to the seller's own threshold", () => {
-    seed({ lowStockAlert: "5" });
+  it("warns when the level drops to the seller's own threshold", async () => {
+    await seed({ lowStockAlert: "5" });
     move([{ kind: "in", quantity: "4" }]);
     render(createElement(GoodsServicesClient));
 
@@ -228,7 +230,7 @@ describe("stock in and stock out", () => {
   /** Nothing to stock, so the menu does not offer it. */
   it("offers no stock entries on a service", async () => {
     const user = userEvent.setup();
-    seed({ type: "service", item: "Pipe fitting" });
+    await seed({ type: "service", item: "Pipe fitting" });
     render(createElement(GoodsServicesClient));
     await user.click(
       screen.getByRole("button", { name: "More actions for Pipe fitting" })
@@ -243,7 +245,7 @@ describe("stock in and stock out", () => {
   /** Clone and Delete sit in the same menu, in both views. */
   it("clones from the card menu", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     await openMenu(user);
     await user.click(await screen.findByRole("menuitem", { name: "Clone" }));
 

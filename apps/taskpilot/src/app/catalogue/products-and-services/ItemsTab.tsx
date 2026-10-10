@@ -33,11 +33,16 @@ import MediaPreviewDialog from "./MediaPreviewDialog";
 import StockDialog from "./StockDialog";
 import { downloadCsv, itemsToCsv, itemsToTsv, parseItemsCsv } from "./items-csv";
 import { useCanEdit } from "./permissions";
+import LegacyImportBanner from "./LegacyImportBanner";
 import {
+  dismissLegacyItems,
   generateId,
+  importLegacyItems,
   restoreItems,
   softDeleteItems,
   useItems,
+  useItemsStatus,
+  useLegacyItemsOffer,
   writeRecords,
 } from "./items-store";
 
@@ -74,6 +79,8 @@ interface ItemsTabProps {
 /** The catalogue itself: search, the grid or table of items, and the pager. */
 export default function ItemsTab({ categoryOptions = [] }: ItemsTabProps = {}) {
   const records = useItems();
+  const itemsStatus = useItemsStatus();
+  const legacyOffer = useLegacyItemsOffer();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [view, setView] = useState<"grid" | "list">("grid");
@@ -368,7 +375,13 @@ export default function ItemsTab({ categoryOptions = [] }: ItemsTabProps = {}) {
     setDialogOpen(true);
   };
 
-  const emptyState = (
+  const emptyState = itemsStatus === "idle" || itemsStatus === "loading" ? (
+    <p className="text-sm text-muted-foreground">Loading the catalogue…</p>
+  ) : itemsStatus === "error" ? (
+    <p className="text-sm text-muted-foreground">
+      The catalogue did not load. Refresh the page to try again.
+    </p>
+  ) : (
     <>
       <span className="mx-auto mb-3 grid h-12 w-12 place-items-center rounded-full bg-muted text-muted-foreground">
         <Package className="h-5 w-5" />
@@ -388,6 +401,21 @@ export default function ItemsTab({ categoryOptions = [] }: ItemsTabProps = {}) {
 
   return (
     <div className="space-y-5">
+      {/* Items an earlier version kept in this browser: offered, never copied
+          up unasked, since the workspace on screen may not be the one they
+          belong to. */}
+      {canEdit && legacyOffer && (
+        <LegacyImportBanner
+          message={`${legacyOffer.records.length} item${
+            legacyOffer.records.length === 1 ? " is" : "s are"
+          } saved only in this browser. Import them into ${
+            legacyOffer.workspaceName || "this workspace"
+          }?`}
+          onImport={importLegacyItems}
+          onDismiss={dismissLegacyItems}
+        />
+      )}
+
       {/* Toolbar panel ------------------------------------------------ */}
       <div className="space-y-3 rounded-2xl border bg-card p-3 shadow-elevation-1">
         <GoodsServicesToolbar

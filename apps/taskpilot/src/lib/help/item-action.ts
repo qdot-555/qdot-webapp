@@ -2,10 +2,11 @@
  * "Add a product called Cement Bag at ₹450" — the catalogue half of the
  * assistant's actions.
  *
- * Kept out of `run-action.ts` for two reasons. One, that file is about the API
- * routes, and this is not one: Products & Services is stored in the browser, so
- * the write is a `localStorage` write and the store is imported when it is needed
- * rather than at the top of a module that also runs on the server. Two, an item
+ * Kept out of `run-action.ts` for two reasons. One, that file calls the API
+ * routes directly, and this does not: Products & Services writes go through the
+ * catalogue's client store (which saves to the server behind the screen), and
+ * the store is imported when it is needed rather than at the top of a module
+ * that also runs on the server. Two, an item
  * has twenty-odd fields and only a handful of them can honestly come out of a
  * sentence — the rules about which is which are worth their own file.
  *
@@ -91,9 +92,10 @@ async function duplicates() {
 export async function planItem(
   request: CreateItemRequest
 ): Promise<CreateItemPlan | PlanProblem> {
-  const { readLiveItems } = await store();
+  const { ensureItemsLoaded, readLiveItems } = await store();
   const { nameTaken } = await duplicates();
 
+  await ensureItemsLoaded();
   const existing = readLiveItems();
   if (nameTaken(existing, request.name)) {
     return {
@@ -155,7 +157,7 @@ export async function planItem(
     title: request.type === "service" ? "Add a service" : "Add a product",
     rows,
     note:
-      "This saves it in Catalogue → Products & Services, which is kept in this browser rather than on the server — so it is on this device only. It stays out of the online shop until you switch on Show in online store. Everything not listed above is left blank. Nothing is saved until you confirm.",
+      "This saves it in Catalogue → Products & Services, which is saved to your workspace, so everyone with access to the catalogue sees it. It stays out of the online shop until you switch on Show in online store. Everything not listed above is left blank. Nothing is saved until you confirm.",
     confirmLabel: request.type === "service" ? "Add service" : "Add product",
     record,
     itemName: request.name,
@@ -166,9 +168,13 @@ export async function planItem(
 
 /** Saves it. Called only after Confirm. */
 export async function runItem(plan: CreateItemPlan): Promise<ActionResult> {
-  const { readLiveItems, writeRecords, generateId } = await store();
+  const { ensureItemsLoaded, reloadItems, readLiveItems, writeRecords, generateId } = await store();
   const { nameTaken } = await duplicates();
 
+  await ensureItemsLoaded();
+  // Fetched again rather than trusting the copy the plan saw: someone else may
+  // have added to the catalogue while the plan was on screen.
+  await reloadItems({ quiet: true });
   const existing = readLiveItems();
 
   // Checked again, against the catalogue as it is now. The plan checked it when it
@@ -193,7 +199,7 @@ export async function runItem(plan: CreateItemPlan): Promise<ActionResult> {
     return {
       ok: false,
       message:
-        "This browser would not store the item, so nothing was saved. Its storage may be full — the item form will say the same thing.",
+        "The catalogue has not loaded, so nothing was saved. Refresh the page and try again.",
       ...CATALOGUE,
     };
   }

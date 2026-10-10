@@ -15,8 +15,11 @@ import ShopClient from "@/app/marketplace/shop/ShopClient";
 import ShopTopBar from "@/app/marketplace/shop/ShopTopBar";
 import QuantityStepper from "@/app/marketplace/shop/QuantityStepper";
 import { resetShopFilters } from "@/app/marketplace/shop/filters-store";
+import { installCatalogueServer, seedItems } from "./helpers/catalogue-server";
+import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
 
-const ITEMS_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
+
 const CART_KEY = "taskpilot:marketplace:cart:v1";
 
 interface SeedItem {
@@ -52,7 +55,7 @@ function seed(items: SeedItem[]) {
     showInOnlineStore: true,
     ...rest,
   }));
-  window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records));
+  return seedItems(records as unknown as GoodsServiceRecord[]);
 }
 
 /**
@@ -101,8 +104,8 @@ describe("marketplace shop", () => {
     expect(screen.queryByLabelText("Sort items")).toBeNull();
   });
 
-  it("shows each listed item with its unit price", () => {
-    seed([{ item: "Desktop", primaryUnit: "PCS" }]);
+  it("shows each listed item with its unit price", async () => {
+    await seed([{ item: "Desktop", primaryUnit: "PCS" }]);
     render(createElement(ShopClient));
 
     expect(screen.getByText("Desktop")).toBeTruthy();
@@ -112,8 +115,8 @@ describe("marketplace shop", () => {
     expect(screen.getByText("per PCS")).toBeTruthy();
   });
 
-  it("keeps out what the seller unlisted or marked not for sale", () => {
-    seed([
+  it("keeps out what the seller unlisted or marked not for sale", async () => {
+    await seed([
       { item: "Desktop" },
       { item: "Draft item", showInOnlineStore: false },
       { item: "Display only", notForSale: true },
@@ -142,16 +145,16 @@ describe("marketplace shop", () => {
       })),
     ]);
 
-  it("opens a small shop straight on the products, with no banners in the way", () => {
-    seed([{ item: "Desktop" }, { item: "Ear phone" }]);
+  it("opens a small shop straight on the products, with no banners in the way", async () => {
+    await seed([{ item: "Desktop" }, { item: "Ear phone" }]);
     render(createElement(ShopClient));
 
     // Two items are their own shop-front; a banner would show them twice.
     expect(screen.queryByLabelText("Deals and categories")).toBeNull();
   });
 
-  it("puts a shop-front above the grid once there is enough to browse", () => {
-    bigShop();
+  it("puts a shop-front above the grid once there is enough to browse", async () => {
+    await bigShop();
     render(createElement(ShopClient));
 
     const front = within(screen.getByLabelText("Deals and categories"));
@@ -165,7 +168,7 @@ describe("marketplace shop", () => {
 
   it("gets the shop-front out of the way as soon as a buyer searches", async () => {
     const user = userEvent.setup();
-    bigShop();
+    await bigShop();
     render(shop());
 
     await user.type(screen.getByLabelText("Search items"), "Valve 3");
@@ -178,7 +181,7 @@ describe("marketplace shop", () => {
 
   it("adds one, then counts up from the stepper the button turns into", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }]);
+    await seed([{ item: "Desktop" }]);
     render(createElement(ShopClient));
 
     // A quantity beside every price is noise before anything is chosen, so the
@@ -205,7 +208,7 @@ describe("marketplace shop", () => {
 
   it("removes a line and clears the cart", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }, { item: "Ear phone" }]);
+    await seed([{ item: "Desktop" }, { item: "Ear phone" }]);
     render(createElement(ShopClient));
 
     await user.click(screen.getByLabelText("Add Desktop to cart"));
@@ -225,7 +228,7 @@ describe("marketplace shop", () => {
 
   it("offers a cleared cart back instead of asking first", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }, { item: "Ear phone" }]);
+    await seed([{ item: "Desktop" }, { item: "Ear phone" }]);
     render(createElement(ShopClient));
 
     await user.click(screen.getByLabelText("Add Desktop to cart"));
@@ -255,7 +258,7 @@ describe("marketplace shop", () => {
 
   it("searches by name", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }, { item: "Ear phone" }]);
+    await seed([{ item: "Desktop" }, { item: "Ear phone" }]);
     render(shop());
 
     await user.type(screen.getByLabelText("Search items"), "ear");
@@ -267,8 +270,8 @@ describe("marketplace shop", () => {
     expect(screen.getByText("1–1 of 2 results")).toBeTruthy();
   });
 
-  it("offers no add button on an item the seller never priced", () => {
-    seed([{ item: "Custom job", unpriced: true }]);
+  it("offers no add button on an item the seller never priced", async () => {
+    await seed([{ item: "Custom job", unpriced: true }]);
     render(createElement(ShopClient));
 
     expect(screen.getByText("Price on request")).toBeTruthy();
@@ -278,7 +281,7 @@ describe("marketplace shop", () => {
 
   it("filters products and services once both are on offer", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }, { item: "Installation", type: "service" }]);
+    await seed([{ item: "Desktop" }, { item: "Installation", type: "service" }]);
     render(createElement(ShopClient));
 
     // Ticked in the rail, and it says how many it would leave.
@@ -288,8 +291,8 @@ describe("marketplace shop", () => {
     expect(screen.getByText("Installation")).toBeTruthy();
   });
 
-  it("leaves the type filter out when everything is the same kind", () => {
-    seed([{ item: "Desktop" }, { item: "Ear phone" }]);
+  it("leaves the type filter out when everything is the same kind", async () => {
+    await seed([{ item: "Desktop" }, { item: "Ear phone" }]);
     render(createElement(ShopClient));
 
     // A choice between products and services with no services to choose could
@@ -300,7 +303,7 @@ describe("marketplace shop", () => {
 
   it("puts the running total within reach on a small screen", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }]);
+    await seed([{ item: "Desktop" }]);
     render(createElement(ShopClient));
 
     // The bar is what a phone gets in place of the panel beside the grid, so it
@@ -320,8 +323,8 @@ describe("marketplace shop", () => {
     }
   });
 
-  it("opens the item's own page from the card, at a shareable address", () => {
-    seed([{ item: "Desktop" }]);
+  it("opens the item's own page from the card, at a shareable address", async () => {
+    await seed([{ item: "Desktop" }]);
     render(createElement(ShopClient));
 
     // Both the picture and the name go there, the way a listing behaves anywhere

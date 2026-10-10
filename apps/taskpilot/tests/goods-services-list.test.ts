@@ -7,8 +7,10 @@ import userEvent from "@testing-library/user-event";
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import GoodsServicesClient from "@/app/catalogue/products-and-services/GoodsServicesClient";
+import { installCatalogueServer, seedItems } from "./helpers/catalogue-server";
+import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
 
-const STORAGE_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
 
 /** Put `count` items in the store the page reads from. */
 function seed(count: number) {
@@ -26,7 +28,7 @@ function seed(count: number) {
     invoiceValue: "118.00",
     total: "118.00",
   }));
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+  return seedItems(records as unknown as GoodsServiceRecord[]);
 }
 
 /** The columns only exist in list view; the page opens on the card grid. */
@@ -42,7 +44,7 @@ describe("goods & services list", () => {
 
   it("pages the table ten rows at a time", async () => {
     const user = userEvent.setup();
-    seed(12);
+    await seed(12);
     await renderList(user);
 
     expect(screen.getByText("Item 1")).toBeTruthy();
@@ -59,7 +61,7 @@ describe("goods & services list", () => {
 
   it("filters as you search", async () => {
     const user = userEvent.setup();
-    seed(12);
+    await seed(12);
     await renderList(user);
 
     await user.type(screen.getByLabelText("Search items"), "Item 12");
@@ -71,7 +73,7 @@ describe("goods & services list", () => {
 
   it("clones an item next to the original", async () => {
     const user = userEvent.setup();
-    seed(1);
+    await seed(1);
     await renderList(user);
 
     await user.click(screen.getByLabelText("More actions for Item 1"));
@@ -87,7 +89,7 @@ describe("goods & services list", () => {
    */
   it("promotes a row to the shop, and takes it back out", async () => {
     const user = userEvent.setup();
-    seed(1);
+    await seed(1);
     await renderList(user);
 
     // Seeded items are unpromoted, the way a newly added one is.

@@ -10,8 +10,9 @@ vi.mock("sonner", () => ({
 
 import GoodsServicesClient from "@/app/catalogue/products-and-services/GoodsServicesClient";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
+import { installCatalogueServer, seedItems, storedItems } from "./helpers/catalogue-server";
 
-const STORAGE_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
 
 function seed(count: number) {
   const records = Array.from({ length: count }, (_, i) => ({
@@ -31,11 +32,11 @@ function seed(count: number) {
     invoiceValue: "118.00",
     total: "118.00",
   }));
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+  return seedItems(records as unknown as GoodsServiceRecord[]);
 }
 
 function stored(): GoodsServiceRecord[] {
-  return JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
+  return storedItems();
 }
 
 /** Deleting is a move to the Deleted tab, so the catalogue is the unstamped rows. */
@@ -73,7 +74,7 @@ describe("goods & services actions menu", () => {
 
   it("deletes the ticked items, and only after confirmation", async () => {
     const user = userEvent.setup();
-    seed(2);
+    await seed(2);
     await renderList(user);
 
     await user.click(screen.getByLabelText("Select Item 1"));
@@ -95,7 +96,7 @@ describe("goods & services actions menu", () => {
 
   it("recalculates the totals a bulk edit changes", async () => {
     const user = userEvent.setup();
-    seed(2);
+    await seed(2);
     await renderList(user);
 
     await user.click(screen.getByLabelText("Select Item 1"));
@@ -118,7 +119,7 @@ describe("goods & services actions menu", () => {
 
   it("selects from the card grid as well as the table", async () => {
     const user = userEvent.setup();
-    seed(2);
+    await seed(2);
     // No switch to list view: the grid is what the page opens on.
     render(createElement(GoodsServicesClient));
 
@@ -135,7 +136,7 @@ describe("goods & services actions menu", () => {
 
   it("ticks every item on the page from the grid's select all", async () => {
     const user = userEvent.setup();
-    seed(2);
+    await seed(2);
     render(createElement(GoodsServicesClient));
 
     await user.click(screen.getByLabelText("Select all items on this page"));
@@ -149,7 +150,7 @@ describe("goods & services actions menu", () => {
 
   it("acts on everything shown when nothing is ticked", async () => {
     const user = userEvent.setup();
-    seed(3);
+    await seed(3);
     await renderList(user);
 
     // A filter narrows what "everything shown" means.
@@ -166,7 +167,7 @@ describe("goods & services actions menu", () => {
 
   it("leaves the actions reachable, and only disables them on an empty list", async () => {
     const user = userEvent.setup();
-    seed(1);
+    await seed(1);
     await renderList(user);
     await openActions(user);
 
