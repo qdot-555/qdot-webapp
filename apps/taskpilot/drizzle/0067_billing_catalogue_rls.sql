@@ -1,4 +1,4 @@
--- Row level security for the billing and Products & Services tables (0063-0060).
+-- Row level security for the billing and Products & Services tables (0063-0066).
 -- The app reaches these tables only through DATABASE_URL, whose role owns them
 -- and bypasses RLS, so nothing changes for the app. The Supabase Data API (anon
 -- and authenticated keys) gets no rows, same as storage_connections in

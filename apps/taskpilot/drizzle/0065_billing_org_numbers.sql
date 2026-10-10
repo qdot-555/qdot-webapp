@@ -43,7 +43,7 @@ DO UPDATE SET "last_value" = GREATEST("billing_org_sequences"."last_value", EXCL
 
 -- Two workspaces of one org may already share a number. Building the index
 -- would then fail inside this script, so the SQL skips it with a notice and
--- stays re-runnable. scripts/apply-migration-0059.ts then checks that the
+-- stays re-runnable. scripts/apply-migration-0065.ts then checks that the
 -- index exists; if it does not, it prints the duplicate numbers and exits
 -- with code 1, so the gap is never silent. Renumber the duplicates and re-run.
 DO $$
