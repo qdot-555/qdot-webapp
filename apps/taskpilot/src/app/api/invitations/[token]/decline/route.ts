@@ -38,21 +38,22 @@ export async function POST(
   }
 
   try {
-    // Get user's email
+    // Get user's email from profile or auth session
     const userProfile = await db
       .select({ email: profiles.email })
       .from(profiles)
       .where(eq(profiles.userId, user.id))
       .limit(1);
 
-    if (!userProfile[0]) {
+    const emailCandidate = userProfile[0]?.email || user.email;
+    if (!emailCandidate) {
       return NextResponse.json(
-        { ok: false, error: "User profile not found" },
-        { status: 404 }
+        { ok: false, error: "No email associated with current user account" },
+        { status: 400 }
       );
     }
 
-    const userEmail = userProfile[0].email.toLowerCase();
+    const userEmail = emailCandidate.toLowerCase().trim();
 
     // Find invitation by token
     const invitation = await db

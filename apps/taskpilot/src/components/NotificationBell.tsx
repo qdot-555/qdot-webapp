@@ -272,62 +272,80 @@ export default function NotificationBell() {
     n: Notification,
     onArchive?: () => void,
     onUnarchive?: () => void
-  ) => (
-    <div
-      key={n.id}
-      className={cn(
-        "group flex items-start gap-2 px-3 py-2 hover:bg-accent rounded-md",
-        !n.readAt && "bg-primary/5"
-      )}
-    >
-      <Link
-        href={getLink(n)}
-        onClick={() => {
-          if (!n.readAt) markAsRead(n.id);
-          setOpen(false);
-        }}
-        className="flex-1 min-w-0 cursor-pointer"
+  ) => {
+    const isEscalation = n.type === "task_escalation";
+    return (
+      <div
+        key={n.id}
+        className={cn(
+          "group flex items-start gap-2 px-3 py-2 hover:bg-accent rounded-md transition-colors",
+          !n.readAt && (isEscalation ? "bg-rose-500/10 border-l-2 border-l-rose-500" : "bg-primary/5"),
+          isEscalation && n.readAt && "border-l-2 border-l-rose-500/40"
+        )}
       >
-        <p className="text-sm font-medium truncate">{n.title}</p>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          {new Date(n.createdAt).toLocaleDateString(undefined, {
-            month: "short",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          })}
-        </p>
-      </Link>
-      {onArchive && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
-          onClick={(e) => {
-            e.preventDefault();
-            onArchive();
+        <Link
+          href={getLink(n)}
+          onClick={() => {
+            if (!n.readAt) markAsRead(n.id);
+            setOpen(false);
           }}
-          aria-label="Archive"
+          className="flex-1 min-w-0 cursor-pointer"
         >
-          <Archive className="h-3.5 w-3.5" />
-        </Button>
-      )}
-      {onUnarchive && (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
-          onClick={(e) => {
-            e.preventDefault();
-            onUnarchive();
-          }}
-          aria-label="Unarchive"
-        >
-          <ArchiveRestore className="h-3.5 w-3.5" />
-        </Button>
-      )}
-    </div>
-  );
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {isEscalation && (
+              <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold bg-rose-500/20 text-rose-600 dark:text-rose-400 uppercase tracking-wider">
+                Escalation
+              </span>
+            )}
+            <p className={cn("text-sm font-medium leading-tight", isEscalation ? "text-rose-600 dark:text-rose-400 font-semibold" : "truncate")}>
+              {n.title}
+            </p>
+          </div>
+          {n.body && (
+            <p className="text-xs text-muted-foreground line-clamp-2 mt-1 leading-relaxed">
+              {n.body}
+            </p>
+          )}
+          <p className="text-[11px] text-muted-foreground/80 mt-1">
+            {new Date(n.createdAt).toLocaleDateString(undefined, {
+              month: "short",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </p>
+        </Link>
+        {onArchive && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
+            onClick={(e) => {
+              e.preventDefault();
+              onArchive();
+            }}
+            aria-label="Archive"
+          >
+            <Archive className="h-3.5 w-3.5" />
+          </Button>
+        )}
+        {onUnarchive && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
+            onClick={(e) => {
+              e.preventDefault();
+              onUnarchive();
+            }}
+            aria-label="Unarchive"
+          >
+            <ArchiveRestore className="h-3.5 w-3.5" />
+          </Button>
+        )}
+      </div>
+    );
+  };
 
   const renderGroupedList = (
     grouped: { unread: { bucket: TimeBucket; items: Notification[] }[]; read: { bucket: TimeBucket; items: Notification[] }[] },

@@ -43,7 +43,7 @@ export function YesNoField({
         id={id}
         checked={checked}
         disabled={disabled}
-        onCheckedChange={(next) => onChange(next ? "true" : "false")}
+        onCheckedChange={(next: boolean) => onChange(next ? "true" : "false")}
         aria-label={label || id}
       />
     </div>

@@ -14,7 +14,6 @@ import {
   Users,
   GitBranch,
   LayoutGrid,
-  Copy,
   Link2,
   Mail,
 } from "lucide-react";
@@ -179,8 +178,9 @@ function WorkspaceItem({
   copiedId,
 }: WorkspaceItemProps) {
   const Icon = workspace.type === "personal" ? User : Building2;
-  const hasStats = workspace.type === "organization" && workspace.stats;
-  const hasDeepLink = workspace.type === "organization" && workspace.deepLink;
+  const isCollaborator = workspace.role === "collaborator";
+  const hasStats = workspace.type === "organization" && !isCollaborator && workspace.stats;
+  const hasDeepLink = workspace.type === "organization" && !isCollaborator && workspace.deepLink;
   const isCopied = copiedId === workspace.id;
   const showOrgActions =
     workspace.type === "organization" && !isSwitching && (onOpenSettings || hasDeepLink);
@@ -371,7 +371,12 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   }, [workspaces, search]);
 
   const personalWorkspaces = filteredWorkspaces.filter((w) => w.type === "personal");
-  const orgWorkspaces = filteredWorkspaces.filter((w) => w.type === "organization");
+  const orgWorkspaces = filteredWorkspaces.filter(
+    (w) => w.type === "organization" && w.role !== "collaborator"
+  );
+  const collaborationWorkspaces = filteredWorkspaces.filter(
+    (w) => w.type === "organization" && w.role === "collaborator"
+  );
 
   // Row spinner while mutate or soft refresh is in flight (NavigationProgress does not cover refresh).
   const switchingId =
@@ -392,7 +397,11 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
       await switchWorkspace.mutateAsync(workspace.id);
       setOpen(false);
       startRefreshTransition(() => {
-        router.refresh();
+        if (typeof window !== "undefined" && window.location.pathname.startsWith("/board/")) {
+          router.push("/dashboard");
+        } else {
+          router.refresh();
+        }
       });
     } catch {
       setTargetSwitchId(null);
@@ -561,6 +570,26 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                       </div>
                     )}
 
+                    {/* Collaborations Workspaces */}
+                    {collaborationWorkspaces.length > 0 && (
+                      <div>
+                        <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                          Collaborations
+                        </div>
+                        {collaborationWorkspaces.map((workspace) => (
+                          <WorkspaceItem
+                            key={workspace.id}
+                            workspace={workspace}
+                            isActive={workspace.id === activeWorkspaceId}
+                            onSelect={() => handleSelect(workspace)}
+                            isSwitching={switchingId === workspace.id}
+                            copiedId={copiedId}
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Pending Invitations */}
                     {pendingInvitations.length > 0 && (
                       <div>
                         <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
@@ -603,6 +632,25 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                   <Plus className="h-4 w-4" />
                   <span>Create organization</span>
                 </motion.button>
+                {activeWorkspace?.role !== "collaborator" && (
+                  <Link
+                    href={activeWorkspace?.type === "organization" ? "/settings/team" : "/settings"}
+                    onClick={() => setOpen(false)}
+                  >
+                    <motion.div
+                      whileHover={{ x: 2 }}
+                      whileTap={{ scale: 0.98 }}
+                      className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                    >
+                      <Settings className="h-4 w-4" />
+                      <span>
+                        {activeWorkspace?.type === "organization"
+                          ? "Organization Settings"
+                          : "Workspace Settings"}
+                      </span>
+                    </motion.div>
+                  </Link>
+                )}
               </div>
             </motion.div>
           </PopoverContent>

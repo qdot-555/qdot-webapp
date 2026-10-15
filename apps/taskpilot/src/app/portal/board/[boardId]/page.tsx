@@ -1,8 +1,8 @@
 import { redirect } from "next/navigation";
 import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
-import { tasks, boards, columns, customers, taskCustomers } from "@/db/schema";
-import { eq, and, inArray, asc } from "drizzle-orm";
+import { tasks, boards, columns, customers, taskCustomers, taskEscalations, memberships } from "@/db/schema";
+import { eq, and, or, inArray, asc, desc } from "drizzle-orm";
 import BoardClient from "@/app/board/[boardId]/BoardClient";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
@@ -80,25 +80,84 @@ export default async function PortalBoardPage(context: PageContext) {
           .orderBy(asc(tasks.position));
 
   const taskIds = taskRows.map((t) => t.id);
-  const [customersByTaskId, assigneesByTaskId] = await Promise.all([
+  const [customersByTaskId, assigneesByTaskId, orgMembers, rawEscalations] = await Promise.all([
     loadTaskCustomersByTaskIds(db, taskIds),
     loadTaskAssigneesByTaskIds(db, taskIds),
+    boardRow.orgId
+      ? db
+          .select({ userId: memberships.userId })
+          .from(memberships)
+          .where(
+            and(
+              eq(memberships.orgId, boardRow.orgId),
+              eq(memberships.status, "active"),
+              inArray(memberships.role, ["owner", "admin", "member", "viewer"])
+            )
+          )
+      : Promise.resolve([]),
+    taskIds.length > 0
+      ? db
+          .select({
+            id: taskEscalations.id,
+            taskId: taskEscalations.taskId,
+            recipientUserId: taskEscalations.recipientUserId,
+            escalatedByUserId: taskEscalations.escalatedByUserId,
+            urgencyLevel: taskEscalations.urgencyLevel,
+            status: taskEscalations.status,
+            createdAt: taskEscalations.createdAt,
+          })
+          .from(taskEscalations)
+          .where(
+            and(
+              inArray(taskEscalations.taskId, taskIds),
+              or(
+                eq(taskEscalations.escalatedByUserId, user.id),
+                eq(taskEscalations.recipientUserId, user.id)
+              )
+            )
+          )
+          .orderBy(desc(taskEscalations.createdAt))
+      : Promise.resolve([]),
   ]);
 
-  const tasksForCustomer = taskRows.map((t) => ({
-    id: t.id,
-    title: t.title,
-    description: t.description,
-    columnId: t.columnId,
-    position: t.position,
-    priority: t.priority,
-    assignees: assigneesByTaskId.get(t.id) ?? [],
-    customers: customersByTaskId.get(t.id) ?? [],
-    dueDate: t.dueDate?.toISOString() ?? null,
-    createdAt: t.createdAt?.toISOString() ?? null,
-    updatedAt: t.updatedAt?.toISOString() ?? null,
-    completedAt: t.completedAt?.toISOString() ?? null,
-  }));
+  const regularOrgMemberIds = new Set(orgMembers.map((m) => m.userId));
+
+  const escalationsByTaskId = new Map<string, typeof rawEscalations>();
+  for (const esc of rawEscalations) {
+    const list = escalationsByTaskId.get(esc.taskId) ?? [];
+    list.push(esc);
+    escalationsByTaskId.set(esc.taskId, list);
+  }
+
+  const tasksForCustomer = taskRows.map((t) => {
+    const taskEscs = escalationsByTaskId.get(t.id) ?? [];
+    const isEscalationRecipient = taskEscs.some((e) => e.recipientUserId === user.id);
+    const isEscalated = !t.completedAt && isEscalationRecipient;
+    const recipientEsc = taskEscs.find((e) => e.recipientUserId === user.id);
+    const escalationUrgency = isEscalated ? (recipientEsc?.urgencyLevel ?? "urgent") : null;
+    const escalationCount = isEscalated ? taskEscs.filter((e) => e.recipientUserId === user.id).length : 0;
+
+    return {
+      id: t.id,
+      title: t.title,
+      description: t.description,
+      columnId: t.columnId,
+      position: t.position,
+      priority: t.priority,
+      assignees: (assigneesByTaskId.get(t.id) ?? []).filter((a) =>
+        regularOrgMemberIds.has(a.userId)
+      ),
+      customers: customersByTaskId.get(t.id) ?? [],
+      dueDate: t.dueDate?.toISOString() ?? null,
+      isEscalated,
+      isEscalationRecipient,
+      escalationUrgency,
+      escalationCount,
+      createdAt: t.createdAt?.toISOString() ?? null,
+      updatedAt: t.updatedAt?.toISOString() ?? null,
+      completedAt: t.completedAt?.toISOString() ?? null,
+    };
+  });
 
   return (
     <div className="flex flex-col flex-1 min-h-0 overflow-hidden" data-tour="portal-board-view">

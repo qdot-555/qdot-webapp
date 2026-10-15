@@ -136,6 +136,7 @@ export function BoardToolbar({
               currentBoardId={boardId}
               currentBoardName={boardName}
               onDuplicateBoard={onDuplicateBoard}
+              canManageWorkflow={canManageWorkflow}
               className="text-xl font-bold"
             />
           )}

@@ -25,6 +25,16 @@ export type DueDateOnCard = {
   ariaLabel: string;
 };
 
+const MONTHS_SHORT = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+];
+
+const MONTHS_LONG = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"
+];
+
 /**
  * Short due date + optional overdue count; render separately on the card to avoid number confusion.
  */
@@ -35,12 +45,11 @@ export function formatDueDateOnCard(iso: string | null | undefined): DueDateOnCa
   today.setHours(0, 0, 0, 0);
   d.setHours(0, 0, 0, 0);
   const overdueDays = getOverdueCalendarDays(iso);
-  const dateShort = d.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: d.getFullYear() !== today.getFullYear() ? "numeric" : undefined,
-  });
-  const longDate = d.toLocaleDateString(undefined, { dateStyle: "long" });
+  const monthShort = MONTHS_SHORT[d.getMonth()] ?? "Jan";
+  const day = d.getDate();
+  const year = d.getFullYear();
+  const dateShort = year !== today.getFullYear() ? `${monthShort} ${day}, ${year}` : `${monthShort} ${day}`;
+  const longDate = `${MONTHS_LONG[d.getMonth()] ?? "January"} ${day}, ${year}`;
   if (overdueDays === null) {
     return {
       dateShort,

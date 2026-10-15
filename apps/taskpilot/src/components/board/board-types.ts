@@ -15,6 +15,26 @@ export type TaskAssigneeDTO = {
   userId: string;
   displayName: string | null;
   avatarUrl: string | null;
+  isUpstreamLocked?: boolean;
+};
+
+export type TaskCollaboratorDTO = {
+  userId: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  email?: string | null;
+  phoneNumber?: string | null;
+  notes?: string | null;
+  isPending?: boolean;
+};
+
+export type TaskCustomerDTO = {
+  id: string;
+  customerName: string;
+  companyName?: string | null;
+  email?: string | null;
+  phoneNumber?: string | null;
+  gstin?: string | null;
 };
 
 export type TaskDTO = {
@@ -25,7 +45,8 @@ export type TaskDTO = {
   position?: number;
   priority?: "low" | "medium" | "high" | "urgent";
   assignees?: TaskAssigneeDTO[];
-  customers?: { id: string; customerName: string; phoneNumber?: string | null }[];
+  collaborators?: TaskCollaboratorDTO[];
+  customers?: TaskCustomerDTO[];
   dueDate?: string | null;
   recurrenceType?: string | null;
   recurrenceConfig?: Record<string, unknown> | null;
@@ -36,12 +57,32 @@ export type TaskDTO = {
   completedAt?: string | null;
   originalEstimateMinutes?: number | null;
   remainingEstimateMinutes?: number | null;
+  delegatedFromTaskId?: string | null;
+  delegatedFromOrgId?: string | null;
+  isDelegated?: boolean;
   loggedMinutes?: number;
   worklogCount?: number;
   conversationMessageCount?: number;
+  isEscalated?: boolean;
+  isEscalationRecipient?: boolean;
+  escalationUrgency?: string | null;
+  escalationCount?: number;
 };
 
-export type TaskSheetTab = "overview" | "time" | "activity";
+export type TaskSheetTab = "overview" | "time" | "activity" | "escalate";
+
+export type TaskEscalationDTO = {
+  id: string;
+  taskId: string;
+  urgencyLevel: string;
+  message: string | null;
+  recipientEmail: string;
+  recipientName: string;
+  recipientAvatarUrl?: string | null;
+  escalatorName: string;
+  escalatorAvatarUrl?: string | null;
+  createdAt: string;
+};
 
 export type Member = { userId: string; displayName: string; avatarUrl: string | null };
 

@@ -3,7 +3,7 @@
 import { useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Users, Mail, Settings, CheckCircle2, ArrowRight, ArrowLeft } from "lucide-react";
+import { Users, Mail, Settings, CheckCircle2, ArrowRight, ArrowLeft, ShieldCheck } from "lucide-react";
 import { useOrganizationMembers } from "@/lib/hooks/useWorkspaces";
 import { useOrganizationSettingsScope } from "@/components/settings/OrganizationSettingsScope";
 import { useOrganizationInvitations } from "@/lib/hooks/useInvitations";
@@ -12,9 +12,11 @@ import { fadeInUp, pageTransition } from "@/lib/animations";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import MembersTab from "./MembersTab";
 import InvitationsTab from "./InvitationsTab";
 import OrgSettingsTab from "./OrgSettingsTab";
+import CollaboratorsTab from "./CollaboratorsTab";
 
 function WizardReturnBanner({
   orgId,
@@ -87,11 +89,12 @@ function WizardReturnBanner({
   );
 }
 
-const TEAM_TABS = ["members", "invitations", "settings"] as const;
+const TEAM_TABS = ["members", "invitations", "collaborators", "settings"] as const;
 
 const TAB_HINTS: Record<(typeof TEAM_TABS)[number], string> = {
   members: "View roles, search and filter members, and manage branch assignments.",
   invitations: "Invite new people by email or share your organization switch link.",
+  collaborators: "View and remove collaborators who have been assigned to tasks.",
   settings: "Update organization details, sharing links, and danger-zone actions.",
 };
 
@@ -137,7 +140,23 @@ export default function TeamManagement() {
 
   const { data: membersData } = useOrganizationMembers(orgId);
   const { data: invitationsData } = useOrganizationInvitations(orgId);
-  const memberCount = membersData?.members?.length ?? 0;
+  const { data: collaboratorsData } = useQuery({
+    queryKey: ["collaborators", orgId],
+    queryFn: async () => {
+      if (!orgId) return [];
+      const res = await fetch(`/api/organizations/${orgId}/collaborators`);
+      const data = await res.json();
+      return data.collaborators ?? [];
+    },
+    enabled: Boolean(orgId),
+  });
+
+  const allMembers: Array<{ role: string; userId: string }> = membersData?.members ?? [];
+  const memberCount = allMembers.filter((m) => m.role !== "collaborator").length;
+  const collaboratorCount = collaboratorsData
+    ? collaboratorsData.length
+    : allMembers.filter((m) => m.role === "collaborator").length;
+  const currentUserOrgRole: string | null = membersData?.currentUserRole ?? null;
   const pendingInviteCount =
     invitationsData?.invitations?.filter(
       (inv: { status: string }) => inv.status === "pending"
@@ -190,6 +209,22 @@ export default function TeamManagement() {
               ) : null}
             </TabsTrigger>
             <TabsTrigger
+              value="collaborators"
+              className={cn(
+                "gap-2 rounded-none border-b-2 border-transparent px-4 pb-3 pt-1",
+                "data-[state=active]:border-primary data-[state=active]:bg-transparent",
+                "data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:font-semibold"
+              )}
+            >
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              Collaborators
+              {collaboratorCount > 0 ? (
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-xs font-normal tabular-nums">
+                  {collaboratorCount}
+                </span>
+              ) : null}
+            </TabsTrigger>
+            <TabsTrigger
               value="settings"
               className={cn(
                 "gap-2 rounded-none border-b-2 border-transparent px-4 pb-3 pt-1",
@@ -221,6 +256,9 @@ export default function TeamManagement() {
             </TabsContent>
             <TabsContent value="invitations" className="mt-0">
               <InvitationsTab orgId={orgId} />
+            </TabsContent>
+            <TabsContent value="collaborators" className="mt-0">
+              <CollaboratorsTab orgId={orgId} currentUserRole={currentUserOrgRole} />
             </TabsContent>
             <TabsContent value="settings" className="mt-0">
               <OrgSettingsTab orgId={orgId} />

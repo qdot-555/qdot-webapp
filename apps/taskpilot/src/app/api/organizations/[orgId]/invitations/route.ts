@@ -3,7 +3,7 @@ import { z } from "zod";
 import { db } from "@/data/store";
 import { organizations, memberships, invitations, profiles, branches, invitationBranches } from "@/db/schema";
 import { createNotification } from "@/lib/notifications/create";
-import { eq, and, or, sql, isNull, isNotNull } from "drizzle-orm";
+import { eq, and, or, sql, isNull, isNotNull, ne } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import {
   generateInvitationToken,
@@ -29,7 +29,7 @@ const BranchAssignmentSchema = z.object({
 // Schema for creating an invitation
 const CreateInvitationSchema = z.object({
   email: z.string().email("Invalid email address"),
-  role: z.enum(["admin", "member", "viewer"]).default("member"),
+  role: z.enum(["admin", "member", "viewer", "collaborator"]).default("member"),
   expirationDays: z.number().min(1).max(30).optional(),
   branches: z.array(BranchAssignmentSchema).optional(),
 });
@@ -85,6 +85,7 @@ export async function GET(
 
     const conditions = [
       eq(invitations.orgId, orgId),
+      ne(invitations.role, "collaborator"),
       showArchived ? isNotNull(invitations.archivedAt) : isNull(invitations.archivedAt),
     ];
 
@@ -114,11 +115,23 @@ export async function GET(
     const [activeCountRow] = await db
       .select({ count: sql<number>`count(*)` })
       .from(invitations)
-      .where(and(eq(invitations.orgId, orgId), isNull(invitations.archivedAt)));
+      .where(
+        and(
+          eq(invitations.orgId, orgId),
+          ne(invitations.role, "collaborator"),
+          isNull(invitations.archivedAt)
+        )
+      );
     const [archivedCountRow] = await db
       .select({ count: sql<number>`count(*)` })
       .from(invitations)
-      .where(and(eq(invitations.orgId, orgId), isNotNull(invitations.archivedAt)));
+      .where(
+        and(
+          eq(invitations.orgId, orgId),
+          ne(invitations.role, "collaborator"),
+          isNotNull(invitations.archivedAt)
+        )
+      );
 
     // Get inviter profiles
     const inviterIds = [...new Set(invitationList.map((i) => i.invitedByUserId))];
@@ -263,7 +276,7 @@ export async function POST(
     }
 
     const userRole = membership[0].role;
-    if (userRole !== "owner" && userRole !== "admin") {
+    if (userRole !== "owner" && userRole !== "admin" && !(userRole === "member" && role === "collaborator")) {
       return NextResponse.json(
         { ok: false, error: "Only admins can send invitations" },
         { status: 403 }

@@ -45,6 +45,7 @@ export const API = {
   TASK: (taskId: string) => `/api/tasks/${taskId}`,
   TASK_RELOCATE: (taskId: string) => `/api/tasks/${taskId}/relocate`,
   TASK_CLONE: (taskId: string) => `/api/tasks/${taskId}/clone`,
+  TASK_ESCALATE: (taskId: string) => `/api/tasks/${taskId}/escalate`,
   TASK_DELEGATION_HISTORY: (taskId: string) => `/api/tasks/${taskId}/delegation-history`,
   TASK_DELEGATION_UPLOAD: (taskId: string) => `/api/tasks/${taskId}/delegation-upload`,
   TASK_DELEGATION_ATTACHMENT: (taskId: string, attachmentId: string) =>
