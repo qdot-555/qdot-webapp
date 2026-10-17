@@ -18,7 +18,7 @@ import { getTableName, is, Table, type SQL } from "drizzle-orm";
 import type { DbExecutor } from "@/lib/clone/db-executor";
 
 export type FakeQuery = {
-  op: "select" | "insert" | "update" | "delete";
+  op: "select" | "insert" | "update" | "delete" | "execute";
   /** Table name, or "(raw-sql)" for `.from(sql\`...\`)` subqueries. */
   table: string;
   sql: string;
@@ -31,6 +31,7 @@ export type FakeHandler = (q: FakeQuery) => unknown[] | Promise<unknown[]>;
 
 /** Typed as the executor the library expects; the runtime object is the chainable fake below. */
 export type FakeDb = DbExecutor & {
+  execute(query: SQL): Promise<unknown[]>;
   log: FakeQuery[];
   readonly transactions: number;
   transaction<T>(fn: (tx: FakeDb) => Promise<T> | T): Promise<T>;
@@ -75,6 +76,8 @@ export function makeFakeDb(handler: FakeHandler): FakeDb {
     insert: (t: unknown) => chain({ op: "insert", table: nameOf(t), sql: "", params: [] }),
     update: (t: unknown) => chain({ op: "update", table: nameOf(t), sql: "", params: [] }),
     delete: (t: unknown) => chain({ op: "delete", table: nameOf(t), sql: "", params: [] }),
+    /** Raw statements (e.g. advisory locks): logged with table "(raw-sql)". */
+    execute: (s: unknown) => { const r = render(s); return run({ op: "execute", table: "(raw-sql)", sql: r.sql, params: r.params }); },
     transaction: async (fn: (tx: FakeDb) => unknown) => { transactions++; return fn(db as unknown as FakeDb); },
   };
   return db as unknown as FakeDb;

@@ -42,6 +42,11 @@ export function openTestDb() {
       clients.push(c);
       return drizzle(c, { schema });
     },
+    /** A connection the caller closes itself, for loops that would otherwise exhaust the server. */
+    scopedConnection() {
+      const c = postgres(url, { max: 1, prepare: false });
+      return { db: drizzle(c, { schema }), end: () => c.end({ timeout: 5 }) };
+    },
     async end() {
       await Promise.all(clients.splice(0).map((c) => c.end({ timeout: 5 })));
     },
