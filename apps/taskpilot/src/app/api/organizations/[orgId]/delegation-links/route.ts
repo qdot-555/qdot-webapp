@@ -5,6 +5,7 @@ import { db } from "@/data/store";
 import { memberships, organizations, orgDelegationLinks, profiles, taskDelegations, tasks, invitations } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
 import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/roles";
+import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 import { createNotifications } from "@/lib/notifications/create";
 import { generateInvitationToken, calculateExpirationDate, generateInvitationUrl } from "@/lib/invitation-tokens";
 import { sendInvitationEmail } from "@/lib/email";
@@ -140,7 +141,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
               eq(taskDelegations.delegatedToOrgId, orgId)
             )
           ),
-          eq(taskDelegations.status, "active")
+          eq(taskDelegations.status, "active"),
+          liveDelegationEdgeCondition(taskDelegations.id)
         )
       );
 
