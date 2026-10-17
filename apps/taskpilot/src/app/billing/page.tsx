@@ -1,12 +1,16 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, FileText, IndianRupee, Plus, ScrollText, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowRight, FileText, IndianRupee, Plus, ScrollText, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DocumentPreviewDialog } from "@/components/billing/DocumentPreviewDialog";
 import { DocumentTable } from "@/components/billing/DocumentTable";
-import { useBillingSummary } from "@/components/billing/hooks";
+import { RecordPaymentDialog } from "@/components/billing/RecordPaymentDialog";
+import { useBillingSettings, useBillingSummary } from "@/components/billing/hooks";
 import { formatCurrency } from "@/lib/format-currency";
+import type { BillingDocumentSummary } from "@/lib/billing/types";
 
 function Tile({
   label,
@@ -40,6 +44,9 @@ function Tile({
 
 export default function BillingDashboardPage() {
   const { data, isLoading, error } = useBillingSummary();
+  const canEdit = useBillingSettings().data?.canEdit ?? false;
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [paying, setPaying] = useState<BillingDocumentSummary | null>(null);
 
   return (
     <div className="space-y-6">
@@ -106,29 +113,50 @@ export default function BillingDashboardPage() {
         </div>
       )}
 
-      {data && data.summary.openQuotations > 0 && (
-        <Link
-          href="/billing/quotations?status=open"
-          className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 text-sm hover:bg-muted/30"
-        >
-          <ScrollText className="h-4 w-4 text-muted-foreground" />
-          <span>
-            {data.summary.openQuotations} open quotation
-            {data.summary.openQuotations === 1 ? "" : "s"} worth{" "}
-            <strong>{formatCurrency(data.summary.openQuotationValue)}</strong>
-          </span>
-        </Link>
+      {data && (data.summary.overdueCount > 0 || data.summary.openQuotations > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-2.5 text-sm">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {data.summary.overdueCount > 0 && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-red-600 dark:text-red-400">
+                <AlertTriangle className="h-4 w-4" />
+                {data.summary.overdueCount} overdue invoice{data.summary.overdueCount === 1 ? "" : "s"} (
+                {formatCurrency(data.summary.overdue)})
+              </span>
+            )}
+            {data.summary.overdueCount > 0 && data.summary.openQuotations > 0 && (
+              <span className="text-muted-foreground">·</span>
+            )}
+            {data.summary.openQuotations > 0 && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
+                <ScrollText className="h-4 w-4" />
+                {data.summary.openQuotations} open quotation{data.summary.openQuotations === 1 ? "" : "s"} worth{" "}
+                {formatCurrency(data.summary.openQuotationValue)}
+              </span>
+            )}
+          </div>
+          <Link
+            href={
+              data.summary.overdueCount > 0
+                ? "/billing/invoices?status=overdue&fy="
+                : "/billing/quotations?status=open"
+            }
+            className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+          >
+            Take action
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
       )}
 
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
+      <section className="overflow-hidden rounded-xl border bg-card">
+        <div className="flex items-center justify-between border-b px-4 py-3">
           <h3 className="text-sm font-semibold">Recent invoices</h3>
-          <Link href="/billing/invoices" className="text-sm text-primary hover:underline">
+          <Link href="/billing/invoices" className="text-sm font-medium text-primary hover:underline">
             View all
           </Link>
         </div>
         {data && data.recent.length === 0 ? (
-          <div className="rounded-xl border border-dashed p-10 text-center">
+          <div className="p-10 text-center">
             <p className="font-medium">No invoices yet</p>
             <p className="mt-1 text-sm text-muted-foreground">
               Create your first GST invoice — tax is worked out for you from the place of supply.
@@ -140,9 +168,29 @@ export default function BillingDashboardPage() {
             </Button>
           </div>
         ) : data ? (
-          <DocumentTable documents={data.recent} />
+          <DocumentTable
+            documents={data.recent}
+            canRecord={canEdit}
+            onRecord={setPaying}
+            onPreview={(doc) => setPreviewId(doc.id)}
+          />
         ) : null}
       </section>
+
+      <DocumentPreviewDialog
+        id={previewId}
+        open={!!previewId}
+        onOpenChange={(open) => !open && setPreviewId(null)}
+        canEdit={canEdit}
+      />
+      {paying && (
+        <RecordPaymentDialog
+          key={`${paying.id}:${paying.amountPaid}`}
+          doc={paying}
+          open
+          onOpenChange={(open) => !open && setPaying(null)}
+        />
+      )}
     </div>
   );
 }

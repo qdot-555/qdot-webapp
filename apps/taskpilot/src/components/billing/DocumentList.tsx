@@ -22,6 +22,7 @@ import {
   DOC_TYPE_LABEL,
   balanceDue,
   paymentModeLabel,
+  paymentStatus,
   type BillingDocType,
   type BillingDocumentSummary,
 } from "@/lib/billing/types";
@@ -186,24 +187,27 @@ export function DocumentList({ type }: { type: BillingDocType }) {
         </div>
       </div>
 
-      <div className="flex gap-1 overflow-x-auto border-b">
+      <div className="flex gap-2 overflow-x-auto pb-1">
         {TABS[type].map((tab) => {
           const n = counts[tab.count];
+          const active = status === tab.value;
           return (
             <button
               key={tab.value}
               type="button"
               onClick={() => setFilter("status", tab.value)}
               className={cn(
-                "-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors",
-                status === tab.value
-                  ? "border-primary font-medium text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
+                "inline-flex items-center whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
+                active
+                  ? "border-border bg-muted text-foreground"
+                  : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground"
               )}
             >
               {tab.label}
               {n !== undefined && (
-                <span className="ml-1.5 rounded-full bg-muted px-1.5 py-0.5 text-[11px] tabular-nums">{n}</span>
+                <span className="ml-1.5 rounded-full bg-background px-1.5 py-0.5 text-[10px] tabular-nums text-primary">
+                  {n}
+                </span>
               )}
             </button>
           );
@@ -263,9 +267,12 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                   <tr key={d.id} className="hover:bg-muted/30">
                     <td className="whitespace-nowrap px-4 py-2.5 text-right">
                       <div className="font-medium tabular-nums">{formatCurrency(d.total)}</div>
-                      {isInvoice && d.status === "active" && Number(due) > 0 && Number(due) < Number(d.total) && (
-                        <div className="text-xs text-red-600 tabular-nums">{formatCurrency(due)} pending</div>
+                      {isInvoice && d.status === "active" && Number(due) > 0 && (
+                        <div className="text-xs tabular-nums text-red-600 dark:text-red-400">
+                          {formatCurrency(due)} {paymentStatus(d) === "overdue" ? "overdue" : "pending"}
+                        </div>
                       )}
+                      {draft && <div className="text-xs text-muted-foreground">Unposted draft</div>}
                     </td>
                     <td className="px-4 py-2.5">
                       <StatusBadge doc={d} />
@@ -349,23 +356,21 @@ export function DocumentList({ type }: { type: BillingDocType }) {
             </tbody>
           </table>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-2.5 text-sm">
-            <div className="flex flex-wrap gap-x-6 gap-y-1 text-muted-foreground">
-              <span>
-                Total <strong className="text-foreground tabular-nums">{formatCurrency(formatPaise(totalP))}</strong>
-              </span>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm">
+            <div className="flex flex-wrap gap-6">
+              <LedgerStat label="Total" value={formatCurrency(formatPaise(totalP))} />
               {isInvoice && (
                 <>
-                  <span title="Money received against these invoices">
-                    Paid{" "}
-                    <strong className="text-emerald-700 tabular-nums dark:text-emerald-400">
-                      {formatCurrency(formatPaise(paidP))}
-                    </strong>
-                  </span>
-                  <span>
-                    Pending{" "}
-                    <strong className="text-red-600 tabular-nums">{formatCurrency(formatPaise(pendingP))}</strong>
-                  </span>
+                  <LedgerStat
+                    label="Paid"
+                    value={formatCurrency(formatPaise(paidP))}
+                    tone="text-emerald-700 dark:text-emerald-400"
+                  />
+                  <LedgerStat
+                    label="Pending"
+                    value={formatCurrency(formatPaise(pendingP))}
+                    tone="text-red-600 dark:text-red-400"
+                  />
                 </>
               )}
             </div>
@@ -429,6 +434,15 @@ export function DocumentList({ type }: { type: BillingDocType }) {
           onOpenChange={(o) => !o && setPaying(null)}
         />
       )}
+    </div>
+  );
+}
+
+function LedgerStat({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <div>
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className={cn("font-semibold tabular-nums", tone)}>{value}</div>
     </div>
   );
 }

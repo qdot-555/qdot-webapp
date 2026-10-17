@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { formatCurrency } from "@/lib/format-currency";
-import { toPaise, type ChargeAmounts, type DocumentTotals } from "@/lib/billing/calc";
+import { amountInWords, toPaise, type ChargeAmounts, type DocumentTotals } from "@/lib/billing/calc";
 import { REVERSE_CHARGE_LINE, chargesNoTax, type SupplyType } from "@/lib/billing/supply";
 import { ExtraDiscountField, type EditorCharge, type ExtraDiscountState } from "./DocumentExtras";
 
@@ -28,6 +28,10 @@ export function TotalsCard({
   const taxed = !chargesNoTax(supplyType);
   return (
     <div className="space-y-1.5 rounded-xl border bg-card p-4 text-sm">
+      <div className="pb-1">
+        <p className="text-sm font-semibold">Invoice calculation</p>
+        <p className="text-xs text-muted-foreground">Indian GST summary</p>
+      </div>
       <Row label="Subtotal" value={t.subtotal} />
       {Number(t.discountTotal) > 0 && <Row label="Discount" value={`-${t.discountTotal}`} />}
       {charges.map((c, i) =>
@@ -55,9 +59,12 @@ export function TotalsCard({
         </>
       )}
       {Number(t.roundOff) !== 0 && <Row label="Round off" value={t.roundOff} />}
-      <div className="flex items-center justify-between border-t pt-2 text-base font-semibold">
-        <span>Total</span>
-        <span className="tabular-nums">{formatCurrency(t.total)}</span>
+      <div className="border-t pt-2">
+        <p className="text-xs text-muted-foreground">{amountInWords(t.total)}</p>
+        <div className="mt-1 flex items-center justify-between text-base font-semibold">
+          <span>Total invoice amount</span>
+          <span className="tabular-nums">{formatCurrency(t.total)}</span>
+        </div>
       </div>
     </div>
   );

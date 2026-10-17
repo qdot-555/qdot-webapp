@@ -3,16 +3,21 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Ban, FileCheck2, FileMinus, FilePlus, IndianRupee, RotateCcw, Send, Trash2, XCircle } from "lucide-react";
+import { ArrowLeft, Ban, FileCheck2, FileMinus, FilePlus, History, IndianRupee, RotateCcw, Send, ShieldCheck, Trash2, Wallet, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/format-currency";
+import { toPaise } from "@/lib/billing/calc";
+import { gstStateLabel } from "@/lib/billing/gst-states";
+import { SUPPLY_TYPE_LABELS } from "@/lib/billing/supply";
 import {
   DOC_TYPE_BASE,
   DOC_TYPE_LABEL,
+  EWAY_BILL_THRESHOLD,
   paymentModeLabel,
   balanceDue,
+  payablePaise,
   type BillingDocType,
   type BillingDocument,
 } from "@/lib/billing/types";
@@ -96,25 +101,40 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
 
   return (
     <div className="space-y-5">
-      <div className="billing-no-print flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" asChild aria-label="Back">
-            <Link href={base}>
-              <ArrowLeft className="h-4 w-4" />
+      <div className="billing-no-print flex flex-col gap-4 rounded-xl border bg-card p-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Link href={base} className="inline-flex items-center gap-1 hover:text-foreground">
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {DOC_TYPE_LABEL[type]}s
             </Link>
-          </Button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg font-semibold">{draft ? `Draft ${typeLabel}` : doc.number}</h2>
-              <StatusBadge doc={doc} />
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {doc.customer.name} · {formatCurrency(doc.total)}
-              {isInvoice && doc.status === "active" && due > 0 && ` · ${formatCurrency(due)} due`}
-            </p>
+            <span>/</span>
+            <span className="truncate text-foreground">{draft ? `Draft ${typeLabel}` : doc.number}</span>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl font-bold tracking-tight">{draft ? `Draft ${typeLabel}` : doc.number}</h2>
+            <StatusBadge doc={doc} />
+          </div>
+          <p className="text-sm text-muted-foreground">
+            <span className="font-medium text-foreground">{doc.customer.name}</span>
+            {doc.customer.phone ? ` (${doc.customer.phone})` : ""}
+            {" · "}Issued {formatDate(doc.issueDate)}
+            {doc.dueDate ? ` · Due ${formatDate(doc.dueDate)}` : ""}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isInvoice && !draft && (
+            <div className="mr-1 flex items-stretch overflow-hidden rounded-lg border bg-background text-sm">
+              <Figure label="Total" value={formatCurrency(doc.total)} />
+              <Figure label="Paid" value={formatCurrency(doc.amountPaid)} tone="text-emerald-600 dark:text-emerald-400" />
+              <Figure label="Balance due" value={formatCurrency(due)} tone="text-red-600 dark:text-red-400" />
+            </div>
+          )}
+          {isInvoice && canEdit && doc.status === "active" && due > 0 && (
+            <Button onClick={() => setPayOpen(true)}>
+              <IndianRupee className="mr-1.5 h-4 w-4" /> Record payment
+            </Button>
+          )}
           <ShareButtons doc={doc} copies={copies} editHref={editHrefFor(doc, canEdit)} size="default" />
           {draft && canEdit && (
             <>
@@ -141,11 +161,6 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
                 <Trash2 className="mr-1.5 h-4 w-4" /> Discard draft
               </Button>
             </>
-          )}
-          {isInvoice && canEdit && doc.status === "active" && due > 0 && (
-            <Button onClick={() => setPayOpen(true)}>
-              <IndianRupee className="mr-1.5 h-4 w-4" /> Record payment
-            </Button>
           )}
           {isQuotation && canEdit && doc.status === "open" && (
             <>
@@ -226,73 +241,44 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
         </p>
       )}
 
-      {isInvoice && !draft && (
-        <div className="billing-no-print flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-          <span>Print copies:</span>
-          <CopyChooser copies={copies} onChange={setCopies} />
+      <div className="grid items-start gap-5 lg:grid-cols-12">
+        {isInvoice && (
+        <div className="billing-no-print space-y-4 lg:col-span-5">
+          {!draft && <Reconciliation doc={doc} due={due} />}
+          <PaymentActivity
+            doc={doc}
+            canManage={canManage}
+            canRecord={canEdit && doc.status === "active" && due > 0}
+            pending={deletePayment.isPending}
+            onRecord={() => setPayOpen(true)}
+            onDelete={(id, amount) =>
+              confirmThen(`Delete the ${formatCurrency(amount)} payment?`, () => deletePayment.mutate(id))
+            }
+          />
+          {!draft && <SupplyFacts doc={doc} />}
+          {!draft && <NotesSection doc={doc} canCreate={canEdit && doc.status === "active"} />}
         </div>
-      )}
-
-      <div className="overflow-x-auto">
-        <PrintableDocument doc={doc} copy={isInvoice && !draft ? copies[0] : undefined} />
+        )}
+        <section className={isInvoice ? "lg:col-span-7" : "lg:col-span-12"}>
+          <div className="rounded-xl border bg-card p-4">
+            <div className="billing-no-print mb-3 flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+              <p className="text-sm font-medium">
+                {draft ? "Draft preview" : `${DOC_TYPE_LABEL[type]} preview`}
+              </p>
+              {isInvoice && !draft && (
+                <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+                  <span>Copies</span>
+                  <CopyChooser copies={copies} onChange={setCopies} />
+                </div>
+              )}
+            </div>
+            <div className="overflow-x-auto">
+              <PrintableDocument doc={doc} copy={isInvoice && !draft ? copies[0] : undefined} />
+            </div>
+          </div>
+        </section>
       </div>
       <PrintPortal doc={doc} copies={copies} />
-
-      {isInvoice && !draft && (
-        <NotesSection doc={doc} canCreate={canEdit && doc.status === "active"} />
-      )}
-
-      {isInvoice && (
-        <section className="billing-no-print space-y-2">
-          <h3 className="text-sm font-semibold">Payments</h3>
-          {doc.payments.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No payments recorded yet.</p>
-          ) : (
-            <div className="overflow-x-auto rounded-xl border bg-card">
-              <table className="w-full text-sm">
-                <thead className="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-2">Date</th>
-                    <th className="px-4 py-2">Mode</th>
-                    <th className="px-4 py-2">Reference</th>
-                    <th className="px-4 py-2 text-right">Amount</th>
-                    <th className="w-10" />
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {doc.payments.map((p) => (
-                    <tr key={p.id}>
-                      <td className="px-4 py-2">{formatDate(p.paidOn)}</td>
-                      <td className="px-4 py-2">{paymentModeLabel(p.mode)}</td>
-                      <td className="px-4 py-2 text-muted-foreground">
-                        {[p.reference, p.notes].filter(Boolean).join(" · ") || "—"}
-                      </td>
-                      <td className="px-4 py-2 text-right tabular-nums">{formatCurrency(p.amount)}</td>
-                      <td className="px-2 py-1">
-                        {canManage && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label="Delete payment"
-                            disabled={deletePayment.isPending}
-                            onClick={() =>
-                              confirmThen(`Delete the ${formatCurrency(p.amount)} payment?`, () =>
-                                deletePayment.mutate(p.id)
-                              )
-                            }
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
 
       {isInvoice && (
         <RecordPaymentDialog
@@ -302,6 +288,154 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
           onOpenChange={setPayOpen}
         />
       )}
+    </div>
+  );
+}
+
+function Figure({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="border-l px-3 py-1.5 first:border-l-0">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className={`font-semibold tabular-nums ${tone ?? ""}`}>{value}</div>
+    </div>
+  );
+}
+
+function Reconciliation({ doc, due }: { doc: BillingDocument; due: number }) {
+  const payable = payablePaise(doc);
+  const paid = Math.min(toPaise(doc.amountPaid), payable);
+  const pct = payable > 0 ? Math.min(100, Math.round((paid / payable) * 1000) / 10) : 0;
+  return (
+    <section className="rounded-xl border bg-card p-4">
+      <div className="flex items-center justify-between border-b pb-3">
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <Wallet className="h-4 w-4 text-primary" /> Reconciliation summary
+        </h3>
+        <span className="text-[11px] text-muted-foreground">INR</span>
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+        <Mini label="Invoice total" value={formatCurrency(doc.total)} />
+        <Mini label="Received" value={formatCurrency(doc.amountPaid)} tone="text-emerald-600 dark:text-emerald-400" />
+        <Mini label="Remaining" value={formatCurrency(due)} tone="text-red-600 dark:text-red-400" />
+      </div>
+      <div className="mt-3">
+        <div className="mb-1 flex justify-between text-[11px] text-muted-foreground">
+          <span>Settlement</span>
+          <span className="tabular-nums">{pct}%</span>
+        </div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-emerald-500" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Mini({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="rounded-lg border bg-background p-2">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className={`mt-1 text-sm font-semibold tabular-nums ${tone ?? ""}`}>{value}</div>
+    </div>
+  );
+}
+
+function PaymentActivity({
+  doc,
+  canManage,
+  canRecord,
+  pending,
+  onRecord,
+  onDelete,
+}: {
+  doc: BillingDocument;
+  canManage: boolean;
+  canRecord: boolean;
+  pending: boolean;
+  onRecord: () => void;
+  onDelete: (id: string, amount: string) => void;
+}) {
+  return (
+    <section className="rounded-xl border bg-card p-4">
+      <h3 className="flex items-center gap-2 text-sm font-semibold">
+        <History className="h-4 w-4 text-primary" /> Payment history
+      </h3>
+      {doc.payments.length === 0 ? (
+        <p className="mt-3 text-sm text-muted-foreground">No payments recorded yet.</p>
+      ) : (
+        <ol className="mt-4 space-y-3 border-l pl-4">
+          {doc.payments.map((p) => (
+            <li key={p.id} className="relative rounded-lg border bg-background p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold">
+                    Payment received{" "}
+                    <span className="text-emerald-600 dark:text-emerald-400">{formatCurrency(p.amount)}</span>
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {paymentModeLabel(p.mode)}
+                    {p.reference ? ` · ${p.reference}` : ""}
+                    {p.notes ? ` · ${p.notes}` : ""}
+                  </p>
+                </div>
+                <span className="whitespace-nowrap text-[11px] text-muted-foreground">{formatDate(p.paidOn)}</span>
+              </div>
+              {canManage && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="mt-2 h-7 px-2 text-xs text-destructive"
+                  disabled={pending}
+                  onClick={() => onDelete(p.id, p.amount)}
+                >
+                  <Trash2 className="mr-1 h-3.5 w-3.5" /> Delete
+                </Button>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      {canRecord && (
+        <Button variant="outline" className="mt-3 w-full border-dashed" onClick={onRecord}>
+          Record another payment
+        </Button>
+      )}
+    </section>
+  );
+}
+
+function SupplyFacts({ doc }: { doc: BillingDocument }) {
+  const payable = payablePaise(doc);
+  const eway = doc.transport?.ewayBillNumber
+    ? doc.transport.ewayBillNumber
+    : payable >= EWAY_BILL_THRESHOLD * 100
+      ? "Required above ₹50,000"
+      : "Not required under ₹50,000";
+  const tax = doc.supplyType === "bill_of_supply" || doc.supplyType === "export_lut"
+    ? "No GST charged"
+    : doc.isInterstate
+      ? "IGST"
+      : "CGST + SGST";
+  return (
+    <section className="rounded-xl border bg-card p-4 text-sm">
+      <h3 className="flex items-center gap-2 font-semibold">
+        <ShieldCheck className="h-4 w-4 text-emerald-600" /> Supply
+      </h3>
+      <dl className="mt-3 space-y-2">
+        <Fact label="Supply" value={SUPPLY_TYPE_LABELS[doc.supplyType]} />
+        <Fact label="Place of supply" value={gstStateLabel(doc.placeOfSupply)} />
+        <Fact label="Tax" value={tax} />
+        <Fact label="E-way bill" value={eway} />
+      </dl>
+    </section>
+  );
+}
+
+function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-start justify-between gap-3 border-b border-border/60 py-1 last:border-0">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="text-right font-medium">{value}</dd>
     </div>
   );
 }

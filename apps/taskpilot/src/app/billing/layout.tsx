@@ -21,7 +21,7 @@ export default async function BillingLayout({ children }: { children: React.Reac
   return (
     <AuthenticatedAppShell>
       <style>{PRINT_CSS}</style>
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-8">
+      <div className="mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-8 lg:py-6">
         <header className="billing-no-print mb-4 flex items-center gap-3.5">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 ring-1 ring-primary/20">
             <Receipt className="h-5 w-5 text-primary" aria-hidden />
