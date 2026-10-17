@@ -14,6 +14,15 @@ const supabaseHost = supabaseHostname();
 
 const nextConfig: NextConfig = {
   transpilePackages: ["@taskpilot/notification-sdk"],
+  // Headless Chrome for invoice PDFs: loaded at run time, and its compressed
+  // binary shipped with the route that uses it (packages are hoisted to the root).
+  serverExternalPackages: ["puppeteer-core", "@sparticuz/chromium"],
+  outputFileTracingIncludes: {
+    "/api/billing/documents/[id]/pdf": [
+      "./node_modules/@sparticuz/chromium/bin/**",
+      "../../node_modules/@sparticuz/chromium/bin/**",
+    ],
+  },
   images: {
     remotePatterns: [
       // Google OAuth profile photos (user_metadata.picture / avatar_url)

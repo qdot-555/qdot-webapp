@@ -16,7 +16,9 @@ import type {
   BillingPayment,
   SellerSnapshot,
 } from "@/lib/billing/types";
+import { documentFileName } from "@/lib/billing/types";
 import type { BillingDocumentInput, BillingPaymentInput } from "@/lib/billing/validation";
+import type { CopyKind } from "./templates/model";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
 
 export const billingKeys = {
@@ -205,6 +207,24 @@ export function useDocumentAction(id: string) {
         "Could not update the document"
       ),
     onSuccess: () => invalidate(),
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+/** A document's PDF, made on the server, saved under its number. */
+export function useDownloadPdf() {
+  return useAppMutation({
+    mutationFn: async ({ doc, copies }: { doc: Pick<BillingDocument, "id" | "number">; copies: CopyKind[] }) => {
+      const file = await apiClient.blob(API.BILLING_DOCUMENT_PDF(doc.id, copies), "Could not download the PDF");
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${documentFileName(doc.number)}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 }

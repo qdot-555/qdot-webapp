@@ -1,32 +1,21 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import { DOC_TYPE_LABEL, type BillingDocument } from "@/lib/billing/types";
-import { PrintableDocument, type CopyKind } from "./PrintableDocument";
-import { pageCss } from "./templates/InvoiceSheet";
+import { DOC_TYPE_LABEL, documentFileName, type BillingDocument } from "@/lib/billing/types";
+import { PrintSheets, type CopyKind } from "./PrintableDocument";
 
 /**
  * The copies that print: a direct child of <body>, so no scrolling app shell
- * around it can clip the printout to one page. Each copy starts a new page.
+ * around it can clip the printout to one page.
  */
 export function PrintPortal({ doc, copies }: { doc: BillingDocument; copies: CopyKind[] }) {
-  // A draft prints once, unlabelled: the copies are for an issued invoice.
-  const list = doc.docType === "invoice" && doc.status !== "draft" && copies.length > 0 ? copies : [undefined];
-  return createPortal(
-    <div id="billing-print-root">
-      <style>{pageCss(doc.template.options.layout)}</style>
-      {list.map((copy, i) => (
-        <PrintableDocument key={copy ?? i} doc={doc} copy={copy} />
-      ))}
-    </div>,
-    document.body
-  );
+  return createPortal(<PrintSheets doc={doc} copies={copies} />, document.body);
 }
 
-/** Print, with the page title set so "Save as PDF" suggests the document number. */
+/** Print, with the page title set so a PDF printer suggests the document number. */
 export function printAs(number: string) {
   const previous = document.title;
-  document.title = number.replace(/[\/:*?"<>|]/g, "-");
+  document.title = documentFileName(number);
   window.print();
   document.title = previous;
 }

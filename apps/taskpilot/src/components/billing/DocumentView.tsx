@@ -115,7 +115,7 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <ShareButtons doc={doc} editHref={editHrefFor(doc, canEdit)} size="default" />
+          <ShareButtons doc={doc} copies={copies} editHref={editHrefFor(doc, canEdit)} size="default" />
           {draft && canEdit && (
             <>
               <Button

@@ -286,6 +286,11 @@ export function payablePaise(doc: Payable): number {
   return toPaise(doc.total) + toPaise(doc.netAdjustment ?? "0");
 }
 
+/** "INV-26-27-0001": a document number as a file name. */
+export function documentFileName(number: string) {
+  return number.replace(/[\/\\:*?"<>|]/g, "-");
+}
+
 export function balanceDue(doc: Payable): string {
   const due = payablePaise(doc) - toPaise(doc.amountPaid);
   return (Math.max(due, 0) / 100).toFixed(2);

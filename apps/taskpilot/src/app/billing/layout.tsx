@@ -4,35 +4,12 @@ import { Receipt } from "lucide-react";
 import AuthenticatedAppShell from "@/components/layout/AuthenticatedAppShell";
 import { AccessDenied } from "@/components/access/AccessDenied";
 import { BillingNav } from "@/components/billing/BillingNav";
+import { PRINT_CSS } from "@/components/billing/PrintableDocument";
 import { getUserContext } from "@/lib/auth";
 
 export const metadata: Metadata = {
   title: "Billing · TaskPilot",
 };
-
-/**
- * Printing a document prints only the document. The document view portals a
- * copy of the sheet to <body> as #billing-print-root; in print everything else
- * under <body> is taken out of the layout, so the sheet flows across pages.
- * The portal adds its template's @page rule after this one, so it wins.
- */
-const PRINT_CSS = `
-#billing-print-root { display: none; }
-@page { size: A4; margin: 12mm; }
-@media print {
-  body > *:not(#billing-print-root) { display: none !important; }
-  html, body { background: white !important; height: auto !important; overflow: visible !important; }
-  #billing-print-root { display: block !important; }
-  #billing-print-root .billing-sheet {
-    max-width: none !important; box-shadow: none !important; border: none !important;
-    border-radius: 0 !important; padding: 0 !important; overflow: visible !important;
-    background: white !important; color: black !important;
-  }
-  #billing-print-root tr { break-inside: avoid; }
-  #billing-print-root .billing-sheet + .billing-sheet { break-before: page; }
-  .billing-no-print { display: none !important; }
-}
-`;
 
 export default async function BillingLayout({ children }: { children: React.ReactNode }) {
   const ctx = await getUserContext();

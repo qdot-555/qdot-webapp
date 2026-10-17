@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { DOC_TYPE_BASE, DOC_TYPE_LABEL, balanceDue, canEditDocument, type BillingDocument } from "@/lib/billing/types";
 import { COPY_LABELS, PrintableDocument, type CopyKind } from "./PrintableDocument";
 import { PrintPortal, emailLink, printAs, whatsappLink } from "./DocumentPrint";
-import { useBillingDocument } from "./hooks";
+import { useBillingDocument, useDownloadPdf } from "./hooks";
 
 const COPY_CHOICES: { kind: CopyKind; label: string }[] = [
   { kind: "original", label: "Customer" },
@@ -45,18 +45,21 @@ export function CopyChooser({
   );
 }
 
-/** Email, WhatsApp, download and print for one document. */
+/** Email, WhatsApp, download and print for one document, in the copies chosen. */
 export function ShareButtons({
   doc,
+  copies,
   editHref,
   size = "sm",
 }: {
   doc: BillingDocument;
+  copies: CopyKind[];
   editHref?: string | null;
   size?: "sm" | "default";
 }) {
   const due = balanceDue(doc);
   const draft = doc.status === "draft";
+  const download = useDownloadPdf();
   return (
     <div className="flex flex-wrap gap-2">
       {editHref && (
@@ -83,10 +86,16 @@ export function ShareButtons({
       <Button
         variant="outline"
         size={size}
-        onClick={() => printAs(doc.number)}
-        title='Choose "Save as PDF" in the print dialog'
+        onClick={() => download.mutate({ doc, copies })}
+        disabled={download.isPending}
+        aria-busy={download.isPending}
       >
-        <Download className="mr-1.5 h-4 w-4" /> Download
+        {download.isPending ? (
+          <LoadingSpinner size="sm" className="mr-1.5" />
+        ) : (
+          <Download className="mr-1.5 h-4 w-4" />
+        )}
+        {download.isPending ? "Preparing PDF…" : "Download"}
       </Button>
       <Button size={size} onClick={() => printAs(doc.number)}>
         <Printer className="mr-1.5 h-4 w-4" /> Print
@@ -140,7 +149,7 @@ export function DocumentPreviewDialog({
               ) : (
                 <span />
               )}
-              <ShareButtons doc={doc} editHref={editHrefFor(doc, canEdit)} />
+              <ShareButtons doc={doc} copies={copies} editHref={editHrefFor(doc, canEdit)} />
             </div>
             <div className="min-h-0 flex-1 overflow-auto rounded-lg bg-muted/50 p-3">
               <PrintableDocument

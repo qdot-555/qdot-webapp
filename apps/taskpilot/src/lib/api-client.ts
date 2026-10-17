@@ -135,4 +135,14 @@ export const apiClient = {
     const res = await fetch(path, { ...withDefaultHeaders(), method: "DELETE" });
     return handleResponse<T>(res, errorMessage);
   },
+
+  /** A file the server sends back; a failure still answers with the usual JSON error. */
+  async blob(path: string, errorMessage: string = API_ERRORS.FAILED_TO_FETCH): Promise<Blob> {
+    const res = await fetch(path, { ...withDefaultHeaders(), method: "GET", cache: "no-store" });
+    if (!res.ok) {
+      const data = await parseResponse(res);
+      throw new ApiError(data?.error ?? errorMessage, res.status, data);
+    }
+    return res.blob();
+  },
 };

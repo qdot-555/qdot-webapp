@@ -34,6 +34,12 @@ export const COPY_LABELS = {
 
 export type CopyKind = keyof typeof COPY_LABELS;
 
+/** "original,transport" from a query string, as the copies it names. */
+export function parseCopies(value: string | null | undefined): CopyKind[] {
+  const asked = new Set((value ?? "").split(","));
+  return (Object.keys(COPY_LABELS) as CopyKind[]).filter((k) => asked.has(k));
+}
+
 const decimals = (places: number) =>
   new Intl.NumberFormat("en-IN", { minimumFractionDigits: places, maximumFractionDigits: places });
 const money = decimals(2);

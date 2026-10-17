@@ -8,6 +8,8 @@ export const API = {
   BILLING_DOCUMENT_ACTIONS: (id: string) => `/api/billing/documents/${id}/actions`,
   BILLING_DOCUMENT_CONVERT: (id: string) => `/api/billing/documents/${id}/convert`,
   BILLING_DOCUMENT_PAYMENTS: (id: string) => `/api/billing/documents/${id}/payments`,
+  BILLING_DOCUMENT_PDF: (id: string, copies: string[] = []) =>
+    `/api/billing/documents/${id}/pdf${copies.length > 0 ? `?copies=${copies.join(",")}` : ""}`,
   BILLING_PAYMENTS: "/api/billing/payments",
   BILLING_PAYMENT: (id: string) => `/api/billing/payments/${id}`,
   BILLING_SUMMARY: "/api/billing/summary",
