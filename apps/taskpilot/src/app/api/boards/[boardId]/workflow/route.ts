@@ -19,6 +19,7 @@ const PutBodySchema = z.object({
 });
 
 import { tasks, taskDelegations, memberships } from "@/db/schema";
+import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 import { inArray, sql } from "drizzle-orm";
 
 async function validateBoardAccess(boardId: string) {
@@ -51,6 +52,7 @@ async function validateBoardAccess(boardId: string) {
         and(
           eq(taskDelegations.taskId, tasks.id),
           eq(taskDelegations.status, "active"),
+          liveDelegationEdgeCondition(taskDelegations.id),
           ctx.activeWorkspace.orgId ? eq(taskDelegations.delegatedByOrgId, ctx.activeWorkspace.orgId) : sql`false`,
           userOrgIds.length > 0 ? inArray(taskDelegations.delegatedToOrgId, userOrgIds) : sql`false`
         )

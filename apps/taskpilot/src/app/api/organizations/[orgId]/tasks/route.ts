@@ -5,6 +5,7 @@ import { eq, and, desc, inArray, isNull, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { canManageCollaborators } from "@/lib/auth/roles";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
+import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 
 type RouteContext = {
   params: Promise<{ orgId: string }>;
@@ -89,6 +90,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
           eq(taskDelegations.delegatedToOrgId, orgId),
           eq(taskDelegations.status, "active"),
           isNull(taskDelegations.revokedAt),
+          liveDelegationEdgeCondition(taskDelegations.id),
           excludeArchivedClonesCondition()
         )
       )

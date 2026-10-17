@@ -4,6 +4,7 @@ import { db } from "@/data/store";
 import { tasks, boards, columns, organizations, taskDelegations, memberships, profiles } from "@/db/schema";
 import { eq, and, isNull, asc } from "drizzle-orm";
 import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import BoardAccessDenied from "@/components/access/BoardAccessDenied";
@@ -160,7 +161,8 @@ export default async function TaskDetailPage({
           eq(taskDelegations.taskId, taskId),
           ctx.activeWorkspace.orgId ? eq(taskDelegations.delegatedToOrgId, ctx.activeWorkspace.orgId) : undefined,
           eq(taskDelegations.status, "active"),
-          isNull(taskDelegations.revokedAt)
+          isNull(taskDelegations.revokedAt),
+          liveDelegationEdgeCondition(taskDelegations.id)
         )
       )
       .limit(1);

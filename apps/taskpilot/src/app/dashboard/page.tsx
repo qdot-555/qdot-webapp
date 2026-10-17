@@ -8,7 +8,7 @@ import { profiles, tasks, boards, workspaces, memberships, contractorRoster } fr
 import { eq, desc, and, or, ne, isNull, isNotNull, sql, inArray } from "drizzle-orm";
 import { formatDisplayName } from "@/lib/format-display-name";
 import { getDashboardGreeting } from "@/lib/dashboard-greeting";
-import { taskAssigneeVisibilityCondition } from "@/lib/tasks/visibility";
+import { liveDelegationEdgeCondition, taskAssigneeVisibilityCondition } from "@/lib/tasks/visibility";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import HomeAssistant from "@/components/dashboard/HomeAssistant";
 import PendingInvitationsBanner from "@/components/invitations/PendingInvitationsBanner";
@@ -113,11 +113,13 @@ export default async function DashboardPage() {
           eq(taskDelegations.delegatedByOrgId, activeWs.orgId),
           userOrgIds.length > 0 ? inArray(taskDelegations.delegatedToOrgId, userOrgIds) : sql`false`,
           eq(taskDelegations.status, "active"),
+          liveDelegationEdgeCondition(taskDelegations.id),
           excludeArchivedClonesCondition()
         )
       : and(
           eq(taskDelegations.delegatedToOrgId, activeWs.orgId),
           eq(taskDelegations.status, "active"),
+          liveDelegationEdgeCondition(taskDelegations.id),
           excludeArchivedClonesCondition()
         );
 

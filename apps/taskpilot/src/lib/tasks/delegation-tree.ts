@@ -41,6 +41,28 @@ export interface DelegationValidationResult {
 // ============================================================================
 
 /**
+ * The one rule for whether a delegation edge currently grants its recipient access:
+ * the edge is active with no revoked_at, and every ancestor exists on the same task,
+ * is active with no revoked_at, and the chain ends at a root edge (no cycle).
+ * `allNodes` must be the task's own delegations. SQL twin: liveDelegationEdgeCondition.
+ */
+export function isLiveDelegationNode(allNodes: TaskDelegationNode[], node: TaskDelegationNode): boolean {
+  const isLive = (n: TaskDelegationNode) => n.status === "active" && !n.revokedAt;
+  if (!isLive(node)) return false;
+
+  const byId = new Map(allNodes.map((n) => [n.id, n]));
+  const seen = new Set<string>([node.id]);
+  let current = node;
+  while (current.parentDelegationId) {
+    const parent = byId.get(current.parentDelegationId);
+    if (!parent || parent.taskId !== node.taskId || seen.has(parent.id) || !isLive(parent)) return false;
+    seen.add(parent.id);
+    current = parent;
+  }
+  return true;
+}
+
+/**
  * Returns ancestor delegations starting from the immediate parent up to the root delegation.
  */
 export function getAncestorDelegationsFromNodes(

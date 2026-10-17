@@ -19,7 +19,7 @@ import {
   filterVisibleCollaboratorsForTier,
   filterVisibleAssigneesForTier,
 } from "@/lib/tasks/collaborators";
-import { restrictTasksWhere, taskAssigneeVisibilityCondition } from "@/lib/tasks/visibility";
+import { liveDelegationEdgeCondition, restrictTasksWhere, taskAssigneeVisibilityCondition } from "@/lib/tasks/visibility";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import { buildScopedInviterMap } from "@/lib/tasks/hop-by-hop";
 import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
@@ -249,6 +249,7 @@ export default async function BoardPage(context: {
             and(
               inArray(taskDelegations.taskId, taskIds),
               eq(taskDelegations.status, "active"),
+              liveDelegationEdgeCondition(taskDelegations.id),
               activeOrgId
                 ? or(
                     eq(taskDelegations.delegatedByOrgId, activeOrgId),

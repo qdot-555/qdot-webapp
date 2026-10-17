@@ -1,4 +1,4 @@
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
 import { taskAssignees, tasks } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
@@ -16,8 +16,39 @@ export function taskAssigneeVisibilityCondition(userId: string): SQL {
 }
 
 /**
+ * SQL condition: the delegation edge `edgeId` is live — the one rule for whether an
+ * edge grants its recipient access, at every entry point. The edge is active with no
+ * revoked_at, and walking up its parents only through active, non-revoked edges of
+ * the same task reaches a root. A revoked ancestor, a parent on another task, a
+ * missing parent or a cycle all stop the walk before a root, so the edge is not live.
+ * One correlated query per candidate row (no extra round trips); the walk follows the
+ * primary key upward. In-memory twin: isLiveDelegationNode.
+ */
+export function liveDelegationEdgeCondition(edgeId: SQL | AnyColumn): SQL {
+  return sql`exists (
+    select 1 from task_delegations live_e
+    where live_e.id = ${edgeId}
+      and live_e.status = 'active'
+      and live_e.revoked_at is null
+      and (
+        with recursive chain(id, parent_id) as (
+          select live_e.id, live_e.parent_delegation_id
+          union
+          select p.id, p.parent_delegation_id
+          from task_delegations p
+          join chain c on p.id = c.parent_id
+          where p.task_id = live_e.task_id
+            and p.status = 'active'
+            and p.revoked_at is null
+        )
+        select coalesce(bool_or(c.parent_id is null), false) from chain c
+      )
+  )`;
+}
+
+/**
  * SQL condition: the current user is an assignee on `tasks.id` OR belongs to an org
- * that has an active task delegation for `tasks.id`.
+ * that `tasks.id` is live-delegated to.
  */
 export function taskCollaboratorVisibilityCondition(userId: string): SQL {
   return sql`(
@@ -27,12 +58,10 @@ export function taskCollaboratorVisibilityCondition(userId: string): SQL {
         and ta.user_id = ${userId}::uuid
     )
     or exists (
-      select 1 from task_delegations td
-      inner join memberships m on m.org_id = td.delegated_to_org_id
-      where td.task_id = ${tasks.id}
-        and td.status = 'active'
-        and m.user_id = ${userId}::uuid
+      select 1 from memberships m
+      where m.user_id = ${userId}::uuid
         and m.status = 'active'
+        and ${taskDelegatedToOrgCondition(sql`m.org_id`)}
     )
   )`;
 }
@@ -56,30 +85,16 @@ export function restrictTasksWhere(args: {
 }
 
 /**
- * SQL condition: `tasks.id` is delegated to `orgId` through an active edge whose
- * ancestors are all active — the delegate rule getTaskRelationshipContext applies
- * to a single task. A live edge left under a revoked parent does not count.
+ * SQL condition: `tasks.id` is delegated to `orgId` (a uuid, or an SQL column such as
+ * `m.org_id`) through a live edge — see liveDelegationEdgeCondition.
  */
-export function taskDelegatedToOrgCondition(orgId: string): SQL {
+export function taskDelegatedToOrgCondition(orgId: string | SQL): SQL {
+  const org = typeof orgId === "string" ? sql`${orgId}::uuid` : orgId;
   return sql`exists (
     select 1 from task_delegations td
     where td.task_id = ${tasks.id}
-      and td.delegated_to_org_id = ${orgId}::uuid
-      and td.status = 'active'
-      and td.revoked_at is null
-      and not exists (
-        with recursive ancestors(id) as (
-          select td.parent_delegation_id
-          union
-          select p.parent_delegation_id
-          from task_delegations p
-          join ancestors a on p.id = a.id
-          where p.parent_delegation_id is not null
-        )
-        select 1 from ancestors a
-        join task_delegations anc on anc.id = a.id
-        where anc.status <> 'active'
-      )
+      and td.delegated_to_org_id = ${org}
+      and ${liveDelegationEdgeCondition(sql`td.id`)}
   )`;
 }
 

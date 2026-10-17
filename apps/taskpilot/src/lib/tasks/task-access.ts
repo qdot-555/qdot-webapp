@@ -10,6 +10,7 @@ import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
 import {
   loadTaskDelegations,
   getAncestorDelegationsFromNodes,
+  isLiveDelegationNode,
   type TaskDelegationNode,
 } from "@/lib/tasks/delegation-tree";
 
@@ -321,12 +322,11 @@ export async function getTaskRelationshipContext(
     };
   }
 
-  // 6. Active node: verify that ALL upstream ancestors in the tree are also active!
-  // If an upstream ancestor was revoked, the entire subtree is revoked.
+  // 6. Active node: it only grants access while it is live — no revoked_at, and every
+  // ancestor on this task active up to a root (see isLiveDelegationNode).
   const ancestors = getAncestorDelegationsFromNodes(allNodes, node.parentDelegationId);
-  const anyAncestorRevoked = ancestors.some((a) => a.status !== "active");
 
-  if (anyAncestorRevoked) {
+  if (!isLiveDelegationNode(allNodes, node)) {
     return {
       taskId,
       taskOwnerOrgId,
@@ -401,11 +401,7 @@ export async function canOrganizationAccessTask(
   if (task.orgId === orgId) return true;
 
   const allNodes = await loadTaskDelegations(db, taskId);
-  const node = allNodes.find((n) => n.delegatedToOrgId === orgId && n.status === "active");
-  if (!node) return false;
-
-  const ancestors = getAncestorDelegationsFromNodes(allNodes, node.parentDelegationId);
-  return !ancestors.some((a) => a.status !== "active");
+  return allNodes.some((n) => n.delegatedToOrgId === orgId && isLiveDelegationNode(allNodes, n));
 }
 
 // ============================================================================

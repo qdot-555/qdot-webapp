@@ -3,7 +3,7 @@ import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, tasks, taskAssignees, taskDelegations, memberships } from "@/db/schema";
 import { asc, eq, and, or, inArray, isNotNull, sql } from "drizzle-orm";
-import { taskAssigneeVisibilityCondition, taskCollaboratorVisibilityCondition } from "@/lib/tasks/visibility";
+import { liveDelegationEdgeCondition, taskAssigneeVisibilityCondition, taskCollaboratorVisibilityCondition } from "@/lib/tasks/visibility";
 import BoardEmptyState from "./BoardEmptyState";
 
 /**
@@ -38,6 +38,7 @@ export default async function BoardIndexPage() {
         and(
           eq(taskDelegations.taskId, tasks.id),
           eq(taskDelegations.status, "active"),
+          liveDelegationEdgeCondition(taskDelegations.id),
           userOrgIds.length > 0 ? inArray(taskDelegations.delegatedToOrgId, userOrgIds) : sql`false`
         )
       )
