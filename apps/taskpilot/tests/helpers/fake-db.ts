@@ -15,6 +15,7 @@
 
 import { PgDialect } from "drizzle-orm/pg-core";
 import { getTableName, is, Table, type SQL } from "drizzle-orm";
+import type { DbExecutor } from "@/lib/clone/db-executor";
 
 export type FakeQuery = {
   op: "select" | "insert" | "update" | "delete";
@@ -28,11 +29,11 @@ export type FakeQuery = {
 
 export type FakeHandler = (q: FakeQuery) => unknown[] | Promise<unknown[]>;
 
-export type FakeDb = {
+/** Typed as the executor the library expects; the runtime object is the chainable fake below. */
+export type FakeDb = DbExecutor & {
   log: FakeQuery[];
   readonly transactions: number;
-  // Loosely typed on purpose: the fake is passed where a DbExecutor is expected.
-  [k: string]: any;
+  transaction<T>(fn: (tx: FakeDb) => Promise<T> | T): Promise<T>;
 };
 
 const dialect = new PgDialect();
@@ -67,14 +68,14 @@ export function makeFakeDb(handler: FakeHandler): FakeDb {
     return p;
   };
 
-  const db: FakeDb = {
+  const db = {
     log,
     get transactions() { return transactions; },
     select: () => chain({ op: "select", table: "", sql: "", params: [] }),
     insert: (t: unknown) => chain({ op: "insert", table: nameOf(t), sql: "", params: [] }),
     update: (t: unknown) => chain({ op: "update", table: nameOf(t), sql: "", params: [] }),
     delete: (t: unknown) => chain({ op: "delete", table: nameOf(t), sql: "", params: [] }),
-    transaction: async (fn: (tx: FakeDb) => unknown) => { transactions++; return fn(db); },
+    transaction: async (fn: (tx: FakeDb) => unknown) => { transactions++; return fn(db as unknown as FakeDb); },
   };
-  return db;
+  return db as unknown as FakeDb;
 }
