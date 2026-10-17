@@ -34,6 +34,13 @@ export async function GET(
       return NextResponse.json({ ok: false, code: "UNAUTHORIZED", error: "Unauthorized" }, { status: 401 });
     }
 
+    const relCtx = await getTaskRelationshipContext(db, taskId, user.id);
+
+    // An owner-org member whose role does not reach this task sees nothing about it.
+    if (relCtx?.relationship === "OWNER_ORG_UNASSIGNED") {
+      return NextResponse.json({ ok: false, code: "TASK_NOT_FOUND", error: "Task not found" }, { status: 404 });
+    }
+
     const result = await listPrivacyScopedDelegations(db, {
       taskId,
       actorUserId: user.id,
@@ -45,8 +52,6 @@ export async function GET(
         { status: mapErrorCodeToStatus(result.code) }
       );
     }
-
-    const relCtx = await getTaskRelationshipContext(db, taskId, user.id);
 
     let candidateOrgs: Array<{ id: string; name: string }> = [];
     if (relCtx?.callerOrgId) {

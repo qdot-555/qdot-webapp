@@ -6,6 +6,7 @@ import {
   taskAssignees,
 } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
+import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
 import {
   loadTaskDelegations,
   getAncestorDelegationsFromNodes,
@@ -23,6 +24,8 @@ export type TaskAccessRelationship =
   | "PENDING_DELEGATE"
   | "DECLINED_DELEGATE"
   | "REVOKED_DELEGATE"
+  /** Member of the task's own organization whose role only reaches assigned tasks, and who is not assigned. */
+  | "OWNER_ORG_UNASSIGNED"
   | "UNRELATED_ORGANIZATION";
 
 export interface TaskRelationshipContext {
@@ -64,6 +67,57 @@ export type TaskCustomerLite = {
 // ============================================================================
 // CENTRAL TASK RELATIONSHIP RESOLUTION
 // ============================================================================
+
+type OwnerOrgAccess = { readOnly: boolean; hideCustomers: boolean };
+
+/**
+ * Rights inside the task's own organization — the same rule the board list
+ * applies (restrictTasksWhere): owners and admins reach every task; members,
+ * viewers and collaborators only tasks they are assigned to. Viewers are
+ * read-only, and collaborators are never shown the task's customers (the board
+ * shows them the delegator instead). Returns null when the role gives no access.
+ */
+async function resolveOwnerOrgAccess(
+  db: DbExecutor,
+  taskId: string,
+  userId: string,
+  role: OrgMembershipRole
+): Promise<OwnerOrgAccess | null> {
+  if (canViewAllTasks(role)) return { readOnly: false, hideCustomers: false };
+
+  const [assigned] = await db
+    .select({ userId: taskAssignees.userId })
+    .from(taskAssignees)
+    .where(and(eq(taskAssignees.taskId, taskId), eq(taskAssignees.userId, userId)))
+    .limit(1);
+  if (!assigned) return null;
+
+  return { readOnly: role === "viewer", hideCustomers: role === "collaborator" };
+}
+
+function ownerContext(
+  taskId: string,
+  taskOwnerOrgId: string,
+  userId: string,
+  access: OwnerOrgAccess
+): TaskRelationshipContext {
+  return {
+    taskId,
+    taskOwnerOrgId,
+    relationship: "OWNER",
+    callerUserId: userId,
+    callerOrgId: taskOwnerOrgId,
+    delegationId: null,
+    parentDelegationId: null,
+    canViewTask: true,
+    canModifyTask: !access.readOnly,
+    canViewCustomer: !access.hideCustomers,
+    canViewInternalAssignees: true,
+    canComment: true,
+    canAccessAttachments: true,
+    delegationPath: [taskOwnerOrgId],
+  };
+}
 
 /**
  * Resolves the authenticated user's organization-to-task relationship context.
@@ -108,34 +162,26 @@ export async function getTaskRelationshipContext(
     );
 
   const userOrgIds = new Set(userMemberships.map((m) => m.orgId));
-  const isOwnerOrgMember = userOrgIds.has(taskOwnerOrgId);
+  const ownerMembership = userMemberships.find((m) => m.orgId === taskOwnerOrgId);
+  const isOwnerOrgMember = Boolean(ownerMembership);
+  const ownerAccess = ownerMembership
+    ? await resolveOwnerOrgAccess(db, taskId, userId, ownerMembership.role as OrgMembershipRole)
+    : null;
 
   // If preferredOrgId is explicitly provided and caller is active member of it:
   const effectivePreferredOrgId =
     preferredOrgId && userOrgIds.has(preferredOrgId) ? preferredOrgId : null;
 
   // 3. Root Task Owner Organization
-  // If user explicitly requests preferredOrgId === taskOwnerOrgId, OR if no other preferredOrgId is given and user is owner org member:
+  // If user explicitly requests preferredOrgId === taskOwnerOrgId, OR if no other preferredOrgId is given and user is owner org member.
+  // Membership alone is not enough: the role must reach this task (see resolveOwnerOrgAccess). A member who
+  // is not assigned falls through, so a delegate membership elsewhere can still apply.
   if (
-    (effectivePreferredOrgId && effectivePreferredOrgId === taskOwnerOrgId) ||
-    (!effectivePreferredOrgId && isOwnerOrgMember)
+    ownerAccess &&
+    ((effectivePreferredOrgId && effectivePreferredOrgId === taskOwnerOrgId) ||
+      (!effectivePreferredOrgId && isOwnerOrgMember))
   ) {
-    return {
-      taskId,
-      taskOwnerOrgId,
-      relationship: "OWNER",
-      callerUserId: userId,
-      callerOrgId: taskOwnerOrgId,
-      delegationId: null,
-      parentDelegationId: null,
-      canViewTask: true,
-      canModifyTask: true,
-      canViewCustomer: true,
-      canViewInternalAssignees: true,
-      canComment: true,
-      canAccessAttachments: true,
-      delegationPath: [taskOwnerOrgId],
-    };
+    return ownerContext(taskId, taskOwnerOrgId, userId, ownerAccess);
   }
 
   // 4. Check delegation tree for this task
@@ -154,23 +200,32 @@ export async function getTaskRelationshipContext(
   }
 
   if (matchingNodes.length === 0) {
-    // If user is owner org member and no specific workspace was preferred, fall back to OWNER
-    if (isOwnerOrgMember && !effectivePreferredOrgId) {
+    // If user's owner-org role reaches this task and no specific workspace was preferred, fall back to OWNER
+    if (ownerAccess && !effectivePreferredOrgId) {
+      return ownerContext(taskId, taskOwnerOrgId, userId, ownerAccess);
+    }
+
+    // Owner-org member, acting as the owner org, whose role does not reach this task (not assigned): no rights.
+    if (
+      isOwnerOrgMember &&
+      !ownerAccess &&
+      (!effectivePreferredOrgId || effectivePreferredOrgId === taskOwnerOrgId)
+    ) {
       return {
         taskId,
         taskOwnerOrgId,
-        relationship: "OWNER",
+        relationship: "OWNER_ORG_UNASSIGNED",
         callerUserId: userId,
         callerOrgId: taskOwnerOrgId,
         delegationId: null,
         parentDelegationId: null,
-        canViewTask: true,
-        canModifyTask: true,
-        canViewCustomer: true,
-        canViewInternalAssignees: true,
-        canComment: true,
-        canAccessAttachments: true,
-        delegationPath: [taskOwnerOrgId],
+        canViewTask: false,
+        canModifyTask: false,
+        canViewCustomer: false,
+        canViewInternalAssignees: false,
+        canComment: false,
+        canAccessAttachments: false,
+        delegationPath: [],
       };
     }
 

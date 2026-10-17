@@ -75,6 +75,7 @@ export async function canUserViewTask(
         rel.relationship === "REVOKED_DELEGATE" ||
         rel.relationship === "DECLINED_DELEGATE" ||
         rel.relationship === "PENDING_DELEGATE" ||
+        rel.relationship === "OWNER_ORG_UNASSIGNED" ||
         rel.relationship === "UNRELATED_ORGANIZATION"
       ) {
         return false;
