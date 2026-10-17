@@ -99,7 +99,7 @@ import {
 } from "@/components/mentions/search";
 import { MENTIONS_ENABLED } from "@/lib/mentions/feature";
 import { RICHTEXT_ENABLED } from "@/lib/richtext/feature";
-import type { Member, TaskDTO, TaskCollaboratorDTO, TaskSheetTab, TaskTimeSummary } from "@/components/board/board-types";
+import type { Member, TaskDTO, TaskCollaboratorDTO, CollaboratorOption, TaskSheetTab, TaskTimeSummary } from "@/components/board/board-types";
 import { TaskFormSchema, type TaskFormValues } from "@/lib/task-form-schema";
 import type { CustomerLite } from "@/lib/customer-lite";
 import type { CustomerData } from "@/lib/validations";
@@ -108,10 +108,7 @@ import { MultiCustomerPicker } from "@/components/customers/MultiCustomerPicker"
 import { MultiAssigneePicker } from "@/components/board/MultiAssigneePicker";
 import { TaskCustomersSection } from "@/components/customers/TaskCustomersSection";
 import { TaskCollaboratorsSection } from "@/components/collaborators/TaskCollaboratorsSection";
-import {
-  MultiCollaboratorPicker,
-  type CollaboratorOption,
-} from "@/components/collaborators/MultiCollaboratorPicker";
+import { TaskDelegationManager } from "@/components/collaborators/TaskDelegationManager";
 import { InviteCollaboratorDialog } from "@/components/collaborators/InviteCollaboratorDialog";
 import {
   canManageCollaborators,
@@ -619,8 +616,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const readOnly = isEdit && props.readOnly;
   const fullWindow = isEdit && Boolean(props.fullWindow);
   const isDelegatedTask = Boolean(
-    editTask?.delegatedFromTaskId ||
-    editTask?.delegatedFromOrgId ||
     editTask?.isDelegated ||
     props.delegatorInfo
   );
@@ -1267,21 +1262,42 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         selectedCollaboratorIds.includes(c.userId) &&
         !fromList.some((f) => f.userId === c.userId)
     );
-    return [...fromList, ...knownFromTask]
-      .filter(
-        (c) =>
-          c.userId !== props.currentUserId &&
-          (!props.delegatorInfo || c.userId !== props.delegatorInfo.userId)
-      )
-      .map((c) => ({
-        userId: c.userId,
-        displayName: c.displayName,
-        avatarUrl: c.avatarUrl ?? null,
-        email: c.email ?? null,
-        phoneNumber: c.phoneNumber ?? null,
-        isPending: "isPending" in c ? Boolean(c.isPending) : false,
-        notes: "notes" in c && typeof c.notes === "string" ? c.notes : null,
-      }));
+    const merged = [...fromList, ...knownFromTask].filter(
+      (c) =>
+        c.userId !== props.currentUserId &&
+        (!props.delegatorInfo || c.userId !== props.delegatorInfo.userId)
+    );
+
+    const dedupedMap = new Map<string, TaskCollaboratorDTO>();
+    for (const c of merged) {
+      const emailKey = c.email?.toLowerCase().trim();
+      const key = emailKey || c.userId;
+      if (dedupedMap.has(key)) {
+        const existing = dedupedMap.get(key)!;
+        if (existing.isPending && !c.isPending) {
+          dedupedMap.set(key, {
+            userId: c.userId,
+            displayName: c.displayName,
+            avatarUrl: c.avatarUrl ?? null,
+            email: c.email ?? null,
+            phoneNumber: c.phoneNumber ?? null,
+            isPending: "isPending" in c ? Boolean(c.isPending) : false,
+            notes: "notes" in c && typeof c.notes === "string" ? c.notes : null,
+          });
+        }
+      } else {
+        dedupedMap.set(key, {
+          userId: c.userId,
+          displayName: c.displayName,
+          avatarUrl: c.avatarUrl ?? null,
+          email: c.email ?? null,
+          phoneNumber: c.phoneNumber ?? null,
+          isPending: "isPending" in c ? Boolean(c.isPending) : false,
+          notes: "notes" in c && typeof c.notes === "string" ? c.notes : null,
+        });
+      }
+    }
+    return Array.from(dedupedMap.values());
   }, [
     selectedCollaboratorIds,
     props.collaboratorList,
@@ -1310,24 +1326,22 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const upstreamLockedUserIds = useMemo(() => {
     if (!editTask?.assignees) return [];
-    if (isCollaborator) {
-      // In collaborator view, lock:
-      // 1. Delegator (Contractor N-1)
-      // 2. The collaborator themselves (Contractor N cannot remove themselves from the assigned task)
-      // 3. Any upstream ancestor assignees (not members of current company)
-      return editTask.assignees
-        .filter((a) => {
-          if (a.userId === props.delegatorInfo?.userId) return true;
-          if (a.userId === props.currentUserId) return true;
-          if (!props.members.some((m) => m.userId === a.userId)) return true;
-          return Boolean(a.isUpstreamLocked);
-        })
-        .map((a) => a.userId);
-    }
     return editTask.assignees
       .filter((a) => a.isUpstreamLocked)
       .map((a) => a.userId);
-  }, [editTask?.assignees, isCollaborator, props.currentUserId, props.delegatorInfo?.userId, props.members]);
+  }, [editTask?.assignees]);
+
+  const lockedMembers = useMemo(() => {
+    if (!editTask?.assignees) return [];
+    return editTask.assignees
+      .filter((a) => a.isUpstreamLocked)
+      .map((a) => ({
+        userId: a.userId,
+        displayName: a.displayName ?? "Unknown",
+        avatarUrl: a.avatarUrl ?? null,
+        sourceOrgName: (a as any).sourceOrgName || props.boardOrgName || "Partner",
+      }));
+  }, [editTask?.assignees, props.boardOrgName]);
 
   const overviewRail = (
     <div className="space-y-5">
@@ -1375,12 +1389,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 value={form.watch("assigneeUserIds") ?? []}
                 onChange={handleAssigneesChange}
                 members={combinedMembers}
-                lockedUserIds={selectedCollaboratorIds}
-                lockedMembers={selectedCollaborators.map((c) => ({
-                  userId: c.userId,
-                  displayName: c.displayName ?? "",
-                  avatarUrl: c.avatarUrl ?? null,
-                }))}
+                lockedUserIds={upstreamLockedUserIds}
+                lockedMembers={lockedMembers}
                 upstreamLockedUserIds={upstreamLockedUserIds}
                 placeholder="Add assignees"
                 showChips
@@ -1676,15 +1686,29 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const handleCollaboratorChange = (userIds: string[]) => {
     if (readOnly) return;
+    const currentAssigneeIds = form.getValues("assigneeUserIds") ?? [];
+    const removedIds = new Set(
+      selectedCollaboratorIds.filter((id) => !userIds.includes(id))
+    );
+    const nextAssigneeIds = currentAssigneeIds.filter((id) => !removedIds.has(id));
+
     form.setValue("collaboratorUserIds", userIds, {
       shouldDirty: true,
       shouldValidate: true,
     });
+    form.setValue("assigneeUserIds", nextAssigneeIds, {
+      shouldDirty: true,
+    });
+
     if (!isEdit || !editTask) return;
     void (async () => {
       try {
         props.setSubmitting(true);
-        const values = { ...form.getValues(), collaboratorUserIds: userIds };
+        const values = {
+          ...form.getValues(),
+          collaboratorUserIds: userIds,
+          assigneeUserIds: nextAssigneeIds,
+        };
         await props.executeEditTaskPatch(editTask, values);
         toast.success(userIds.length === 0 ? "Collaborator removed" : "Collaborator updated");
         props.onAfterMutate?.();
@@ -1702,40 +1726,16 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       canManageCollaborators(props.currentUserRole) ||
       isCollaboratorRole(props.currentUserRole));
 
-  const showCollaboratorSection =
-    canEditCollaborators || selectedCollaborators.length > 0;
-
-  const excludedCollaboratorUserIds = useMemo(() => {
-    const set = new Set<string>();
-    if (isCollaborator && props.currentUserId) {
-      set.add(props.currentUserId);
-    }
-    if (props.delegatorInfo?.userId) {
-      set.add(props.delegatorInfo.userId);
-    }
-    return Array.from(set);
-  }, [isCollaborator, props.currentUserId, props.delegatorInfo?.userId]);
+  // Phase 5 Architecture Convergence:
+  // task_delegations is the ONLY canonical model for task delegation.
+  // Legacy collaborator picker is hidden from new workflows so users have ONE canonical delegation experience: TaskDelegationManager.
+  // Historical legacy collaborators are retained for view-only reference on existing records.
+  const showCollaboratorSection = selectedCollaborators.length > 0;
 
   const collaboratorSection = showCollaboratorSection ? (
     <TaskCollaboratorsSection
       collaborators={selectedCollaborators}
-      picker={
-        canEditCollaborators ? (
-          <MultiCollaboratorPicker
-            id={collaboratorFieldId}
-            value={selectedCollaboratorIds}
-            onChange={handleCollaboratorChange}
-            collaborators={[...(props.collaboratorList ?? []), ...invitedCollaborators]}
-            excludeUserIds={excludedCollaboratorUserIds}
-            onInviteCollaborator={
-              props.boardOrgId ? () => setInviteCollaboratorOpen(true) : undefined
-            }
-            placeholder="Add collaborators"
-            showChips
-            popoverClassName="w-80"
-          />
-        ) : undefined
-      }
+      picker={undefined}
     />
   ) : null;
 
@@ -1744,6 +1744,13 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       {createTitleBlock}
       {customerSection}
       {collaboratorSection}
+      {isEdit && editTask ? (
+        <TaskDelegationManager
+          taskId={editTask.id}
+          readOnly={readOnly}
+          onDelegationChange={props.onAfterMutate}
+        />
+      ) : null}
       {descriptionSection}
       {recurrenceCreateBlock}
       {editRecurrenceNotice}
@@ -1878,6 +1885,20 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 {isEdit && editTask ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-xs text-muted-foreground">
+                      {isDelegatedTask && (
+                        <>
+                          <span className="font-semibold text-primary">
+                            Delegated from{" "}
+                            {editTask.delegatedFromOrgName ||
+                              props.boardOrgName ||
+                              props.delegatorInfo?.orgName ||
+                              "Partner"}
+                          </span>
+                          <span className="mx-1.5 text-muted-foreground/70" aria-hidden>
+                            ›
+                          </span>
+                        </>
+                      )}
                       <span className="font-medium text-foreground/80">{boardDisplayName}</span>
                       <span className="mx-1.5 text-muted-foreground/70" aria-hidden>
                         ›
@@ -2019,7 +2040,6 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         description: values.description || null,
                         priority: values.priority ?? "medium",
                         assigneeUserIds: values.assigneeUserIds ?? [],
-                        collaboratorUserIds: values.collaboratorUserIds ?? [],
                         customerIds: (values.customerIds ?? []).filter((id) =>
                           /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
                         ),
@@ -2598,8 +2618,13 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           taskId={isEdit && editTask ? editTask.id : undefined}
           onCollaboratorInvited={(collaborator) => {
             if (!collaborator.userId) return;
+            const cleanEmail = collaborator.email?.toLowerCase().trim();
             setInvitedCollaborators((prev) => [
-              ...prev.filter((p) => p.userId !== collaborator.userId),
+              ...prev.filter(
+                (p) =>
+                  p.userId !== collaborator.userId &&
+                  (!cleanEmail || !p.email || p.email.toLowerCase().trim() !== cleanEmail)
+              ),
               collaborator,
             ]);
             const nextCollabs = [collaborator.userId];

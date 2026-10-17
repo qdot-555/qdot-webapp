@@ -152,18 +152,20 @@ export function BoardSwitcher({
               </div>
             ) : boards.length === 0 ? (
               <div className="p-4 text-center">
-                <p className="text-sm text-muted-foreground mb-3">No boards yet</p>
-                <Button
-                  size="sm"
-                  className="w-full"
-                  onClick={() => {
-                    setOpen(false);
-                    setCreateOpen(true);
-                  }}
-                >
-                  <Plus className="h-4 w-4 mr-1.5" />
-                  Create your first board
-                </Button>
+                <p className="text-sm text-muted-foreground mb-3">No other boards</p>
+                {canManageWorkflow && (
+                  <Button
+                    size="sm"
+                    className="w-full"
+                    onClick={() => {
+                      setOpen(false);
+                      setCreateOpen(true);
+                    }}
+                  >
+                    <Plus className="h-4 w-4 mr-1.5" />
+                    Create your first board
+                  </Button>
+                )}
               </div>
             ) : (
               <>

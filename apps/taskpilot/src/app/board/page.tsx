@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, tasks, taskCollaborators, taskAssignees } from "@/db/schema";
-import { asc, eq, and, sql } from "drizzle-orm";
+import { boards, tasks, taskAssignees, taskDelegations, memberships } from "@/db/schema";
+import { asc, eq, and, or, inArray, isNotNull, sql } from "drizzle-orm";
+import { taskAssigneeVisibilityCondition, taskCollaboratorVisibilityCondition } from "@/lib/tasks/visibility";
 import BoardEmptyState from "./BoardEmptyState";
 
 /**
@@ -18,24 +19,67 @@ export default async function BoardIndexPage() {
   }
 
   const isCollaborator = ctx.activeWorkspace.role === "collaborator";
-  const whereClause = isCollaborator
-    ? and(
-        eq(boards.workspaceId, ctx.activeWorkspace.id),
-        sql`exists (
-          select 1 from ${tasks} t
-          where t.board_id = ${boards.id}
-            and (
-              exists (select 1 from ${taskCollaborators} tc where tc.task_id = t.id and tc.user_id = ${ctx.id}::uuid)
-              or exists (select 1 from ${taskAssignees} ta where ta.task_id = t.id and ta.user_id = ${ctx.id}::uuid)
-            )
-        )`
+  let targetBoard: { id: string } | undefined;
+
+  if (isCollaborator) {
+    // For collaborators, prioritize a board where they have active delegated tasks
+    const userOrgs = await db
+      .select({ orgId: memberships.orgId })
+      .from(memberships)
+      .where(and(eq(memberships.userId, ctx.id), eq(memberships.status, "active")));
+    const userOrgIds = userOrgs.map((o) => o.orgId);
+
+    targetBoard = await db
+      .select({ id: boards.id })
+      .from(boards)
+      .innerJoin(tasks, eq(tasks.boardId, boards.id))
+      .leftJoin(
+        taskDelegations,
+        and(
+          eq(taskDelegations.taskId, tasks.id),
+          eq(taskDelegations.status, "active"),
+          userOrgIds.length > 0 ? inArray(taskDelegations.delegatedToOrgId, userOrgIds) : sql`false`
+        )
       )
-    : eq(boards.workspaceId, ctx.activeWorkspace.id);
+      .where(
+        and(
+          ctx.activeWorkspace.orgId
+            ? eq(taskDelegations.delegatedByOrgId, ctx.activeWorkspace.orgId)
+            : eq(boards.workspaceId, ctx.activeWorkspace.id),
+          or(
+            taskAssigneeVisibilityCondition(ctx.id),
+            isNotNull(taskDelegations.id)
+          )
+        )
+      )
+      .orderBy(asc(boards.createdAt))
+      .limit(1)
+      .then((rows) => rows[0]);
+
+    if (targetBoard) {
+      redirect(`/board/${targetBoard.id}`);
+    }
+
+    // Fallback: Check if any boards exist in this workspace
+    const firstWsBoard = await db
+      .select({ id: boards.id })
+      .from(boards)
+      .where(eq(boards.workspaceId, ctx.activeWorkspace.id))
+      .orderBy(asc(boards.createdAt))
+      .limit(1)
+      .then((rows) => rows[0]);
+
+    if (firstWsBoard) {
+      redirect(`/board/${firstWsBoard.id}`);
+    }
+
+    redirect("/dashboard");
+  }
 
   const firstBoard = await db
     .select({ id: boards.id })
     .from(boards)
-    .where(whereClause)
+    .where(eq(boards.workspaceId, ctx.activeWorkspace.id))
     .orderBy(asc(boards.createdAt))
     .limit(1)
     .then((rows) => rows[0]);

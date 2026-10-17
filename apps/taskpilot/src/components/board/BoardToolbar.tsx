@@ -254,17 +254,19 @@ export function BoardToolbar({
                     Rename board
                   </DropdownMenuItem>
                 ) : null}
-                <DropdownMenuItem onClick={onDuplicateBoard}>
-                  <Copy className="h-4 w-4" />
-                  Duplicate board
-                </DropdownMenuItem>
+                {canManageWorkflow ? (
+                  <DropdownMenuItem onClick={onDuplicateBoard}>
+                    <Copy className="h-4 w-4" />
+                    Duplicate board
+                  </DropdownMenuItem>
+                ) : null}
                 {canManageWorkflow ? (
                   <DropdownMenuItem onClick={onOpenBoardSettings}>
                     <Settings className="h-4 w-4" />
                     Board settings
                   </DropdownMenuItem>
                 ) : null}
-                <DropdownMenuSeparator />
+                {canManageWorkflow ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuItem onClick={onAddColumn}>
                   <Plus className="h-4 w-4" />
                   Add column

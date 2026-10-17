@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { and, eq, ilike, inArray, or, sql, isNull, isNotNull } from "drizzle-orm";
 import { db } from "@/data/store";
-import { customers, memberships, profiles, taskAssignees, taskCollaborators, taskCustomers, invitations } from "@/db/schema";
+import { customers, memberships, profiles, taskAssignees, taskCustomers, invitations } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
 import { canViewAllTasks, isCollaboratorRole, type OrgMembershipRole } from "@/lib/auth/roles";
 import { getTaskAccessContext } from "@/lib/worklog/server";
@@ -117,11 +117,11 @@ export async function GET(req: NextRequest) {
       }
 
       // Direct participants on this task
-      const [assigneeRows, collabRows] = await Promise.all([
-        db.select({ userId: taskAssignees.userId }).from(taskAssignees).where(eq(taskAssignees.taskId, parsed.taskId)),
-        db.select({ userId: taskCollaborators.userId }).from(taskCollaborators).where(eq(taskCollaborators.taskId, parsed.taskId)),
-      ]);
-      const participantIds = new Set([...assigneeRows, ...collabRows].map((r) => r.userId));
+      const assigneeRows = await db
+        .select({ userId: taskAssignees.userId })
+        .from(taskAssignees)
+        .where(eq(taskAssignees.taskId, parsed.taskId));
+      const participantIds = new Set(assigneeRows.map((r) => r.userId));
       const accessibleIds = new Set(
         allOrgMemberships
           .filter((m) => canViewAllTasks(m.role as OrgMembershipRole) || participantIds.has(m.userId))

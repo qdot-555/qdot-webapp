@@ -397,7 +397,9 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
       await switchWorkspace.mutateAsync(workspace.id);
       setOpen(false);
       startRefreshTransition(() => {
-        if (typeof window !== "undefined" && window.location.pathname.startsWith("/board/")) {
+        if (workspace.role === "collaborator") {
+          router.push("/board");
+        } else if (typeof window !== "undefined" && window.location.pathname.startsWith("/board/")) {
           router.push("/dashboard");
         } else {
           router.refresh();

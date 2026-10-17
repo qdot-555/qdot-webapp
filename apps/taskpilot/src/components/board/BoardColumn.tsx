@@ -24,7 +24,7 @@ import {
   type BoardSortKind,
 } from "@/lib/board-task-sort";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { Check, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, CheckSquare, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { SortableContext } from "@dnd-kit/sortable";
 import type { TaskAddMode } from "@/lib/board-task-add-mode";
 
@@ -292,22 +292,15 @@ export function BoardColumn({
               (restrictedToAssigned || !readOnly) ? (
               <div className="rounded-md border border-dashed border-border/60 bg-card/60 p-5 text-center">
                 {restrictedToAssigned ? (
-                  <>
+                  <div className="flex flex-col items-center py-2 text-center">
+                    <CheckSquare className="mb-2.5 h-7 w-7 text-muted-foreground/50" />
                     <p className="text-sm font-medium text-foreground">
-                      No tasks assigned to you on this board
+                      No tasks assigned yet
                     </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {readOnly
-                        ? "An owner or admin can assign you to a task so it appears here."
-                        : "An owner or admin can assign you, or create a task and assign yourself."}
+                    <p className="mt-1 text-xs text-muted-foreground max-w-xs">
+                      When a task in this workspace is assigned to you, it will appear here on your board.
                     </p>
-                    {!readOnly && localTaskAddMode !== "none" && onCreateFirstTask ? (
-                      <Button type="button" size="sm" className="mt-4" onClick={onCreateFirstTask}>
-                        <Plus className="mr-1.5 h-4 w-4" />
-                        Create a task
-                      </Button>
-                    ) : null}
-                  </>
+                  </div>
                 ) : (
                   <>
                     <p className="text-sm font-medium text-foreground">No tasks on this board yet</p>
@@ -326,15 +319,15 @@ export function BoardColumn({
             ) : (
               <div className="rounded-md border border-dashed border-border/60 p-3 text-center">
                 <p className="text-xs text-muted-foreground">No tasks</p>
-                <p className="mt-1 text-xs text-muted-foreground/70">
-                  {readOnly
-                    ? "Nothing in this column"
-                    : localTaskAddMode === "none" || c.quickAddEnabled === false
+                {!readOnly && localTaskAddMode !== "none" ? (
+                  <p className="mt-1 text-xs text-muted-foreground/70">
+                    {c.quickAddEnabled === false
                       ? sortBlocksDrag
                         ? "Add tasks when using manual order"
                         : "Add a task below"
                       : "Add one below or use full form"}
-                </p>
+                  </p>
+                ) : null}
               </div>
             )
           ) : (

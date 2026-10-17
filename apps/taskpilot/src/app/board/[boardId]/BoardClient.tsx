@@ -181,10 +181,12 @@ export default function BoardClient({
   readonly taskAddMode?: TaskAddMode;
   readonly autoOpenSettingsTab?: "task-creation" | "move-rules";
 }) {
+  const isCollaborator = currentUserRole === "collaborator";
   const [cols, setCols] = useState(columns);
   const [items, setItems] = useState(tasks);
   const [localBoardName, setLocalBoardName] = useState(boardName);
-  const [localTaskAddMode, setLocalTaskAddMode] = useState(taskAddMode);
+  const [localTaskAddMode, setLocalTaskAddMode] = useState<TaskAddMode>(isCollaborator ? "none" : taskAddMode);
+  const effectiveTaskAddMode: TaskAddMode = isCollaborator ? "none" : localTaskAddMode;
   const [activeId, setActiveId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterAssignee, setFilterAssignee] = useState<string | null>(null);
@@ -213,7 +215,7 @@ export default function BoardClient({
     [customersFromApi]
   );
   const { data: collaboratorsFromApi = [] } = useCollaborators(boardOrgId, {
-    enabled: !readOnly && Boolean(boardOrgId),
+    enabled: !readOnly && !isCollaborator && Boolean(boardOrgId),
   });
   const [openCreate, setOpenCreate] = useState(false);
   const [createSheetColumnId, setCreateSheetColumnId] = useState<string | null>(null);
@@ -603,9 +605,7 @@ export default function BoardClient({
         ? parseDurationInputToMinutes(values.remainingEstimate)
         : null;
 
-      const isDelegatedTask = Boolean(
-        task.isDelegated || task.delegatedFromTaskId || task.delegatedFromOrgId
-      );
+      const isDelegatedTask = Boolean(task.isDelegated);
       const isCollaboratorUser = currentUserRole === "collaborator";
 
       const validCustomerIds = (values.customerIds ?? []).filter((id) =>
@@ -616,14 +616,12 @@ export default function BoardClient({
       if (isDelegatedTask || isCollaboratorUser) {
         body.columnId = values.columnId;
         body.assigneeUserIds = values.assigneeUserIds ?? [];
-        body.collaboratorUserIds = values.collaboratorUserIds ?? [];
       } else {
         body.title = values.title;
         body.description = values.description || null;
         body.columnId = values.columnId;
         body.priority = values.priority ?? "medium";
         body.assigneeUserIds = values.assigneeUserIds ?? [];
-        body.collaboratorUserIds = values.collaboratorUserIds ?? [];
         body.customerIds = validCustomerIds;
         body.dueDate = values.dueDate || null;
         body.originalEstimateMinutes = originalEstimateMinutes;
@@ -862,7 +860,6 @@ export default function BoardClient({
     ]
   );
 
-  const isCollaborator = currentUserRole === "collaborator";
   const displayItems = useMemo(() => {
     if (!isCollaborator) return items;
     const delegatorCustomer = [
@@ -1116,7 +1113,7 @@ export default function BoardClient({
         e.preventDefault();
         searchInputRef.current?.focus();
       }
-      if (e.key === "n" && !readOnly && localTaskAddMode !== "none" && !editingTask && !openCreate) {
+      if (e.key === "n" && !readOnly && !isCollaborator && effectiveTaskAddMode !== "none" && !editingTask && !openCreate) {
         e.preventDefault();
         setCreateSheetColumnId(null);
         setOpenCreate(true);
@@ -1485,8 +1482,8 @@ export default function BoardClient({
           setOpenAddColumn(true);
           setAddColumnName("");
         }}
-        showAddTask={!readOnly && localTaskAddMode !== "none"}
-        showDevRecurring={process.env.NODE_ENV === "development" && !readOnly}
+        showAddTask={!readOnly && !isCollaborator && effectiveTaskAddMode !== "none"}
+        showDevRecurring={process.env.NODE_ENV === "development" && !readOnly && !isCollaborator}
         onRunDevRecurring={async () => {
           try {
             const res = await fetch("/api/cron/recurring-tasks?test=1");
@@ -1501,7 +1498,7 @@ export default function BoardClient({
             toast.error("Failed to run recurring tasks");
           }
         }}
-        showKeyboardHints={!readOnly}
+        showKeyboardHints={!readOnly && !isCollaborator}
         cardDensity={cardDensity}
         onCardDensityChange={setBoardCardDensity}
       />
@@ -1563,7 +1560,7 @@ export default function BoardClient({
                 restrictedToAssigned={restrictedToAssigned}
                 isPrimaryColumn={index === 0}
                 onCreateFirstTask={
-                  !readOnly && localTaskAddMode !== "none"
+                  !readOnly && !isCollaborator && effectiveTaskAddMode !== "none"
                     ? () => {
                         setCreateSheetColumnId(cols[0]?.id ?? null);
                         setOpenCreate(true);
@@ -1574,7 +1571,7 @@ export default function BoardClient({
                 tasks={list}
                 columnSort={columnSort}
                 readOnly={readOnly}
-                localTaskAddMode={localTaskAddMode}
+                localTaskAddMode={effectiveTaskAddMode}
                 isDeleting={deletingColumnId === c.id}
                 deletingColumnId={deletingColumnId}
                 quickAddValue={quickAddByColumn[c.id] ?? ""}
@@ -1630,7 +1627,7 @@ export default function BoardClient({
             );
           })}
 
-          {/* Create Board card */}
+          {/* Create column card */}
           {!readOnly && (
             <button
               type="button"
@@ -1674,7 +1671,7 @@ export default function BoardClient({
         </DragOverlay>
       </DndContext>
 
-      {!readOnly && (
+      {!readOnly && !isCollaborator && (
         <TaskFormSheet
           mode="create"
           open={openCreate}

@@ -10,7 +10,6 @@ import {
   organizations,
   profiles,
   taskAssignees,
-  taskCollaborators,
   taskCustomers,
   taskEscalations,
   tasks,
@@ -61,15 +60,7 @@ async function verifyCallerTaskAccess({
     .limit(1);
   if (assignee) return true;
 
-  // 2. Direct collaborator
-  const [collab] = await db
-    .select({ id: taskCollaborators.id })
-    .from(taskCollaborators)
-    .where(and(eq(taskCollaborators.taskId, taskId), eq(taskCollaborators.userId, userId)))
-    .limit(1);
-  if (collab) return true;
-
-  // 3. Org / Workspace membership check
+  // 2. Org / Workspace membership check
   if (taskOrgId) {
     const [membership] = await db
       .select({ role: memberships.role })
@@ -179,11 +170,11 @@ async function getEligibleRecipients({
   const callerMembership = allOrgMemberships.find((m) => m.userId === currentUserId);
   const isCollab = Boolean(callerMembership && isCollaboratorRole(callerMembership.role));
 
-  // Find all collaborators assigned to this task (excluding the caller)
+  // Find all assignees assigned to this task (excluding the caller)
   const taskCollabRows = await db
-    .select({ userId: taskCollaborators.userId })
-    .from(taskCollaborators)
-    .where(eq(taskCollaborators.taskId, taskId));
+    .select({ userId: taskAssignees.userId })
+    .from(taskAssignees)
+    .where(eq(taskAssignees.taskId, taskId));
 
   const taskCollabUserIds = taskCollabRows
     .map((r) => r.userId)
@@ -291,8 +282,6 @@ export async function POST(req: NextRequest, context: RouteContext) {
         workspaceId: tasks.workspaceId,
         boardId: tasks.boardId,
         columnId: tasks.columnId,
-        delegatedFromTaskId: tasks.delegatedFromTaskId,
-        delegatedFromOrgId: tasks.delegatedFromOrgId,
       })
       .from(tasks)
       .where(eq(tasks.id, taskId))
@@ -323,7 +312,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       );
     }
 
-    const targetOrgId = task.delegatedFromOrgId ?? task.orgId ?? null;
+    const targetOrgId = task.orgId ?? null;
 
     // 3. Check if caller is a Customer
     const myCustomerRows = await db
@@ -558,7 +547,6 @@ export async function GET(req: NextRequest, context: RouteContext) {
         id: tasks.id,
         orgId: tasks.orgId,
         workspaceId: tasks.workspaceId,
-        delegatedFromOrgId: tasks.delegatedFromOrgId,
       })
       .from(tasks)
       .where(eq(tasks.id, taskId))
@@ -568,7 +556,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
     }
 
-    const targetOrgId = task.delegatedFromOrgId ?? task.orgId ?? null;
+    const targetOrgId = task.orgId ?? null;
 
     // 2. Check if caller is a Customer
     const myCustomerRows = await db

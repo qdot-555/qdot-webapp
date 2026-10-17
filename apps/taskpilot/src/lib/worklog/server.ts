@@ -78,15 +78,25 @@ export async function getTaskAccessContext(
     return { task, workspace: null };
   }
 
-  const workspace = await validateWorkspaceAccess(userId, effectiveWorkspaceId);
-  if (!workspace) return null;
-
-  const canView = await canUserViewTask(db, {
-    taskId,
-    userId,
-    role: workspace.role,
-  });
-  if (!canView) return null;
+  let workspace = await validateWorkspaceAccess(userId, effectiveWorkspaceId);
+  if (!workspace) {
+    const canView = await canUserViewTask(db, { taskId, userId });
+    if (!canView) return null;
+    workspace = {
+      workspaceId: effectiveWorkspaceId,
+      workspaceName: "Delegated Workspace",
+      role: "collaborator",
+      workspaceType: "organization",
+      orgId: task.orgId ?? null,
+    };
+  } else {
+    const canView = await canUserViewTask(db, {
+      taskId,
+      userId,
+      role: workspace.role,
+    });
+    if (!canView) return null;
+  }
 
   return {
     task: {

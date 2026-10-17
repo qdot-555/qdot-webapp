@@ -1,0 +1,606 @@
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { db as defaultDb } from "@/data/store";
+import {
+  tasks,
+  memberships,
+  taskAssignees,
+} from "@/db/schema";
+import type { DbExecutor } from "@/lib/clone/db-executor";
+import {
+  loadTaskDelegations,
+  getAncestorDelegationsFromNodes,
+  type TaskDelegationNode,
+} from "@/lib/tasks/delegation-tree";
+
+// ============================================================================
+// RELATIONSHIP TYPES
+// ============================================================================
+
+export type TaskAccessRelationship =
+  | "OWNER"
+  | "DIRECT_DELEGATE"
+  | "DOWNSTREAM_DELEGATE"
+  | "PENDING_DELEGATE"
+  | "DECLINED_DELEGATE"
+  | "REVOKED_DELEGATE"
+  | "UNRELATED_ORGANIZATION";
+
+export interface TaskRelationshipContext {
+  taskId: string;
+  taskOwnerOrgId: string;
+  relationship: TaskAccessRelationship;
+  callerUserId: string;
+  callerOrgId: string | null;
+  delegationId: string | null;
+  parentDelegationId: string | null;
+  canViewTask: boolean;
+  canModifyTask: boolean;
+  canViewCustomer: boolean;
+  canViewInternalAssignees: boolean;
+  canComment: boolean;
+  canAccessAttachments: boolean;
+  delegationPath: string[]; // List of orgIds from owner to caller
+}
+
+export type TaskAssigneeLite = {
+  id?: string;
+  userId: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+  delegationId?: string | null;
+  sourceOrgId?: string | null;
+  isUpstreamLocked?: boolean;
+};
+
+export type TaskCustomerLite = {
+  id: string;
+  customerName: string;
+  companyName?: string | null;
+  email?: string | null;
+  phoneNumber?: string | null;
+  gstin?: string | null;
+};
+
+// ============================================================================
+// CENTRAL TASK RELATIONSHIP RESOLUTION
+// ============================================================================
+
+/**
+ * Resolves the authenticated user's organization-to-task relationship context.
+ * Derives all rights from database records and tree lineage; never trusts client-supplied org IDs.
+ */
+export async function getTaskRelationshipContext(
+  db: DbExecutor,
+  taskId: string,
+  userId: string,
+  preferredOrgId?: string | null
+): Promise<TaskRelationshipContext | null> {
+  // 1. Fetch task
+  const [task] = await db
+    .select({
+      id: tasks.id,
+      orgId: tasks.orgId,
+      workspaceId: tasks.workspaceId,
+      boardId: tasks.boardId,
+    })
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
+    .limit(1);
+
+  if (!task || !task.orgId) {
+    return null;
+  }
+
+  const taskOwnerOrgId = task.orgId;
+
+  // 2. Discover user's active organization memberships
+  const userMemberships = await db
+    .select({
+      orgId: memberships.orgId,
+      role: memberships.role,
+    })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.userId, userId),
+        eq(memberships.status, "active")
+      )
+    );
+
+  const userOrgIds = new Set(userMemberships.map((m) => m.orgId));
+  const isOwnerOrgMember = userOrgIds.has(taskOwnerOrgId);
+
+  // If preferredOrgId is explicitly provided and caller is active member of it:
+  const effectivePreferredOrgId =
+    preferredOrgId && userOrgIds.has(preferredOrgId) ? preferredOrgId : null;
+
+  // 3. Root Task Owner Organization
+  // If user explicitly requests preferredOrgId === taskOwnerOrgId, OR if no other preferredOrgId is given and user is owner org member:
+  if (
+    (effectivePreferredOrgId && effectivePreferredOrgId === taskOwnerOrgId) ||
+    (!effectivePreferredOrgId && isOwnerOrgMember)
+  ) {
+    return {
+      taskId,
+      taskOwnerOrgId,
+      relationship: "OWNER",
+      callerUserId: userId,
+      callerOrgId: taskOwnerOrgId,
+      delegationId: null,
+      parentDelegationId: null,
+      canViewTask: true,
+      canModifyTask: true,
+      canViewCustomer: true,
+      canViewInternalAssignees: true,
+      canComment: true,
+      canAccessAttachments: true,
+      delegationPath: [taskOwnerOrgId],
+    };
+  }
+
+  // 4. Check delegation tree for this task
+  const allNodes = await loadTaskDelegations(db, taskId);
+
+  // Filter nodes matching any organization the user actively belongs to
+  let matchingNodes = allNodes.filter((node) => userOrgIds.has(node.delegatedToOrgId));
+
+  if (effectivePreferredOrgId) {
+    const preferredMatches = matchingNodes.filter(
+      (node) => node.delegatedToOrgId === effectivePreferredOrgId
+    );
+    if (preferredMatches.length > 0) {
+      matchingNodes = preferredMatches;
+    }
+  }
+
+  if (matchingNodes.length === 0) {
+    // If user is owner org member and no specific workspace was preferred, fall back to OWNER
+    if (isOwnerOrgMember && !effectivePreferredOrgId) {
+      return {
+        taskId,
+        taskOwnerOrgId,
+        relationship: "OWNER",
+        callerUserId: userId,
+        callerOrgId: taskOwnerOrgId,
+        delegationId: null,
+        parentDelegationId: null,
+        canViewTask: true,
+        canModifyTask: true,
+        canViewCustomer: true,
+        canViewInternalAssignees: true,
+        canComment: true,
+        canAccessAttachments: true,
+        delegationPath: [taskOwnerOrgId],
+      };
+    }
+
+    // Phase 5G: Legacy task_collaborators fallback disconnected.
+    // Collaboration authorization is strictly derived from canonical task_delegations.
+    return {
+      taskId,
+      taskOwnerOrgId,
+      relationship: "UNRELATED_ORGANIZATION",
+      callerUserId: userId,
+      callerOrgId: effectivePreferredOrgId || null,
+      delegationId: null,
+      parentDelegationId: null,
+      canViewTask: false,
+      canModifyTask: false,
+      canViewCustomer: false,
+      canViewInternalAssignees: false,
+      canComment: false,
+      canAccessAttachments: false,
+      delegationPath: [],
+    };
+  }
+
+  // Deterministically sort matching nodes:
+  // 1. active status first
+  // 2. root-most / shortest tree depth (parentDelegationId === null first)
+  // 3. oldest createdAt first
+  matchingNodes.sort((a, b) => {
+    if (a.status === "active" && b.status !== "active") return -1;
+    if (b.status === "active" && a.status !== "active") return 1;
+    if (a.parentDelegationId === null && b.parentDelegationId !== null) return -1;
+    if (b.parentDelegationId === null && a.parentDelegationId !== null) return 1;
+    return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+  });
+
+  const node = matchingNodes[0];
+
+  // 5. Handle non-active statuses
+  if (node.status === "declined") {
+    return {
+      taskId,
+      taskOwnerOrgId,
+      relationship: "DECLINED_DELEGATE",
+      callerUserId: userId,
+      callerOrgId: node.delegatedToOrgId,
+      delegationId: node.id,
+      parentDelegationId: node.parentDelegationId,
+      canViewTask: false,
+      canModifyTask: false,
+      canViewCustomer: false,
+      canViewInternalAssignees: false,
+      canComment: false,
+      canAccessAttachments: false,
+      delegationPath: [],
+    };
+  }
+
+  if (node.status === "pending") {
+    return {
+      taskId,
+      taskOwnerOrgId,
+      relationship: "PENDING_DELEGATE",
+      callerUserId: userId,
+      callerOrgId: node.delegatedToOrgId,
+      delegationId: node.id,
+      parentDelegationId: node.parentDelegationId,
+      canViewTask: false, // Pending delegate cannot view normal task details until accepted
+      canModifyTask: false,
+      canViewCustomer: false,
+      canViewInternalAssignees: false,
+      canComment: false,
+      canAccessAttachments: false,
+      delegationPath: [],
+    };
+  }
+
+  if (node.status === "revoked") {
+    return {
+      taskId,
+      taskOwnerOrgId,
+      relationship: "REVOKED_DELEGATE",
+      callerUserId: userId,
+      callerOrgId: node.delegatedToOrgId,
+      delegationId: node.id,
+      parentDelegationId: node.parentDelegationId,
+      canViewTask: false,
+      canModifyTask: false,
+      canViewCustomer: false,
+      canViewInternalAssignees: false,
+      canComment: false,
+      canAccessAttachments: false,
+      delegationPath: [],
+    };
+  }
+
+  // 6. Active node: verify that ALL upstream ancestors in the tree are also active!
+  // If an upstream ancestor was revoked, the entire subtree is revoked.
+  const ancestors = getAncestorDelegationsFromNodes(allNodes, node.parentDelegationId);
+  const anyAncestorRevoked = ancestors.some((a) => a.status !== "active");
+
+  if (anyAncestorRevoked) {
+    return {
+      taskId,
+      taskOwnerOrgId,
+      relationship: "REVOKED_DELEGATE",
+      callerUserId: userId,
+      callerOrgId: node.delegatedToOrgId,
+      delegationId: node.id,
+      parentDelegationId: node.parentDelegationId,
+      canViewTask: false,
+      canModifyTask: false,
+      canViewCustomer: false,
+      canViewInternalAssignees: false,
+      canComment: false,
+      canAccessAttachments: false,
+      delegationPath: [],
+    };
+  }
+
+  // 7. Active Delegation Edge
+  const isDirect = node.parentDelegationId === null;
+  const relationship: TaskAccessRelationship = isDirect ? "DIRECT_DELEGATE" : "DOWNSTREAM_DELEGATE";
+
+  const delegationPath = [
+    taskOwnerOrgId,
+    ...ancestors.map((a) => a.delegatedToOrgId).reverse(),
+    node.delegatedToOrgId,
+  ];
+
+  return {
+    taskId,
+    taskOwnerOrgId,
+    relationship,
+    callerUserId: userId,
+    callerOrgId: node.delegatedToOrgId,
+    delegationId: node.id,
+    parentDelegationId: node.parentDelegationId,
+    canViewTask: true,
+    canModifyTask: true,
+    canViewCustomer: false, // Customer identity masked for external delegates
+    canViewInternalAssignees: true, // Only for caller's own org
+    canComment: true,
+    canAccessAttachments: true,
+    delegationPath,
+  };
+}
+
+// ============================================================================
+// CONVENIENCE BOOLEAN CHECKERS
+// ============================================================================
+
+export async function canUserAccessTask(
+  db: DbExecutor,
+  taskId: string,
+  userId: string
+): Promise<boolean> {
+  const ctx = await getTaskRelationshipContext(db, taskId, userId);
+  return Boolean(ctx?.canViewTask);
+}
+
+export async function canOrganizationAccessTask(
+  db: DbExecutor,
+  taskId: string,
+  orgId: string
+): Promise<boolean> {
+  const [task] = await db
+    .select({ orgId: tasks.orgId })
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
+    .limit(1);
+
+  if (!task || !task.orgId) return false;
+  if (task.orgId === orgId) return true;
+
+  const allNodes = await loadTaskDelegations(db, taskId);
+  const node = allNodes.find((n) => n.delegatedToOrgId === orgId && n.status === "active");
+  if (!node) return false;
+
+  const ancestors = getAncestorDelegationsFromNodes(allNodes, node.parentDelegationId);
+  return !ancestors.some((a) => a.status !== "active");
+}
+
+// ============================================================================
+// PRIVACY & RESPONSE FILTERING
+// ============================================================================
+
+/**
+ * Filters task customer details based on relationship.
+ * Non-owner delegates have customer identity strictly hidden.
+ */
+export function filterCustomersForRelationship<T extends Record<string, any>>(
+  customersList: T[],
+  context: TaskRelationshipContext
+): T[] {
+  if (context.canViewCustomer) {
+    return customersList;
+  }
+  return [];
+}
+
+/**
+ * Filters internal task assignees based on relationship.
+ * - Owner sees assignees with delegationId = null or matching owner org.
+ * - Delegates ONLY see assignees belonging to their own delegationId or org.
+ * - Sibling and cross-tier assignees are completely excluded.
+ */
+export function filterAssigneesForRelationship(
+  assigneesList: TaskAssigneeLite[],
+  context: TaskRelationshipContext
+): TaskAssigneeLite[] {
+  if (context.relationship === "OWNER") {
+    return assigneesList.filter(
+      (a) => a.delegationId === null || a.sourceOrgId === context.taskOwnerOrgId
+    );
+  }
+
+  if (context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE") {
+    return assigneesList.filter((a) => {
+      if (context.delegationId && a.delegationId === context.delegationId) return true;
+      if (context.callerOrgId && a.sourceOrgId === context.callerOrgId) return true;
+      return false;
+    });
+  }
+
+  return [];
+}
+
+/**
+ * Filters external delegation nodes visible to caller.
+ * - Owner sees direct root children.
+ * - Delegate sees incoming parent edge and direct downstream children only.
+ */
+export function filterDelegationsForRelationship(
+  allNodes: TaskDelegationNode[],
+  context: TaskRelationshipContext
+): TaskDelegationNode[] {
+  if (context.relationship === "OWNER") {
+    return allNodes.filter((n) => n.delegatedByOrgId === context.taskOwnerOrgId);
+  }
+
+  if (context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE") {
+    const callerOrgId = context.callerOrgId;
+    if (!callerOrgId) return [];
+
+    return allNodes.filter(
+      (n) => n.delegatedToOrgId === callerOrgId || n.delegatedByOrgId === callerOrgId
+    );
+  }
+
+  return [];
+}
+
+/**
+ * Masks customer-sensitive and internal fields on a task object for API responses.
+ */
+export function sanitizeTaskForCaller<T extends Record<string, any>>(
+  task: T,
+  context: TaskRelationshipContext
+): T {
+  const sanitized: Record<string, any> = { ...task };
+
+  if (!context.canViewCustomer) {
+    sanitized.customerName = null;
+    sanitized.companyName = null;
+    sanitized.customerEmail = null;
+    sanitized.customerPhone = null;
+    sanitized.customerGstin = null;
+    sanitized.customers = [];
+    sanitized.customerIds = [];
+  }
+
+  return sanitized as T;
+}
+
+/**
+ * Validates whether a collaborator is allowed to update specific fields on a task.
+ * Forbids modifying customer assignments, task ownership, board relocation, or title.
+ */
+export function validateCollaboratorTaskMutation(
+  updates: Record<string, any>,
+  context: TaskRelationshipContext
+): { valid: boolean; forbiddenField?: string } {
+  if (context.relationship === "OWNER") {
+    return { valid: true };
+  }
+
+  const FORBIDDEN_FIELDS_FOR_DELEGATES = new Set([
+    "title",
+    "boardId",
+    "orgId",
+    "workspaceId",
+    "customerIds",
+    "customers",
+  ]);
+
+  for (const field of Object.keys(updates)) {
+    if (updates[field] !== undefined && FORBIDDEN_FIELDS_FOR_DELEGATES.has(field)) {
+      return { valid: false, forbiddenField: field };
+    }
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Validates that assignee user IDs belong strictly to the caller's authorized organization context.
+ * - OWNER can only assign active members of the root task owner organization.
+ * - DELEGATE can ONLY assign active members of their own delegate organization.
+ * - Cross-organization assignment attempts (e.g. B assigning A or C assigning B) are rejected.
+ */
+export async function validateAssigneesForRelationship(
+  db: DbExecutor,
+  userIds: string[],
+  context: TaskRelationshipContext
+): Promise<string | null> {
+  if (userIds.length === 0) return null;
+
+  const uniqueIds = [...new Set(userIds)];
+  if (uniqueIds.length > 50) {
+    return "A task can have at most 50 assignees";
+  }
+
+  if (context.relationship === "OWNER") {
+    const rows = await db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.orgId, context.taskOwnerOrgId),
+          eq(memberships.status, "active"),
+          inArray(memberships.userId, uniqueIds)
+        )
+      );
+    if (rows.length !== uniqueIds.length) {
+      return "One or more assignees are not active members of this organization";
+    }
+    return null;
+  }
+
+  if (context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE") {
+    if (!context.callerOrgId) {
+      return "Caller organization context missing";
+    }
+    const rows = await db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.orgId, context.callerOrgId),
+          eq(memberships.status, "active"),
+          inArray(memberships.userId, uniqueIds)
+        )
+      );
+    if (rows.length !== uniqueIds.length) {
+      return "One or more assignees are not active members of your organization";
+    }
+    return null;
+  }
+
+  return "You do not have permission to assign members to this task";
+}
+
+/**
+ * Relationship-scoped sync of assignees.
+ * - OWNER replaces only owner-level assignees (delegationId IS NULL or sourceOrgId === taskOwnerOrgId).
+ *   Delegate organizations' assignees are preserved.
+ * - DELEGATE replaces only their own internal assignees (delegationId === context.delegationId).
+ *   Upstream and sibling assignees are preserved. Foreign delegation IDs cannot be submitted.
+ */
+export async function syncAssigneesForRelationship(
+  db: DbExecutor,
+  taskId: string,
+  userIds: string[],
+  context: TaskRelationshipContext
+): Promise<void> {
+  const uniqueIds = [...new Set(userIds)];
+
+  if (context.relationship === "OWNER") {
+    await db
+      .delete(taskAssignees)
+      .where(
+        and(
+          eq(taskAssignees.taskId, taskId),
+          or(
+            isNull(taskAssignees.delegationId),
+            eq(taskAssignees.sourceOrgId, context.taskOwnerOrgId)
+          )
+        )
+      );
+
+    if (uniqueIds.length > 0) {
+      await db.insert(taskAssignees).values(
+        uniqueIds.map((userId) => ({
+          taskId,
+          userId,
+          delegationId: null,
+          sourceOrgId: context.taskOwnerOrgId,
+          isUpstreamLocked: false,
+        }))
+      );
+    }
+    return;
+  }
+
+  if (context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE") {
+    if (!context.callerOrgId || !context.delegationId) return;
+
+    await db
+      .delete(taskAssignees)
+      .where(
+        and(
+          eq(taskAssignees.taskId, taskId),
+          or(
+            eq(taskAssignees.delegationId, context.delegationId),
+            eq(taskAssignees.sourceOrgId, context.callerOrgId)
+          )
+        )
+      );
+
+    if (uniqueIds.length > 0) {
+      await db.insert(taskAssignees).values(
+        uniqueIds.map((userId) => ({
+          taskId,
+          userId,
+          delegationId: context.delegationId,
+          sourceOrgId: context.callerOrgId,
+          isUpstreamLocked: false,
+        }))
+      );
+    }
+  }
+}
+

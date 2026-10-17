@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
-import { customers, memberships, mentions, taskAssignees, taskCollaborators, taskCustomers, tasks } from "@/db/schema";
+import { customers, memberships, mentions, taskAssignees, taskCustomers, tasks } from "@/db/schema";
 import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
 import { uniqueMentions, type MentionEntity } from "@/lib/mentions/token";
 import { parseMentionsFromHtml } from "@/lib/mentions/html";
@@ -59,20 +59,11 @@ export async function resolveAndValidateMentions(
 
     let validTaskParticipantIds: Set<string> | null = null;
     if (ctx.taskId) {
-      const [assigneeRows, collabRows] = await Promise.all([
-        db
-          .select({ userId: taskAssignees.userId })
-          .from(taskAssignees)
-          .where(eq(taskAssignees.taskId, ctx.taskId)),
-        db
-          .select({ userId: taskCollaborators.userId })
-          .from(taskCollaborators)
-          .where(eq(taskCollaborators.taskId, ctx.taskId)),
-      ]);
-      validTaskParticipantIds = new Set([
-        ...assigneeRows.map((r) => r.userId),
-        ...collabRows.map((r) => r.userId),
-      ]);
+      const assigneeRows = await db
+        .select({ userId: taskAssignees.userId })
+        .from(taskAssignees)
+        .where(eq(taskAssignees.taskId, ctx.taskId));
+      validTaskParticipantIds = new Set(assigneeRows.map((r) => r.userId));
     }
 
     for (const r of rows) {

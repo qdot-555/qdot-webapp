@@ -9,10 +9,9 @@ import {
   memberships,
   workspaces,
   tasks,
-  taskCollaboratorInvitations,
   boards,
 } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, asc, or, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import {
   validateTokenFormat,
@@ -149,54 +148,45 @@ export async function GET(req: NextRequest, context: RouteContext) {
       );
     }
 
-    let targetOrg = org[0];
+    const targetOrg = org[0];
     let taskTitle: string | null = null;
     let targetWorkspaceId: string | null = null;
     let redirectUrl: string | null = null;
 
     if (inv.role === "collaborator") {
-      const pendingTaskRows = await db
-        .select({
-          taskId: taskCollaboratorInvitations.taskId,
-          taskTitle: tasks.title,
-          taskOrgId: tasks.orgId,
-          boardId: tasks.boardId,
-          workspaceId: tasks.workspaceId,
-        })
-        .from(taskCollaboratorInvitations)
-        .innerJoin(tasks, eq(tasks.id, taskCollaboratorInvitations.taskId))
-        .where(eq(taskCollaboratorInvitations.email, inv.email.toLowerCase()))
+      const [invOrgWs] = await db
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(
+          and(
+            eq(workspaces.orgId, inv.orgId),
+            eq(workspaces.type, "organization")
+          )
+        )
         .limit(1);
 
-      if (pendingTaskRows[0]) {
-        taskTitle = pendingTaskRows[0].taskTitle;
-        if (pendingTaskRows[0].taskOrgId) {
-          const [tOrg] = await db
-            .select({
-              id: organizations.id,
-              name: organizations.name,
-              logoUrl: organizations.logoUrl,
-              description: organizations.description,
-              slug: organizations.slug,
-              orgIdentifier: organizations.orgIdentifier,
-            })
-            .from(organizations)
-            .where(eq(organizations.id, pendingTaskRows[0].taskOrgId))
-            .limit(1);
-
-          if (tOrg) {
-            targetOrg = tOrg;
-          }
-        }
-        targetWorkspaceId = pendingTaskRows[0].workspaceId;
-        if (!targetWorkspaceId && pendingTaskRows[0].boardId) {
-          const [b] = await db.select({ workspaceId: boards.workspaceId }).from(boards).where(eq(boards.id, pendingTaskRows[0].boardId)).limit(1);
-          targetWorkspaceId = b?.workspaceId ?? null;
-        }
-        if (pendingTaskRows[0].boardId) {
-          redirectUrl = `/board/${pendingTaskRows[0].boardId}?task=${pendingTaskRows[0].taskId}`;
-        }
+      if (invOrgWs) {
+        targetWorkspaceId = invOrgWs.id;
+        redirectUrl = `/dashboard`;
       }
+    }
+
+    if (!targetWorkspaceId) {
+      const [orgWs] = await db
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(
+          and(
+            eq(workspaces.orgId, inv.orgId),
+            eq(workspaces.type, "organization")
+          )
+        )
+        .limit(1);
+      targetWorkspaceId = orgWs?.id ?? null;
+    }
+
+    if (!redirectUrl) {
+      redirectUrl = `/dashboard`;
     }
 
     const inviter = await db
@@ -231,6 +221,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       expiresAt: inv.expiresAt?.toISOString(),
       taskTitle,
       redirectUrl,
+      workspaceId: targetWorkspaceId,
       organization: {
         id: targetOrg.id,
         name: targetOrg.name,

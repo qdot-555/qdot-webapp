@@ -9,7 +9,6 @@ import { isTransitionAllowed } from "@/lib/workflow";
 import { formatDbError, moveTaskToColumn } from "@/lib/tasks/move";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { logAuditEvent } from "@/lib/audit/log";
-import { propagateTaskChangesAcrossLineage } from "@/lib/tasks/cross-org-delegation";
 
 const Body = z.object({
   boardId: z.string().uuid(),
@@ -69,27 +68,6 @@ export async function POST(req: NextRequest) {
       entityId: taskId,
       meta: { boardId, fromColumnId, toColumnId, newIndex },
     }).catch(() => {});
-
-    if (fromColumnId !== toColumnId) {
-      const kindRows = await db
-        .select({ id: columns.id, columnKind: columns.columnKind })
-        .from(columns)
-        .where(inArray(columns.id, [fromColumnId, toColumnId]));
-      const kindMap = new Map(kindRows.map((r) => [r.id, r.columnKind]));
-      const fromKind = kindMap.get(fromColumnId);
-      const toKind = kindMap.get(toColumnId);
-
-      try {
-        await propagateTaskChangesAcrossLineage(db, {
-          sourceTaskId: taskId,
-          updateData: {},
-          isCompleted: toKind === "done",
-          isUncompleted: fromKind === "done" && toKind !== "done",
-        });
-      } catch (lineageErr) {
-        console.error("[Move] Cross-org lineage propagation failed:", lineageErr);
-      }
-    }
 
     return NextResponse.json({ ok: true });
   } catch (e) {

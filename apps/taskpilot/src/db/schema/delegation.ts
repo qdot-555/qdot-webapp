@@ -1,5 +1,8 @@
 import { pgTable, uuid, timestamp, index, uniqueIndex, text, integer, jsonb } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { profiles } from "./profiles";
+import { organizations } from "./organizations";
+import { tasks } from "./boards";
 
 export const taskDelegationHistory = pgTable(
   "task_delegation_history",
@@ -87,3 +90,69 @@ export const orgDelegationLinks = pgTable(
     index("idx_org_delegation_links_status").on(t.status),
   ]
 );
+
+export const contractorRoster = pgTable(
+  "contractor_roster",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    contractorUserId: uuid("contractor_user_id")
+      .notNull()
+      .references(() => profiles.userId, { onDelete: "cascade" }),
+    collaboratorUserId: uuid("collaborator_user_id")
+      .references(() => profiles.userId, { onDelete: "set null" }),
+    email: text("email").notNull(),
+    displayName: text("display_name"),
+    phoneNumber: text("phone_number"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_contractor_roster_user_email").on(t.contractorUserId, t.email),
+    index("idx_contractor_roster_contractor").on(t.contractorUserId),
+    index("idx_contractor_roster_collaborator").on(t.collaboratorUserId),
+  ]
+);
+
+/**
+ * Task-specific organization-to-organization delegation tree edge.
+ * Represents a single original task delegated across organizations at arbitrary depth.
+ */
+export const taskDelegations = pgTable(
+  "task_delegations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    parentDelegationId: uuid("parent_delegation_id"),
+    delegatedByOrgId: uuid("delegated_by_org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    delegatedToOrgId: uuid("delegated_to_org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    delegatedByUserId: uuid("delegated_by_user_id")
+      .notNull()
+      .references(() => profiles.userId, { onDelete: "cascade" }),
+    status: text("status")
+      .notNull()
+      .default("active"), // 'pending' | 'active' | 'declined' | 'revoked'
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("idx_task_delegations_task").on(t.taskId),
+    index("idx_task_delegations_parent").on(t.parentDelegationId),
+    index("idx_task_delegations_by_org").on(t.delegatedByOrgId),
+    index("idx_task_delegations_to_org").on(t.delegatedToOrgId),
+    index("idx_task_delegations_status").on(t.status),
+    index("idx_task_delegations_created_at").on(t.createdAt),
+    uniqueIndex("uq_active_task_delegation_org")
+      .on(t.taskId, t.delegatedToOrgId)
+      .where(sql`${t.status} IN ('pending', 'active')`),
+  ]
+);
+

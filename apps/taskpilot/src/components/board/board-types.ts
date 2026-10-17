@@ -16,6 +16,8 @@ export type TaskAssigneeDTO = {
   displayName: string | null;
   avatarUrl: string | null;
   isUpstreamLocked?: boolean;
+  sourceOrgId?: string | null;
+  sourceOrgName?: string | null;
 };
 
 export type TaskCollaboratorDTO = {
@@ -26,6 +28,48 @@ export type TaskCollaboratorDTO = {
   phoneNumber?: string | null;
   notes?: string | null;
   isPending?: boolean;
+};
+
+export type CollaboratorOption = {
+  userId: string;
+  displayName: string | null;
+  email: string | null;
+  avatarUrl?: string | null;
+  phoneNumber?: string | null;
+  isPending?: boolean;
+};
+
+export type DelegationStatus = "pending" | "active" | "declined" | "revoked";
+
+export type TaskDelegationDTO = {
+  id: string;
+  taskId: string;
+  parentDelegationId: string | null;
+  delegatedByOrgId: string;
+  delegatedByOrgName?: string | null;
+  delegatedToOrgId: string;
+  delegatedToOrgName?: string | null;
+  delegatedByUserId: string;
+  status: DelegationStatus;
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  revokedAt?: string | null;
+};
+
+export type DelegationRelationshipContext = {
+  relationship:
+    | "OWNER"
+    | "DIRECT_DELEGATE"
+    | "DOWNSTREAM_DELEGATE"
+    | "PENDING_DELEGATE"
+    | "DECLINED_DELEGATE"
+    | "REVOKED_DELEGATE"
+    | "UNRELATED_ORGANIZATION";
+  callerOrgId: string | null;
+  canDelegate: boolean;
+  canTerminate: boolean;
+  candidateOrgs: Array<{ id: string; name: string }>;
 };
 
 export type TaskCustomerDTO = {
@@ -59,7 +103,12 @@ export type TaskDTO = {
   remainingEstimateMinutes?: number | null;
   delegatedFromTaskId?: string | null;
   delegatedFromOrgId?: string | null;
+  delegatedFromOrgName?: string | null;
+  delegatedFromWorkspaceName?: string | null;
   isDelegated?: boolean;
+  delegations?: TaskDelegationDTO[];
+  delegationRelationship?: string | null;
+  delegationLabel?: string | null;
   loggedMinutes?: number;
   worklogCount?: number;
   conversationMessageCount?: number;

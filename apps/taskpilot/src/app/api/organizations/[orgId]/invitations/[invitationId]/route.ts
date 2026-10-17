@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { memberships, invitations, organizations, profiles, taskCollaboratorInvitations } from "@/db/schema";
+import { memberships, invitations, organizations, profiles, tasks } from "@/db/schema";
 import { eq, and, or, sql, inArray } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import {
@@ -362,7 +362,7 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
   const { orgId, invitationId } = await context.params;
 
   try {
-    // 1. Look up invitation by ID or by email
+    // 1. Look up invitation by ID and (orgId or invitedByUserId)
     const [invitation] = await db
       .select({
         id: invitations.id,
@@ -372,91 +372,75 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
         invitedByUserId: invitations.invitedByUserId,
       })
       .from(invitations)
-      .where(or(eq(invitations.id, invitationId), eq(invitations.email, invitationId)))
-      .limit(1);
-
-    if (invitation) {
-      // Permission check: inviter or admin/owner of either org
-      if (invitation.invitedByUserId !== user.id) {
-        const callerAdminMemberships = await db
-          .select({ role: memberships.role })
-          .from(memberships)
-          .where(
-            and(
-              inArray(memberships.orgId, [orgId, invitation.orgId]),
-              eq(memberships.userId, user.id),
-              eq(memberships.status, "active"),
-              inArray(memberships.role, ["owner", "admin"])
-            )
-          )
-          .limit(1);
-
-        if (!callerAdminMemberships[0]) {
-          return NextResponse.json(
-            { ok: false, error: "Only admins or the inviter can revoke invitations" },
-            { status: 403 }
-          );
-        }
-      }
-
-      if (!canRevokeInvitation(invitation.status)) {
-        return NextResponse.json(
-          { ok: false, error: `Cannot revoke invitation with status: ${invitation.status}` },
-          { status: 400 }
-        );
-      }
-
-      await db
-        .update(invitations)
-        .set({ status: "revoked" })
-        .where(eq(invitations.id, invitation.id));
-
-      if (invitation.email) {
-        await db
-          .delete(taskCollaboratorInvitations)
-          .where(eq(taskCollaboratorInvitations.email, invitation.email.toLowerCase()));
-      }
-
-      return NextResponse.json({
-        ok: true,
-        message: "Invitation revoked successfully",
-      });
-    }
-
-    // Fallback: If not found in invitations table, check if caller is admin in current org and remove any taskCollaboratorInvitations
-    const callerAdminMemberships = await db
-      .select({ role: memberships.role })
-      .from(memberships)
       .where(
         and(
-          eq(memberships.orgId, orgId),
-          eq(memberships.userId, user.id),
-          eq(memberships.status, "active"),
-          inArray(memberships.role, ["owner", "admin"])
+          eq(invitations.id, invitationId),
+          or(
+            eq(invitations.orgId, orgId),
+            eq(invitations.invitedByUserId, user.id)
+          )
         )
       )
       .limit(1);
 
-    if (callerAdminMemberships[0]) {
-      const deleted = await db
-        .delete(taskCollaboratorInvitations)
+    if (!invitation) {
+      return NextResponse.json({ ok: false, error: "Invitation not found" }, { status: 404 });
+    }
+
+    // Permission check: inviter or admin/owner of orgId only
+    if (invitation.invitedByUserId !== user.id) {
+      const callerAdminMemberships = await db
+        .select({ role: memberships.role })
+        .from(memberships)
         .where(
-          or(
-            eq(taskCollaboratorInvitations.email, invitationId.toLowerCase()),
-            eq(taskCollaboratorInvitations.taskId, invitationId)
+          and(
+            eq(memberships.orgId, orgId),
+            eq(memberships.userId, user.id),
+            eq(memberships.status, "active"),
+            inArray(memberships.role, ["owner", "admin"])
           )
         )
-        .returning();
+        .limit(1);
 
-      if (deleted.length > 0) {
-        return NextResponse.json({
-          ok: true,
-          message: "Pending collaborator assignment removed",
-        });
+      if (!callerAdminMemberships[0]) {
+        return NextResponse.json(
+          { ok: false, error: "Only admins or the inviter can revoke invitations" },
+          { status: 403 }
+        );
       }
     }
 
-    return NextResponse.json({ ok: false, error: "Invitation not found" }, { status: 404 });
+    if (!canRevokeInvitation(invitation.status)) {
+      return NextResponse.json(
+        { ok: false, error: `Cannot revoke invitation with status: ${invitation.status}` },
+        { status: 400 }
+      );
+    }
+
+    // Revoke the invitation, and if revoked by inviter, also revoke matching pending invitations created by inviter for this email
+    const isInviter = invitation.invitedByUserId === user.id;
+    if (isInviter && invitation.email) {
+      await db
+        .update(invitations)
+        .set({ status: "revoked" })
+        .where(
+          and(
+            eq(invitations.invitedByUserId, user.id),
+            eq(invitations.email, invitation.email.toLowerCase()),
+            eq(invitations.status, "pending")
+          )
+        );
+    } else {
+      await db
+        .update(invitations)
+        .set({ status: "revoked" })
+        .where(eq(invitations.id, invitation.id));
+    }
+
+    return NextResponse.json({
+      ok: true,
+      message: "Invitation revoked successfully",
+    });
   } catch (error) {
     console.error("Error revoking invitation:", error);
     return NextResponse.json(

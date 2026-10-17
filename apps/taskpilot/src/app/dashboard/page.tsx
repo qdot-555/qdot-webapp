@@ -1,16 +1,23 @@
 import Image from "next/image";
 import Link from "next/link";
-import { AlertCircle, Building2, CheckSquare, Clock, ShieldCheck, LayoutGrid, Plus, ArrowRight } from "lucide-react";
+import { redirect } from "next/navigation";
+import { AlertCircle, Building2, CheckSquare, Clock, ShieldCheck, LayoutGrid, Plus, ArrowRight, RefreshCw } from "lucide-react";
 import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
-import { profiles, taskCollaborators, tasks, boards } from "@/db/schema";
-import { eq, desc, and, or } from "drizzle-orm";
+import { profiles, tasks, boards, workspaces, memberships, contractorRoster } from "@/db/schema";
+import { eq, desc, and, or, ne, isNull, isNotNull, sql, inArray } from "drizzle-orm";
 import { formatDisplayName } from "@/lib/format-display-name";
 import { getDashboardGreeting } from "@/lib/dashboard-greeting";
+import { taskAssigneeVisibilityCondition } from "@/lib/tasks/visibility";
+import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import HomeAssistant from "@/components/dashboard/HomeAssistant";
 import PendingInvitationsBanner from "@/components/invitations/PendingInvitationsBanner";
+import PendingDelegationsBanner from "@/components/collaborators/PendingDelegationsBanner";
+import { DelegatedTasksSection } from "@/components/collaborators/DelegatedTasksSection";
+import { WorkspaceSwitchRedirect } from "@/components/workspace/WorkspaceSwitchRedirect";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { columns, organizations, taskDelegations } from "@/db/schema";
 
 export default async function DashboardPage() {
   const ctx = await getUserContext();
@@ -42,6 +49,20 @@ export default async function DashboardPage() {
   const isCollaborator = activeWs?.role === "collaborator";
   const workspaceName = activeWs?.name || "Workspace";
 
+  // Discover caller's active organization memberships
+  const userMemberships = ctx?.id
+    ? await db
+        .select({ orgId: memberships.orgId, role: memberships.role })
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.userId, ctx.id),
+            eq(memberships.status, "active")
+          )
+        )
+    : [];
+  const userOrgIds = userMemberships.map((m) => m.orgId);
+
   const workspaceFilter = activeWs?.orgId
     ? or(
         eq(boards.workspaceId, activeWs.id),
@@ -49,30 +70,19 @@ export default async function DashboardPage() {
       )
     : eq(boards.workspaceId, activeWs?.id ?? "");
 
-  let collaboratedTasks: Array<{
-    id: string;
-    title: string;
-    boardId: string;
-    boardName: string;
-    priority: "low" | "medium" | "high" | "urgent";
-    dueDate: Date | null;
-  }> = [];
-
+  let personalWorkspace: { id: string; name: string } | null = null;
   if (isCollaborator && ctx?.id) {
-    collaboratedTasks = await db
-      .select({
-        id: tasks.id,
-        title: tasks.title,
-        boardId: tasks.boardId,
-        boardName: boards.name,
-        priority: tasks.priority,
-        dueDate: tasks.dueDate,
-      })
-      .from(taskCollaborators)
-      .innerJoin(tasks, eq(tasks.id, taskCollaborators.taskId))
-      .innerJoin(boards, eq(boards.id, tasks.boardId))
-      .where(and(eq(taskCollaborators.userId, ctx.id), workspaceFilter))
-      .orderBy(desc(tasks.updatedAt));
+    const [pWs] = await db
+      .select({ id: workspaces.id, name: workspaces.name })
+      .from(workspaces)
+      .where(
+        and(
+          eq(workspaces.type, "personal"),
+          eq(workspaces.ownerUserId, ctx.id)
+        )
+      )
+      .limit(1);
+    personalWorkspace = pWs || null;
   }
 
   let workspaceBoards: Array<{
@@ -80,6 +90,107 @@ export default async function DashboardPage() {
     name: string;
     updatedAt: Date;
   }> = [];
+
+  let activeDelegatedTasks: Array<{
+    id: string;
+    title: string;
+    priority: "low" | "medium" | "high" | "urgent";
+    dueDate: string | null;
+    updatedAt: string;
+    boardId: string;
+    boardName: string;
+    columnId: string;
+    columnName: string;
+    delegatedByOrgId: string;
+    delegatedByOrgName: string;
+  }> = [];
+
+  if (activeWs?.orgId) {
+    // If collaborator, query tasks delegated from this workspace's org to user's orgs.
+    // If native org member, query tasks delegated to this workspace's org from partners.
+    const delegationFilter = isCollaborator
+      ? and(
+          eq(taskDelegations.delegatedByOrgId, activeWs.orgId),
+          userOrgIds.length > 0 ? inArray(taskDelegations.delegatedToOrgId, userOrgIds) : sql`false`,
+          eq(taskDelegations.status, "active"),
+          excludeArchivedClonesCondition()
+        )
+      : and(
+          eq(taskDelegations.delegatedToOrgId, activeWs.orgId),
+          eq(taskDelegations.status, "active"),
+          excludeArchivedClonesCondition()
+        );
+
+    const rows = await db
+      .select({
+        id: tasks.id,
+        title: tasks.title,
+        priority: tasks.priority,
+        dueDate: tasks.dueDate,
+        updatedAt: tasks.updatedAt,
+        boardId: tasks.boardId,
+        boardName: boards.name,
+        workspaceId: tasks.workspaceId,
+        columnId: tasks.columnId,
+        columnName: columns.name,
+        delegatedByOrgId: taskDelegations.delegatedByOrgId,
+        delegatedByOrgName: organizations.name,
+      })
+      .from(taskDelegations)
+      .innerJoin(tasks, eq(tasks.id, taskDelegations.taskId))
+      .leftJoin(boards, eq(boards.id, tasks.boardId))
+      .leftJoin(columns, eq(columns.id, tasks.columnId))
+      .leftJoin(organizations, eq(organizations.id, taskDelegations.delegatedByOrgId))
+      .where(delegationFilter)
+      .orderBy(desc(tasks.updatedAt));
+
+    activeDelegatedTasks = rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      priority: (r.priority as "low" | "medium" | "high" | "urgent") || "medium",
+      dueDate: r.dueDate ? r.dueDate.toISOString() : null,
+      updatedAt: r.updatedAt ? r.updatedAt.toISOString() : new Date().toISOString(),
+      boardId: r.boardId,
+      boardName: r.boardName || "Board",
+      workspaceId: r.workspaceId,
+      columnId: r.columnId,
+      columnName: r.columnName || "In Progress",
+      delegatedByOrgId: r.delegatedByOrgId,
+      delegatedByOrgName: r.delegatedByOrgName || "Partner",
+    }));
+  }
+
+  // Load team members for task assignment:
+  // If collaborator, load members of the caller's OWN organization(s) so Apple's internal members are protected.
+  // If native org member, load members of activeWs.orgId.
+  let orgMembers: Array<{ userId: string; displayName: string; avatarUrl: string | null; role: string }> = [];
+  const targetMemberOrgIds = isCollaborator ? userOrgIds : (activeWs?.orgId ? [activeWs.orgId] : []);
+
+  if (targetMemberOrgIds.length > 0) {
+    const memberRows = await db
+      .select({
+        userId: memberships.userId,
+        role: memberships.role,
+        displayName: profiles.displayName,
+        avatarUrl: profiles.avatarUrl,
+      })
+      .from(memberships)
+      .innerJoin(profiles, eq(profiles.userId, memberships.userId))
+      .where(and(inArray(memberships.orgId, targetMemberOrgIds), eq(memberships.status, "active")));
+
+    const seenUserIds = new Set<string>();
+    for (const m of memberRows) {
+      if (!seenUserIds.has(m.userId)) {
+        seenUserIds.add(m.userId);
+        orgMembers.push({
+          userId: m.userId,
+          displayName: m.displayName || "Teammate",
+          avatarUrl: m.avatarUrl,
+          role: m.role,
+        });
+      }
+    }
+  }
 
   if (!isCollaborator && activeWs?.id) {
     workspaceBoards = await db
@@ -95,6 +206,10 @@ export default async function DashboardPage() {
   }
 
   if (isCollaborator) {
+    if (activeDelegatedTasks.length > 0) {
+      redirect("/board");
+    }
+
     return (
       <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6 lg:py-8 space-y-6">
         <header className="pt-6 sm:pt-10">
@@ -111,51 +226,39 @@ export default async function DashboardPage() {
             {workspaceName}
           </h1>
           <p className="mt-2 text-base text-muted-foreground">
-            {fullName ? `Welcome, ${fullName}. ` : ""}You are collaborating on the following tasks in {workspaceName}. Click any task to view instructions,
-            track progress, and communicate directly with the team.
+            {fullName ? `Welcome, ${fullName}. ` : ""}You are collaborating on delegated tasks from {workspaceName}.
           </p>
         </header>
 
-        <section className="space-y-4 pt-4">
-          <h2 className="text-lg font-semibold tracking-tight">Your Assigned Tasks</h2>
-          {collaboratedTasks.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border/80 p-8 text-center bg-card/40">
-              <CheckSquare className="mx-auto h-10 w-10 text-muted-foreground/60 mb-3" />
-              <p className="font-medium text-foreground">No tasks assigned yet in {workspaceName}</p>
-              <p className="text-sm text-muted-foreground mt-1">
-                When an organization assigns you to collaborate on a task in this workspace, it will appear here.
-              </p>
-            </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              {collaboratedTasks.map((t) => (
-                <Link
-                  key={t.id}
-                  href={`/board/${t.boardId}?task=${t.id}`}
-                  className="group block rounded-xl border border-border bg-card p-4 transition-all hover:border-primary/40 hover:shadow-md"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {t.boardName}
-                    </span>
-                    <Badge variant="secondary" className="capitalize text-[10px]">
-                      {t.priority}
-                    </Badge>
-                  </div>
-                  <h3 className="mt-2 text-base font-semibold group-hover:text-primary transition-colors line-clamp-2">
-                    {t.title}
-                  </h3>
-                  {t.dueDate ? (
-                    <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Clock className="h-3.5 w-3.5" />
-                      Due {new Date(t.dueDate).toLocaleDateString()}
-                    </p>
-                  ) : null}
+        <div className="rounded-2xl border border-dashed border-border/80 p-8 sm:p-12 text-center bg-card/60 shadow-sm backdrop-blur-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 mb-5 ring-1 ring-amber-500/20">
+            <Building2 className="h-7 w-7" />
+          </div>
+
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">
+            No tasks delegated yet
+          </h2>
+
+          <p className="text-sm text-muted-foreground mt-3 max-w-md mx-auto leading-relaxed">
+            There are currently no active tasks delegated to your team from {workspaceName}.
+          </p>
+
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            {personalWorkspace ? (
+              <Button asChild variant="default" size="sm">
+                <Link href={`/api/workspaces/${personalWorkspace.id}/switch?redirect=/dashboard`}>
+                  Switch to Your Workspace
                 </Link>
-              ))}
-            </div>
-          )}
-        </section>
+              </Button>
+            ) : null}
+            <Button asChild variant="outline" size="sm">
+              <Link href="/dashboard" className="flex items-center gap-1.5">
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh
+              </Link>
+            </Button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -236,9 +339,19 @@ export default async function DashboardPage() {
         </section>
       )}
 
-      {/* Only things that need answering live below the box: an invitation waiting
-          on you, and a profile that is missing what teammates need to reach you. */}
+      {/* Delegated to Us (active cross-organization tasks) */}
+      <DelegatedTasksSection
+        tasks={activeDelegatedTasks}
+        currentUserId={ctx?.id || ""}
+        currentUserRole={activeWs?.role}
+        activeOrgId={activeWs?.orgId}
+        activeWorkspaceName={workspaceName}
+        members={orgMembers}
+      />
+
+      {/* Pending delegations & invitations */}
       <div className="mt-12 space-y-8">
+        <PendingDelegationsBanner orgId={activeWs?.orgId} />
         <PendingInvitationsBanner />
 
         {profileIncomplete && (

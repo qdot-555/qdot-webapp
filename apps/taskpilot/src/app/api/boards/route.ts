@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerUser, getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks, taskCollaborators, taskAssignees } from "@/db/schema";
+import { boards, columns, tasks, taskAssignees } from "@/db/schema";
 import { eq, asc, inArray, and, sql } from "drizzle-orm";
 import { pickDefaultBacklogColumn, pickDefaultDoneColumn } from "@/lib/tasks/completion";
 import { handleApiError } from "@/lib/api-error";
@@ -38,10 +38,7 @@ export async function GET(req: NextRequest) {
           sql`exists (
             select 1 from ${tasks} t
             where t.board_id = ${boards.id}
-              and (
-                exists (select 1 from ${taskCollaborators} tc where tc.task_id = t.id and tc.user_id = ${user.id}::uuid)
-                or exists (select 1 from ${taskAssignees} ta where ta.task_id = t.id and ta.user_id = ${user.id}::uuid)
-              )
+              and exists (select 1 from ${taskAssignees} ta where ta.task_id = t.id and ta.user_id = ${user.id}::uuid)
           )`
         )
       : eq(boards.workspaceId, ctx.activeWorkspace.id);

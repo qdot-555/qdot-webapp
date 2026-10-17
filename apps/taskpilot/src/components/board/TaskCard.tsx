@@ -143,6 +143,7 @@ export function TaskCard({
     title,
     priority,
     assignees,
+    collaborators,
     dueDate,
     recurrenceType,
     recurrenceTemplateId,
@@ -532,6 +533,50 @@ export function TaskCard({
                   ? (assignees[0].displayName ?? "Unknown")
                   : `${assignees.length} assignees`}
               </span>
+            </div>
+          ) : null}
+
+          {collaborators && collaborators.length > 0 ? (() => {
+            const assigneeIds = new Set((assignees ?? []).map((a) => a.userId));
+            const distinctCollabs = collaborators.filter((c) => !assigneeIds.has(c.userId));
+            if (distinctCollabs.length === 0) return null;
+
+            return (
+              <div
+                className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+                title={`Collaborator: ${distinctCollabs.map((c) => c.displayName ?? "Unknown").join(", ")}`}
+              >
+                <div className="flex shrink-0 -space-x-1.5">
+                  {distinctCollabs.slice(0, 2).map((c) => (
+                    <Avatar
+                      key={c.userId}
+                      className="h-5 w-5 ring-1 ring-amber-500/40 ring-offset-0"
+                    >
+                      <AvatarImage src={c.avatarUrl ?? undefined} />
+                      <AvatarFallback className="text-[9px] bg-amber-500/10 text-amber-700 dark:text-amber-400 font-medium">
+                        {(c.displayName ?? "?").slice(0, 2).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                  ))}
+                  {distinctCollabs.length > 2 ? (
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-400 text-[9px] font-medium ring-1 ring-amber-500/30">
+                      +{distinctCollabs.length - 2}
+                    </span>
+                  ) : null}
+                </div>
+                <span className="truncate text-amber-700 dark:text-amber-400 font-medium">
+                  {distinctCollabs.length === 1
+                    ? (distinctCollabs[0].displayName ?? "Collaborator")
+                    : `${distinctCollabs.length} collabs`}
+                </span>
+              </div>
+            );
+          })() : null}
+
+          {task.delegationLabel ? (
+            <div className="flex items-center gap-1 text-[10px] text-muted-foreground/80 pt-0.5">
+              <Building2 className="h-3 w-3 shrink-0 text-muted-foreground/60" />
+              <span className="truncate">{task.delegationLabel}</span>
             </div>
           ) : null}
         </div>

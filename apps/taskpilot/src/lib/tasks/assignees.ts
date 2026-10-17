@@ -8,6 +8,8 @@ export type TaskAssigneeLite = {
   displayName: string | null;
   avatarUrl: string | null;
   isUpstreamLocked?: boolean;
+  delegationId?: string | null;
+  sourceOrgId?: string | null;
 };
 
 export type AssigneeDiff = {
@@ -155,6 +157,8 @@ export async function loadTaskAssigneesByTaskIds(
       displayName: profiles.displayName,
       avatarUrl: profiles.avatarUrl,
       isUpstreamLocked: taskAssignees.isUpstreamLocked,
+      delegationId: taskAssignees.delegationId,
+      sourceOrgId: taskAssignees.sourceOrgId,
     })
     .from(taskAssignees)
     .leftJoin(profiles, eq(profiles.userId, taskAssignees.userId))
@@ -167,6 +171,8 @@ export async function loadTaskAssigneesByTaskIds(
       displayName: row.displayName,
       avatarUrl: row.avatarUrl,
       isUpstreamLocked: row.isUpstreamLocked,
+      delegationId: row.delegationId,
+      sourceOrgId: row.sourceOrgId,
     });
     map.set(row.taskId, list);
   }

@@ -189,12 +189,15 @@ export const taskAssignees = pgTable(
     /** When true, this assignee was injected upstream by a delegating contractor and cannot be removed downstream */
     isUpstreamLocked: boolean("is_upstream_locked").default(false).notNull(),
     sourceOrgId: uuid("source_org_id"),
+    /** Optional delegation context for internal assignments within a delegated organization */
+    delegationId: uuid("delegation_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("idx_task_assignees_task").on(t.taskId),
     index("idx_task_assignees_user").on(t.userId),
     index("idx_task_assignees_source_org").on(t.sourceOrgId),
+    index("idx_task_assignees_delegation").on(t.delegationId),
     uniqueIndex("idx_task_assignees_unique").on(t.taskId, t.userId),
   ]
 );
@@ -206,30 +209,15 @@ export const taskCollaborators = pgTable(
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     taskId: uuid("task_id").notNull(),
     userId: uuid("user_id").notNull(),
+    invitedByUserId: uuid("invited_by_user_id"),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("idx_task_collaborators_task").on(t.taskId),
     index("idx_task_collaborators_user").on(t.userId),
+    index("idx_task_collaborators_invited_by").on(t.invitedByUserId),
     uniqueIndex("idx_task_collaborators_unique").on(t.taskId, t.userId),
-  ]
-);
-
-/** Pending invitations for collaborators to be auto-assigned to tasks upon accepting */
-export const taskCollaboratorInvitations = pgTable(
-  "task_collaborator_invitations",
-  {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    taskId: uuid("task_id").notNull(),
-    email: text("email").notNull(),
-    invitedByUserId: uuid("invited_by_user_id"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    index("idx_task_collab_inv_email").on(t.email),
-    index("idx_task_collab_inv_task").on(t.taskId),
-    uniqueIndex("idx_task_collab_inv_task_email").on(t.taskId, t.email),
   ]
 );
 

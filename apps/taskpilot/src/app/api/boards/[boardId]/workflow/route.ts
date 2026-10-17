@@ -18,6 +18,9 @@ const PutBodySchema = z.object({
   transitions: z.array(TransitionSchema),
 });
 
+import { tasks, taskDelegations, memberships } from "@/db/schema";
+import { inArray, sql } from "drizzle-orm";
+
 async function validateBoardAccess(boardId: string) {
   const user = await getServerUser();
   if (!user) return { error: "Unauthorized" as const, status: 401 };
@@ -28,11 +31,46 @@ async function validateBoardAccess(boardId: string) {
   const [board] = await db
     .select({ id: boards.id })
     .from(boards)
-    .where(and(eq(boards.id, boardId), eq(boards.workspaceId, ctx.activeWorkspace.id)))
+    .where(eq(boards.id, boardId))
     .limit(1);
 
   if (!board) return { error: "Board not found" as const, status: 404 };
-  return { board, ctx };
+
+  if (ctx.activeWorkspace.role === "collaborator") {
+    const userOrgs = await db
+      .select({ orgId: memberships.orgId })
+      .from(memberships)
+      .where(and(eq(memberships.userId, user.id), eq(memberships.status, "active")));
+    const userOrgIds = userOrgs.map((o) => o.orgId);
+
+    const [hasCollabTask] = await db
+      .select({ id: tasks.id })
+      .from(tasks)
+      .innerJoin(
+        taskDelegations,
+        and(
+          eq(taskDelegations.taskId, tasks.id),
+          eq(taskDelegations.status, "active"),
+          ctx.activeWorkspace.orgId ? eq(taskDelegations.delegatedByOrgId, ctx.activeWorkspace.orgId) : sql`false`,
+          userOrgIds.length > 0 ? inArray(taskDelegations.delegatedToOrgId, userOrgIds) : sql`false`
+        )
+      )
+      .where(eq(tasks.boardId, boardId))
+      .limit(1);
+
+    if (hasCollabTask) {
+      return { board, ctx };
+    }
+  }
+
+  const [boardInWs] = await db
+    .select({ id: boards.id })
+    .from(boards)
+    .where(and(eq(boards.id, boardId), eq(boards.workspaceId, ctx.activeWorkspace.id)))
+    .limit(1);
+
+  if (!boardInWs) return { error: "Board not found" as const, status: 404 };
+  return { board: boardInWs, ctx };
 }
 
 /**
