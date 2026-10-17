@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
 import type { TaskDTO, ColumnDTO } from "@/components/board/board-types";
 import type { OrgMembershipRole } from "@/lib/auth";
+import { parseDurationInputToMinutes } from "@/lib/worklog/utils";
 
 interface TaskDetailClientProps {
   task: TaskDTO;
@@ -23,6 +24,8 @@ interface TaskDetailClientProps {
   currentUserRole?: OrgMembershipRole;
   workspaceName?: string;
   delegatingOrgName?: string | null;
+  /** Fields the server allows this caller to change (S4); the form and the save follow it. */
+  editableFields?: string[];
 }
 
 export function TaskDetailClient({
@@ -38,6 +41,7 @@ export function TaskDetailClient({
   currentUserRole,
   workspaceName = "Workspace",
   delegatingOrgName,
+  editableFields,
 }: TaskDetailClientProps) {
   const router = useRouter();
   const [sheetOpen, setSheetOpen] = useState(true);
@@ -49,21 +53,45 @@ export function TaskDetailClient({
     delegation?: any,
     descriptionAttachments?: any
   ) => {
-    const body: Record<string, unknown> = {
-      title: values.title,
-      description: values.description || null,
-      columnId: values.columnId,
-      priority: values.priority ?? "medium",
-      assigneeUserIds: values.assigneeUserIds ?? [],
-      dueDate: values.dueDate || null,
-    };
-    if (delegation) {
+    // Send only what changed and what this caller may change. Resending unchanged
+    // fields used to clear them (a status click sent an empty description and assignee
+    // list), and a delegate's save carried the title the server refuses.
+    const editable = editableFields ? new Set(editableFields) : null;
+    const may = (field: string) => !editable || editable.has(field);
+    const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
+    const minutes = (input: unknown) => (typeof input === "string" && input.trim() ? parseDurationInputToMinutes(input) : null);
+
+    const body: Record<string, unknown> = {};
+    if (values.title !== undefined && values.title !== t.title && may("title")) body.title = values.title;
+    if (values.description !== undefined && (values.description || null) !== (t.description || null) && may("description")) {
+      body.description = values.description || null;
+    }
+    if (values.columnId !== undefined && values.columnId !== t.columnId && may("columnId")) body.columnId = values.columnId;
+    if (values.priority !== undefined && values.priority !== t.priority && may("priority")) body.priority = values.priority;
+    if (values.dueDate !== undefined && (values.dueDate || null) !== (t.dueDate ? t.dueDate.slice(0, 10) : null) && may("dueDate")) {
+      body.dueDate = values.dueDate || null;
+    }
+    if (values.originalEstimate !== undefined && minutes(values.originalEstimate) !== (t.originalEstimateMinutes ?? null) && may("originalEstimateMinutes")) {
+      body.originalEstimateMinutes = minutes(values.originalEstimate);
+    }
+    if (values.remainingEstimate !== undefined && minutes(values.remainingEstimate) !== (t.remainingEstimateMinutes ?? null) && may("remainingEstimateMinutes")) {
+      body.remainingEstimateMinutes = minutes(values.remainingEstimate);
+    }
+    if (values.assigneeUserIds !== undefined && !sameIds(values.assigneeUserIds, (t.assignees ?? []).map((a) => a.userId)) && may("assigneeUserIds")) {
+      body.assigneeUserIds = values.assigneeUserIds;
+    }
+    if (values.customerIds !== undefined && !sameIds(values.customerIds, (t.customers ?? []).map((c) => c.id)) && may("customerIds")) {
+      body.customerIds = values.customerIds;
+    }
+    if (delegation && may("delegationReason")) {
       body.delegationReason = delegation.reason;
       body.delegationAttachments = delegation.attachments;
     }
-    if (descriptionAttachments && descriptionAttachments.length > 0) {
+    if (descriptionAttachments && descriptionAttachments.length > 0 && may("descriptionAttachments")) {
       body.descriptionAttachments = descriptionAttachments;
     }
+    if (Object.keys(body).length === 0) return;
+
     const res = await fetch(`/api/tasks/${t.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -141,6 +169,7 @@ export function TaskDetailClient({
         }}
         task={task}
         readOnly={false}
+        editableFields={editableFields}
         boardId={boardId}
         boardOrgId={boardOrgId || ""}
         boardWorkspaceId={boardWorkspaceId || ""}

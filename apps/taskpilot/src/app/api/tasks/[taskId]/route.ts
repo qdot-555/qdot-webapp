@@ -5,13 +5,11 @@ import { boards, columns, tasks, taskAssignees, memberships, invitations, contra
 import { and, asc, eq, isNotNull, inArray } from "drizzle-orm";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
-import { isCollaboratorRole } from "@/lib/auth/roles";
-import { canUserViewTask } from "@/lib/tasks/visibility";
 import {
+  editableTaskFields,
   getTaskRelationshipContext,
   validateAssigneesForRelationship,
   syncAssigneesForRelationship,
-  validateCollaboratorTaskMutation,
 } from "@/lib/tasks/task-access";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 import { loadTaskDelegations } from "@/lib/tasks/delegation-tree";
@@ -54,15 +52,6 @@ import { logAuditEvent } from "@/lib/audit/log";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
-
-// Fields a collaborator may change on a task they can already view.
-const COLLABORATOR_ALLOWED_FIELDS = new Set<string>([
-  "columnId", // move through the workflow (isTransitionAllowed still applies)
-  "assigneeUserIds", // assigning their own team members to the task
-  "collaboratorUserIds", // sub-delegation, scoped by the tier logic
-  "delegationReason",
-  "delegationAttachments",
-]);
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -182,73 +171,38 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     }
     const workspaceSegment = effectiveWorkspaceId ?? "no-workspace";
 
-    let workspace: Awaited<ReturnType<typeof validateWorkspaceAccess>> = null;
-    if (effectiveWorkspaceId) {
-      workspace = await validateWorkspaceAccess(user.id, effectiveWorkspaceId);
-      if (!workspace) {
-        const canView = await canUserViewTask(db, { taskId, userId: user.id });
-        if (!canView) {
-          return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
-        }
-        workspace = {
-          workspaceId: effectiveWorkspaceId,
-          workspaceName: "Delegated Workspace",
-          role: "collaborator",
-          workspaceType: "organization",
-          orgId: taskOrgId ?? null,
-        };
-      }
-      if (!workspace) {
+    // One field policy for every caller, decided on the server before anything is written:
+    // a request that carries any field the caller may not change is rejected whole.
+    const requestedFields = Object.entries(parsed)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key);
+    const relCtx = taskOrgId ? await getTaskRelationshipContext(db, taskId, user.id) : null;
+    if (taskOrgId) {
+      if (!relCtx?.canViewTask) {
         return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
       }
-      const isCollaborator = isCollaboratorRole(workspace.role);
-      if (isCollaborator) {
-        const canView = await canUserViewTask(db, { taskId, userId: user.id, role: workspace.role });
-        if (!canView) {
-          return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
-        }
-        const forbidden = Object.entries(parsed)
-          .filter(([key, value]) => value !== undefined && !COLLABORATOR_ALLOWED_FIELDS.has(key))
-          .map(([key]) => key);
-        if (forbidden.length > 0) {
-          return NextResponse.json(
-            { ok: false, error: `Collaborators cannot modify: ${forbidden.join(", ")}` },
-            { status: 403 }
-          );
-        }
-      } else if (!canWriteInWorkspace(workspace.role)) {
+      const editable = editableTaskFields(relCtx);
+      if (editable.size === 0) {
         return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
-      } else {
-        const canView = await canUserViewTask(db, {
-          taskId,
-          userId: user.id,
-          role: workspace.role,
-        });
-        if (!canView) {
-          return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
-        }
       }
-    }
-
-    // Use canonical relationship-based authorization for delegation scenarios
-    // This replaces the previous org ID comparison check which was inconsistent
-    // with the canonical getTaskRelationshipContext() system
-    const relCtx = await getTaskRelationshipContext(db, taskId, user.id);
-    if (!relCtx) {
-      // Null relationship context means task has no orgId or user has no valid membership
-      // In either case, deny access for safety
-      return NextResponse.json({ ok: false, error: "Task relationship context not found" }, { status: 403 });
-    }
-    if (relCtx.relationship !== "OWNER") {
-      // User is a delegate (DIRECT_DELEGATE or DOWNSTREAM_DELEGATE)
-      // Validate field permissions using canonical function
-      const mutationCheck = validateCollaboratorTaskMutation(parsed, relCtx);
-      if (!mutationCheck.valid) {
+      const forbidden = requestedFields.filter((field) => !editable.has(field));
+      if (forbidden.length > 0) {
         return NextResponse.json(
-          { ok: false, error: `Cannot modify: ${mutationCheck.forbiddenField}` },
+          { ok: false, error: `You cannot modify: ${forbidden.join(", ")}` },
           { status: 403 }
         );
       }
+    } else if (effectiveWorkspaceId) {
+      // Tasks without an owning organization (personal workspaces): the workspace role decides.
+      const workspace = await validateWorkspaceAccess(user.id, effectiveWorkspaceId);
+      if (!workspace) {
+        return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+      }
+      if (!canWriteInWorkspace(workspace.role)) {
+        return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+      }
+    } else {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     }
 
     const fromColumnId = current[0].columnId as string;
@@ -477,11 +431,12 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         }
 
         if (assigneesChanged) {
-          const relCtx = await getTaskRelationshipContext(tx, taskId, user.id);
-          if (!relCtx) {
-            return NextResponse.json({ ok: false, error: "Task relationship context not found" }, { status: 403 });
+          const txRelCtx = await getTaskRelationshipContext(tx, taskId, user.id);
+          if (!txRelCtx) {
+            // Throwing rolls back the task update above; returning here used to commit it.
+            throw new Error("Task relationship context not found");
           }
-          await syncAssigneesForRelationship(tx, taskId, nextAssigneeIds, relCtx);
+          await syncAssigneesForRelationship(tx, taskId, nextAssigneeIds, txRelCtx);
           if (assigneesChanged) {
             const del = await insertDelegationHistoryWithAttachments(tx, {
               taskId,
@@ -901,6 +856,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ taskId:
       },
       relationship: relCtx.relationship,
       canModifyTask: relCtx.canModifyTask,
+      editableFields: [...editableTaskFields(relCtx)],
       canComment: relCtx.canComment,
       canViewCustomer: relCtx.canViewCustomer,
       canViewInternalAssignees: relCtx.canViewInternalAssignees,

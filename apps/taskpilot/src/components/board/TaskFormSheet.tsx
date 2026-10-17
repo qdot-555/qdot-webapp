@@ -514,6 +514,8 @@ export type TaskFormSheetProps =
       onOpenChange: (open: boolean) => void;
       task: TaskDTO;
       readOnly: boolean;
+      /** Fields the server allows this caller to change (S4). When set, it decides each field. */
+      editableFields?: string[];
       boardId: string;
       boardName: string;
       currentUserId?: string;
@@ -615,10 +617,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const editTask = isEdit ? props.task : null;
   const readOnly = isEdit && props.readOnly;
   const fullWindow = isEdit && Boolean(props.fullWindow);
-  const isDelegatedTask = Boolean(
-    editTask?.isDelegated ||
-    props.delegatorInfo
-  );
+  // Legacy collaborator projection only. `editTask.isDelegated` is the board's "has delegations"
+  // label and says nothing about the caller, so it must not make the owner's form read-only.
+  const isDelegatedTask = Boolean(props.delegatorInfo);
 
   // Collaborators and delegated task recipients have no write access to task metadata (Due date, Estimates, Priority, Title, Description, etc.)
   // Only the creator who created the task has access.
@@ -626,10 +627,24 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     (props.currentUserRole && isCollaboratorRole(props.currentUserRole)) ||
     isDelegatedTask
   );
-  // effectiveReadOnly covers both the explicit readOnly prop and the collaborator/delegated role
-  const effectiveReadOnly = readOnly || isCollaborator;
+  // Per-field permissions. On the task page the server sends the fields this caller may change
+  // (S4); elsewhere the existing role rules apply. Only callers who may retitle a task
+  // (owner-org writers) may also log time, duplicate, move or delete it. The server enforces all
+  // of this; the form only mirrors it.
+  const editableSet = props.mode === "edit" && props.editableFields ? new Set(props.editableFields) : null;
+  const fieldReadOnly = (field: string) => {
+    if (readOnly) return true;
+    if (editableSet) return !editableSet.has(field);
+    return field === "columnId" ? false : isCollaborator;
+  };
+  const canManageTask = !readOnly && (editableSet ? editableSet.has("title") : !isCollaborator);
+  const canSaveFields =
+    !readOnly &&
+    (editableSet
+      ? ["title", "description", "priority", "dueDate", "originalEstimateMinutes", "remainingEstimateMinutes", "assigneeUserIds", "customerIds"].some((f) => editableSet.has(f))
+      : !isCollaborator);
   const canCreateCustomer =
-    !effectiveReadOnly &&
+    !fieldReadOnly("customerIds") &&
     (props.canCreateCustomer ??
       (isCreate ? Boolean(props.boardOrgId) : false));
   const [activeTab, setActiveTab] = useState<TaskSheetTab>("overview");
@@ -960,7 +975,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const descriptionSection = (
     <section className="space-y-3">
       <TaskSheetSectionLabel>Description</TaskSheetSectionLabel>
-      {effectiveReadOnly ? (
+      {fieldReadOnly("description") ? (
         (editTask?.description ?? "").trim() ? (
           <RichTextContent
             value={editTask?.description}
@@ -981,12 +996,12 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   );
 
   const attachmentsSection =
-    effectiveReadOnly && editTask ? (
+    fieldReadOnly("descriptionAttachments") && editTask ? (
       <DescriptionAttachmentsCumulative
         taskId={editTask.id}
         refreshKey={descriptionAttachmentsRefreshKey}
       />
-    ) : !effectiveReadOnly ? (
+    ) : !fieldReadOnly("descriptionAttachments") ? (
       <section className="space-y-3">
         <TaskSheetSectionLabel>Attachments</TaskSheetSectionLabel>
         <div className="space-y-2">
@@ -1192,15 +1207,15 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   const showMoveToBoard =
     isEdit &&
-    !effectiveReadOnly &&
+    canManageTask &&
     Boolean(props.onMoveToBoard) &&
     (Boolean(editTask?.completedAt) ||
       isDoneColumnKind(props.columns.find((c) => c.id === statusColumnId)?.columnKind));
 
   const statusPicker = (
     <div className="space-y-2">
-      {/* Collaborators CAN update status; only fully readOnly hides the picker */}
-      {!readOnly ? (
+      {/* Status follows its own permission: collaborators and delegates may usually change it */}
+      {!fieldReadOnly("columnId") ? (
         <div className="space-y-1.5">
           <TaskStatusPicker
             id={columnFieldId}
@@ -1353,7 +1368,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       <section>
         <RailSectionHeading>Properties</RailSectionHeading>
         <PropertyRow label="Priority">
-          {effectiveReadOnly ? (
+          {fieldReadOnly("priority") ? (
             <PriorityChip priority={editTask?.priority} />
           ) : (
             <Select
@@ -1412,7 +1427,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </PropertyRow>
 
         <PropertyRow label="Due date">
-          {effectiveReadOnly ? (
+          {fieldReadOnly("dueDate") ? (
             <p className="pt-1.5 text-sm font-medium">
               {editTask?.dueDate ? new Date(editTask.dueDate).toLocaleDateString() : "—"}
             </p>
@@ -1485,7 +1500,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       <section>
         <RailSectionHeading>Estimates</RailSectionHeading>
         <PropertyRow label="Original">
-          {effectiveReadOnly ? (
+          {fieldReadOnly("originalEstimateMinutes") ? (
             <p className="pt-1.5 text-sm font-medium">
               {editTask?.originalEstimateMinutes
                 ? formatDurationShort(editTask.originalEstimateMinutes)
@@ -1506,7 +1521,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           )}
         </PropertyRow>
         <PropertyRow label="Remaining">
-          {effectiveReadOnly ? (
+          {fieldReadOnly("remainingEstimateMinutes") ? (
             <p className="pt-1.5 text-sm font-medium">
               {editTask?.remainingEstimateMinutes
                 ? formatDurationShort(editTask.remainingEstimateMinutes)
@@ -1526,7 +1541,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
             </div>
           )}
         </PropertyRow>
-        {isEdit && editTask && !effectiveReadOnly ? (
+        {isEdit && editTask && canManageTask ? (
           <Button
             type="button"
             variant="secondary"
@@ -1666,7 +1681,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       customers={displayCustomers}
       onViewCustomer={isCollaborator ? undefined : setViewCustomerId}
       picker={
-        effectiveReadOnly ? undefined : (
+        fieldReadOnly("customerIds") ? undefined : (
           <MultiCustomerPicker
             id={customerFieldId}
             value={selectedCustomerIds}
@@ -1806,7 +1821,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       <div className="px-4 py-4">
         <TaskWorklogPanel
           task={editTask}
-          readOnly={effectiveReadOnly}
+          readOnly={!canManageTask}
           onSummaryChange={(summary) => props.onTaskTimeSummaryChange?.(editTask.id, summary)}
         />
       </div>
@@ -1859,7 +1874,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           <SheetHeader className="shrink-0 space-y-2 border-b bg-muted/15 px-5 py-3 text-left">
             <div className="flex flex-wrap items-start justify-between gap-3 pr-8">
               <div className="min-w-0 flex-1 space-y-1.5">
-                {isCreate || effectiveReadOnly ? (
+                {isCreate || fieldReadOnly("title") ? (
                   <SheetTitle className="text-left text-xl font-semibold leading-snug tracking-tight">
                     {headerTitle}
                   </SheetTitle>
@@ -1911,7 +1926,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     </span>
                   </div>
                 ) : null}
-                {!effectiveReadOnly && form.formState.errors.title && !isCreate && (
+                {!fieldReadOnly("title") && form.formState.errors.title && !isCreate && (
                   <p className="text-xs text-red-500">{form.formState.errors.title.message}</p>
                 )}
               </div>
@@ -2214,7 +2229,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               )}
               <SheetFooter className="mt-0 shrink-0 flex-col gap-3 border-t bg-background/80 sm:flex-row sm:items-center sm:justify-between">
                 {isEdit && editTask ? (
-                  isCollaborator ? (
+                  !canSaveFields ? (
                     // Collaborators: no save/delete/duplicate — just close
                     <div className="flex w-full items-center justify-between gap-3">
                       <p className="text-[11px] text-muted-foreground">
@@ -2230,6 +2245,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     </div>
                   ) : (
                   <>
+                    {canManageTask ? (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
@@ -2271,6 +2287,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
+                    ) : null}
                     <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
                       {showMoveToBoard ? (
                         <Button
@@ -2393,7 +2410,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           }}
         />
       )}
-      {isEdit && editTask && !effectiveReadOnly && (
+      {isEdit && editTask && canManageTask && (
         <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
           <DialogContent showCloseButton={!props.submitting}>
             <DialogHeader>
@@ -2441,7 +2458,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </Dialog>
       )}
 
-      {isEdit && editTask && !effectiveReadOnly && (
+      {isEdit && editTask && canManageTask && (
         <Dialog
           open={duplicateDialogOpen}
           onOpenChange={(next) => !dupSubmitting && setDuplicateDialogOpen(next)}

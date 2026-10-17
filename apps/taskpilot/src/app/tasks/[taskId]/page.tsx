@@ -3,7 +3,7 @@ import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { tasks, boards, columns, organizations, taskDelegations, memberships, profiles } from "@/db/schema";
 import { eq, and, isNull, asc } from "drizzle-orm";
-import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { editableTaskFields, getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
@@ -217,6 +217,7 @@ export default async function TaskDetailPage({
       currentUserRole={ctx.activeWorkspace.role}
       workspaceName={ctx.activeWorkspace.name}
       delegatingOrgName={delegatingOrgName}
+      editableFields={[...editableTaskFields(relCtx)]}
     />
   );
 }

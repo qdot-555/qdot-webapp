@@ -35,6 +35,8 @@ export interface TaskRelationshipContext {
   relationship: TaskAccessRelationship;
   callerUserId: string;
   callerOrgId: string | null;
+  /** The caller's role in the organization they act for here (absent when not resolved). */
+  callerOrgRole?: OrgMembershipRole | null;
   delegationId: string | null;
   parentDelegationId: string | null;
   canViewTask: boolean;
@@ -69,7 +71,7 @@ export type TaskCustomerLite = {
 // CENTRAL TASK RELATIONSHIP RESOLUTION
 // ============================================================================
 
-type OwnerOrgAccess = { readOnly: boolean; hideCustomers: boolean };
+type OwnerOrgAccess = { role: OrgMembershipRole; readOnly: boolean; hideCustomers: boolean };
 
 /**
  * Rights inside the task's own organization — the same rule the board list
@@ -84,7 +86,7 @@ async function resolveOwnerOrgAccess(
   userId: string,
   role: OrgMembershipRole
 ): Promise<OwnerOrgAccess | null> {
-  if (canViewAllTasks(role)) return { readOnly: false, hideCustomers: false };
+  if (canViewAllTasks(role)) return { role, readOnly: false, hideCustomers: false };
 
   const [assigned] = await db
     .select({ userId: taskAssignees.userId })
@@ -93,7 +95,7 @@ async function resolveOwnerOrgAccess(
     .limit(1);
   if (!assigned) return null;
 
-  return { readOnly: role === "viewer", hideCustomers: role === "collaborator" };
+  return { role, readOnly: role === "viewer", hideCustomers: role === "collaborator" };
 }
 
 function ownerContext(
@@ -108,6 +110,7 @@ function ownerContext(
     relationship: "OWNER",
     callerUserId: userId,
     callerOrgId: taskOwnerOrgId,
+    callerOrgRole: access.role,
     delegationId: null,
     parentDelegationId: null,
     canViewTask: true,
@@ -349,6 +352,9 @@ export async function getTaskRelationshipContext(
   const isDirect = node.parentDelegationId === null;
   const relationship: TaskAccessRelationship = isDirect ? "DIRECT_DELEGATE" : "DOWNSTREAM_DELEGATE";
 
+  const delegateRole =
+    (userMemberships.find((m) => m.orgId === node.delegatedToOrgId)?.role as OrgMembershipRole | undefined) ?? null;
+
   const delegationPath = [
     taskOwnerOrgId,
     ...ancestors.map((a) => a.delegatedToOrgId).reverse(),
@@ -361,10 +367,13 @@ export async function getTaskRelationshipContext(
     relationship,
     callerUserId: userId,
     callerOrgId: node.delegatedToOrgId,
+    callerOrgRole: delegateRole,
     delegationId: node.id,
     parentDelegationId: node.parentDelegationId,
     canViewTask: true,
-    canModifyTask: true,
+    // Every member of the recipient org may open the task; viewers (and legacy
+    // collaborator memberships) may not change it.
+    canModifyTask: delegateRole !== null && DELEGATE_WRITE_ROLES.has(delegateRole),
     canViewCustomer: false, // Customer identity masked for external delegates
     canViewInternalAssignees: true, // Only for caller's own org
     canComment: true,
@@ -496,9 +505,80 @@ export function sanitizeTaskForCaller<T extends Record<string, any>>(
   return sanitized as T;
 }
 
+// ============================================================================
+// FIELD PERMISSIONS (S4)
+// ============================================================================
+
+/** Roles in a delegated recipient organization that may change the task. */
+const DELEGATE_WRITE_ROLES = new Set<OrgMembershipRole>(["owner", "admin", "member"]);
+
+/** Every field PATCH /api/tasks/:id accepts. Owner-org writers may change all of them. */
+export const OWNER_EDITABLE_TASK_FIELDS: readonly string[] = [
+  "title",
+  "description",
+  "descriptionAttachments",
+  "columnId",
+  "priority",
+  "dueDate",
+  "originalEstimateMinutes",
+  "remainingEstimateMinutes",
+  "assigneeUserIds",
+  "customerIds",
+  "delegationReason",
+  "delegationAttachments",
+];
+
 /**
- * Validates whether a collaborator is allowed to update specific fields on a task.
- * Forbids modifying customer assignments, task ownership, board relocation, or title.
+ * An active delegate may update status, description, priority, due date and estimates,
+ * and assign members of its own organization (validateAssigneesForRelationship enforces
+ * the boundary). Title, customers, board/workspace identity and description attachments
+ * stay with the owner organization.
+ */
+export const DELEGATE_EDITABLE_TASK_FIELDS: readonly string[] = [
+  "columnId",
+  "description",
+  "priority",
+  "dueDate",
+  "originalEstimateMinutes",
+  "remainingEstimateMinutes",
+  "assigneeUserIds",
+  "delegationReason",
+  "delegationAttachments",
+];
+
+/** Legacy collaborator memberships in the owner org keep their narrow, existing set. */
+export const LEGACY_COLLABORATOR_EDITABLE_TASK_FIELDS: readonly string[] = [
+  "columnId",
+  "assigneeUserIds",
+  "delegationReason",
+  "delegationAttachments",
+];
+
+/**
+ * The fields the caller may change on this task — the single server-side field policy
+ * used by every mutation path and reported to the UI. Unknown role, no access, or a
+ * non-active relationship yields an empty set.
+ */
+export function editableTaskFields(context: TaskRelationshipContext | null | undefined): ReadonlySet<string> {
+  if (!context?.canViewTask || !context.canModifyTask) return new Set();
+  const role = context.callerOrgRole ?? null;
+  if (!role) return new Set();
+
+  if (context.relationship === "OWNER") {
+    if (role === "collaborator") return new Set(LEGACY_COLLABORATOR_EDITABLE_TASK_FIELDS);
+    if (role === "owner" || role === "admin" || role === "member") return new Set(OWNER_EDITABLE_TASK_FIELDS);
+    return new Set();
+  }
+  if (context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE") {
+    return DELEGATE_WRITE_ROLES.has(role) ? new Set(DELEGATE_EDITABLE_TASK_FIELDS) : new Set();
+  }
+  return new Set();
+}
+
+/**
+ * Validates whether a delegate may update the given fields: anything outside
+ * DELEGATE_EDITABLE_TASK_FIELDS is refused. Owner-org callers are checked by role
+ * through editableTaskFields.
  */
 export function validateCollaboratorTaskMutation(
   updates: Record<string, any>,
@@ -508,17 +588,9 @@ export function validateCollaboratorTaskMutation(
     return { valid: true };
   }
 
-  const FORBIDDEN_FIELDS_FOR_DELEGATES = new Set([
-    "title",
-    "boardId",
-    "orgId",
-    "workspaceId",
-    "customerIds",
-    "customers",
-  ]);
-
+  const allowed = new Set(DELEGATE_EDITABLE_TASK_FIELDS);
   for (const field of Object.keys(updates)) {
-    if (updates[field] !== undefined && FORBIDDEN_FIELDS_FOR_DELEGATES.has(field)) {
+    if (updates[field] !== undefined && !allowed.has(field)) {
       return { valid: false, forbiddenField: field };
     }
   }

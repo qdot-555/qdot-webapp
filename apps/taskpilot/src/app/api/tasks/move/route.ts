@@ -8,6 +8,7 @@ import { isCollaboratorRole } from "@/lib/auth/roles";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { formatDbError, moveTaskToColumn } from "@/lib/tasks/move";
 import { getTaskAccessContext } from "@/lib/worklog/server";
+import { editableTaskFields, getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { logAuditEvent } from "@/lib/audit/log";
 
 const Body = z.object({
@@ -34,6 +35,13 @@ export async function POST(req: NextRequest) {
     const role = access.workspace?.role ?? "viewer";
     if (!canWriteInWorkspace(role) && !isCollaboratorRole(role)) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
+    // Moving changes the shared status: the caller must be allowed to change it (S4 field policy).
+    if (access.task.orgId) {
+      const relCtx = await getTaskRelationshipContext(db, taskId, user.id);
+      if (!editableTaskFields(relCtx).has("columnId")) {
+        return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+      }
     }
 
     const current = await db

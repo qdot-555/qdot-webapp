@@ -605,7 +605,8 @@ export default function BoardClient({
         ? parseDurationInputToMinutes(values.remainingEstimate)
         : null;
 
-      const isDelegatedTask = Boolean(task.isDelegated);
+      // Board users are owner-org members or legacy collaborators. `task.isDelegated` only means the
+      // task has delegations; the owner keeps full edit rights on it (S4).
       const isCollaboratorUser = currentUserRole === "collaborator";
 
       const validCustomerIds = (values.customerIds ?? []).filter((id) =>
@@ -613,7 +614,7 @@ export default function BoardClient({
       );
 
       const body: Record<string, unknown> = {};
-      if (isDelegatedTask || isCollaboratorUser) {
+      if (isCollaboratorUser) {
         body.columnId = values.columnId;
         body.assigneeUserIds = values.assigneeUserIds ?? [];
       } else {
@@ -681,11 +682,12 @@ export default function BoardClient({
       const linkedCustomers = customerList.filter((c) =>
         validCustomerIds.includes(c.id)
       );
+      // Fields not sent above (legacy collaborators send only status and assignees) keep their values.
       const patched = {
-        title: isDelegatedTask ? task.title : values.title,
-        description: isDelegatedTask ? task.description : (values.description || null),
+        title: isCollaboratorUser ? task.title : values.title,
+        description: isCollaboratorUser ? task.description : (values.description || null),
         columnId: values.columnId,
-        priority: (isDelegatedTask ? task.priority : (values.priority ?? "medium")) as TaskDTO["priority"],
+        priority: (isCollaboratorUser ? task.priority : (values.priority ?? "medium")) as TaskDTO["priority"],
         assignees,
         collaborators: linkedCollaborators.map((c) => ({
           userId: c.userId,
@@ -695,14 +697,14 @@ export default function BoardClient({
           phoneNumber: c.phoneNumber ?? null,
           isPending: "isPending" in c ? Boolean(c.isPending) : false,
         })),
-        customers: isDelegatedTask ? task.customers : linkedCustomers.map((c) => ({
+        customers: isCollaboratorUser ? task.customers : linkedCustomers.map((c) => ({
           id: c.id,
           customerName: c.customerName,
           phoneNumber: c.phoneNumber,
         })),
-        dueDate: isDelegatedTask ? task.dueDate : (values.dueDate || null),
-        originalEstimateMinutes: isDelegatedTask ? task.originalEstimateMinutes : originalEstimateMinutes,
-        remainingEstimateMinutes: isDelegatedTask ? task.remainingEstimateMinutes : remainingEstimateMinutes,
+        dueDate: isCollaboratorUser ? task.dueDate : (values.dueDate || null),
+        originalEstimateMinutes: isCollaboratorUser ? task.originalEstimateMinutes : originalEstimateMinutes,
+        remainingEstimateMinutes: isCollaboratorUser ? task.remainingEstimateMinutes : remainingEstimateMinutes,
       };
       const stillAssignedToSelf =
         !restrictedToAssigned ||
