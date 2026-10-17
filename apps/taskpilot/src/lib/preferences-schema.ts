@@ -1,0 +1,40 @@
+import { z } from "zod";
+
+/** The body of PATCH /api/preferences. Kept out of the route file, which may only export handlers. */
+export const PatchPreferencesSchema = z
+  .object({
+    credential_manager: z
+      .object({
+        nav_layout: z.enum(["sidebar", "dropdown"]).optional(),
+      })
+      .optional(),
+    /** App IDs pinned as shortcuts in the navbar */
+    app_shortcuts: z.array(z.string()).optional(),
+    product_tour: z
+      .object({
+        completed: z.record(z.string(), z.boolean()).optional(),
+        dismissed: z.boolean().optional(),
+        /** @deprecated Legacy linear tour flag — still accepted for migration. */
+        dashboard_completed: z.boolean().optional(),
+      })
+      .optional(),
+    board_handoff: z
+      .object({
+        skipBoardIds: z.array(z.string().uuid()),
+      })
+      .optional(),
+    theme: z.enum(["system", "light", "dark"]).optional(),
+    notifications: z
+      .object({
+        browserPush: z
+          .object({
+            messages: z.boolean().optional(),
+            tasks: z.boolean().optional(),
+            mentions: z.boolean().optional(),
+            invitations: z.boolean().optional(),
+          })
+          .optional(),
+      })
+      .optional(),
+  })
+  .strict();

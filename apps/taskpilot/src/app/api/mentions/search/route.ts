@@ -14,14 +14,14 @@ const QuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(20).optional().default(8),
 });
 
-export type MentionMemberResult = {
+type MentionMemberResult = {
   id: string;
   displayName: string;
   email: string;
   avatarUrl: string | null;
 };
 
-export type MentionCustomerResult = {
+type MentionCustomerResult = {
   id: string;
   customerName: string;
   companyName: string | null;

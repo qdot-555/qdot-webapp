@@ -1,53 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
-import { getServerUser } from "@/lib/auth";
+import { eq } from "drizzle-orm";
 import { db } from "@/data/store";
 import { userPreferences } from "@/db/schema";
-import { eq } from "drizzle-orm";
-
-/**
- * Preferences JSON structure - extensible for future customizations
- * @example
- * {
- *   credential_manager: { nav_layout: "sidebar" | "dropdown" },
- *   // future: theme, notifications, etc.
- * }
- */
-export const PatchPreferencesSchema = z.object({
-  credential_manager: z
-    .object({
-      nav_layout: z.enum(["sidebar", "dropdown"]).optional(),
-    })
-    .optional(),
-  /** App IDs pinned as shortcuts in the navbar */
-  app_shortcuts: z.array(z.string()).optional(),
-  product_tour: z
-    .object({
-      completed: z.record(z.string(), z.boolean()).optional(),
-      dismissed: z.boolean().optional(),
-      /** @deprecated Legacy linear tour flag — still accepted for migration. */
-      dashboard_completed: z.boolean().optional(),
-    })
-    .optional(),
-  board_handoff: z
-    .object({
-      skipBoardIds: z.array(z.string().uuid()),
-    })
-    .optional(),
-  theme: z.enum(["system", "light", "dark"]).optional(),
-  notifications: z
-    .object({
-      browserPush: z
-        .object({
-          messages: z.boolean().optional(),
-          tasks: z.boolean().optional(),
-          mentions: z.boolean().optional(),
-          invitations: z.boolean().optional(),
-        })
-        .optional(),
-    })
-    .optional(),
-}).strict();
+import { getServerUser } from "@/lib/auth";
+import { PatchPreferencesSchema } from "@/lib/preferences-schema";
 
 /**
  * GET /api/preferences

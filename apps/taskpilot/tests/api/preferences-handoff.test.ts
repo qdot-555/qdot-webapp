@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PatchPreferencesSchema } from "@/app/api/preferences/route";
+import { PatchPreferencesSchema } from "@/lib/preferences-schema";
 
 describe("board_handoff preferences schema", () => {
   it("accepts skipBoardIds uuid array", () => {

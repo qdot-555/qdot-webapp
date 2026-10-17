@@ -31,7 +31,7 @@ const EscalateSchema = z.object({
   message: z.string().trim().max(1000).optional().nullable(),
 });
 
-export interface TargetRecipientInfo {
+interface TargetRecipientInfo {
   userId: string;
   name: string;
   email: string;
