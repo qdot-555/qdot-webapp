@@ -4,6 +4,7 @@ import {
   billingFailure,
   isUuid,
   createDocument,
+  inputFromDocument,
   loadBillingSettings,
   loadDocument,
   requireBillingContext,
@@ -47,31 +48,16 @@ export async function POST(_req: NextRequest, context: RouteContext) {
       ctx,
       "invoice",
       {
-        customerId: quotation.customerId,
+        ...inputFromDocument(quotation),
+        // Numbered from the invoice series with its defaults, not the quotation's.
+        prefixId: null,
+        suffixId: null,
         issueDate,
         dueDate: addDays(issueDate, settings.defaultDueDays),
-        placeOfSupply: quotation.placeOfSupply,
         reference: quotation.reference ?? quotation.number,
-        notes: quotation.notes,
         terms: quotation.terms ?? (settings.terms || null),
-        lines: quotation.lines.map((l) => ({
-          itemId: l.itemId,
-          name: l.name,
-          description: l.description,
-          hsn: l.hsn,
-          unit: l.unit,
-          quantity: l.quantity,
-          unitPrice: l.unitPrice,
-          priceIncludesTax: l.priceIncludesTax,
-          discountPercent: l.discountPercent,
-          taxRate: l.taxRate,
-        })),
-        charges: quotation.charges.map((c) => ({ name: c.name, amount: c.amount, taxRate: String(Number(c.taxRate)) })),
-        extraDiscount: quotation.extraDiscount,
-        transport: quotation.transport,
-        customNumber: null,
       },
-      { id: quotation.id, readAt }
+      { source: { id: quotation.id, readAt } }
     );
     return NextResponse.json({ ok: true, id: invoiceId }, { status: 201 });
   } catch (e) {

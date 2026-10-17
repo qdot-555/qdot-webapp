@@ -72,7 +72,7 @@ export const billingDocuments = pgTable(
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     orgId: uuid("org_id").notNull(),
     workspaceId: uuid("workspace_id").notNull(),
-    /** "invoice" | "quotation" */
+    /** "invoice" | "quotation" | "credit_note" | "debit_note" */
     docType: text("doc_type").notNull(),
     /** Invoice: "active" | "cancelled". Quotation: "open" | "converted" | "declined" | "cancelled". */
     status: text("status").notNull(),
@@ -110,6 +110,29 @@ export const billingDocuments = pgTable(
     amountPaid: numeric("amount_paid", { precision: 14, scale: 2 }).notNull().default("0"),
     /** On an invoice made from a quotation, the quotation. */
     sourceDocumentId: uuid("source_document_id"),
+    /** `SupplyType`: how the supply is taxed, and the title it prints under. */
+    supplyType: text("supply_type").notNull().default("tax_invoice"),
+    /** The company GST registration supplying; null is the primary one. */
+    gstRegistrationId: uuid("gst_registration_id"),
+    lutReference: text("lut_reference"),
+    cessTotal: numeric("cess_total", { precision: 14, scale: 2 }).notNull().default("0"),
+    /** `ShipToDetails`, or null when goods go to the billing address. */
+    shipTo: jsonb("ship_to"),
+    /** `CustomFieldValue[]` for the fields printed once on the document. */
+    customFields: jsonb("custom_fields").notNull().default([]),
+    /** `ResolvedTemplate` kept at issue; null on a draft, which prints today's. */
+    template: jsonb("template"),
+    /** The prefix and suffix entries the number was made with. */
+    prefixId: text("prefix_id"),
+    suffixId: text("suffix_id"),
+    /** On a credit or debit note, the invoice it adjusts. */
+    adjustsDocumentId: uuid("adjusts_document_id"),
+    noteReason: text("note_reason"),
+    /** On an invoice: issued debit notes less issued credit notes. */
+    netAdjustment: numeric("net_adjustment", { precision: 14, scale: 2 }).notNull().default("0"),
+    /** On an invoice opened from a shop order: that order and the total the buyer saw. */
+    sourceOrderId: text("source_order_id"),
+    sourceOrderTotal: numeric("source_order_total", { precision: 14, scale: 2 }),
     createdByUserId: uuid("created_by_user_id").notNull(),
     updatedByUserId: uuid("updated_by_user_id"),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
@@ -126,8 +149,18 @@ export const billingDocuments = pgTable(
     index("idx_billing_documents_list").on(t.workspaceId, t.docType, t.issueDate),
     index("idx_billing_documents_customer").on(t.customerId),
     index("idx_billing_documents_source").on(t.sourceDocumentId),
-    // Written inline in 0063; Postgres named it after the table and column.
-    check("billing_documents_doc_type_check", sql`${t.docType} IN ('invoice', 'quotation')`),
+    index("idx_billing_documents_adjusts").on(t.adjustsDocumentId),
+    uniqueIndex("idx_billing_documents_source_order")
+      .on(t.orgId, t.sourceOrderId)
+      .where(sql`${t.sourceOrderId} IS NOT NULL`),
+    check(
+      "billing_documents_doc_type_check",
+      sql`${t.docType} IN ('invoice', 'quotation', 'credit_note', 'debit_note')`
+    ),
+    check(
+      "billing_documents_supply_type_check",
+      sql`${t.supplyType} IN ('tax_invoice', 'bill_of_supply', 'reverse_charge', 'export_igst', 'export_lut')`
+    ),
   ]
 );
 
@@ -156,7 +189,13 @@ export const billingDocumentLines = pgTable(
     cgst: numeric("cgst", { precision: 14, scale: 2 }).notNull().default("0"),
     sgst: numeric("sgst", { precision: 14, scale: 2 }).notNull().default("0"),
     igst: numeric("igst", { precision: 14, scale: 2 }).notNull().default("0"),
+    cessRate: numeric("cess_rate", { precision: 5, scale: 2 }).notNull().default("0"),
+    cess: numeric("cess", { precision: 14, scale: 2 }).notNull().default("0"),
     total: numeric("total", { precision: 14, scale: 2 }).notNull(),
+    section: text("section"),
+    period: text("period"),
+    /** `CustomFieldValue[]` for the fields printed on every line. */
+    customFields: jsonb("custom_fields").notNull().default([]),
   },
   (t) => [index("idx_billing_document_lines_document").on(t.documentId, t.position)]
 );
@@ -204,18 +243,20 @@ export const billingSequences = pgTable(
 );
 
 /**
- * The last number handed out, per organization, document type and financial
- * year. Bumped with an upsert that returns the new value, so two people saving
- * at the same moment cannot be given the same invoice number, even from two
- * workspaces of the same org.
+ * The last number handed out, per organization, document type, series and
+ * financial year. Bumped with an upsert that returns the new value, so two
+ * people saving at the same moment cannot be given the same invoice number,
+ * even from two workspaces of the same org.
  */
 export const billingOrgSequences = pgTable(
   "billing_org_sequences",
   {
     orgId: uuid("org_id").notNull(),
     docType: text("doc_type").notNull(),
+    /** "<registration>|<prefix>": "primary|INV", or a registration id and its prefix. */
+    seriesKey: text("series_key").notNull().default(""),
     fy: text("fy").notNull(),
     lastValue: integer("last_value").notNull().default(0),
   },
-  (t) => [primaryKey({ columns: [t.orgId, t.docType, t.fy] })]
+  (t) => [primaryKey({ columns: [t.orgId, t.docType, t.seriesKey, t.fy] })]
 );

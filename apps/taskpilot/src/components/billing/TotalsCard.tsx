@@ -3,7 +3,8 @@
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { formatCurrency } from "@/lib/format-currency";
-import type { ChargeAmounts, DocumentTotals } from "@/lib/billing/calc";
+import { toPaise, type ChargeAmounts, type DocumentTotals } from "@/lib/billing/calc";
+import { REVERSE_CHARGE_LINE, chargesNoTax, type SupplyType } from "@/lib/billing/supply";
 import { ExtraDiscountField, type EditorCharge, type ExtraDiscountState } from "./DocumentExtras";
 
 /** The running totals beside the editor, with the extra discount typed in place. */
@@ -14,6 +15,7 @@ export function TotalsCard({
   interstate,
   extra,
   onExtraChange,
+  supplyType = "tax_invoice",
 }: {
   totals: DocumentTotals;
   charges: EditorCharge[];
@@ -21,7 +23,9 @@ export function TotalsCard({
   interstate: boolean;
   extra: ExtraDiscountState;
   onExtraChange: (next: ExtraDiscountState) => void;
+  supplyType?: SupplyType;
 }) {
+  const taxed = !chargesNoTax(supplyType);
   return (
     <div className="space-y-1.5 rounded-xl border bg-card p-4 text-sm">
       <Row label="Subtotal" value={t.subtotal} />
@@ -33,13 +37,21 @@ export function TotalsCard({
       )}
       {/* Before tax: the taxable amount below is after it. */}
       <ExtraDiscountField value={extra} onChange={onExtraChange} amount={t.extraDiscount} />
-      <Row label="Taxable amount" value={t.taxableTotal} />
-      {interstate ? (
-        <Row label="IGST" value={t.igstTotal} />
-      ) : (
+      {(taxed || supplyType === "export_lut") && <Row label="Taxable amount" value={t.taxableTotal} />}
+      {taxed &&
+        (interstate ? (
+          <Row label="IGST" value={t.igstTotal} />
+        ) : (
+          <>
+            <Row label="CGST" value={t.cgstTotal} />
+            <Row label="SGST" value={t.sgstTotal} />
+          </>
+        ))}
+      {taxed && toPaise(t.cessTotal) !== 0 && <Row label="Cess" value={t.cessTotal} />}
+      {supplyType === "reverse_charge" && (
         <>
-          <Row label="CGST" value={t.cgstTotal} />
-          <Row label="SGST" value={t.sgstTotal} />
+          <Row label={REVERSE_CHARGE_LINE} value={t.taxTotal} />
+          <p className="text-xs text-muted-foreground">The buyer pays this tax to the government; it is not in the total.</p>
         </>
       )}
       {Number(t.roundOff) !== 0 && <Row label="Round off" value={t.roundOff} />}

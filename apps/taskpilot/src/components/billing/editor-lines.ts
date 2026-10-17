@@ -1,5 +1,7 @@
 import { TAX_RATE_VALUES } from "@/lib/tax-rates";
 import { parseScaled } from "@/lib/billing/calc";
+import { valuesById, type CustomFieldDefinition } from "@/lib/billing/custom-fields";
+import type { BillingLine } from "@/lib/billing/types";
 import type { BillingItemOption } from "./hooks";
 
 /** One row of the document editor, as typed. */
@@ -15,12 +17,24 @@ export interface EditorLine {
   priceIncludesTax: boolean;
   discountPercent: string;
   taxRate: string;
+  cessRate: string;
+  section: string;
+  period: string;
+  /** Line custom field values by field id. */
+  customFields: Record<string, string>;
 }
 
 let lineCounter = 0;
 export const newKey = () => `line-${++lineCounter}`;
 
-export function blankLine(): EditorLine {
+/** The default value of each line custom field that is switched on. */
+export function lineFieldDefaults(defs: CustomFieldDefinition[] | undefined): Record<string, string> {
+  return Object.fromEntries(
+    (defs ?? []).filter((d) => d.enabled && d.placement === "line" && d.defaultValue).map((d) => [d.id, d.defaultValue])
+  );
+}
+
+export function blankLine(fields: Record<string, string> = {}): EditorLine {
   return {
     key: newKey(),
     itemId: null,
@@ -33,10 +47,14 @@ export function blankLine(): EditorLine {
     priceIncludesTax: false,
     discountPercent: "0",
     taxRate: "18",
+    cessRate: "0",
+    section: "",
+    period: "",
+    customFields: { ...fields },
   };
 }
 
-export function lineFromItem(item: BillingItemOption, quantity = "1"): EditorLine {
+export function lineFromItem(item: BillingItemOption, quantity = "1", fields: Record<string, string> = {}): EditorLine {
   return {
     key: newKey(),
     itemId: item.id,
@@ -49,6 +67,31 @@ export function lineFromItem(item: BillingItemOption, quantity = "1"): EditorLin
     priceIncludesTax: item.priceIncludesTax,
     discountPercent: "0",
     taxRate: TAX_RATE_VALUES.includes(item.taxRate) ? item.taxRate : "0",
+    cessRate: "0",
+    section: "",
+    period: "",
+    customFields: { ...fields },
+  };
+}
+
+/** A saved line as the editor types it. */
+export function lineFromDocument(l: BillingLine): EditorLine {
+  return {
+    key: newKey(),
+    itemId: l.itemId,
+    name: l.name,
+    description: l.description ?? "",
+    hsn: l.hsn ?? "",
+    unit: l.unit ?? "",
+    quantity: trimNumber(l.quantity),
+    unitPrice: l.unitPrice,
+    priceIncludesTax: l.priceIncludesTax,
+    discountPercent: trimNumber(l.discountPercent),
+    taxRate: l.taxRate,
+    cessRate: trimNumber(l.cessRate ?? "0"),
+    section: l.section ?? "",
+    period: l.period ?? "",
+    customFields: valuesById(l.customFields ?? []),
   };
 }
 
@@ -66,5 +109,26 @@ export function calcSafe(line: EditorLine) {
     priceIncludesTax: line.priceIncludesTax,
     discountPercent: ok(line.discountPercent, 2),
     taxRate: line.taxRate,
+    cessRate: ok(line.cessRate, 2),
   };
+}
+
+/** The lines as the save sends them; no cess where no tax is charged. */
+export function linesInput(lines: EditorLine[], taxed: boolean) {
+  return lines.map((l) => ({
+    itemId: l.itemId,
+    name: l.name,
+    description: l.description,
+    hsn: l.hsn,
+    unit: l.unit,
+    quantity: l.quantity.trim(),
+    unitPrice: l.unitPrice.trim() || "0",
+    priceIncludesTax: l.priceIncludesTax,
+    discountPercent: l.discountPercent.trim() || "0",
+    taxRate: l.taxRate,
+    cessRate: taxed ? l.cessRate.trim() || "0" : "0",
+    section: l.section,
+    period: l.period,
+    customFields: l.customFields,
+  }));
 }

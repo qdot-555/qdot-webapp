@@ -18,6 +18,7 @@ import { addressLines } from "../../checkout/address";
 import { canCancel, deliveryEstimate, isCancelled, orderText } from "../../orders";
 import { useOrder } from "../../orders-store";
 import CancelOrder from "./CancelOrder";
+import OrderInvoice from "./OrderInvoice";
 import RateOrder from "./RateOrder";
 
 interface OrderClientProps {
@@ -246,6 +247,7 @@ export default function OrderClient({ orderId }: OrderClientProps) {
       {!cancelled && <RateOrder order={order} />}
 
       <div className="mt-4 flex flex-wrap gap-2">
+        <OrderInvoice order={order} />
         <Button type="button" variant="outline" className="gap-1.5" onClick={copy}>
           <ClipboardCopy className="h-4 w-4" aria-hidden />
           Copy order summary

@@ -1,8 +1,9 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import type { BillingDocument } from "@/lib/billing/types";
+import { DOC_TYPE_LABEL, type BillingDocument } from "@/lib/billing/types";
 import { PrintableDocument, type CopyKind } from "./PrintableDocument";
+import { pageCss } from "./templates/InvoiceSheet";
 
 /**
  * The copies that print: a direct child of <body>, so no scrolling app shell
@@ -13,6 +14,7 @@ export function PrintPortal({ doc, copies }: { doc: BillingDocument; copies: Cop
   const list = doc.docType === "invoice" && doc.status !== "draft" && copies.length > 0 ? copies : [undefined];
   return createPortal(
     <div id="billing-print-root">
+      <style>{pageCss(doc.template.options.layout)}</style>
       {list.map((copy, i) => (
         <PrintableDocument key={copy ?? i} doc={doc} copy={copy} />
       ))}
@@ -34,7 +36,7 @@ export function whatsappLink(doc: BillingDocument, balance: string) {
   const digits = (doc.customer.phone ?? "").replace(/\D/g, "");
   // Ten digits is an Indian mobile without the country code.
   const phone = digits.length === 10 ? `91${digits}` : digits;
-  const label = doc.docType === "invoice" ? "Invoice" : "Quotation";
+  const label = DOC_TYPE_LABEL[doc.docType];
   const lines = [
     `Hi ${doc.customer.contactName || doc.customer.name},`,
     `${label} ${doc.number} from ${doc.seller.name} for ₹${Number(doc.total).toFixed(2)}.`,
@@ -48,7 +50,7 @@ export function whatsappLink(doc: BillingDocument, balance: string) {
 }
 
 export function emailLink(doc: BillingDocument, balance: string) {
-  const label = doc.docType === "invoice" ? "Invoice" : "Quotation";
+  const label = DOC_TYPE_LABEL[doc.docType];
   const subject = `${label} ${doc.number} from ${doc.seller.name}`;
   const body = [
     `Dear ${doc.customer.contactName || doc.customer.name},`,

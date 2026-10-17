@@ -25,6 +25,7 @@ import { buildCartLines, cartTotals, isBuyable } from "../cart-math";
 import { clearCart, useCart } from "../cart-store";
 import { paymentSummary, type PaymentChoice } from "../orders";
 import { placeOrder } from "../orders-store";
+import { saveOrder } from "../order-sync";
 import PriceDetails from "../PriceDetails";
 import { addressLines, type AddressDraft, type DeliveryAddress } from "./address";
 import AddressForm from "./AddressForm";
@@ -229,6 +230,8 @@ export default function CheckoutClient() {
       toast.error("Could not place the order");
       return;
     }
+    // Creating the invoice saves the order again, so a failed save here loses nothing.
+    void saveOrder(order).catch(() => undefined);
     // The cart has become the order, so it goes; the confirmation page reads from
     // the order from here on.
     clearCart();

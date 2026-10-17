@@ -12,6 +12,8 @@ export const marketplaceOrders = pgTable(
   {
     id: text("id").primaryKey(),
     orgId: uuid("org_id").notNull(),
+    /** The workspace whose catalogue the order was placed from. */
+    workspaceId: uuid("workspace_id"),
     buyerUserId: uuid("buyer_user_id").notNull(),
     status: text("status").notNull().default("placed"),
     subtotal: text("subtotal").notNull(),
@@ -21,6 +23,8 @@ export const marketplaceOrders = pgTable(
     paymentChoice: jsonb("payment_choice").notNull(),
     lines: jsonb("lines").notNull().default([]),
     cancelReason: text("cancel_reason"),
+    /** The invoice opened from this order, draft or issued. */
+    billingDocumentId: uuid("billing_document_id"),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     placedAt: timestamp("placed_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

@@ -2,13 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FileText, IndianRupee, LayoutDashboard, ScrollText, Settings } from "lucide-react";
+import { FileMinus, FilePlus, FileText, IndianRupee, LayoutDashboard, ScrollText, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const LINKS = [
   { href: "/billing", label: "Dashboard", icon: LayoutDashboard, exact: true },
   { href: "/billing/invoices", label: "Invoices", icon: FileText },
   { href: "/billing/quotations", label: "Quotations", icon: ScrollText },
+  { href: "/billing/credit-notes", label: "Credit notes", icon: FileMinus },
+  { href: "/billing/debit-notes", label: "Debit notes", icon: FilePlus },
   { href: "/billing/payments", label: "Payments", icon: IndianRupee },
   { href: "/billing/settings", label: "Settings", icon: Settings },
 ];

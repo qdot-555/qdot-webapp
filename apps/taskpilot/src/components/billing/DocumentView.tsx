@@ -3,12 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Ban, FileCheck2, IndianRupee, RotateCcw, Send, Trash2, XCircle } from "lucide-react";
+import { ArrowLeft, Ban, FileCheck2, FileMinus, FilePlus, IndianRupee, RotateCcw, Send, Trash2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/format-currency";
-import { paymentModeLabel, balanceDue, type BillingDocType } from "@/lib/billing/types";
+import {
+  DOC_TYPE_BASE,
+  DOC_TYPE_LABEL,
+  paymentModeLabel,
+  balanceDue,
+  type BillingDocType,
+  type BillingDocument,
+} from "@/lib/billing/types";
 import { PrintableDocument, type CopyKind } from "./PrintableDocument";
 import { PrintPortal, printAs } from "./DocumentPrint";
 import { CopyChooser, ShareButtons, editHrefFor } from "./DocumentPreviewDialog";
@@ -34,7 +41,8 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
   const [copies, setCopies] = useState<CopyKind[]>(["original"]);
   const params = useSearchParams();
 
-  const base = type === "invoice" ? "/billing/invoices" : "/billing/quotations";
+  const base = DOC_TYPE_BASE[type];
+  const typeLabel = DOC_TYPE_LABEL[type].toLowerCase();
 
   // "Save and print" lands here with ?print=1: print once the sheet is on the
   // page. Wait out any refetch, so a cached copy from before a payment or an
@@ -74,8 +82,13 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
   const canEdit = perms?.canEdit ?? false;
   const canManage = perms?.canManage ?? false;
   const isInvoice = doc.docType === "invoice";
+  const isQuotation = doc.docType === "quotation";
   const draft = doc.status === "draft";
   const due = Number(balanceDue(doc));
+  const hasActiveNotes = doc.adjustments.some((a) => a.status === "active");
+  const cancellable = isQuotation
+    ? doc.status === "open" || doc.status === "declined"
+    : doc.status === "active" && (!isInvoice || (Number(doc.amountPaid) === 0 && !hasActiveNotes));
 
   const confirmThen = (message: string, run: () => void) => {
     if (window.confirm(message)) run();
@@ -92,7 +105,7 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
           </Button>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-lg font-semibold">{draft ? `Draft ${type}` : doc.number}</h2>
+              <h2 className="text-lg font-semibold">{draft ? `Draft ${typeLabel}` : doc.number}</h2>
               <StatusBadge doc={doc} />
             </div>
             <p className="text-sm text-muted-foreground">
@@ -113,7 +126,7 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
                   })
                 }
               >
-                <Send className="mr-1.5 h-4 w-4" /> Issue {type}
+                <Send className="mr-1.5 h-4 w-4" /> Issue {typeLabel}
               </Button>
               <Button
                 variant="outline"
@@ -134,7 +147,7 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
               <IndianRupee className="mr-1.5 h-4 w-4" /> Record payment
             </Button>
           )}
-          {!isInvoice && canEdit && doc.status === "open" && (
+          {isQuotation && canEdit && doc.status === "open" && (
             <>
               <Button
                 variant="outline"
@@ -160,13 +173,12 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
               </Button>
             </>
           )}
-          {!isInvoice && canEdit && doc.status === "declined" && (
+          {isQuotation && canEdit && doc.status === "declined" && (
             <Button variant="outline" disabled={action.isPending} onClick={() => action.mutate("reopen")}>
               <RotateCcw className="mr-1.5 h-4 w-4" /> Reopen
             </Button>
           )}
-          {canManage &&
-            (isInvoice ? doc.status === "active" && Number(doc.amountPaid) === 0 : doc.status === "open" || doc.status === "declined") && (
+          {canManage && cancellable && (
               <Button
                 variant="outline"
                 className="text-destructive"
@@ -205,6 +217,15 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
         </p>
       )}
 
+      {doc.adjusts && (
+        <p className="billing-no-print text-sm text-muted-foreground">
+          Against invoice{" "}
+          <Link href={`/billing/invoices/${doc.adjusts.id}`} className="text-primary underline">
+            {doc.adjusts.number}
+          </Link>
+        </p>
+      )}
+
       {isInvoice && !draft && (
         <div className="billing-no-print flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
           <span>Print copies:</span>
@@ -216,6 +237,10 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
         <PrintableDocument doc={doc} copy={isInvoice && !draft ? copies[0] : undefined} />
       </div>
       <PrintPortal doc={doc} copies={copies} />
+
+      {isInvoice && !draft && (
+        <NotesSection doc={doc} canCreate={canEdit && doc.status === "active"} />
+      )}
 
       {isInvoice && (
         <section className="billing-no-print space-y-2">
@@ -278,5 +303,50 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
         />
       )}
     </div>
+  );
+}
+
+/** Credit and debit notes raised against an issued invoice. */
+function NotesSection({ doc, canCreate }: { doc: BillingDocument; canCreate: boolean }) {
+  return (
+    <section className="billing-no-print space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">Credit and debit notes</h3>
+        {canCreate && (
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`${DOC_TYPE_BASE.credit_note}/new?invoice=${doc.id}`}>
+                <FileMinus className="mr-1.5 h-4 w-4" /> Create credit note
+              </Link>
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`${DOC_TYPE_BASE.debit_note}/new?invoice=${doc.id}`}>
+                <FilePlus className="mr-1.5 h-4 w-4" /> Create debit note
+              </Link>
+            </Button>
+          </div>
+        )}
+      </div>
+      {doc.adjustments.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No notes raised against this invoice.</p>
+      ) : (
+        <ul className="divide-y rounded-xl border bg-card text-sm">
+          {doc.adjustments.map((a) => (
+            <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-2">
+              <Link href={`${DOC_TYPE_BASE[a.docType]}/${a.id}`} className="text-primary underline">
+                {DOC_TYPE_LABEL[a.docType]} {a.status === "draft" ? "(draft)" : a.number}
+              </Link>
+              <span className="flex items-center gap-3">
+                {a.status === "cancelled" && <span className="text-xs text-muted-foreground">Cancelled</span>}
+                <span className="tabular-nums">
+                  {a.docType === "credit_note" ? "−" : "+"}
+                  {formatCurrency(a.total)}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

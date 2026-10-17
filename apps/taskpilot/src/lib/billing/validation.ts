@@ -1,8 +1,13 @@
 import { z } from "zod";
 import { TAX_RATE_VALUES } from "@/lib/tax-rates";
+import { customFieldValuesInputSchema } from "./custom-fields";
 import { isGstStateCode } from "./gst-states";
 import { MAX_DOCUMENT_NUMBER_LENGTH } from "./settings";
+import { SUPPLY_TYPES } from "./supply";
 import { PAYMENT_MODES } from "./types";
+
+/** Compensation cess runs past 100% on a few goods, such as tobacco. */
+export const MAX_CESS_PERCENT = 300;
 
 /**
  * A real calendar date as YYYY-MM-DD. The shape alone would let "2026-02-30"
@@ -55,6 +60,15 @@ export const billingLineSchema = z.object({
     .regex(/^\d{1,3}(\.\d{1,2})?$/, "Enter a valid discount")
     .refine((v) => Number(v) <= 100, "Discount cannot be more than 100%"),
   taxRate: z.string().refine((v) => TAX_RATE_VALUES.includes(v), "Pick a tax rate"),
+  cessRate: z
+    .string()
+    .regex(/^\d{1,3}(\.\d{1,2})?$/, "Enter cess as a percent, like 12")
+    .refine((v) => Number(v) <= MAX_CESS_PERCENT, `Cess cannot be more than ${MAX_CESS_PERCENT}%`)
+    .optional()
+    .default("0"),
+  section: optionalText(60),
+  period: optionalText(40),
+  customFields: customFieldValuesInputSchema,
 });
 
 export const billingPaymentInputSchema = z.object({
@@ -107,9 +121,36 @@ export const customNumberSchema = z
   .regex(/^[A-Za-z0-9]/, "Start the number with a letter or a number")
   .refine((v) => !v.toUpperCase().startsWith("DRAFT-"), "That prefix is kept for drafts");
 
+export const shipToSchema = z.object({
+  name: z.string().trim().min(1, "Enter who the goods go to").max(120),
+  address: optionalText(500),
+  phone: optionalText(20),
+  stateCode: z
+    .string()
+    .optional()
+    .nullable()
+    .refine((v) => !v || isGstStateCode(v), "Pick a state"),
+});
+
+const optionalId = z.string().max(40).optional().nullable();
+
 export const billingDocumentInputSchema = z
   .object({
-    customerId: z.string().uuid("Pick a customer"),
+    /** Empty only on a draft opened from a shop order, which carries the buyer instead. */
+    customerId: z.string().uuid("Pick a customer").optional().nullable().or(z.literal("")).transform((v) => v || null),
+    supplyType: z.enum(SUPPLY_TYPES).optional().default("tax_invoice"),
+    /** The GST registration supplying; empty for the primary one. */
+    gstRegistrationId: z.string().uuid().optional().nullable().or(z.literal("")).transform((v) => v || null),
+    /** The prefix entry to number with; empty for the registration's default. */
+    prefixId: optionalId,
+    /** The suffix entry; empty for the default, "none" for no suffix. */
+    suffixId: optionalId,
+    lutReference: optionalText(60),
+    shipTo: shipToSchema.optional().nullable(),
+    customFields: customFieldValuesInputSchema,
+    /** On a credit or debit note: the issued invoice it adjusts. */
+    adjustsDocumentId: z.string().uuid().optional().nullable(),
+    noteReason: optionalText(200),
     issueDate: isoDate,
     dueDate: isoDate.optional().nullable(),
     placeOfSupply: z.string().refine(isGstStateCode, "Pick the place of supply"),

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { billingDocuments, billingPayments } from "@/db/schema";
 import { toIndianFy } from "@/lib/fy/indian";
@@ -28,25 +28,43 @@ export async function GET() {
     const inFy = sql`${billingDocuments.issueDate} >= ${fyStart} AND ${billingDocuments.issueDate} < ${fyEnd}`;
     const inMonth = sql`${billingDocuments.issueDate} >= ${monthStart} AND ${billingDocuments.issueDate} < (${monthStart}::date + interval '1 month')`;
 
+    // What an invoice comes to once its credit and debit notes are counted.
+    const payable = sql`(${billingDocuments.total} + ${billingDocuments.netAdjustment})`;
+    const owed = sql`GREATEST(${payable} - ${billingDocuments.amountPaid}, 0)`;
     const active = and(
       eq(billingDocuments.workspaceId, ctx.workspaceId),
       eq(billingDocuments.docType, "invoice"),
       eq(billingDocuments.status, "active")
     );
 
-    const [[totals], [received], [openQuotes], recent] = await Promise.all([
+    const [[totals], [gst], [received], [openQuotes], recent] = await Promise.all([
       db
         .select({
-          salesFy: sql<string>`COALESCE(SUM(${billingDocuments.total}) FILTER (WHERE ${inFy}), 0)`,
-          salesMonth: sql<string>`COALESCE(SUM(${billingDocuments.total}) FILTER (WHERE ${inMonth}), 0)`,
-          taxFy: sql<string>`COALESCE(SUM(${billingDocuments.taxTotal}) FILTER (WHERE ${inFy}), 0)`,
+          salesFy: sql<string>`COALESCE(SUM(${payable}) FILTER (WHERE ${inFy}), 0)`,
+          salesMonth: sql<string>`COALESCE(SUM(${payable}) FILTER (WHERE ${inMonth}), 0)`,
           invoicesFy: sql<number>`COUNT(*) FILTER (WHERE ${inFy})::int`,
-          outstanding: sql<string>`COALESCE(SUM(${billingDocuments.total} - ${billingDocuments.amountPaid}), 0)`,
-          overdue: sql<string>`COALESCE(SUM(${billingDocuments.total} - ${billingDocuments.amountPaid}) FILTER (WHERE ${billingDocuments.dueDate} < ${today}), 0)`,
-          overdueCount: sql<number>`COUNT(*) FILTER (WHERE ${billingDocuments.dueDate} < ${today} AND ${billingDocuments.amountPaid} < ${billingDocuments.total})::int`,
+          outstanding: sql<string>`COALESCE(SUM(${owed}), 0)`,
+          overdue: sql<string>`COALESCE(SUM(${owed}) FILTER (WHERE ${billingDocuments.dueDate} < ${today}), 0)`,
+          overdueCount: sql<number>`COUNT(*) FILTER (WHERE ${billingDocuments.dueDate} < ${today} AND ${billingDocuments.amountPaid} < ${payable})::int`,
         })
         .from(billingDocuments)
         .where(active),
+      // GST the seller charged this year: notes move it, and reverse-charge
+      // tax is the buyer's to pay, so it is left out.
+      db
+        .select({
+          taxFy: sql<string>`COALESCE(SUM(CASE WHEN ${billingDocuments.docType} = 'credit_note' THEN -${billingDocuments.taxTotal} ELSE ${billingDocuments.taxTotal} END), 0)`,
+        })
+        .from(billingDocuments)
+        .where(
+          and(
+            eq(billingDocuments.workspaceId, ctx.workspaceId),
+            inArray(billingDocuments.docType, ["invoice", "credit_note", "debit_note"]),
+            eq(billingDocuments.status, "active"),
+            ne(billingDocuments.supplyType, "reverse_charge"),
+            inFy
+          )
+        ),
       db
         .select({
           receivedFy: sql<string>`COALESCE(SUM(${billingPayments.amount}), 0)`,
@@ -89,7 +107,7 @@ export async function GET() {
       summary: {
         salesFy: String(totals.salesFy),
         salesMonth: String(totals.salesMonth),
-        taxFy: String(totals.taxFy),
+        taxFy: String(gst.taxFy),
         invoicesFy: Number(totals.invoicesFy),
         outstanding: String(totals.outstanding),
         overdue: String(totals.overdue),

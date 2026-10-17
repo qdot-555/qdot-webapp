@@ -3,10 +3,19 @@
  * settings they print with. Re-exported from `./server`.
  */
 
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/data/store";
-import { billingDocumentLines, billingDocuments, billingPayments, organizations } from "@/db/schema";
-import { readBillingSettings, type BillingSettings } from "./settings";
+import {
+  billingDocumentLines,
+  billingDocuments,
+  billingPayments,
+  catalogueEntries,
+  organizations,
+} from "@/db/schema";
+import { readCustomFieldValues } from "./custom-fields";
+import { readBillingSettings, resolveInvoiceTemplate, type BillingSettings } from "./settings";
+import type { SupplyType } from "./supply";
+import { classicTemplate, readResolvedTemplate, type ResolvedTemplate } from "./templates";
 import type {
   BillingCharge,
   BillingDocType,
@@ -16,6 +25,7 @@ import type {
   BillingPayment,
   PartySnapshot,
   SellerSnapshot,
+  ShipToDetails,
   TransportDetails,
 } from "./types";
 
@@ -57,6 +67,7 @@ export const summaryColumns = {
   customer: billingDocuments.customer,
   total: billingDocuments.total,
   amountPaid: billingDocuments.amountPaid,
+  netAdjustment: billingDocuments.netAdjustment,
   taxTotal: billingDocuments.taxTotal,
   sourceDocumentId: billingDocuments.sourceDocumentId,
   createdAt: billingDocuments.createdAt,
@@ -77,6 +88,7 @@ export function toSummary(row: SummaryRow): BillingDocumentSummary {
     customer: row.customer as PartySnapshot,
     total: row.total,
     amountPaid: row.amountPaid,
+    netAdjustment: row.netAdjustment ?? "0",
     taxTotal: row.taxTotal,
     sourceDocumentId: row.sourceDocumentId,
     createdAt: iso(row.createdAt),
@@ -117,10 +129,43 @@ export function documentSignature(row: Pick<DocumentRow, "status" | "seller">, s
   return kept ? seller.signatureUrl || null : settings.signatureUrl || null;
 }
 
+/**
+ * The template a document prints with. An issued invoice or note keeps the one
+ * it was issued with; one issued before templates were kept prints Classic,
+ * as it did then. A draft shows today's selection. Quotations print Classic.
+ */
+export function documentTemplate(
+  row: Pick<DocumentRow, "status" | "docType" | "template">,
+  settings: BillingSettings
+): ResolvedTemplate {
+  if (row.docType === "quotation") return classicTemplate();
+  if (row.status === "draft") return resolveInvoiceTemplate(settings);
+  return readResolvedTemplate(row.template) ?? classicTemplate();
+}
+
+/** The first image of each catalogue item, by id, for templates that show one. */
+async function itemImages(workspaceId: string, itemIds: string[]): Promise<Map<string, string>> {
+  if (itemIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      id: catalogueEntries.id,
+      image: sql<string | null>`COALESCE(
+        (SELECT m->>'dataUrl' FROM jsonb_array_elements(
+          CASE WHEN jsonb_typeof(${catalogueEntries.data}->'media') = 'array' THEN ${catalogueEntries.data}->'media' ELSE '[]'::jsonb END
+        ) m WHERE m->>'kind' = 'image' LIMIT 1),
+        ${catalogueEntries.data}->>'imageDataUrl'
+      )`,
+    })
+    .from(catalogueEntries)
+    .where(and(eq(catalogueEntries.workspaceId, workspaceId), inArray(catalogueEntries.id, itemIds)));
+  return new Map(rows.filter((r) => r.image).map((r) => [r.id, r.image as string]));
+}
+
 export async function loadDocument(ctx: ReadScope, id: string): Promise<BillingDocument | null> {
   const row = await findDocumentRow(ctx, id);
   if (!row) return null;
 
+  const linked = [row.sourceDocumentId, row.adjustsDocumentId].filter((v): v is string => !!v);
   const [lines, payments, related, settings] = await Promise.all([
     db
       .select()
@@ -132,21 +177,27 @@ export async function loadDocument(ctx: ReadScope, id: string): Promise<BillingD
       .from(billingPayments)
       .where(eq(billingPayments.documentId, id))
       .orderBy(asc(billingPayments.paidOn), asc(billingPayments.createdAt)),
-    // Both directions of a conversion, in one query.
+    // Conversions both ways, the invoice a note adjusts, and the notes on an invoice, in one query.
     db
       .select({
         id: billingDocuments.id,
+        docType: billingDocuments.docType,
         number: billingDocuments.number,
         status: billingDocuments.status,
+        issueDate: billingDocuments.issueDate,
+        total: billingDocuments.total,
         sourceDocumentId: billingDocuments.sourceDocumentId,
+        adjustsDocumentId: billingDocuments.adjustsDocumentId,
       })
       .from(billingDocuments)
       .where(
         and(
           eq(billingDocuments.workspaceId, ctx.workspaceId),
-          row.sourceDocumentId
-            ? inArray(billingDocuments.id, [row.sourceDocumentId])
-            : eq(billingDocuments.sourceDocumentId, id)
+          or(
+            linked.length > 0 ? inArray(billingDocuments.id, linked) : undefined,
+            eq(billingDocuments.sourceDocumentId, id),
+            eq(billingDocuments.adjustsDocumentId, id)
+          )
         )
       ),
     loadBillingSettings(ctx.orgId),
@@ -160,6 +211,24 @@ export async function loadDocument(ctx: ReadScope, id: string): Promise<BillingD
   const convertedTo = !row.sourceDocumentId
     ? related.find((r) => r.sourceDocumentId === id && r.status !== "cancelled") ?? null
     : null;
+  const adjusts = row.adjustsDocumentId ? related.find((r) => r.id === row.adjustsDocumentId) ?? null : null;
+  const adjustments = related
+    .filter((r) => r.adjustsDocumentId === id && (r.docType === "credit_note" || r.docType === "debit_note"))
+    .map((r) => ({
+      id: r.id,
+      docType: r.docType as "credit_note" | "debit_note",
+      number: r.number,
+      status: r.status,
+      total: r.total,
+    }));
+
+  const template = documentTemplate(row, settings);
+  const images = template.options.display.showProductImages
+    ? await itemImages(
+        ctx.workspaceId,
+        lines.map((l) => l.itemId).filter((v): v is string => !!v)
+      )
+    : new Map<string, string>();
 
   // The signature is sent once, as `signatureUrl`, not inside the seller too.
   const seller: SellerSnapshot = { ...(row.seller as SellerSnapshot) };
@@ -179,8 +248,21 @@ export async function loadDocument(ctx: ReadScope, id: string): Promise<BillingD
     cgstTotal: row.cgstTotal,
     sgstTotal: row.sgstTotal,
     igstTotal: row.igstTotal,
+    cessTotal: row.cessTotal ?? "0",
     roundOff: row.roundOff,
     extraDiscount: row.extraDiscount,
+    supplyType: (row.supplyType ?? "tax_invoice") as SupplyType,
+    gstRegistrationId: row.gstRegistrationId ?? null,
+    lutReference: row.lutReference ?? null,
+    shipTo: (row.shipTo as ShipToDetails | null) ?? null,
+    customFields: readCustomFieldValues(row.customFields),
+    template,
+    prefixId: row.prefixId ?? null,
+    suffixId: row.suffixId ?? null,
+    adjusts: adjusts ? { id: adjusts.id, number: adjusts.number, issueDate: adjusts.issueDate } : null,
+    noteReason: row.noteReason ?? null,
+    adjustments,
+    sourceOrder: row.sourceOrderId ? { id: row.sourceOrderId, total: row.sourceOrderTotal ?? "0" } : null,
     charges: Array.isArray(row.charges) ? (row.charges as BillingCharge[]) : [],
     transport: (row.transport as TransportDetails | null) ?? null,
     signatureUrl: documentSignature(row, settings),
@@ -199,12 +281,18 @@ export async function loadDocument(ctx: ReadScope, id: string): Promise<BillingD
         discountPercent: l.discountPercent,
         // numeric(6,2) reads back as "18.00"; the rate picker knows it as "18".
         taxRate: String(Number(l.taxRate)),
+        cessRate: String(Number(l.cessRate ?? 0)),
         discountAmount: l.discountAmount,
         taxableValue: l.taxableValue,
         cgst: l.cgst,
         sgst: l.sgst,
         igst: l.igst,
+        cess: l.cess ?? "0",
         total: l.total,
+        section: l.section ?? null,
+        period: l.period ?? null,
+        customFields: readCustomFieldValues(l.customFields),
+        imageUrl: l.itemId ? images.get(l.itemId) ?? null : null,
       })
     ),
     payments: payments.map(toPayment),

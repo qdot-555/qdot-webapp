@@ -4,12 +4,30 @@
  */
 
 import { toPaise } from "./calc";
+import type { CustomFieldValue } from "./custom-fields";
+import type { SupplyType } from "./supply";
+import type { ResolvedTemplate } from "./templates";
 
-export type BillingDocType = "invoice" | "quotation";
+export type BillingDocType = "invoice" | "quotation" | "credit_note" | "debit_note";
 
 export const DOC_TYPE_LABEL: Record<BillingDocType, string> = {
   invoice: "Invoice",
   quotation: "Quotation",
+  credit_note: "Credit note",
+  debit_note: "Debit note",
+};
+
+/** Credit and debit notes: raised against one issued invoice. */
+export function isNote(docType: BillingDocType): docType is "credit_note" | "debit_note" {
+  return docType === "credit_note" || docType === "debit_note";
+}
+
+/** Where each type lives in the app. */
+export const DOC_TYPE_BASE: Record<BillingDocType, string> = {
+  invoice: "/billing/invoices",
+  quotation: "/billing/quotations",
+  credit_note: "/billing/credit-notes",
+  debit_note: "/billing/debit-notes",
 };
 
 /** A draft has no number yet; it gets one when it is issued. */
@@ -55,6 +73,14 @@ export interface PartySnapshot {
   stateCode?: string | null;
 }
 
+/** Where goods go when that is not the billing address. */
+export interface ShipToDetails {
+  name: string;
+  address: string | null;
+  phone: string | null;
+  stateCode?: string | null;
+}
+
 /** The seller as it was when the document was saved. */
 export interface SellerSnapshot {
   name: string;
@@ -65,6 +91,10 @@ export interface SellerSnapshot {
   email?: string | null;
   logoUrl?: string | null;
   stateCode?: string | null;
+  /** The brand the company trades under, printed under its name when asked. */
+  tradeName?: string | null;
+  /** Where goods are sent from, when it is not the company address. */
+  dispatchAddress?: string | null;
   bank?: BankDetails | null;
   /**
    * The signature from billing settings when the document was saved. Missing
@@ -95,12 +125,21 @@ export interface BillingLine {
   priceIncludesTax: boolean;
   discountPercent: string;
   taxRate: string;
+  cessRate: string;
   discountAmount: string;
   taxableValue: string;
   cgst: string;
   sgst: string;
   igst: string;
+  cess: string;
   total: string;
+  /** A heading the line is grouped under on the print. */
+  section: string | null;
+  /** The period a service covers, like "Apr 2026". */
+  period: string | null;
+  customFields: CustomFieldValue[];
+  /** The catalogue item's first image, for templates that show one. Not kept on the document. */
+  imageUrl?: string | null;
 }
 
 /** A charge on top of the items — shipping, packing — taxed at its own rate. */
@@ -157,6 +196,8 @@ export interface BillingDocumentSummary {
   customer: PartySnapshot;
   total: string;
   amountPaid: string;
+  /** Debit notes less credit notes issued against an invoice: what it now comes to is total plus this. */
+  netAdjustment: string;
   taxTotal: string;
   sourceDocumentId: string | null;
   createdAt: string;
@@ -177,8 +218,28 @@ export interface BillingDocument extends BillingDocumentSummary {
   cgstTotal: string;
   sgstTotal: string;
   igstTotal: string;
+  cessTotal: string;
   roundOff: string;
   extraDiscount: string;
+  supplyType: SupplyType;
+  /** The registration the document was supplied under; null is the primary one. */
+  gstRegistrationId: string | null;
+  /** On an export under LUT or bond: its reference. */
+  lutReference: string | null;
+  shipTo: ShipToDetails | null;
+  customFields: CustomFieldValue[];
+  /** The template it prints with: kept at issue, or today's selection for a draft. */
+  template: ResolvedTemplate;
+  /** The prefix and suffix entries it was numbered with, when known. */
+  prefixId: string | null;
+  suffixId: string | null;
+  /** On a credit or debit note: the invoice it adjusts, and why. */
+  adjusts: { id: string; number: string; issueDate: string } | null;
+  noteReason: string | null;
+  /** On an invoice: the notes issued or drafted against it. */
+  adjustments: Array<{ id: string; docType: "credit_note" | "debit_note"; number: string; status: string; total: string }>;
+  /** On a draft made from a shop order: that order and what it came to. */
+  sourceOrder: { id: string; total: string } | null;
   charges: BillingCharge[];
   transport: TransportDetails | null;
   /** The signature printed above "Authorised signatory": the one kept on issue, or today's for a draft. */
@@ -189,6 +250,20 @@ export interface BillingDocument extends BillingDocumentSummary {
   convertedTo: { id: string; number: string } | null;
   /** On an invoice made from a quotation, that quotation. */
   convertedFrom: { id: string; number: string } | null;
+}
+
+/**
+ * Whether a document can still be opened in the editor: a draft; an issued
+ * invoice or note; an open or declined quotation. An invoice with notes issued
+ * against it is settled by those notes and is not edited again.
+ */
+export function canEditDocument(
+  doc: Pick<BillingDocumentSummary, "docType" | "status"> & { adjustments?: Array<{ status: string }> }
+): boolean {
+  if (doc.status === "draft") return true;
+  if (doc.docType === "quotation") return doc.status === "open" || doc.status === "declined";
+  if (doc.docType === "invoice" && doc.adjustments?.some((a) => a.status === "active")) return false;
+  return doc.status === "active";
 }
 
 /** Today in India as YYYY-MM-DD, which is what every document date is compared to. */
@@ -204,18 +279,25 @@ export function addDays(isoDate: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function balanceDue(doc: Pick<BillingDocumentSummary, "total" | "amountPaid">): string {
-  const due = toPaise(doc.total) - toPaise(doc.amountPaid);
+type Payable = Pick<BillingDocumentSummary, "total" | "amountPaid"> & { netAdjustment?: string | null };
+
+/** What an invoice now comes to: its total, moved by the notes issued against it. */
+export function payablePaise(doc: Payable): number {
+  return toPaise(doc.total) + toPaise(doc.netAdjustment ?? "0");
+}
+
+export function balanceDue(doc: Payable): string {
+  const due = payablePaise(doc) - toPaise(doc.amountPaid);
   return (Math.max(due, 0) / 100).toFixed(2);
 }
 
 export function paymentStatus(
-  doc: Pick<BillingDocumentSummary, "status" | "total" | "amountPaid" | "dueDate">,
+  doc: Payable & Pick<BillingDocumentSummary, "status" | "dueDate">,
   today: string = todayIst()
 ): PaymentStatus {
   if (doc.status === "cancelled") return "cancelled";
   if (doc.status === "draft") return "draft";
-  const total = toPaise(doc.total);
+  const total = payablePaise(doc);
   const paid = toPaise(doc.amountPaid);
   if (paid >= total) return "paid";
   if (doc.dueDate && doc.dueDate < today) return "overdue";

@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { formatCurrency } from "@/lib/format-currency";
-import { balanceDue, type BillingDocumentSummary } from "@/lib/billing/types";
+import { DOC_TYPE_BASE, balanceDue, type BillingDocumentSummary } from "@/lib/billing/types";
 import { StatusBadge } from "./StatusBadge";
 import { formatDate } from "./format";
 
 /** Rows of invoices or quotations, each linking to its detail page. */
 export function DocumentTable({ documents }: { documents: BillingDocumentSummary[] }) {
   const isInvoice = documents[0]?.docType !== "quotation";
-  const base = isInvoice ? "/billing/invoices" : "/billing/quotations";
 
   return (
     <div className="overflow-x-auto rounded-xl border bg-card">
@@ -32,7 +31,7 @@ export function DocumentTable({ documents }: { documents: BillingDocumentSummary
             return (
             <tr key={d.id} className="hover:bg-muted/30">
               <td className="px-4 py-2.5 font-medium">
-                <Link href={`${base}/${d.id}`} className="text-primary hover:underline">
+                <Link href={`${DOC_TYPE_BASE[d.docType]}/${d.id}`} className="text-primary hover:underline">
                   {draft ? "Draft" : d.number}
                 </Link>
               </td>

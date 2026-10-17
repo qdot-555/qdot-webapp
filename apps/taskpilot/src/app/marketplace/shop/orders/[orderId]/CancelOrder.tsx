@@ -18,6 +18,7 @@ import { formatCurrency } from "@/lib/format-currency";
 import { cn } from "@/lib/utils";
 import { CANCEL_REASONS, type Order } from "../../orders";
 import { cancelOrder } from "../../orders-store";
+import { cancelSavedOrder } from "../../order-sync";
 
 /**
  * Calling an order off.
@@ -47,6 +48,9 @@ export default function CancelOrder({ order }: { order: Order }) {
       toast.error("Could not cancel the order");
       return;
     }
+    void cancelSavedOrder(order.id, finalReason).catch(() =>
+      toast.error("The seller's copy of this order could not be updated")
+    );
     setOpen(false);
     setWorking(false);
     toast.success(`Order ${order.id} cancelled`);

@@ -5,6 +5,12 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+// The seller's copy and its invoice have tests of their own in marketplace-order-invoice.
+vi.mock("@/app/marketplace/shop/order-sync", () => ({
+  saveOrder: vi.fn(async () => ({})),
+  cancelSavedOrder: vi.fn(async () => undefined),
+}));
+vi.mock("@/app/marketplace/shop/orders/[orderId]/OrderInvoice", () => ({ default: () => null }));
 
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
 import type { DeliveryAddress } from "@/app/marketplace/shop/checkout/address";

@@ -16,6 +16,8 @@ export interface LineInput {
   priceIncludesTax: boolean;
   discountPercent: string;
   taxRate: string;
+  /** Compensation cess, a percent of the taxable value on top of GST. */
+  cessRate?: string;
 }
 
 export interface LineAmounts {
@@ -29,6 +31,7 @@ export interface LineAmounts {
   cgst: string;
   sgst: string;
   igst: string;
+  cess: string;
   total: string;
 }
 
@@ -39,6 +42,8 @@ export interface DocumentTotals {
   cgstTotal: string;
   sgstTotal: string;
   igstTotal: string;
+  cessTotal: string;
+  /** GST and cess together. */
   taxTotal: string;
   roundOff: string;
   extraDiscount: string;
@@ -122,19 +127,22 @@ interface LinePaise {
   extra: number;
   taxable: number;
   rateBp: number;
+  cessBp: number;
   cgst: number;
   sgst: number;
   igst: number;
+  cess: number;
   total: number;
 }
 
 /** Tax on a taxable value, the way a line priced without tax works it out. */
-function taxOn(taxable: number, rateBp: number, interstate: boolean) {
+function taxOn(taxable: number, rateBp: number, cessBp: number, interstate: boolean) {
   // Each half is worked out on its own, the way a GST invoice prints them:
   // 9% of the taxable value twice, not 18% then split.
   const half = interstate ? 0 : mulDiv(taxable, rateBp, 20000);
   const igst = interstate ? mulDiv(taxable, rateBp, 10000) : 0;
-  return { cgst: half, sgst: half, igst, total: taxable + half + half + igst };
+  const cess = mulDiv(taxable, cessBp, 10000);
+  return { cgst: half, sgst: half, igst, cess, total: taxable + half + half + igst + cess };
 }
 
 function linePaise(line: LineInput, interstate: boolean): LinePaise {
@@ -142,6 +150,7 @@ function linePaise(line: LineInput, interstate: boolean): LinePaise {
   const price = parseScaled(line.unitPrice, 2) ?? 0; // paise
   const discountBp = Math.min(parseScaled(line.discountPercent || "0", 2) ?? 0, 10000);
   const rateBp = parseScaled(line.taxRate || "0", 2) ?? 0; // 18% → 1800
+  const cessBp = Math.min(parseScaled(line.cessRate || "0", 2) ?? 0, 30000);
 
   const gross = mulDiv(qty, price, 1000);
   const discount = mulDiv(gross, discountBp, 10000);
@@ -156,28 +165,30 @@ function linePaise(line: LineInput, interstate: boolean): LinePaise {
       extra: 0,
       taxable: net,
       rateBp,
-      ...taxOn(net, rateBp, interstate),
+      cessBp,
+      ...taxOn(net, rateBp, cessBp, interstate),
     };
   }
 
   // The price is what the buyer pays; the taxable value is backed out of it
   // and the line must still add up to `net`.
-  let taxable = mulDiv(net, 10000, 10000 + rateBp);
+  let taxable = mulDiv(net, 10000, 10000 + rateBp + cessBp);
   let cgst = 0;
   let igst = 0;
+  const cess = mulDiv(taxable, cessBp, 10000);
   if (interstate) {
-    igst = net - taxable;
+    igst = net - taxable - cess;
   } else {
     // Two equal halves, each worked out the way the exclusive path does, so
     // the invoice never prints CGST 7.64 beside SGST 7.63. When `net` less
     // the two halves is a paisa off the backed-out value, that paisa goes to
     // the taxable value rather than to one half.
     cgst = mulDiv(taxable, rateBp, 20000);
-    taxable = net - cgst - cgst;
+    taxable = net - cgst - cgst - cess;
   }
   // The discount has its tax backed out on its own, so no discount stays 0.00,
   // and the gross takes whatever is left, so the two always add up to `taxable`.
-  const discountExTax = mulDiv(discount, 10000, 10000 + rateBp);
+  const discountExTax = mulDiv(discount, 10000, 10000 + rateBp + cessBp);
   return {
     gross,
     discount,
@@ -186,9 +197,11 @@ function linePaise(line: LineInput, interstate: boolean): LinePaise {
     extra: 0,
     taxable,
     rateBp,
+    cessBp,
     cgst,
     sgst: cgst,
     igst,
+    cess,
     total: net,
   };
 }
@@ -202,7 +215,7 @@ function linePaise(line: LineInput, interstate: boolean): LinePaise {
 function lessExtra(p: LinePaise, share: number, interstate: boolean): LinePaise {
   if (share === 0) return p;
   const taxable = p.taxable - share;
-  return { ...p, extra: share, taxable, ...taxOn(taxable, p.rateBp, interstate) };
+  return { ...p, extra: share, taxable, ...taxOn(taxable, p.rateBp, p.cessBp, interstate) };
 }
 
 function amountsOf(p: LinePaise): LineAmounts {
@@ -214,6 +227,7 @@ function amountsOf(p: LinePaise): LineAmounts {
     cgst: formatPaise(p.cgst),
     sgst: formatPaise(p.sgst),
     igst: formatPaise(p.igst),
+    cess: formatPaise(p.cess),
     total: formatPaise(p.total),
   };
 }
@@ -269,6 +283,11 @@ export function computeDocument(
      * charges by their taxable values, and the tax is worked out on what is left.
      */
     extraDiscount?: string;
+    /**
+     * The buyer pays the tax to the government (reverse charge): it is still
+     * worked out and printed, but nothing of it is owed to the seller.
+     */
+    reverseCharge?: boolean;
   }
 ): {
   lines: LineAmounts[];
@@ -296,14 +315,18 @@ export function computeDocument(
     extraDiscount,
     base.map((p) => p.taxable)
   );
-  const all = base.map((p, i) => lessExtra(p, shares[i], interstate));
+  const all = base
+    .map((p, i) => lessExtra(p, shares[i], interstate))
+    .map((p) => (options.reverseCharge ? { ...p, total: p.taxable } : p));
   const parts = all.slice(0, lines.length);
 
   const cgst = sum((p) => p.cgst, all);
   const sgst = sum((p) => p.sgst, all);
   const igst = sum((p) => p.igst, all);
+  const cess = sum((p) => p.cess, all);
   const taxable = sum((p) => p.taxable, all);
-  const exact = taxable + cgst + sgst + igst;
+  const tax = cgst + sgst + igst + cess;
+  const exact = options.reverseCharge ? taxable : taxable + tax;
   // To the nearest rupee, as most Indian invoices are billed.
   const rounded = options.roundOff ? Math.round(exact / 100) * 100 : exact;
   // Without tax, so the summary reads subtotal − discount = taxable value on a
@@ -313,7 +336,7 @@ export function computeDocument(
   // Every amount that is stored, per line and in total. A 100% discount can
   // leave a tiny total under a subtotal far too big for the column.
   const tooLarge =
-    [subtotal, discountTotal, taxableBefore, cgst, sgst, igst, exact, extraDiscount, rounded].some(
+    [subtotal, discountTotal, taxableBefore, cgst, sgst, igst, cess, exact, extraDiscount, rounded].some(
       (v) => Math.abs(v) > MAX_AMOUNT_PAISE
     ) ||
     base.some((p) => [p.gross, p.discount, p.taxable, p.total].some((v) => v > MAX_AMOUNT_PAISE));
@@ -339,7 +362,8 @@ export function computeDocument(
       cgstTotal: formatPaise(cgst),
       sgstTotal: formatPaise(sgst),
       igstTotal: formatPaise(igst),
-      taxTotal: formatPaise(cgst + sgst + igst),
+      cessTotal: formatPaise(cess),
+      taxTotal: formatPaise(tax),
       extraDiscount: formatPaise(extraDiscount),
       roundOff: formatPaise(rounded - exact),
       total: formatPaise(rounded),

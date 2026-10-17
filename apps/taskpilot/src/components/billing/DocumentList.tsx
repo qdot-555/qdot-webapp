@@ -18,6 +18,7 @@ import { formatCurrency } from "@/lib/format-currency";
 import { toPaise, formatPaise } from "@/lib/billing/calc";
 import { currentIndianFyKey } from "@/lib/fy/indian";
 import {
+  DOC_TYPE_BASE,
   DOC_TYPE_LABEL,
   balanceDue,
   paymentModeLabel,
@@ -30,7 +31,30 @@ import { StatusBadge } from "./StatusBadge";
 import { formatDate } from "./format";
 import { useBillingDocuments, useBillingSettings, type DocumentCounts } from "./hooks";
 
-const TABS: Record<BillingDocType, { value: string; label: string; count: keyof DocumentCounts }[]> = {
+type Tab = { value: string; label: string; count: keyof DocumentCounts };
+
+const NOTE_TABS: Tab[] = [
+  { value: "", label: "All", count: "all" },
+  { value: "active", label: "Issued", count: "active" },
+  { value: "cancelled", label: "Cancelled", count: "cancelled" },
+  { value: "draft", label: "Drafts", count: "draft" },
+];
+
+const LIST_TITLE: Record<BillingDocType, string> = {
+  invoice: "Sales",
+  quotation: "Quotations",
+  credit_note: "Credit notes",
+  debit_note: "Debit notes",
+};
+
+const NUMBER_HEADING: Record<BillingDocType, string> = {
+  invoice: "Bill #",
+  quotation: "Quote #",
+  credit_note: "Note #",
+  debit_note: "Note #",
+};
+
+const TABS: Record<BillingDocType, Tab[]> = {
   invoice: [
     { value: "", label: "All", count: "all" },
     { value: "unpaid", label: "Pending", count: "unpaid" },
@@ -48,6 +72,8 @@ const TABS: Record<BillingDocType, { value: string; label: string; count: keyof 
     { value: "cancelled", label: "Cancelled", count: "cancelled" },
     { value: "draft", label: "Drafts", count: "draft" },
   ],
+  credit_note: NOTE_TABS,
+  debit_note: NOTE_TABS,
 };
 
 const PAGE_SIZE = 25;
@@ -113,7 +139,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   });
   const canEdit = useBillingSettings().data?.canEdit ?? false;
 
-  const base = type === "invoice" ? "/billing/invoices" : "/billing/quotations";
+  const base = DOC_TYPE_BASE[type];
   const label = DOC_TYPE_LABEL[type];
   /** Change one filter in the URL and keep the others. */
   const setFilter = (key: "status" | "fy", value: string) => {
@@ -147,7 +173,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">{isInvoice ? "Sales" : "Quotations"}</h2>
+        <h2 className="text-lg font-semibold">{LIST_TITLE[type]}</h2>
         <div className="flex gap-2">
           <Button variant="outline" asChild>
             <Link href="/billing/settings">Document settings</Link>
@@ -222,7 +248,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                 <th className="px-4 py-2.5 text-right font-medium">Amount</th>
                 <th className="px-4 py-2.5 font-medium">Status</th>
                 {isInvoice && <th className="px-4 py-2.5 font-medium">Mode</th>}
-                <th className="px-4 py-2.5 font-medium">{isInvoice ? "Bill #" : "Quote #"}</th>
+                <th className="px-4 py-2.5 font-medium">{NUMBER_HEADING[type]}</th>
                 <th className="px-4 py-2.5 font-medium">Customer</th>
                 <th className="px-4 py-2.5 font-medium">Date</th>
                 <th className="px-4 py-2.5 text-right font-medium">Actions</th>

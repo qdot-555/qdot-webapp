@@ -8,6 +8,9 @@ import {
   type QuotationStatus,
 } from "@/lib/billing/types";
 
+/** A note is issued or not; it is not paid on its own. */
+const NOTE_STATUS_LABEL: Record<string, string> = { draft: "Draft", active: "Issued", cancelled: "Cancelled" };
+
 const TONE: Record<PaymentStatus | QuotationStatus, string> = {
   draft: "border border-dashed border-slate-300 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300",
   paid: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
@@ -24,15 +27,25 @@ export function StatusBadge({
   doc,
   className,
 }: {
-  doc: Pick<BillingDocumentSummary, "docType" | "status" | "total" | "amountPaid" | "dueDate">;
+  doc: Pick<BillingDocumentSummary, "docType" | "status" | "total" | "amountPaid" | "dueDate"> &
+    Partial<Pick<BillingDocumentSummary, "netAdjustment">>;
   className?: string;
 }) {
-  const key =
-    doc.docType === "quotation" ? (doc.status as QuotationStatus) : paymentStatus(doc);
+  const note = doc.docType === "credit_note" || doc.docType === "debit_note";
+  const key: PaymentStatus | QuotationStatus =
+    doc.docType === "quotation"
+      ? (doc.status as QuotationStatus)
+      : note
+        ? doc.status === "active"
+          ? "open"
+          : (doc.status as PaymentStatus)
+        : paymentStatus(doc);
   const label =
     doc.docType === "quotation"
       ? QUOTATION_STATUS_LABEL[key as QuotationStatus] ?? doc.status
-      : PAYMENT_STATUS_LABEL[key as PaymentStatus];
+      : note
+        ? NOTE_STATUS_LABEL[doc.status] ?? doc.status
+        : PAYMENT_STATUS_LABEL[key as PaymentStatus];
   return (
     <span
       className={cn(

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/data/store", () => ({ db: {} }));
 
-import { keptCustomer, keptSeller } from "@/lib/billing/server";
+import { keptCustomer, keptSeller } from "@/lib/billing/kept";
 import { keptRoundOff } from "@/lib/billing/calc";
 import type { DocumentRow } from "@/lib/billing/read";
 import type { BillingDocumentInput } from "@/lib/billing/validation";

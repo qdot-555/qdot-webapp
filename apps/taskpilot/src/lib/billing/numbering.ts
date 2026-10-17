@@ -3,7 +3,8 @@
  * numbers typed by hand, checked before they are used.
  *
  * A series belongs to the organization, not the workspace: GST wants invoice
- * numbers unique per GSTIN, and one org can bill from several workspaces.
+ * numbers unique per GSTIN, and one org can bill from several workspaces. Each
+ * prefix of each GSTIN is its own series with its own counter.
  */
 
 import { and, eq, ne, sql } from "drizzle-orm";
@@ -12,8 +13,12 @@ import { billingDocuments, billingOrgSequences, billingSequences } from "@/db/sc
 import { toIndianFy } from "@/lib/fy/indian";
 import {
   MAX_DOCUMENT_NUMBER_LENGTH,
+  seriesTypeWithArticle,
   formatDocumentNumber,
   parseSeriesNumber,
+  prefixForRegistration,
+  sequenceInSeries,
+  suffixFor,
   type BillingSettings,
 } from "./settings";
 import type { BillingDocType } from "./types";
@@ -40,8 +45,75 @@ export function fyOf(isoDate: string) {
   return toIndianFy(new Date(`${isoDate}T12:00:00+05:30`)).key;
 }
 
-function prefixFor(docType: BillingDocType, settings: BillingSettings) {
-  return docType === "invoice" ? settings.invoicePrefix : settings.quotationPrefix;
+/**
+ * One number series: which document type, the counter it keeps, and the
+ * prefix and suffix its numbers print with. The suffix is printed after the
+ * number and shares the prefix's counter.
+ */
+export interface Series {
+  docType: BillingDocType;
+  /** "<registration>|<prefix>", the counter's key. */
+  key: string;
+  prefix: string;
+  suffix: string;
+  prefixId: string | null;
+  suffixId: string | null;
+  /** The series that numbered before prefix lists, whose old counter is still kept up. */
+  legacy: boolean;
+}
+
+/** The GST registration a document is supplied under. */
+export interface RegistrationRef {
+  /** Null for the primary registration. */
+  id: string | null;
+  /** How the user knows it, for messages: the GSTIN, or the state. */
+  label: string;
+}
+
+export const PRIMARY_REGISTRATION: RegistrationRef = { id: null, label: "" };
+
+export function registrationKey(reg: Pick<RegistrationRef, "id">) {
+  return reg.id ?? "primary";
+}
+
+/**
+ * The series a document numbers from: quotations from their one prefix,
+ * invoices and notes from the registration's prefix list, with the prefix and
+ * suffix asked for or the defaults.
+ */
+export function seriesFor(
+  docType: BillingDocType,
+  settings: BillingSettings,
+  reg: RegistrationRef = PRIMARY_REGISTRATION,
+  choice: { prefixId?: string | null; suffixId?: string | null } = {}
+): Series {
+  if (docType === "quotation") {
+    return {
+      docType,
+      key: `primary|${settings.quotationPrefix}`,
+      prefix: settings.quotationPrefix,
+      suffix: "",
+      prefixId: null,
+      suffixId: null,
+      legacy: true,
+    };
+  }
+  const entry = prefixForRegistration(settings, docType, reg.id, choice.prefixId);
+  if (!entry) {
+    throw new BillingInputError(
+      `Add ${seriesTypeWithArticle(docType)} prefix for ${reg.label || "this GSTIN"} under Prefixes in invoice settings.`
+    );
+  }
+  const suffix = suffixFor(settings, docType, choice.suffixId);
+  return {
+    docType,
+    key: `${registrationKey(reg)}|${entry.value}`,
+    prefix: entry.value,
+    suffix: suffix?.value ?? "",
+    prefixId: entry.id,
+    suffixId: suffix?.id ?? null,
+    legacy: reg.id === null && docType === "invoice" && entry.value === settings.invoicePrefix,
+  };
 }
 
 /**
@@ -49,12 +121,12 @@ function prefixFor(docType: BillingDocType, settings: BillingSettings) {
  * longer than GST allows: a prefix saved when longer ones were allowed, or a
  * year past its 9,999th document.
  */
-export function seriesNumber(prefixValue: string, fy: string, sequence: number) {
-  const number = formatDocumentNumber(prefixValue, fy, sequence);
+export function seriesNumber(prefixValue: string, fy: string, sequence: number, suffix = "") {
+  const number = formatDocumentNumber(prefixValue, fy, sequence) + suffix;
   if (number.length > MAX_DOCUMENT_NUMBER_LENGTH) {
     throw new BillingInputError(
       `The next number, ${number}, is longer than the ${MAX_DOCUMENT_NUMBER_LENGTH} characters GST allows. ` +
-        "Shorten the prefix in billing settings, or type a number for this document."
+        "Shorten the prefix or the suffix in invoice settings, or type a number for this document."
     );
   }
   return number;
@@ -111,38 +183,39 @@ async function bumpLegacySequence(
     });
 }
 
+const SEQUENCE_TARGET = [
+  billingOrgSequences.orgId,
+  billingOrgSequences.docType,
+  billingOrgSequences.seriesKey,
+  billingOrgSequences.fy,
+];
+
 /**
- * The next free number for this type and year, taken inside the caller's
+ * The next free number in the series for this year, taken inside the caller's
  * transaction. A number typed by hand does not move the series, so the series
  * can reach one; those places are skipped, and stay used, rather than failing
  * every save from then on.
  */
-async function takeNumber(
-  tx: Tx,
-  scope: NumberScope,
-  docType: BillingDocType,
-  fy: string,
-  settings: BillingSettings
-) {
+async function takeNumber(tx: Tx, scope: NumberScope, series: Series, fy: string) {
   const { orgId } = scope;
-  const prefixValue = prefixFor(docType, settings);
+  const { docType, key: seriesKey } = series;
   // Before touching the counter, so a prefix that can never fit costs nothing.
-  seriesNumber(prefixValue, fy, 1);
+  seriesNumber(series.prefix, fy, 1, series.suffix);
   await lockSeries(tx, orgId, docType);
   for (let tries = 0; tries < MAX_SKIPS; tries++) {
     const [row] = await tx
       .insert(billingOrgSequences)
-      .values({ orgId, docType, fy, lastValue: 1 })
+      .values({ orgId, docType, seriesKey, fy, lastValue: 1 })
       .onConflictDoUpdate({
-        target: [billingOrgSequences.orgId, billingOrgSequences.docType, billingOrgSequences.fy],
+        target: SEQUENCE_TARGET,
         set: { lastValue: sql`${billingOrgSequences.lastValue} + 1` },
       })
       .returning({ lastValue: billingOrgSequences.lastValue });
 
     // Throwing rolls the counter back with the rest of the transaction.
-    const number = seriesNumber(prefixValue, fy, row.lastValue);
+    const number = seriesNumber(series.prefix, fy, row.lastValue, series.suffix);
     if (!(await isTaken(tx, orgId, docType, number))) {
-      await bumpLegacySequence(tx, scope.workspaceId, docType, fy, row.lastValue);
+      if (series.legacy) await bumpLegacySequence(tx, scope.workspaceId, docType, fy, row.lastValue);
       return { sequence: row.lastValue, number };
     }
   }
@@ -151,25 +224,59 @@ async function takeNumber(
   );
 }
 
-/** The number the next document of this type and year would get. Read only. */
-export async function peekNumber(
-  orgId: string,
-  docType: BillingDocType,
-  fy: string,
-  settings: BillingSettings
-) {
+/** The number the next document in this series and year would get, and its place. Read only. */
+export async function peekNumber(orgId: string, series: Series, fy: string) {
   const [row] = await db
     .select({ lastValue: billingOrgSequences.lastValue })
     .from(billingOrgSequences)
     .where(
       and(
         eq(billingOrgSequences.orgId, orgId),
-        eq(billingOrgSequences.docType, docType),
+        eq(billingOrgSequences.docType, series.docType),
+        eq(billingOrgSequences.seriesKey, series.key),
         eq(billingOrgSequences.fy, fy)
       )
     )
     .limit(1);
-  return formatDocumentNumber(prefixFor(docType, settings), fy, (row?.lastValue ?? 0) + 1);
+  const sequence = (row?.lastValue ?? 0) + 1;
+  return { number: formatDocumentNumber(series.prefix, fy, sequence) + series.suffix, sequence };
+}
+
+/** The highest place in this series already printed on a document this year. */
+async function highestIssued(tx: Tx, orgId: string, series: Series, fy: string) {
+  const rows = await tx
+    .select({ number: billingDocuments.number })
+    .from(billingDocuments)
+    .where(
+      and(
+        eq(billingDocuments.orgId, orgId),
+        eq(billingDocuments.docType, series.docType),
+        sql`upper(${billingDocuments.number}) LIKE ${`${series.prefix.toUpperCase()}/%`}`
+      )
+    );
+  return rows.reduce((max, r) => Math.max(max, sequenceInSeries(series.prefix, fy, r.number)), 0);
+}
+
+/**
+ * Set where the series carries on from, for an organization moving off
+ * another tool. It may not land on or before a number already issued in this
+ * series and year, so no number can be given out twice.
+ */
+export async function setNextNumber(tx: Tx, orgId: string, series: Series, fy: string, next: number) {
+  if (!Number.isInteger(next) || next < 1) throw new BillingInputError("The next number must be 1 or more.");
+  seriesNumber(series.prefix, fy, next, series.suffix);
+  await lockSeries(tx, orgId, series.docType);
+  const highest = await highestIssued(tx, orgId, series, fy);
+  if (next <= highest) {
+    throw new BillingInputError(
+      `${formatDocumentNumber(series.prefix, fy, highest)} is already issued. The next number must be ${highest + 1} or more.`
+    );
+  }
+  await tx
+    .insert(billingOrgSequences)
+    .values({ orgId, docType: series.docType, seriesKey: series.key, fy, lastValue: next - 1 })
+    .onConflictDoUpdate({ target: SEQUENCE_TARGET, set: { lastValue: next - 1 } });
+  return formatDocumentNumber(series.prefix, fy, next) + series.suffix;
 }
 
 /**
@@ -179,8 +286,9 @@ export async function peekNumber(
  * lists; the series itself is never moved by a typed number, so one typo
  * (…/1000 for …/0100) cannot push every later number past it.
  */
-export function typedSequence(prefixValue: string, fy: string, number: string) {
-  const place = parseSeriesNumber(prefixValue, number);
+export function typedSequence(prefixValue: string, fy: string, number: string, suffix = "") {
+  const bare = suffix && number.endsWith(suffix) ? number.slice(0, -suffix.length) : number;
+  const place = parseSeriesNumber(prefixValue, bare);
   return place && place.fy === fy ? place.sequence : 0;
 }
 
@@ -188,30 +296,28 @@ export function typedSequence(prefixValue: string, fy: string, number: string) {
 export async function claimCustomNumber(
   tx: Tx,
   scope: NumberScope,
-  docType: BillingDocType,
+  series: Series,
   fy: string,
-  settings: BillingSettings,
   number: string,
   exceptId: string | null = null
 ) {
-  await lockSeries(tx, scope.orgId, docType);
-  if (await isTaken(tx, scope.orgId, docType, number, exceptId)) {
+  await lockSeries(tx, scope.orgId, series.docType);
+  if (await isTaken(tx, scope.orgId, series.docType, number, exceptId)) {
     throw new BillingInputError(`${number} is already used. Pick another number.`);
   }
-  return { number, sequence: typedSequence(prefixFor(docType, settings), fy, number) };
+  return { number, sequence: typedSequence(series.prefix, fy, number, series.suffix) };
 }
 
 /** The number a document is issued under: the one typed, or the next in the series. */
 export function numberFor(
   tx: Tx,
   scope: NumberScope,
-  docType: BillingDocType,
+  series: Series,
   fy: string,
-  settings: BillingSettings,
   customNumber: string | null | undefined,
   exceptId: string | null = null
 ) {
   return customNumber
-    ? claimCustomNumber(tx, scope, docType, fy, settings, customNumber, exceptId)
-    : takeNumber(tx, scope, docType, fy, settings);
+    ? claimCustomNumber(tx, scope, series, fy, customNumber, exceptId)
+    : takeNumber(tx, scope, series, fy);
 }

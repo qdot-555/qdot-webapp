@@ -7,7 +7,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DOC_TYPE_LABEL, balanceDue, type BillingDocument } from "@/lib/billing/types";
+import { DOC_TYPE_BASE, DOC_TYPE_LABEL, balanceDue, canEditDocument, type BillingDocument } from "@/lib/billing/types";
 import { COPY_LABELS, PrintableDocument, type CopyKind } from "./PrintableDocument";
 import { PrintPortal, emailLink, printAs, whatsappLink } from "./DocumentPrint";
 import { useBillingDocument } from "./hooks";
@@ -97,11 +97,7 @@ export function ShareButtons({
 
 export function editHrefFor(doc: BillingDocument, canEdit: boolean) {
   if (!canEdit) return null;
-  const editable =
-    doc.status === "draft" ||
-    (doc.docType === "invoice" ? doc.status === "active" : doc.status === "open" || doc.status === "declined");
-  const base = doc.docType === "invoice" ? "/billing/invoices" : "/billing/quotations";
-  return editable ? `${base}/${doc.id}/edit` : null;
+  return canEditDocument(doc) ? `${DOC_TYPE_BASE[doc.docType]}/${doc.id}/edit` : null;
 }
 
 /** A document opened over the list, ready to send or print. */

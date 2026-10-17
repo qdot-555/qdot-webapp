@@ -12,7 +12,7 @@ import {
   requireBillingContext,
 } from "@/lib/billing/server";
 import { billingPaymentInputSchema } from "@/lib/billing/validation";
-import { todayIst } from "@/lib/billing/types";
+import { payablePaise, todayIst } from "@/lib/billing/types";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
         );
       }
 
-      const balance = toPaise(doc.total) - toPaise(doc.amountPaid);
+      const balance = payablePaise(doc) - toPaise(doc.amountPaid);
       if (toPaise(input.amount) > balance) {
         throw new BillingInputError(
           balance <= 0

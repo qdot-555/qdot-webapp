@@ -6,7 +6,9 @@ import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import { itemsChangedElsewhere } from "@/app/catalogue/products-and-services/items-store";
-import type { BillingSettings } from "@/lib/billing/settings";
+import type { BillingRegistration, GstStatus } from "@/lib/billing/registrations";
+import type { SeriesSummary } from "@/lib/billing/series-server";
+import type { BillingSettings, SeriesDocType } from "@/lib/billing/settings";
 import type {
   BillingDocType,
   BillingDocument,
@@ -38,7 +40,7 @@ export interface DocumentFilters {
 
 /** How many documents fall under each list tab. */
 export type DocumentCounts = Partial<
-  Record<"all" | "draft" | "cancelled" | "paid" | "partial" | "unpaid" | "overdue" | "open" | "converted" | "declined", number>
+  Record<"all" | "draft" | "cancelled" | "active" | "paid" | "partial" | "unpaid" | "overdue" | "open" | "converted" | "declined", number>
 >;
 
 export interface PaymentFilters {
@@ -135,18 +137,26 @@ export function useBillingPayments(filters: PaymentFilters) {
   });
 }
 
+export interface BillingSettingsResponse {
+  settings: BillingSettings;
+  seller: SellerSnapshot;
+  registrations: BillingRegistration[];
+  gstStatus: GstStatus;
+  /** The company profile says reverse charge can apply to its supplies. */
+  reverseChargeAllowed: boolean;
+  fy: string;
+  /** Every number series, with the number each gives next this financial year. */
+  series: SeriesSummary[];
+  /** What the next document of each type would be numbered, on the primary GSTIN's default prefix. */
+  nextNumbers: Partial<Record<BillingDocType, string>>;
+  canEdit: boolean;
+  canManage: boolean;
+}
+
 export function useBillingSettings() {
   return useQuery({
     queryKey: billingKeys.settings(),
-    queryFn: () =>
-      apiClient.get<{
-        settings: BillingSettings;
-        seller: SellerSnapshot;
-        /** What the next document this financial year would be numbered. */
-        nextNumbers?: Record<BillingDocType, string>;
-        canEdit: boolean;
-        canManage: boolean;
-      }>(API.BILLING_SETTINGS, "Could not load billing settings"),
+    queryFn: () => apiClient.get<BillingSettingsResponse>(API.BILLING_SETTINGS, "Could not load billing settings"),
   });
 }
 
@@ -254,6 +264,30 @@ export function useCreateCatalogueItem() {
       toast.success("Item added to Products & Services");
     },
     onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+export function useSetNextNumber() {
+  const invalidate = useInvalidateBilling();
+  return useAppMutation({
+    mutationFn: (input: { docType: SeriesDocType; prefixId: string; nextNumber: number }) =>
+      apiClient.put<{ number: string }>(API.BILLING_SERIES, input, "Could not set the next number"),
+    onSuccess: (data) => {
+      invalidate();
+      toast.success(`The next number is ${data.number}`);
+    },
+    // No toast on error: the row shows it inline.
+  });
+}
+
+export type GstAnswer = { registered: true; gstin: string } | { registered: false };
+
+export function useGstAnswer() {
+  const invalidate = useInvalidateBilling();
+  return useAppMutation({
+    mutationFn: (answer: GstAnswer) => apiClient.post(API.BILLING_GST_ANSWER, answer, "Could not save your answer"),
+    onSuccess: () => invalidate(),
+    // No toast on error: the question card shows it inline.
   });
 }
 

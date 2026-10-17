@@ -49,6 +49,7 @@ vi.mock("@/lib/auth", () => ({ getServerUser: vi.fn(), getUserContext: vi.fn() }
 import { GET, PUT } from "@/app/api/billing/documents/[id]/route";
 import { getServerUser, getUserContext } from "@/lib/auth";
 import { createDocument } from "@/lib/billing/server";
+import { GST_UNANSWERED_MESSAGE } from "@/lib/billing/registrations";
 import { createMockRequest } from "./helpers/request";
 
 const DOC_ID = "00000000-0000-4000-8000-0000000000d1";
@@ -86,13 +87,20 @@ const body = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-/** What a save reads before its transaction: settings, customer, company profile, org. */
-function queueGather(billing: Record<string, unknown>) {
+/** A seller registered under GST in Karnataka. */
+const REGISTERED = { gstNumber: "29AAAAA0000A1Z5" };
+
+/**
+ * What a save reads before its transaction: settings, customer, company
+ * profile, org and GST registrations.
+ */
+function queueGather(billing: Record<string, unknown>, profile: Record<string, unknown> | null = REGISTERED) {
   fake.queue.push(
     [{ settings: { billing } }],
     [{ id: CUSTOMER_ID, customerName: "Buyer", companyName: null, gstin: null, removedAt: null }],
-    [],
-    [{ name: "New Name" }]
+    profile ? [profile] : [],
+    [{ name: "New Name" }],
+    []
   );
 }
 
@@ -134,12 +142,24 @@ describe("PUT /api/billing/documents/[id]", () => {
     signedIn("member");
     // Today the seller is in Maharashtra (27); the invoice keeps Karnataka (29).
     queueGather({ stateCode: "27" });
-    fake.queue.push([issued], [{ paidOn: null }]);
+    fake.queue.push([issued], [], [{ paidOn: null }]);
     const res = await put(body({ customNumber: null }));
     expect(res.status).toBe(200);
     const set = fake.calls.find((c) => c.op === "set")?.args[0] as Record<string, unknown>;
     expect(set.seller).toMatchObject({ name: "Old Name", stateCode: "29" });
     expect(set).toMatchObject({ isInterstate: false, cgstTotal: "90.00", igstTotal: "0.00" });
+  });
+
+  it("refuses to edit an issued invoice that has a note issued against it", async () => {
+    signedIn("member");
+    queueGather({ stateCode: "29" });
+    fake.queue.push([issued], [{ id: "cn-1", docType: "credit_note", total: "100.00" }]);
+    const res = await put(body({ customNumber: null }));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "OLD INV#1 has credit or debit notes against it, so it cannot be edited. Adjust it with another note."
+    );
+    expect(fake.calls.some((c) => c.op === "set")).toBe(false);
   });
 
   it("refuses a new place of supply on an issued invoice, which would change its tax", async () => {
@@ -158,7 +178,7 @@ describe("PUT /api/billing/documents/[id]", () => {
     // (29, the place of supply) would make it CGST + SGST.
     const legacy = { ...issued, isInterstate: true, seller: { name: "Old Name", gstin: null, signatureUrl: null } };
     queueGather({ stateCode: "29" });
-    fake.queue.push([legacy], [{ paidOn: null }]);
+    fake.queue.push([legacy], [], [{ paidOn: null }]);
     const res = await put(body({ customNumber: null }));
     expect(res.status).toBe(200);
     const set = fake.calls.find((c) => c.op === "set")?.args[0] as Record<string, unknown>;
@@ -169,16 +189,51 @@ describe("PUT /api/billing/documents/[id]", () => {
   it("will not issue a draft while the seller's GST state is unknown, but saves it as a draft", async () => {
     signedIn("member");
     const draft = { ...issued, status: "draft", number: "DRAFT-ABCD1234" };
-    queueGather({});
+    // A GSTIN whose first two digits are no state.
+    const noState = { gstNumber: "00AAAAA0000A1Z5" };
+    queueGather({}, noState);
     fake.queue.push([draft]);
     const res = await put(body());
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toMatch(/GST state is not set/);
 
     fake.calls.length = 0;
-    queueGather({});
+    queueGather({}, noState);
     fake.queue.push([draft]);
     expect((await put(body({ draft: true }))).status).toBe(200);
+  });
+
+  it("will not issue until the seller says whether they have a GSTIN, but saves it as a draft", async () => {
+    signedIn("member");
+    const draft = { ...issued, status: "draft", number: "DRAFT-ABCD1234" };
+    queueGather({ stateCode: "29" }, null);
+    fake.queue.push([draft]);
+    const res = await put(body());
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe(GST_UNANSWERED_MESSAGE);
+
+    fake.calls.length = 0;
+    queueGather({ stateCode: "29" }, null);
+    fake.queue.push([draft]);
+    expect((await put(body({ draft: true }))).status).toBe(200);
+  });
+
+  it("saves an unregistered seller's draft as a bill of supply with no tax", async () => {
+    signedIn("member");
+    const draft = { ...issued, status: "draft", number: "DRAFT-ABCD1234" };
+    queueGather({ stateCode: "29" }, { gstNumber: null, companyFeatures: { enableGst: "false" } });
+    fake.queue.push([draft]);
+    const res = await put(body({ draft: true, supplyType: "tax_invoice" }));
+    expect(res.status).toBe(200);
+    const set = fake.calls.find((c) => c.op === "set")?.args[0] as Record<string, unknown>;
+    expect(set).toMatchObject({
+      supplyType: "bill_of_supply",
+      taxTotal: "0.00",
+      cgstTotal: "0.00",
+      sgstTotal: "0.00",
+      igstTotal: "0.00",
+      total: "1000.00",
+    });
   });
 });
 
@@ -189,7 +244,7 @@ describe("converting a quotation", () => {
   it("claims only the copy that was read, and stops if it was saved since", async () => {
     queueGather({ stateCode: "29" });
     fake.queue.push([]); // the claim matches no row: changed, or converted already
-    await expect(createDocument(ctx, "invoice", body(), { id: DOC_ID, readAt })).rejects.toThrow(
+    await expect(createDocument(ctx, "invoice", body(), { source: { id: DOC_ID, readAt } })).rejects.toThrow(
       "This quotation was changed or converted while it was being converted"
     );
     // The claim's WHERE names the version read (a drizzle SQL tree, so walk

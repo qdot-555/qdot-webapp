@@ -3,32 +3,45 @@ import {
   billingError,
   billingFailure,
   loadBillingSettings,
-  peekNumber,
+  loadCompany,
+  pickRegistration,
   requireBillingContext,
   saveBillingSettings,
   sellerSnapshot,
 } from "@/lib/billing/server";
-import { billingSettingsSchema } from "@/lib/billing/settings";
+import { seriesSummaries } from "@/lib/billing/series-server";
+import { billingSettingsInputSchema, prefixForRegistration, type BillingSettings } from "@/lib/billing/settings";
 import { currentIndianFyKey } from "@/lib/fy/indian";
 
-/** GET /api/billing/settings — the settings, and the company details a document will print. */
+/**
+ * GET /api/billing/settings — the settings, the company details a document will
+ * print, its GST registrations, and the next number in every series.
+ */
 export async function GET() {
   const { ctx, response } = await requireBillingContext();
   if (!ctx) return response;
 
   try {
-    const settings = await loadBillingSettings(ctx.orgId);
+    const [settings, company] = await Promise.all([loadBillingSettings(ctx.orgId), loadCompany(ctx.orgId)]);
     const fy = currentIndianFyKey();
-    const [seller, invoice, quotation] = await Promise.all([
-      sellerSnapshot(ctx.orgId, settings),
-      peekNumber(ctx.orgId, "invoice", fy, settings),
-      peekNumber(ctx.orgId, "quotation", fy, settings),
-    ]);
+    const series = await seriesSummaries(ctx.orgId, settings, company.registrations, fy);
+    const primaryNext = (docType: string) =>
+      series.find((s) => s.docType === docType && s.registrationId === null && s.isDefault)?.number;
     return NextResponse.json({
       ok: true,
       settings,
-      seller,
-      nextNumbers: { invoice, quotation },
+      seller: sellerSnapshot(company, settings, pickRegistration(company, null)),
+      registrations: company.registrations,
+      gstStatus: company.gstStatus,
+      reverseChargeAllowed: company.reverseChargeAllowed,
+      fy,
+      series,
+      nextNumbers: {
+        invoice: primaryNext("invoice"),
+        quotation: primaryNext("quotation"),
+        credit_note: primaryNext("credit_note"),
+        debit_note: primaryNext("debit_note"),
+      },
       canEdit: ctx.canEdit,
       canManage: ctx.canManage,
     });
@@ -43,15 +56,30 @@ export async function PUT(req: NextRequest) {
   if (!ctx) return response;
   if (!ctx.canManage) return billingError("Only owners and admins can change billing settings.", 403);
 
-  const parsed = billingSettingsSchema.safeParse(await req.json().catch(() => null));
+  const parsed = billingSettingsInputSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return billingError(parsed.error.issues[0]?.message ?? "Invalid settings", 400);
   }
 
   try {
-    const saved = await saveBillingSettings(ctx.orgId, parsed.data);
+    const company = await loadCompany(ctx.orgId);
+    const known = new Set(company.registrations.map((r) => r.id).filter(Boolean));
+    const input = parsed.data as BillingSettings;
+    for (const list of Object.values(input.prefixes)) {
+      for (const p of list) {
+        if (p.registrationId && !known.has(p.registrationId)) {
+          return billingError(`${p.value} is set for a GSTIN that is no longer an active registration.`, 400);
+        }
+      }
+    }
+    // The single invoice prefix older readers use stays the primary default.
+    const settings: BillingSettings = {
+      ...input,
+      invoicePrefix: prefixForRegistration(input, "invoice", null)?.value ?? input.invoicePrefix,
+    };
+    const saved = await saveBillingSettings(ctx.orgId, settings);
     if (!saved) return billingError("Organization not found.", 404);
-    return NextResponse.json({ ok: true, settings: parsed.data });
+    return NextResponse.json({ ok: true, settings });
   } catch (e) {
     return billingFailure(e, "save billing settings");
   }

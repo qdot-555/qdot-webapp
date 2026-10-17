@@ -5,12 +5,16 @@ import { db } from "@/data/store";
 import { billingDocuments } from "@/db/schema";
 import {
   billingError,
+  BillingInputError,
   billingFailure,
   finalizeDraft,
   isUuid,
   findDocumentRow,
   requireBillingContext,
 } from "@/lib/billing/server";
+import { creditRoom } from "@/lib/billing/notes";
+import { hasIssuedNotes, refreshNetAdjustment } from "@/lib/billing/notes-server";
+import { isNote, type BillingDocType } from "@/lib/billing/types";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -19,9 +23,11 @@ const actionSchema = z.object({ action: z.enum(["cancel", "decline", "reopen", "
 /**
  * POST /api/billing/documents/[id]/actions  { action }
  *
- * - cancel: owners and admins; an invoice must have no payments left on it.
- *   The number stays used, so the sequence has no silent gaps. An invoice
- *   converted from a quotation sets that quotation back to open.
+ * - cancel: owners and admins; an invoice must have no payments and no
+ *   issued credit or debit notes left on it. The number stays used, so the
+ *   sequence has no silent gaps. An invoice converted from a quotation sets
+ *   that quotation back to open. Cancelling a note gives its invoice back the
+ *   value the note moved.
  * - decline / reopen: quotations only, anyone who can edit.
  * - issue: give a draft its number. discard: delete a draft, which has no
  *   number to leave a gap with.
@@ -44,7 +50,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       if (!ctx.canEdit) return billingError("Viewers cannot change documents.", 403);
       if (action === "issue") {
         const number = await finalizeDraft(ctx, id);
-        return NextResponse.json({ ok: true, status: doc.docType === "invoice" ? "active" : "open", number });
+        return NextResponse.json({ ok: true, status: doc.docType === "quotation" ? "open" : "active", number });
       }
       const removed = await db
         .delete(billingDocuments)
@@ -67,8 +73,11 @@ export async function POST(req: NextRequest, context: RouteContext) {
       if (doc.docType === "invoice" && Number(doc.amountPaid) > 0) {
         return billingError("Delete the payments on this invoice before cancelling it.", 400);
       }
+      if (doc.docType === "invoice" && (await hasIssuedNotes(db, id))) {
+        return billingError("Cancel the credit and debit notes on this invoice before cancelling it.", 400);
+      }
       next = "cancelled";
-      from = doc.docType === "invoice" ? ["active"] : ["open", "declined"];
+      from = doc.docType === "quotation" ? ["open", "declined"] : ["active"];
     } else {
       if (!ctx.canEdit) return billingError("Viewers cannot change documents.", 403);
       if (doc.docType !== "quotation") return billingError("Only quotations can be declined or reopened.", 400);
@@ -102,6 +111,29 @@ export async function POST(req: NextRequest, context: RouteContext) {
         })
         .where(and(...conditions))
         .returning({ id: billingDocuments.id });
+      // Seen again under the row lock: a note issued since the check above wins.
+      if (rows.length > 0 && action === "cancel" && doc.docType === "invoice" && (await hasIssuedNotes(tx, id))) {
+        throw new BillingInputError("Cancel the credit and debit notes on this invoice before cancelling it.");
+      }
+      const adjusted = isNote(doc.docType as BillingDocType) ? doc.adjustsDocumentId : null;
+      if (rows.length > 0 && adjusted) {
+        const [invoice] = await tx
+          .select({ total: billingDocuments.total, number: billingDocuments.number })
+          .from(billingDocuments)
+          .where(eq(billingDocuments.id, adjusted))
+          .for("update")
+          .limit(1);
+        const others = await tx
+          .select({ docType: billingDocuments.docType, total: billingDocuments.total })
+          .from(billingDocuments)
+          .where(and(eq(billingDocuments.adjustsDocumentId, adjusted), eq(billingDocuments.status, "active")));
+        if (invoice && creditRoom(invoice.total, others) < 0) {
+          throw new BillingInputError(
+            `Without this debit note, the credit notes on ${invoice.number} come to more than the invoice. Cancel a credit note first.`
+          );
+        }
+        await refreshNetAdjustment(tx, adjusted);
+      }
       if (rows.length > 0 && releasesQuotation && doc.sourceDocumentId) {
         await tx
           .update(billingDocuments)

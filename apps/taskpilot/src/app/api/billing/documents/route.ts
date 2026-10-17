@@ -12,15 +12,16 @@ import {
   toSummary,
 } from "@/lib/billing/server";
 import { billingDocumentInputSchema, isIsoDate } from "@/lib/billing/validation";
-import { todayIst } from "@/lib/billing/types";
+import { DOC_TYPE_LABEL, todayIst, type BillingDocType } from "@/lib/billing/types";
 
 /**
  * GET /api/billing/documents
  *
  * Query parameters:
- * - type: "invoice" (default) | "quotation"
+ * - type: "invoice" (default) | "quotation" | "credit_note" | "debit_note"
  * - status: for invoices "paid" | "partial" | "unpaid" | "overdue" | "cancelled" | "draft";
- *   for quotations "open" | "converted" | "declined" | "cancelled" | "draft".
+ *   for quotations "open" | "converted" | "declined" | "cancelled" | "draft";
+ *   for credit and debit notes "active" | "cancelled" | "draft".
  *   Without one, everything but drafts.
  * - q: number, customer name, phone or GSTIN
  * - from, to: issue date range (YYYY-MM-DD)
@@ -36,7 +37,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const params = new URL(req.url).searchParams;
-    const type = params.get("type") === "quotation" ? "quotation" : "invoice";
+    const type = docTypeParam(params.get("type"));
     const status = params.get("status");
     const q = params.get("q")?.trim();
     const from = params.get("from");
@@ -65,6 +66,7 @@ export async function GET(req: NextRequest) {
     }
 
     const today = todayIst();
+    const payable = sql`(${billingDocuments.total} + ${billingDocuments.netAdjustment})`;
     // Before the status narrows them: the tab counts are over the same set.
     const shared = [...conditions];
 
@@ -73,23 +75,23 @@ export async function GET(req: NextRequest) {
     } else if (status === "draft") {
       conditions.push(eq(billingDocuments.status, "draft"));
     } else {
-      if (type === "quotation") {
+      if (type !== "invoice") {
         conditions.push(eq(billingDocuments.status, status));
       } else if (status === "cancelled") {
         conditions.push(eq(billingDocuments.status, "cancelled"));
       } else {
         conditions.push(eq(billingDocuments.status, "active"));
         if (status === "paid") {
-          conditions.push(sql`${billingDocuments.amountPaid} >= ${billingDocuments.total}`);
+          conditions.push(sql`${billingDocuments.amountPaid} >= ${payable}`);
         } else if (status === "partial") {
           conditions.push(
-            sql`${billingDocuments.amountPaid} > 0 AND ${billingDocuments.amountPaid} < ${billingDocuments.total}`
+            sql`${billingDocuments.amountPaid} > 0 AND ${billingDocuments.amountPaid} < ${payable}`
           );
         } else if (status === "unpaid") {
-          conditions.push(sql`${billingDocuments.amountPaid} < ${billingDocuments.total}`);
+          conditions.push(sql`${billingDocuments.amountPaid} < ${payable}`);
         } else if (status === "overdue") {
           conditions.push(
-            sql`${billingDocuments.amountPaid} < ${billingDocuments.total} AND ${billingDocuments.dueDate} < ${today}`
+            sql`${billingDocuments.amountPaid} < ${payable} AND ${billingDocuments.dueDate} < ${today}`
           );
         }
       }
@@ -108,10 +110,11 @@ export async function GET(req: NextRequest) {
         all: sql<number>`COUNT(*) FILTER (WHERE ${d.status} <> 'draft')`,
         draft: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'draft')`,
         cancelled: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'cancelled')`,
-        paid: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} >= ${d.total})`,
-        partial: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} > 0 AND ${d.amountPaid} < ${d.total})`,
-        unpaid: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} < ${d.total})`,
-        overdue: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} < ${d.total} AND ${d.dueDate} < ${today})`,
+        active: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active')`,
+        paid: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} >= ${payable})`,
+        partial: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} > 0 AND ${d.amountPaid} < ${payable})`,
+        unpaid: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} < ${payable})`,
+        overdue: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} < ${payable} AND ${d.dueDate} < ${today})`,
         open: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'open')`,
         converted: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'converted')`,
         declined: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'declined')`,
@@ -141,13 +144,17 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** POST /api/billing/documents?type=invoice|quotation */
+function docTypeParam(value: string | null): BillingDocType {
+  return value === "quotation" || value === "credit_note" || value === "debit_note" ? value : "invoice";
+}
+
+/** POST /api/billing/documents?type=invoice|quotation|credit_note|debit_note */
 export async function POST(req: NextRequest) {
   const { ctx, response } = await requireBillingContext();
   if (!ctx) return response;
   if (!ctx.canEdit) return billingError("Viewers cannot create documents.", 403);
 
-  const type = new URL(req.url).searchParams.get("type") === "quotation" ? "quotation" : "invoice";
+  const type = docTypeParam(new URL(req.url).searchParams.get("type"));
   const body = await req.json().catch(() => null);
   const parsed = billingDocumentInputSchema.safeParse(body);
   if (!parsed.success) {
@@ -158,6 +165,6 @@ export async function POST(req: NextRequest) {
     const id = await createDocument(ctx, type, parsed.data);
     return NextResponse.json({ ok: true, id }, { status: 201 });
   } catch (e) {
-    return billingFailure(e, `create the ${type}`);
+    return billingFailure(e, `create the ${DOC_TYPE_LABEL[type].toLowerCase()}`);
   }
 }

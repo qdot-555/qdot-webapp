@@ -10,31 +10,37 @@ import {
   billingDocumentLines,
   billingDocuments,
   billingPayments,
-  companyProfiles,
-  customers,
   organizations,
 } from "@/db/schema";
 import { getServerUser, getUserContext } from "@/lib/auth";
 import { canEditBilling, canManageBilling, type OrgMembershipRole } from "@/lib/auth/roles";
-import { computeDocument, keptRoundOff, toPaise } from "./calc";
-import { stateCodeFromGstin } from "./gst-states";
+import { keptRoundOff, toPaise } from "./calc";
+import { readCustomFieldValues } from "./custom-fields";
 import {
   BillingInputError,
   BillingPermissionError,
   claimCustomNumber,
   fyOf,
   numberFor,
+  seriesFor,
+  type Series,
   type Tx,
 } from "./numbering";
-import { findDocumentRow, loadBillingSettings, loadDocument, type DocumentRow } from "./read";
-import { BILLING_SETTINGS_KEY, type BillingSettings } from "./settings";
+import { customerSnapshot, loadCompany, pickRegistration, sellerSnapshot, type CompanyContext } from "./company";
+import { draftCustomer, keptCustomer, keptSeller, requireCustomer } from "./kept";
+import { inputFromDocument } from "./document-input";
+import { prepare, type Kept } from "./prepare";
+import { checkCreditCap, hasIssuedNotes, noteBasis, refreshNetAdjustment } from "./notes-server";
+import { findDocumentRow, loadBillingSettings, loadDocument } from "./read";
+import type { BillingRegistration } from "./registrations";
+import { BILLING_SETTINGS_KEY, resolveInvoiceTemplate, type BillingSettings } from "./settings";
+import type { SupplyType } from "./supply";
 import {
   DRAFT_NUMBER_PREFIX,
+  isNote,
   todayIst,
   type BillingDocType,
-  type BillingDocument,
   type PartySnapshot,
-  type SellerSnapshot,
 } from "./types";
 import type { BillingDocumentInput } from "./validation";
 
@@ -48,6 +54,9 @@ export interface BillingContext {
 }
 
 export { BillingInputError, BillingPermissionError, peekNumber } from "./numbering";
+export { loadCompany, pickRegistration, sellerSnapshot, type CompanyContext } from "./company";
+export { inputFromDocument } from "./document-input";
+export { NO_SELLER_STATE_MESSAGE } from "./prepare";
 export {
   documentSignature,
   findDocumentRow,
@@ -118,187 +127,19 @@ export async function saveBillingSettings(orgId: string, billing: BillingSetting
   return updated.length > 0;
 }
 
-// --- Parties ------------------------------------------------------------------
-
-/** The company profile as it should print on a document today. */
-export async function sellerSnapshot(
-  orgId: string,
-  settings: BillingSettings
-): Promise<SellerSnapshot> {
-  const [profile] = await db
-    .select()
-    .from(companyProfiles)
-    .where(eq(companyProfiles.orgId, orgId))
-    .limit(1);
-  const [org] = await db
-    .select({ name: organizations.name })
-    .from(organizations)
-    .where(eq(organizations.id, orgId))
-    .limit(1);
-
-  const gstin = profile?.gstNumber?.trim().toUpperCase() || null;
-  const hasBank = Object.values(settings.bank).some((v) => v.trim() !== "");
-
-  return {
-    name: profile?.companyName || org?.name || "",
-    gstin,
-    pan: profile?.panNumber || null,
-    address: profile?.billingAddress || profile?.address || null,
-    phone: profile?.companyPhone || null,
-    email: profile?.companyEmail || null,
-    logoUrl: profile?.logoUrl || null,
-    stateCode: settings.stateCode || stateCodeFromGstin(gstin),
-    bank: hasBank ? settings.bank : null,
-    // Kept with the rest, so a reprint shows the signature it was issued with.
-    signatureUrl: settings.signatureUrl || null,
-  };
-}
-
-/** The customer, from this workspace only, as it should print on a document. */
-async function customerSnapshot(
-  workspaceId: string,
-  customerId: string
-): Promise<PartySnapshot | null> {
-  const [c] = await db
-    .select()
-    .from(customers)
-    .where(and(eq(customers.id, customerId), eq(customers.workspaceId, workspaceId)))
-    .limit(1);
-  if (!c || c.removedAt) return null;
-
-  const gstin = c.gstin?.trim().toUpperCase() || null;
-  return {
-    name: c.companyName || c.customerName,
-    contactName: c.companyName ? c.customerName : null,
-    gstin,
-    address: c.companyAddress,
-    phone: c.companyPhone || c.phoneNumber,
-    email: c.email,
-    stateCode: stateCodeFromGstin(gstin),
-  };
-}
-
 // --- Saving -------------------------------------------------------------------
 
 /**
  * What a save reads before it starts: the settings, the customer, and the
- * seller as of today. The customer is null when it is gone from the workspace;
- * an issued document that keeps its own snapshot does not need it.
+ * company as of today. The customer is null when none is picked or it is gone
+ * from the workspace; an issued document that keeps its own snapshot does not
+ * need it.
  */
 async function gather(ctx: BillingContext, input: BillingDocumentInput) {
   const settings = await loadBillingSettings(ctx.orgId);
-  const customer = await customerSnapshot(ctx.workspaceId, input.customerId);
-  const seller = await sellerSnapshot(ctx.orgId, settings);
-  return { settings, customer, seller };
-}
-
-
-function requireCustomer(customer: PartySnapshot | null): PartySnapshot {
-  if (!customer) throw new BillingInputError("That customer was not found in this workspace.");
-  return customer;
-}
-
-export const NO_SELLER_STATE_MESSAGE =
-  "Your GST state is not set, so it is not known whether CGST + SGST or IGST applies. " +
-  "Add your GSTIN in the organization profile or pick your GST state in billing settings. " +
-  "You can still save this as a draft.";
-
-/**
- * The seller an issued document keeps: the snapshot taken when it was issued,
- * not today's company profile. One saved before the state was recorded takes
- * it from its own GSTIN, never from today's settings: the tax split it was
- * issued with is kept anyway (see `prepare`).
- */
-export function keptSeller(doc: DocumentRow): SellerSnapshot {
-  const stored = (doc.seller ?? {}) as SellerSnapshot;
-  return { ...stored, stateCode: stored.stateCode || stateCodeFromGstin(stored.gstin) || null };
-}
-
-/**
- * The customer an issued document keeps: the snapshot taken when it was
- * issued, so a later change to the customer (or their removal) does not alter
- * an invoice already sent. Picking a different customer takes theirs as of now.
- */
-export function keptCustomer(doc: DocumentRow, input: BillingDocumentInput, today: PartySnapshot | null): PartySnapshot {
-  if (doc.customer && doc.customerId === input.customerId) return doc.customer as PartySnapshot;
-  return requireCustomer(today);
-}
-
-/**
- * Everything but the ids: the snapshots, the place of supply and the totals,
- * worked out here from the input so the browser's arithmetic is never trusted.
- *
- * `issued` is whether the document is (or is becoming) more than a draft. Such
- * a document needs the seller's state: without it, CGST + SGST would be charged
- * on every sale, interstate ones included. `keptInterstate` is the split an
- * already issued document has, which an edit keeps rather than works out again.
- */
-function prepare(
-  input: BillingDocumentInput,
-  settings: BillingSettings,
-  parties: { customer: PartySnapshot; seller: SellerSnapshot },
-  roundOff: boolean,
-  issued: boolean,
-  keptInterstate?: boolean
-) {
-  const { customer, seller } = parties;
-  if (issued && keptInterstate === undefined && !seller.stateCode) throw new BillingInputError(NO_SELLER_STATE_MESSAGE);
-  const isInterstate = keptInterstate ?? (!!seller.stateCode && seller.stateCode !== input.placeOfSupply);
-  const computed = computeDocument(input.lines, {
-    interstate: isInterstate,
-    roundOff,
-    charges: input.charges,
-    extraDiscount: input.extraDiscount,
-  });
-  if (computed.tooLarge) {
-    throw new BillingInputError("That total is too large to save. Check the quantities and prices.");
-  }
-  if (computed.discountTooLarge) {
-    throw new BillingInputError("The extra discount is more than the taxable value of the bill.");
-  }
-  const transport =
-    input.transport && Object.values(input.transport).some((v) => v) ? input.transport : null;
-
-  const lines = input.lines.map((l, i) => ({
-    position: i,
-    itemId: l.itemId || null,
-    name: l.name,
-    description: l.description,
-    hsn: l.hsn || null,
-    unit: l.unit,
-    quantity: l.quantity,
-    unitPrice: l.unitPrice,
-    priceIncludesTax: l.priceIncludesTax,
-    discountPercent: l.discountPercent,
-    taxRate: l.taxRate,
-    discountAmount: computed.lines[i].discountAmount,
-    // After the line's share of the extra discount.
-    taxableValue: computed.lines[i].taxableValue,
-    cgst: computed.lines[i].cgst,
-    sgst: computed.lines[i].sgst,
-    igst: computed.lines[i].igst,
-    total: computed.lines[i].total,
-  }));
-
-  return {
-    settings,
-    lines,
-    values: {
-      issueDate: input.issueDate,
-      dueDate: input.dueDate ?? null,
-      customerId: input.customerId,
-      customer,
-      seller,
-      placeOfSupply: input.placeOfSupply,
-      isInterstate,
-      reference: input.reference,
-      notes: input.notes,
-      terms: input.terms,
-      charges: computed.charges,
-      transport,
-      ...computed.totals,
-    },
-  };
+  const customer = input.customerId ? await customerSnapshot(ctx.workspaceId, input.customerId) : null;
+  const company = await loadCompany(ctx.orgId);
+  return { settings, customer, company };
 }
 
 /** The placeholder number a draft is saved under; unique, and never printed as final. */
@@ -307,7 +148,12 @@ function draftNumber() {
 }
 
 function issuedStatus(docType: BillingDocType) {
-  return docType === "invoice" ? "active" : "open";
+  return docType === "quotation" ? "open" : "active";
+}
+
+/** The template an issued document keeps; quotations print the Classic layout as they always have. */
+function templateAtIssue(docType: BillingDocType, settings: BillingSettings) {
+  return docType === "quotation" ? null : resolveInvoiceTemplate(settings);
 }
 
 /** Checks on a payment made as the invoice is saved, against the computed total. */
@@ -328,26 +174,66 @@ function checkOpeningPayment(
   return payment;
 }
 
+function seriesOf(
+  docType: BillingDocType,
+  settings: BillingSettings,
+  registration: BillingRegistration | null,
+  choice: { prefixId?: string | null; suffixId?: string | null }
+): Series {
+  return seriesFor(docType, settings, { id: registration?.id ?? null, label: registration?.label ?? "" }, choice);
+}
+
+// --- Create, issue, edit -------------------------------------------------------------
+
+export interface CreateOptions {
+  /** The quotation this converts, as it was when its lines were read. */
+  source?: { id: string; readAt: Date } | null;
+  /** A buyer with no customer record, such as a shop order's delivery name and address. */
+  buyer?: PartySnapshot;
+  /** The shop order this draft is opened from. */
+  sourceOrder?: { id: string; total: string };
+  /** Inside a transaction the caller already holds. */
+  tx?: Tx;
+}
+
 export async function createDocument(
   ctx: BillingContext,
   docType: BillingDocType,
   input: BillingDocumentInput,
-  /** The quotation this converts, as it was when its lines were read. */
-  source: { id: string; readAt: Date } | null = null
+  options: CreateOptions = {}
 ): Promise<string> {
+  const { source = null } = options;
   const gathered = await gather(ctx, input);
+  const { settings, company } = gathered;
   const fy = fyOf(input.issueDate);
   const draft = !!input.draft && !source;
-  const prepared = prepare(
+  const note = isNote(docType);
+  const basis = note ? await noteBasis(db, ctx, input.adjustsDocumentId) : null;
+  if (basis && input.issueDate < basis.invoice.issueDate) {
+    throw new BillingInputError("A note cannot be dated before the invoice it adjusts.");
+  }
+  const registration = pickRegistration(company, basis ? basis.registrationId : input.gstRegistrationId);
+  const customer = basis
+    ? basis.customer
+    : gathered.customer ?? options.buyer ?? (input.customerId ? requireCustomer(null) : null);
+  if (!customer) throw new BillingInputError("Pick a customer.");
+  const prepared = prepare({
+    docType,
     input,
-    gathered.settings,
-    { customer: requireCustomer(gathered.customer), seller: gathered.seller },
-    gathered.settings.roundOff,
-    !draft
-  );
+    settings,
+    customer,
+    seller: basis ? basis.seller : sellerSnapshot(company, settings, registration),
+    roundOff: basis ? keptRoundOff(basis.invoice, settings.roundOff) : settings.roundOff,
+    issued: !draft,
+    issuingNow: !draft,
+    company,
+    registration,
+    follows: basis?.follows,
+  });
   const payment = checkOpeningPayment(docType, input, prepared.values.total);
+  const series = draft ? null : seriesOf(docType, settings, registration, input);
 
-  return db.transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     if (source) {
       // Claim the quotation first, so two people converting it at once cannot
       // both get an invoice out of it. Only the copy that was read: one saved
@@ -373,11 +259,15 @@ export async function createDocument(
         );
       }
     }
+    if (basis && !draft) {
+      // Locked so a cancel or another note on the invoice waits for this one.
+      const locked = await noteBasis(tx, ctx, basis.invoice.id, true);
+      if (docType === "credit_note") await checkCreditCap(tx, locked.invoice, prepared.values.total, null);
+    }
 
     // A draft takes no number, so abandoning one leaves no gap in the series.
-    const { number, sequence } = draft
-      ? { number: draftNumber(), sequence: 0 }
-      : await numberFor(tx, ctx, docType, fy, prepared.settings, input.customNumber);
+    const { number, sequence } =
+      draft || !series ? { number: draftNumber(), sequence: 0 } : await numberFor(tx, ctx, series, fy, input.customNumber);
     const [doc] = await tx
       .insert(billingDocuments)
       .values({
@@ -389,6 +279,12 @@ export async function createDocument(
         fy,
         sequence,
         sourceDocumentId: source?.id ?? null,
+        adjustsDocumentId: basis?.invoice.id ?? null,
+        prefixId: input.prefixId ?? series?.prefixId ?? null,
+        suffixId: input.suffixId ?? series?.suffixId ?? null,
+        template: draft ? null : templateAtIssue(docType, settings),
+        sourceOrderId: options.sourceOrder?.id ?? null,
+        sourceOrderTotal: options.sourceOrder?.total ?? null,
         createdByUserId: ctx.userId,
         ...prepared.values,
       })
@@ -412,62 +308,10 @@ export async function createDocument(
       });
       await refreshAmountPaid(tx, doc.id);
     }
+    if (basis && !draft) await refreshNetAdjustment(tx, basis.invoice.id);
     return doc.id;
-  });
-}
-
-/**
- * Give a draft its number and make it a live document. The year comes from the
- * date it carries now, since that is the date it is issued with.
- */
-async function issueDraft(
-  tx: Tx,
-  ctx: BillingContext,
-  doc: DocumentRow,
-  issueDate: string,
-  settings: BillingSettings,
-  customNumber: string | null = null
-) {
-  const fy = fyOf(issueDate);
-  const docType = doc.docType as BillingDocType;
-  const { number, sequence } = await numberFor(tx, ctx, docType, fy, settings, customNumber, doc.id);
-  await tx
-    .update(billingDocuments)
-    .set({ status: issuedStatus(docType), number, fy, sequence, updatedAt: new Date(), updatedByUserId: ctx.userId })
-    .where(eq(billingDocuments.id, doc.id));
-  return number;
-}
-
-/** A saved document as input again, to save it anew (issuing a draft, converting a quotation). */
-export function inputFromDocument(doc: BillingDocument): BillingDocumentInput {
-  if (!doc.customerId || !doc.placeOfSupply) {
-    throw new BillingInputError(`${doc.number} has no customer. Edit it first.`);
-  }
-  return {
-    customerId: doc.customerId,
-    issueDate: doc.issueDate,
-    dueDate: doc.dueDate,
-    placeOfSupply: doc.placeOfSupply,
-    reference: doc.reference,
-    notes: doc.notes,
-    terms: doc.terms,
-    lines: doc.lines.map((l) => ({
-      itemId: l.itemId,
-      name: l.name,
-      description: l.description,
-      hsn: l.hsn,
-      unit: l.unit,
-      quantity: l.quantity,
-      unitPrice: l.unitPrice,
-      priceIncludesTax: l.priceIncludesTax,
-      discountPercent: l.discountPercent,
-      taxRate: l.taxRate,
-    })),
-    charges: doc.charges.map((c) => ({ name: c.name, amount: c.amount, taxRate: String(Number(c.taxRate)) })),
-    extraDiscount: doc.extraDiscount,
-    transport: doc.transport,
-    customNumber: null,
   };
+  return options.tx ? run(options.tx) : db.transaction(run);
 }
 
 /**
@@ -510,6 +354,7 @@ async function saveDocument(
   { onlyDraft = false, readAt }: { onlyDraft?: boolean; readAt?: string } = {}
 ): Promise<string> {
   const gathered = await gather(ctx, input);
+  const { settings, company } = gathered;
 
   return db.transaction(async (tx) => {
     const [doc] = await tx
@@ -529,32 +374,75 @@ async function saveDocument(
     if (input.payment) {
       throw new BillingInputError("Record payments against a saved invoice from its page.");
     }
+    const docType = doc.docType as BillingDocType;
     const wasDraft = doc.status === "draft";
+    const issuingNow = wasDraft && !input.draft;
+    if (!wasDraft && docType === "invoice" && (await hasIssuedNotes(tx, id))) {
+      throw new BillingInputError(
+        `${doc.number} has credit or debit notes against it, so it cannot be edited. Adjust it with another note.`
+      );
+    }
     const renumbers = !wasDraft && !!input.customNumber && input.customNumber !== doc.number;
     if (renumbers && !ctx.canManage) {
       throw new BillingPermissionError("Only owners and admins can change the number of an issued document.");
     }
+    // A note follows its invoice, whatever the input says about the parties.
+    const basis = isNote(docType) ? await noteBasis(tx, ctx, doc.adjustsDocumentId, !(wasDraft && input.draft)) : null;
+    if (basis && input.issueDate < basis.invoice.issueDate) {
+      throw new BillingInputError("A note cannot be dated before the invoice it adjusts.");
+    }
+    const registration = wasDraft
+      ? pickRegistration(company, basis ? basis.registrationId : input.gstRegistrationId)
+      : company.registrations.find((r) => r.id === doc.gstRegistrationId) ?? null;
     // A draft is printed with the seller as it is today, and issuing one takes
     // that as its snapshot; an issued document keeps the one it was issued with.
     // The same goes for the customer and the round-off.
-    const seller = wasDraft ? gathered.seller : keptSeller(doc);
-    const customer = wasDraft ? requireCustomer(gathered.customer) : keptCustomer(doc, input, gathered.customer);
-    const roundOff = wasDraft ? gathered.settings.roundOff : keptRoundOff(doc, gathered.settings.roundOff);
+    const seller = basis ? basis.seller : wasDraft ? sellerSnapshot(company, settings, registration) : keptSeller(doc);
+    const customer = basis
+      ? basis.customer
+      : wasDraft
+        ? draftCustomer(doc, input, gathered.customer)
+        : keptCustomer(doc, input, gathered.customer);
+    const roundOff = wasDraft
+      ? basis
+        ? keptRoundOff(basis.invoice, settings.roundOff)
+        : settings.roundOff
+      : keptRoundOff(doc, settings.roundOff);
     // The place of supply decides CGST + SGST or IGST, so an issued document
     // keeps it, and the split it was issued with.
-    if (!wasDraft && input.placeOfSupply !== doc.placeOfSupply) {
+    if (!wasDraft && !basis && input.placeOfSupply !== doc.placeOfSupply) {
       throw new BillingInputError(
         `${doc.number} has been issued, so its place of supply can't change. Cancel it and issue a new one.`
       );
     }
-    const prepared = prepare(
+    let kept: Kept | undefined;
+    if (!wasDraft) {
+      const lineRows = await tx
+        .select({ customFields: billingDocumentLines.customFields })
+        .from(billingDocumentLines)
+        .where(eq(billingDocumentLines.documentId, id))
+        .orderBy(billingDocumentLines.position);
+      kept = {
+        isInterstate: doc.isInterstate,
+        supplyType: (doc.supplyType ?? "tax_invoice") as SupplyType,
+        customFields: readCustomFieldValues(doc.customFields),
+        lineFields: (Array.isArray(lineRows) ? lineRows : []).map((r) => readCustomFieldValues(r.customFields)),
+      };
+    }
+    const prepared = prepare({
+      docType,
       input,
-      gathered.settings,
-      { customer, seller },
+      settings,
+      customer,
+      seller,
       roundOff,
-      !(wasDraft && input.draft),
-      wasDraft ? undefined : doc.isInterstate
-    );
+      issued: !(wasDraft && input.draft),
+      issuingNow,
+      company,
+      registration,
+      kept,
+      follows: basis?.follows,
+    });
 
     // A draft has no number yet, so its date is free to move between years.
     if (!wasDraft && fyOf(input.issueDate) !== doc.fy) {
@@ -567,7 +455,7 @@ async function saveDocument(
         "The new total is less than what has already been paid. Remove a payment first."
       );
     }
-    if (doc.docType === "invoice") {
+    if (docType === "invoice") {
       const [first] = await tx
         .select({ paidOn: sql<string | null>`MIN(${billingPayments.paidOn})` })
         .from(billingPayments)
@@ -578,31 +466,58 @@ async function saveDocument(
         );
       }
     }
+    if (basis && docType === "credit_note" && !(wasDraft && input.draft)) {
+      await checkCreditCap(tx, basis.invoice, prepared.values.total, id);
+    }
 
+    const { gstRegistrationId: _reg, supplyType: _supply, ...issuedValues } = prepared.values;
     await tx
       .update(billingDocuments)
       .set({
-        ...prepared.values,
-        ...(wasDraft ? { fy: fyOf(input.issueDate) } : {}),
+        // An issued document keeps the registration and supply type it was issued under.
+        ...(wasDraft ? prepared.values : issuedValues),
+        ...(wasDraft
+          ? { fy: fyOf(input.issueDate), prefixId: input.prefixId ?? null, suffixId: input.suffixId ?? null }
+          : {}),
+        ...(issuingNow ? { template: templateAtIssue(docType, settings) } : {}),
         updatedAt: new Date(),
         updatedByUserId: ctx.userId,
       })
       .where(eq(billingDocuments.id, id));
     await tx.delete(billingDocumentLines).where(eq(billingDocumentLines.documentId, id));
     await tx.insert(billingDocumentLines).values(prepared.lines.map((l) => ({ ...l, documentId: id })));
-    if (wasDraft && !input.draft) {
-      return issueDraft(tx, ctx, doc, input.issueDate, prepared.settings, input.customNumber);
+    if (issuingNow) {
+      const fy = fyOf(input.issueDate);
+      const series = seriesOf(docType, settings, registration, input);
+      const { number, sequence } = await numberFor(tx, ctx, series, fy, input.customNumber, doc.id);
+      await tx
+        .update(billingDocuments)
+        .set({
+          status: issuedStatus(docType),
+          number,
+          fy,
+          sequence,
+          prefixId: series.prefixId,
+          suffixId: series.suffixId,
+          updatedAt: new Date(),
+          updatedByUserId: ctx.userId,
+        })
+        .where(eq(billingDocuments.id, doc.id));
+      if (basis) await refreshNetAdjustment(tx, basis.invoice.id);
+      return number;
     }
     if (renumbers && input.customNumber) {
       // The old number stays used, so the gap it leaves is visible rather than
       // handed out again.
-      const docType = doc.docType as BillingDocType;
-      const { number, sequence } = await claimCustomNumber(
-        tx, ctx, docType, doc.fy, prepared.settings, input.customNumber, doc.id
-      );
+      const series = docType === "quotation" ? seriesFor(docType, settings) : seriesOf(docType, settings, registration, {
+        prefixId: doc.prefixId,
+        suffixId: doc.suffixId,
+      });
+      const { number, sequence } = await claimCustomNumber(tx, ctx, series, doc.fy, input.customNumber, doc.id);
       await tx.update(billingDocuments).set({ number, sequence }).where(eq(billingDocuments.id, id));
       return number;
     }
+    if (basis && !wasDraft) await refreshNetAdjustment(tx, basis.invoice.id);
     return doc.number;
   });
 }

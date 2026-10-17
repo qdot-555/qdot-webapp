@@ -54,12 +54,27 @@ export function isGstStateCode(code: string | null | undefined): code is string 
   return !!code && BY_CODE.has(code);
 }
 
+/** "Karnataka" for "29", or null for an unknown code. */
+export function gstStateName(code: string | null | undefined): string | null {
+  return (code && BY_CODE.get(code)) || null;
+}
+
 /** "29-Karnataka", the way invoices print the place of supply. */
 export function gstStateLabel(code: string | null | undefined): string {
   if (!code) return "";
-  const name = BY_CODE.get(code);
+  const name = gstStateName(code);
   return name ? `${code}-${name}` : code;
 }
+
+const BY_NAME = new Map(GST_STATES.map((s) => [s.name.toLowerCase(), s.code]));
+
+/** The code for a state written out by name ("Karnataka" → "29"), or null. */
+export function stateCodeFromName(name: string | null | undefined): string | null {
+  return BY_NAME.get(name?.trim().toLowerCase() ?? "") ?? null;
+}
+
+/** A GSTIN's shape: state code, PAN, entity number, Z, check character. */
+export const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 /** The state a GSTIN was registered in, or null when it does not start with one. */
 export function stateCodeFromGstin(gstin: string | null | undefined): string | null {

@@ -14,6 +14,7 @@ export const metadata: Metadata = {
  * Printing a document prints only the document. The document view portals a
  * copy of the sheet to <body> as #billing-print-root; in print everything else
  * under <body> is taken out of the layout, so the sheet flows across pages.
+ * The portal adds its template's @page rule after this one, so it wins.
  */
 const PRINT_CSS = `
 #billing-print-root { display: none; }
@@ -23,8 +24,8 @@ const PRINT_CSS = `
   html, body { background: white !important; height: auto !important; overflow: visible !important; }
   #billing-print-root { display: block !important; }
   #billing-print-root .billing-sheet {
-    max-width: none; box-shadow: none !important; border: none !important;
-    border-radius: 0 !important; padding: 0 !important;
+    max-width: none !important; box-shadow: none !important; border: none !important;
+    border-radius: 0 !important; padding: 0 !important; overflow: visible !important;
     background: white !important; color: black !important;
   }
   #billing-print-root tr { break-inside: avoid; }
