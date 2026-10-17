@@ -16,8 +16,10 @@ import ShopClient from "@/app/marketplace/shop/ShopClient";
 import ProductClient from "@/app/marketplace/shop/[id]/ProductClient";
 import { resetShopFilters } from "@/app/marketplace/shop/filters-store";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
+import { installCatalogueServer, seedItems } from "./helpers/catalogue-server";
 
-const ITEMS_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
+
 
 /**
  * A service the way Urban Company lists one: how long it takes, whether someone
@@ -58,7 +60,7 @@ function record(overrides: Partial<GoodsServiceRecord> = {}): GoodsServiceRecord
 
 /** Put a catalogue in the store both the shop and the item page read from. */
 function seed(records: GoodsServiceRecord[]) {
-  window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records));
+  return seedItems(records);
 }
 
 function renderCard(overrides: Partial<GoodsServiceRecord> = {}) {
@@ -251,7 +253,7 @@ describe("service details, in the shop", () => {
   });
 
   it("shows how long it takes and where, on the card in the grid", async () => {
-    seed([record()]);
+    await seed([record()]);
     render(createElement(ShopClient));
 
     await waitFor(() => expect(screen.getByText("AC service")).toBeTruthy());
@@ -261,7 +263,7 @@ describe("service details, in the shop", () => {
   });
 
   it("does not promise delivery on something nobody delivers", async () => {
-    seed([record(), record({ id: "id-2", item: "Ceiling fan", type: "product" })]);
+    await seed([record(), record({ id: "id-2", item: "Ceiling fan", type: "product" })]);
     render(createElement(ShopClient));
 
     await waitFor(() => expect(screen.getByText("Ceiling fan")).toBeTruthy());
@@ -278,7 +280,7 @@ describe("service details, on the item's own page", () => {
   });
 
   it("answers what the price covers, when and where", async () => {
-    seed([record()]);
+    await seed([record()]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     await waitFor(() =>
@@ -304,7 +306,7 @@ describe("service details, on the item's own page", () => {
   });
 
   it("says nothing about services on a product", async () => {
-    seed([record({ type: "product", item: "Ceiling fan" })]);
+    await seed([record({ type: "product", item: "Ceiling fan" })]);
     render(createElement(ProductClient, { id: "id-1" }));
 
     await waitFor(() =>
@@ -320,7 +322,7 @@ describe("service details, on the item's own page", () => {
   it("has no section of its own when the seller only gave the duration", async () => {
     // Duration and place are already above the price, so a section repeating
     // those two and nothing else would be a heading over nothing new.
-    seed([
+    await seed([
       record({
         serviceIncludes: "",
         serviceArea: "",

@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
-import { customers, memberships, mentions, taskAssignees, tasks } from "@/db/schema";
+import { customers, memberships, mentions, taskAssignees, taskCollaborators, taskCustomers, tasks } from "@/db/schema";
 import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
 import { uniqueMentions, type MentionEntity } from "@/lib/mentions/token";
 import { parseMentionsFromHtml } from "@/lib/mentions/html";
@@ -57,22 +57,34 @@ export async function resolveAndValidateMentions(
         )
       );
 
-    let assigneeIds: Set<string> | null = null;
+    let validTaskParticipantIds: Set<string> | null = null;
     if (ctx.taskId) {
-      const assigneeRows = await db
-        .select({ userId: taskAssignees.userId })
-        .from(taskAssignees)
-        .where(eq(taskAssignees.taskId, ctx.taskId));
-      assigneeIds = new Set(assigneeRows.map((r) => r.userId));
+      const [assigneeRows, collabRows] = await Promise.all([
+        db
+          .select({ userId: taskAssignees.userId })
+          .from(taskAssignees)
+          .where(eq(taskAssignees.taskId, ctx.taskId)),
+        db
+          .select({ userId: taskCollaborators.userId })
+          .from(taskCollaborators)
+          .where(eq(taskCollaborators.taskId, ctx.taskId)),
+      ]);
+      validTaskParticipantIds = new Set([
+        ...assigneeRows.map((r) => r.userId),
+        ...collabRows.map((r) => r.userId),
+      ]);
     }
 
     for (const r of rows) {
-      if (!assigneeIds) {
+      if (!validTaskParticipantIds) {
         validMemberIds.add(r.userId);
         continue;
       }
       const role = r.role as OrgMembershipRole;
-      if (canViewAllTasks(role) || assigneeIds.has(r.userId)) {
+      if (
+        canViewAllTasks(role) ||
+        validTaskParticipantIds.has(r.userId)
+      ) {
         validMemberIds.add(r.userId);
       }
     }
@@ -80,18 +92,33 @@ export async function resolveAndValidateMentions(
 
   const validCustomers = new Map<string, string | null>();
   if (customerIds.length > 0) {
-    const conditions = [
-      eq(customers.orgId, ctx.orgId),
-      eq(customers.isActive, true),
-      isNull(customers.removedAt),
-      inArray(customers.id, customerIds),
-    ];
-    if (ctx.workspaceId) conditions.push(eq(customers.workspaceId, ctx.workspaceId));
-    const rows = await db
-      .select({ id: customers.id, userId: customers.userId })
-      .from(customers)
-      .where(and(...conditions));
-    for (const r of rows) validCustomers.set(r.id, r.userId ?? null);
+    let allowedCustomerIds: string[] | null = null;
+    if (ctx.taskId) {
+      const taskCustRows = await db
+        .select({ customerId: taskCustomers.customerId })
+        .from(taskCustomers)
+        .where(eq(taskCustomers.taskId, ctx.taskId));
+      allowedCustomerIds = taskCustRows.map((r) => r.customerId);
+    }
+
+    const filteredCustomerIds = allowedCustomerIds !== null
+      ? customerIds.filter((id) => allowedCustomerIds!.includes(id))
+      : customerIds;
+
+    if (filteredCustomerIds.length > 0) {
+      const conditions = [
+        eq(customers.orgId, ctx.orgId),
+        eq(customers.isActive, true),
+        isNull(customers.removedAt),
+        inArray(customers.id, filteredCustomerIds),
+      ];
+      if (ctx.workspaceId) conditions.push(eq(customers.workspaceId, ctx.workspaceId));
+      const rows = await db
+        .select({ id: customers.id, userId: customers.userId })
+        .from(customers)
+        .where(and(...conditions));
+      for (const r of rows) validCustomers.set(r.id, r.userId ?? null);
+    }
   }
 
   const resolved: ResolvedMention[] = [];

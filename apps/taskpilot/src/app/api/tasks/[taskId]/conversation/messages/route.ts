@@ -11,7 +11,7 @@ import { getServerUser } from "@/lib/auth";
 import { createNotifications } from "@/lib/notifications/create";
 import { insertConversationHistory } from "@/lib/conversation/history";
 import {
-  assertCanWrite,
+  assertCanConverse,
   findIdempotentMessage,
   getMessageById,
   getTaskAccessContext,
@@ -34,6 +34,10 @@ import {
   type ResolvedAttachmentRow,
 } from "@/lib/storage/commit";
 import type { StorageScope } from "@/lib/storage/types";
+import {
+  isConversationMessageVisible,
+  resolveConversationBoundaryContext,
+} from "@/lib/conversation/boundaries";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -50,6 +54,11 @@ const AttachmentInput = z.object({
 const CreateBody = z
   .object({
     body: z.string().max(RICHTEXT_MAX_HTML).optional().default(""),
+    targetAudience: z
+      .enum(["all", "upstream", "downstream", "internal", "customer", "direct"])
+      .optional()
+      .default("all"),
+    targetUserId: z.string().uuid().optional().nullable(),
     attachments: z.array(AttachmentInput).max(20).optional().default([]),
   })
   .strict();
@@ -69,6 +78,13 @@ export async function GET(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
     }
 
+    const viewerContext = await resolveConversationBoundaryContext(db, {
+      taskId,
+      callerUserId: user.id,
+      orgId: access.task.orgId ?? null,
+      workspaceRole: access.workspace?.role ?? null,
+    });
+
     const { searchParams } = req.nextUrl;
     const limitRaw = searchParams.get("limit");
     const result = await listConversationMessages(taskId, {
@@ -76,9 +92,14 @@ export async function GET(req: NextRequest, context: RouteContext) {
       before: searchParams.get("before"),
       after: searchParams.get("after"),
       updatedSince: searchParams.get("updatedSince"),
+      viewerContext,
     });
 
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json({
+      ok: true,
+      ...result,
+      audienceOptions: viewerContext?.audienceOptions ?? [],
+    });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
   }
@@ -97,8 +118,31 @@ export async function POST(req: NextRequest, context: RouteContext) {
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
     }
-    if (!assertCanWrite(access.workspace)) {
+    if (!assertCanConverse(access.workspace)) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
+
+    const viewerContext = await resolveConversationBoundaryContext(db, {
+      taskId,
+      callerUserId: user.id,
+      orgId: access.task.orgId ?? null,
+      workspaceRole: access.workspace?.role ?? null,
+    });
+
+    if (parsed.targetAudience === "direct" && !parsed.targetUserId) {
+      return NextResponse.json(
+        { ok: false, error: "targetUserId is required when targetAudience is direct" },
+        { status: 400 }
+      );
+    }
+
+    if (parsed.targetUserId) {
+      if (viewerContext && !viewerContext.allowedAuthorUserIds.has(parsed.targetUserId)) {
+        return NextResponse.json(
+          { ok: false, error: "targetUserId is not an allowed recipient in this conversation" },
+          { status: 400 }
+        );
+      }
     }
 
     const idempotencyKey = req.headers.get("Idempotency-Key")?.trim() || null;
@@ -173,6 +217,8 @@ export async function POST(req: NextRequest, context: RouteContext) {
           taskId,
           authorUserId: user.id,
           body,
+          targetAudience: parsed.targetAudience ?? "all",
+          targetUserId: parsed.targetUserId ?? null,
           idempotencyKey,
         })
         .returning({ id: taskConversationMessages.id });
@@ -239,7 +285,31 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
     const created = await getMessageById(taskId, insertedId);
 
-    const assigneeIdsToNotify = assigneeIds.filter((id) => id !== user.id);
+    const isRecipientAllowed = (recipientId: string) => {
+      if (!viewerContext) return true;
+      return isConversationMessageVisible({
+        viewerUserId: recipientId,
+        viewerIsCustomer: viewerContext.customerUserIds.includes(recipientId),
+        viewerIsCollaborator: !viewerContext.regularOrgMemberIds.has(recipientId),
+        viewerIsSubCollaborator: Boolean(
+          viewerContext.inviterMap.get(recipientId) &&
+            !viewerContext.regularOrgMemberIds.has(viewerContext.inviterMap.get(recipientId)!)
+        ),
+        viewerDelegatorUserId: viewerContext.inviterMap.get(recipientId) ?? null,
+        regularOrgMemberIds: viewerContext.regularOrgMemberIds,
+        customerUserIds: viewerContext.customerUserIds,
+        inviterMap: viewerContext.inviterMap,
+        message: {
+          authorUserId: user.id,
+          targetAudience: parsed.targetAudience ?? "all",
+          targetUserId: parsed.targetUserId ?? null,
+        },
+      });
+    };
+
+    const assigneeIdsToNotify = assigneeIds.filter(
+      (id) => id !== user.id && isRecipientAllowed(id)
+    );
     if (assigneeIdsToNotify.length > 0) {
       const title = taskMeta?.title ?? "Task";
       const preview = mentionPreview(body);
@@ -264,7 +334,9 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
     if (newMentionKeys.size > 0) {
       await notifyNewMentions({
-        resolved: resolvedMentions,
+        resolved: resolvedMentions.filter(
+          (m) => !m.recipientUserId || isRecipientAllowed(m.recipientUserId)
+        ),
         newKeys: newMentionKeys,
         sourceType: "conversation_message",
         taskId,

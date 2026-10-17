@@ -17,6 +17,7 @@ import {
   FileText,
   FileBarChart,
   FolderOpen,
+  Receipt,
   type LucideIcon,
 } from "lucide-react";
 import { APP_ROUTES } from "@/lib/app-routes";
@@ -186,6 +187,15 @@ export const appDrawerItems: AppDrawerItem[] = [
     icon: BookOpen,
     href: "/catalogue",
     color: appColors.cyan,
+    enabled: true,
+  },
+  {
+    id: "billing",
+    name: "Billing",
+    description: "GST invoices, quotations and payments",
+    icon: Receipt,
+    href: "/billing",
+    color: appColors.green,
     enabled: true,
   },
   // Future apps can be added here:

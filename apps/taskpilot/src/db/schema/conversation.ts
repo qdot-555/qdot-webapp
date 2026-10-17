@@ -11,12 +11,15 @@ export const taskConversationMessages = pgTable(
       .references(() => tasks.id, { onDelete: "cascade" }),
     authorUserId: uuid("author_user_id").notNull(),
     body: text("body").notNull().default(""),
+    targetAudience: text("target_audience").default("all"),
+    targetUserId: uuid("target_user_id"),
     idempotencyKey: text("idempotency_key"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }),
   },
   (t) => [
     index("idx_task_conversation_messages_task_created").on(t.taskId, t.createdAt, t.id),
+    index("idx_task_conversation_messages_target").on(t.taskId, t.targetAudience, t.targetUserId),
     uniqueIndex("uq_task_conversation_idempotency").on(
       t.taskId,
       t.authorUserId,

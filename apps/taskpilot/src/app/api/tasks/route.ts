@@ -24,6 +24,11 @@ import {
   syncTaskAssignees,
   validateTaskAssigneeIds,
 } from "@/lib/tasks/assignees";
+import {
+  syncTaskCollaborators,
+  validateTaskCollaboratorIds,
+} from "@/lib/tasks/collaborators";
+import { syncCrossOrgTaskDelegation } from "@/lib/tasks/cross-org-delegation";
 import { TASK_ASSIGNEES } from "@/config/task-assignees";
 import { logAuditEvent } from "@/lib/audit/log";
 
@@ -59,6 +64,7 @@ const CreateBody = z.object({
     .max(TASK_ASSIGNEES.maxPerTask)
     .optional()
     .default([]),
+  collaboratorUserIds: z.array(z.string().min(1).max(255)).max(1, "A task can have at most 1 collaborator").optional().default([]),
   customerIds: z.array(z.string().uuid()).max(50).optional().default([]),
   dueDate: z.string().optional().nullable(),
   originalEstimateMinutes: estimateMinutesSchema.optional().nullable(),
@@ -85,6 +91,7 @@ export async function POST(req: NextRequest) {
       description,
       priority,
       assigneeUserIds,
+      collaboratorUserIds,
       customerIds,
       dueDate,
       originalEstimateMinutes,
@@ -93,7 +100,9 @@ export async function POST(req: NextRequest) {
       recurrenceConfig,
     } = parsed;
 
-    const uniqueAssigneeIds = [...new Set(assigneeUserIds)];
+    const uniqueAssigneeIds = [
+      ...new Set(assigneeUserIds ?? []),
+    ];
 
     const preparedDesc = prepareRichText(description, {
       maxPlain: RICHTEXT_MAX_PLAIN.description,
@@ -220,6 +229,22 @@ export async function POST(req: NextRequest) {
       await syncTaskAssignees(db, task.id, uniqueAssigneeIds);
     }
 
+    if (task && collaboratorUserIds.length > 0) {
+      await syncTaskCollaborators(db, task.id, collaboratorUserIds);
+      if (effectiveOrgId) {
+        try {
+          await syncCrossOrgTaskDelegation(db, {
+            sourceTaskId: task.id,
+            sourceOrgId: effectiveOrgId,
+            collaboratorUserIds,
+            delegatorUserId: user.id,
+          });
+        } catch (delegationErr) {
+          console.error("[Tasks] Cross-org delegation sync failed:", delegationErr);
+        }
+      }
+    }
+
     if (hasRecurrence && recurrenceType === "minute" && task) {
       const [{ c: colCount }] = await db
         .select({ c: count() })
@@ -265,20 +290,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const allAssignedUserIds = Array.from(
+      new Set([...uniqueAssigneeIds, ...collaboratorUserIds])
+    ).filter((uid) => uid !== user.id);
+
     const notifRows: {
       recipientUserId: string;
       type: string;
       title: string;
-      body: null;
+      body: string | null;
       meta: { taskId: string; boardId: string };
       entityType: "task";
       entityId: string;
       recipientKind: "member" | "customer";
-    }[] = uniqueAssigneeIds.map((assigneeId) => ({
+    }[] = allAssignedUserIds.map((assigneeId) => ({
       recipientUserId: assigneeId,
-      type: "task_created",
-      title: `Task created: ${title}`,
-      body: null,
+      type: "task_assigned",
+      title: "Assigned to task",
+      body: `You have been assigned to collaborate on "${title}"`,
       meta: { taskId: task.id, boardId },
       entityType: "task" as const,
       entityId: task.id,

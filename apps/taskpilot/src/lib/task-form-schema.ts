@@ -26,6 +26,7 @@ export const TaskFormSchema = z.object({
   columnId: z.string().uuid(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   assigneeUserIds: z.array(z.string().uuid()).max(TASK_ASSIGNEES.maxPerTask).optional(),
+  collaboratorUserIds: z.array(z.string().uuid()).max(1, "A task can have at most 1 collaborator").optional(),
   customerIds: z.array(z.string().uuid()).max(50).optional(),
   dueDate: z.string().optional().nullable(),
   originalEstimate: z.string().optional(),

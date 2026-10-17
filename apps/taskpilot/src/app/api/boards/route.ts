@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerUser, getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns } from "@/db/schema";
-import { eq, asc, inArray } from "drizzle-orm";
+import { boards, columns, tasks, taskCollaborators, taskAssignees } from "@/db/schema";
+import { eq, asc, inArray, and, sql } from "drizzle-orm";
 import { pickDefaultBacklogColumn, pickDefaultDoneColumn } from "@/lib/tasks/completion";
 import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
@@ -31,10 +31,25 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    const isCollaborator = ctx.activeWorkspace.role === "collaborator";
+    const whereClause = isCollaborator
+      ? and(
+          eq(boards.workspaceId, ctx.activeWorkspace.id),
+          sql`exists (
+            select 1 from ${tasks} t
+            where t.board_id = ${boards.id}
+              and (
+                exists (select 1 from ${taskCollaborators} tc where tc.task_id = t.id and tc.user_id = ${user.id}::uuid)
+                or exists (select 1 from ${taskAssignees} ta where ta.task_id = t.id and ta.user_id = ${user.id}::uuid)
+              )
+          )`
+        )
+      : eq(boards.workspaceId, ctx.activeWorkspace.id);
+
     const result = await db
       .select({ id: boards.id, name: boards.name, createdAt: boards.createdAt })
       .from(boards)
-      .where(eq(boards.workspaceId, ctx.activeWorkspace.id))
+      .where(whereClause)
       .orderBy(asc(boards.createdAt));
 
     const boardIds = result.map((b) => b.id);
@@ -96,6 +111,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { ok: false, error: "No active workspace. Please select a workspace." },
       { status: 400 },
+    );
+  }
+
+  if (ctx.activeWorkspace.role === "collaborator" || ctx.activeWorkspace.role === "viewer") {
+    return NextResponse.json(
+      { ok: false, error: "Collaborators cannot create boards" },
+      { status: 403 },
     );
   }
 

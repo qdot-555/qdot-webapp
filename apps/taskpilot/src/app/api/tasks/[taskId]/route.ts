@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { boards, columns, tasks } from "@/db/schema";
-import { asc, eq } from "drizzle-orm";
+import { boards, columns, tasks, taskCollaborators, memberships, invitations } from "@/db/schema";
+import { and, asc, eq, isNotNull, inArray } from "drizzle-orm";
 import { isTransitionAllowed } from "@/lib/workflow";
 import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
+import { isCollaboratorRole } from "@/lib/auth/roles";
 import { canUserViewTask } from "@/lib/tasks/visibility";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { insertDelegationHistoryWithAttachments } from "@/lib/delegation";
@@ -39,11 +40,30 @@ import {
   syncTaskAssignees,
   validateTaskAssigneeIds,
 } from "@/lib/tasks/assignees";
+import {
+  syncTaskCollaborators,
+  validateTaskCollaboratorIds,
+} from "@/lib/tasks/collaborators";
+import { createNotifications } from "@/lib/notifications/create";
+import {
+  syncCrossOrgTaskDelegation,
+  propagateTaskStatusUpstream,
+  propagateTaskChangesAcrossLineage,
+} from "@/lib/tasks/cross-org-delegation";
 import { TASK_ASSIGNEES } from "@/config/task-assignees";
 import { logAuditEvent } from "@/lib/audit/log";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
+
+// Fields a collaborator may change on a task they can already view.
+const COLLABORATOR_ALLOWED_FIELDS = new Set<string>([
+  "columnId", // move through the workflow (isTransitionAllowed still applies)
+  "assigneeUserIds", // assigning their own team members to the task
+  "collaboratorUserIds", // sub-delegation, scoped by the tier logic
+  "delegationReason",
+  "delegationAttachments",
+]);
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -66,7 +86,16 @@ const UpdateBody = z
     boardId: z.string().uuid().optional(),
     priority: prioritySchema.optional(),
     assigneeUserIds: z.array(z.string().uuid()).max(TASK_ASSIGNEES.maxPerTask).optional(),
-    customerIds: z.array(z.string().uuid()).max(50).optional(),
+    customerIds: z
+      .array(z.string())
+      .max(50)
+      .optional()
+      .transform((ids) =>
+        ids?.filter((id) =>
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+        )
+      ),
+    collaboratorUserIds: z.array(z.string().min(1).max(255)).max(1, "A task can have at most 1 collaborator").optional(),
     dueDate: z.string().nullable().optional(),
     originalEstimateMinutes: estimateMinutesSchema.nullable().optional(),
     remainingEstimateMinutes: estimateMinutesSchema.nullable().optional(),
@@ -99,6 +128,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       priority,
       assigneeUserIds,
       customerIds,
+      collaboratorUserIds,
       dueDate,
       originalEstimateMinutes,
       remainingEstimateMinutes,
@@ -114,12 +144,15 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
 
     const current = await db
       .select({
+        title: tasks.title,
         boardId: tasks.boardId,
         columnId: tasks.columnId,
         workspaceId: tasks.workspaceId,
         orgId: tasks.orgId,
         description: tasks.description,
         completedAt: tasks.completedAt,
+        delegatedFromTaskId: tasks.delegatedFromTaskId,
+        delegatedFromOrgId: tasks.delegatedFromOrgId,
       })
       .from(tasks)
       .where(eq(tasks.id, taskId))
@@ -142,16 +175,50 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       if (!workspace) {
         return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
       }
-      if (!canWriteInWorkspace(workspace.role)) {
+      const isCollaborator = isCollaboratorRole(workspace.role);
+      if (isCollaborator) {
+        const canView = await canUserViewTask(db, { taskId, userId: user.id, role: workspace.role });
+        if (!canView) {
+          return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+        }
+        const forbidden = Object.entries(parsed)
+          .filter(([key, value]) => value !== undefined && !COLLABORATOR_ALLOWED_FIELDS.has(key))
+          .map(([key]) => key);
+        if (forbidden.length > 0) {
+          return NextResponse.json(
+            { ok: false, error: `Collaborators cannot modify: ${forbidden.join(", ")}` },
+            { status: 403 }
+          );
+        }
+      } else if (!canWriteInWorkspace(workspace.role)) {
         return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+      } else {
+        const canView = await canUserViewTask(db, {
+          taskId,
+          userId: user.id,
+          role: workspace.role,
+        });
+        if (!canView) {
+          return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+        }
       }
-      const canView = await canUserViewTask(db, {
-        taskId,
-        userId: user.id,
-        role: workspace.role,
-      });
-      if (!canView) {
-        return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+
+    const isDelegatedTask = Boolean(current[0].delegatedFromTaskId || current[0].delegatedFromOrgId);
+    if (isDelegatedTask) {
+      if (
+        title !== undefined ||
+        description !== undefined ||
+        priority !== undefined ||
+        dueDate !== undefined ||
+        originalEstimateMinutes !== undefined ||
+        remainingEstimateMinutes !== undefined ||
+        customerIds !== undefined
+      ) {
+        return NextResponse.json(
+          { ok: false, error: "Only the task creator can modify core task properties, due date, and estimates" },
+          { status: 403 }
+        );
       }
     }
 
@@ -187,9 +254,9 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     }
 
     const oldAssigneeIds = await loadAssigneeUserIdsForTask(db, taskId);
-    const nextAssigneeIds =
+    let nextAssigneeIds =
       assigneeUserIds !== undefined ? [...new Set(assigneeUserIds)] : oldAssigneeIds;
-    const assigneesChanged =
+    let assigneesChanged =
       assigneeUserIds !== undefined && !assigneeSetsEqual(oldAssigneeIds, nextAssigneeIds);
     const { added: addedAssignees } = assigneesChanged
       ? diffAssignees(oldAssigneeIds, nextAssigneeIds)
@@ -204,19 +271,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         return NextResponse.json({ ok: false, error: assigneeError }, { status: 400 });
       }
 
-      // Reason required only when the set gains someone new
-      if (addedAssignees.length > 0) {
-        const r = delegationReason != null ? String(delegationReason).trim() : "";
-        if (!r) {
-          return NextResponse.json(
-            {
-              ok: false,
-              error: "Delegation reason is required when adding assignees",
-            },
-            { status: 400 }
-          );
-        }
-      }
       const atts = delegationAttachments ?? [];
       for (const att of atts) {
         if (att.stagingToken) continue;
@@ -375,8 +429,113 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       : [];
     let newDescriptionMentionKeys = new Set<string>();
 
+    let finalCollaboratorUserIds: string[] | undefined = undefined;
+    let existingCollabs: Array<{ userId: string }> = [];
+    if (collaboratorUserIds !== undefined) {
+      if (collaboratorUserIds.length > 0) {
+        const err = await validateTaskCollaboratorIds(db, collaboratorUserIds, taskOrgId);
+        if (err) {
+          return NextResponse.json({ ok: false, error: err }, { status: 400 });
+        }
+      }
+
+      // Preserve collaborators across tiers
+      const allOrgMemberships = taskOrgId
+        ? await db
+            .select({
+              userId: memberships.userId,
+              role: memberships.role,
+              invitedByUserId: memberships.invitedByUserId,
+            })
+            .from(memberships)
+            .where(
+              and(
+                eq(memberships.orgId, taskOrgId),
+                eq(memberships.status, "active")
+              )
+            )
+        : [];
+
+      const regularOrgMemberIds = new Set(
+        allOrgMemberships
+          .filter((m) => m.role === "owner" || m.role === "admin" || m.role === "member")
+          .map((m) => m.userId)
+      );
+
+      const inviterMap = new Map<string, string>();
+      for (const m of allOrgMemberships) {
+        if (m.invitedByUserId) inviterMap.set(m.userId, m.invitedByUserId);
+      }
+
+      const allOrgInvitations = taskOrgId
+        ? await db
+            .select({
+              acceptedByUserId: invitations.acceptedByUserId,
+              invitedByUserId: invitations.invitedByUserId,
+            })
+            .from(invitations)
+            .where(
+              and(
+                eq(invitations.orgId, taskOrgId),
+                isNotNull(invitations.acceptedByUserId),
+                isNotNull(invitations.invitedByUserId)
+              )
+            )
+        : [];
+      for (const inv of allOrgInvitations) {
+        if (inv.acceptedByUserId && inv.invitedByUserId && !inviterMap.has(inv.acceptedByUserId)) {
+          inviterMap.set(inv.acceptedByUserId, inv.invitedByUserId);
+        }
+      }
+
+      existingCollabs = await db
+        .select({ userId: taskCollaborators.userId })
+        .from(taskCollaborators)
+        .where(eq(taskCollaborators.taskId, taskId));
+
+      const isCallerCollab = isCollaboratorRole(
+        allOrgMemberships.find((m) => m.userId === user.id)?.role ?? "viewer"
+      );
+
+      if (isCallerCollab) {
+        // Caller is Collaborator (Tier 2/3):
+        // Preserves upstream collaborators (including caller themselves) and any collaborators not invited by caller.
+        const preservedCollabs = existingCollabs
+          .map((c) => c.userId)
+          .filter((uid) => {
+            if (uid === user.id) return true;
+            const inviter = inviterMap.get(uid);
+            return inviter !== user.id;
+          });
+
+        if (existingCollabs.some((c) => c.userId === user.id) && !preservedCollabs.includes(user.id)) {
+          preservedCollabs.push(user.id);
+        }
+
+        finalCollaboratorUserIds = [...new Set([...preservedCollabs, ...collaboratorUserIds])];
+      } else {
+        // Caller is Org Member / Owner (Tier 1):
+        // Preserves downstream sub-collaborators whose inviter is still among the direct collaborators.
+        const directCollabUserIds = new Set(collaboratorUserIds);
+        const preservedSubCollabs = existingCollabs
+          .map((c) => c.userId)
+          .filter((uid) => {
+            const inviter = inviterMap.get(uid);
+            if (inviter && !regularOrgMemberIds.has(inviter)) {
+              return directCollabUserIds.has(inviter);
+            }
+            return false;
+          });
+
+        finalCollaboratorUserIds = [...new Set([...collaboratorUserIds, ...preservedSubCollabs])];
+      }
+    }
+
     const needsWriteTx =
-      assigneesChanged || shouldRecordDescriptionHistory || customerIds !== undefined;
+      assigneesChanged ||
+      shouldRecordDescriptionHistory ||
+      customerIds !== undefined ||
+      finalCollaboratorUserIds !== undefined;
 
     let newDescriptionAttachmentIds: string[] = [];
     let newDelegationAttachmentIds: string[] = [];
@@ -388,6 +547,9 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         if (customerIds !== undefined) {
           await syncTaskCustomers(tx, taskId, customerIds);
           customersSynced = customerIds;
+        }
+        if (finalCollaboratorUserIds !== undefined) {
+          await syncTaskCollaborators(tx, taskId, finalCollaboratorUserIds, undefined, user.id);
         }
         if (assigneesChanged) {
           await syncTaskAssignees(tx, taskId, nextAssigneeIds);
@@ -472,6 +634,60 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       console.error("[file-explorer] index after task update failed", explorerErr);
     }
 
+    const removedCollabUserIds = finalCollaboratorUserIds !== undefined
+      ? existingCollabs.map((c) => c.userId).filter((uid) => !finalCollaboratorUserIds!.includes(uid) && uid !== user.id)
+      : [];
+    const removedAssigneeUserIds = assigneesChanged
+      ? oldAssigneeIds.filter((uid) => !nextAssigneeIds.includes(uid) && uid !== user.id)
+      : [];
+    const allRemovedFromTask = Array.from(new Set([...removedCollabUserIds, ...removedAssigneeUserIds]));
+
+    if (allRemovedFromTask.length > 0) {
+      const taskTitle = title ?? current[0].title ?? "Task";
+      const notifs = allRemovedFromTask.map((uid) => ({
+        recipientUserId: uid,
+        type: "task_collaborator_removed",
+        title: "Removed from task",
+        body: `You have been removed from the task "${taskTitle}"`,
+        recipientKind: "member" as const,
+        meta: {
+          taskId,
+          boardId,
+          orgId: taskOrgId ?? null,
+        },
+        entityType: "task",
+        entityId: taskId,
+      }));
+      await createNotifications(notifs);
+    }
+
+    const addedCollabUserIds = finalCollaboratorUserIds !== undefined
+      ? finalCollaboratorUserIds.filter((uid) => !existingCollabs.map((c) => c.userId).includes(uid) && uid !== user.id)
+      : [];
+    const addedAssigneeUserIds = assigneesChanged
+      ? nextAssigneeIds.filter((uid) => !oldAssigneeIds.includes(uid) && uid !== user.id)
+      : [];
+    const allAddedToTask = Array.from(new Set([...addedCollabUserIds, ...addedAssigneeUserIds]));
+
+    if (allAddedToTask.length > 0) {
+      const taskTitle = title ?? current[0].title ?? "Task";
+      const notifs = allAddedToTask.map((uid) => ({
+        recipientUserId: uid,
+        type: "task_assigned",
+        title: "Assigned to task",
+        body: `You have been assigned to collaborate on "${taskTitle}"`,
+        recipientKind: "member" as const,
+        meta: {
+          taskId,
+          boardId,
+          orgId: taskOrgId ?? null,
+        },
+        entityType: "task",
+        entityId: taskId,
+      }));
+      await createNotifications(notifs);
+    }
+
     if (newDescriptionMentionKeys.size > 0) {
       await notifyNewMentions({
         resolved: resolvedDescriptionMentions,
@@ -481,6 +697,24 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         boardId,
         actorUserId: user.id,
       });
+    }
+
+    if (taskOrgId) {
+      const currentCollaborators = await db
+        .select({ userId: taskCollaborators.userId })
+        .from(taskCollaborators)
+        .where(eq(taskCollaborators.taskId, taskId));
+      const collabIds = finalCollaboratorUserIds ?? collaboratorUserIds ?? currentCollaborators.map((c) => c.userId);
+      try {
+        await syncCrossOrgTaskDelegation(db, {
+          sourceTaskId: taskId,
+          sourceOrgId: taskOrgId,
+          collaboratorUserIds: collabIds,
+          delegatorUserId: user.id,
+        });
+      } catch (delegationErr) {
+        console.error("[Tasks] Cross-org delegation sync failed:", delegationErr);
+      }
     }
 
     if (toColumnId !== fromColumnId) {
@@ -501,6 +735,20 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       entityId: taskId,
       meta: { boardId, toColumnId },
     }).catch(() => {});
+
+    try {
+      await propagateTaskChangesAcrossLineage(db, {
+        sourceTaskId: taskId,
+        updateData,
+        isCompleted: toColumnId !== fromColumnId && toColumnKind === "done",
+        isUncompleted:
+          toColumnId !== fromColumnId &&
+          fromColumnKind === "done" &&
+          toColumnKind !== "done",
+      });
+    } catch (lineageErr) {
+      console.error("[Tasks] Cross-org lineage propagation failed:", lineageErr);
+    }
 
     return NextResponse.json({ ok: true, columnId: toColumnId });
   } catch (e) {

@@ -36,7 +36,14 @@ BEGIN
         'profiles',
         'company_profiles',
         'storage_connections',
-        'storage_folder_map'
+        'storage_folder_map',
+        'billing_documents',
+        'billing_document_lines',
+        'billing_payments',
+        'billing_sequences',
+        'billing_org_sequences',
+        'catalogue_entries',
+        'catalogue_collections'
       )
   LOOP
     EXECUTE format(
@@ -872,3 +879,39 @@ AS $$
     AND public.is_org_member(org_uuid)
 $$;
 
+
+-- ============================================================================
+-- SECTION 16: BILLING AND PRODUCTS & SERVICES (drizzle/0063-0067)
+-- Invoices, payments, seller bank details and the catalogue must be unreachable
+-- from client Supabase sessions. App access uses DATABASE_URL (table owner,
+-- bypasses RLS). Deny-all, no FORCE, same as storage_connections above.
+-- ============================================================================
+
+-- CREATE POLICY fails on a missing table, so each table is done only if it
+-- exists: this file then still applies to a database without 0063-0067.
+DO $$
+DECLARE
+  t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[
+    'billing_documents',
+    'billing_document_lines',
+    'billing_payments',
+    'billing_sequences',
+    'billing_org_sequences',
+    'catalogue_entries',
+    'catalogue_collections'
+  ]
+  LOOP
+    IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+      EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_deny_all', t);
+      EXECUTE format(
+        'CREATE POLICY %I ON public.%I FOR ALL USING (false) WITH CHECK (false)',
+        t || '_deny_all',
+        t
+      );
+    END IF;
+  END LOOP;
+END
+$$;

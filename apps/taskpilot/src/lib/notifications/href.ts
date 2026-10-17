@@ -58,6 +58,8 @@ export function resolveNotificationHref(input: NotificationHrefInput): string {
     tab = "conversation";
   } else if (!tab && type === "mention_description") {
     tab = "overview";
+  } else if (!tab && type === "task_escalation") {
+    tab = "escalate";
   }
 
   if (boardId) {
@@ -73,7 +75,8 @@ export function resolveNotificationHref(input: NotificationHrefInput): string {
       tab === "comments" ||
       tab === "conversation" ||
       tab === "activity" ||
-      tab === "time"
+      tab === "time" ||
+      tab === "escalate"
     ) {
       parts.push(`tab=${tab === "comments" ? "conversation" : tab}`);
     } else if (tab === "details" || tab === "overview") {

@@ -24,8 +24,11 @@ import {
 } from "@/app/marketplace/shop/delivery-location";
 import { LOCALES, translate } from "@/app/marketplace/shop/shop-locale";
 import { resetShopFilters } from "@/app/marketplace/shop/filters-store";
+import { installCatalogueServer, seedItems } from "./helpers/catalogue-server";
+import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
 
-const ITEMS_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
+
 const CART_KEY = "taskpilot:marketplace:cart:v1";
 const WISHLIST_KEY = "taskpilot:marketplace:wishlist:v1";
 
@@ -49,7 +52,7 @@ function seed(items: { item: string; showInOnlineStore?: boolean }[]) {
     showInOnlineStore: true,
     ...rest,
   }));
-  window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records));
+  return seedItems(records as unknown as GoodsServiceRecord[]);
 }
 
 function bar() {
@@ -111,7 +114,7 @@ describe("shop top bar", () => {
 
   it("carries the search, with a button that can be pressed", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }, { item: "Ear phone" }]);
+    await seed([{ item: "Desktop" }, { item: "Ear phone" }]);
     render(bar());
 
     await user.type(screen.getByLabelText("Search items"), "ear");
@@ -127,7 +130,7 @@ describe("shop top bar", () => {
 
   it("takes a search typed anywhere else in the shop back to the results", async () => {
     const user = userEvent.setup();
-    seed([{ item: "Desktop" }]);
+    await seed([{ item: "Desktop" }]);
     pathname = "/marketplace/shop/cart";
     render(bar());
 
@@ -142,8 +145,8 @@ describe("shop top bar", () => {
     expect(screen.queryByLabelText("Search items")).toBeNull();
   });
 
-  it("counts only what is still on sale", () => {
-    seed([{ item: "Desktop" }, { item: "Withdrawn", showInOnlineStore: false }]);
+  it("counts only what is still on sale", async () => {
+    await seed([{ item: "Desktop" }, { item: "Withdrawn", showInOnlineStore: false }]);
     window.localStorage.setItem(
       CART_KEY,
       JSON.stringify({ "id-1": 2, "id-2": 5 })

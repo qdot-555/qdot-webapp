@@ -40,8 +40,10 @@ import { locateAddress } from "@/app/marketplace/shop/checkout/geo";
 import CheckoutClient from "@/app/marketplace/shop/checkout/CheckoutClient";
 import OrderClient from "@/app/marketplace/shop/orders/[orderId]/OrderClient";
 import OrdersClient from "@/app/marketplace/shop/orders/OrdersClient";
+import { installCatalogueServer, seedItems } from "./helpers/catalogue-server";
 
-const ITEMS_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
+
 const CART_KEY = "taskpilot:marketplace:cart:v1";
 const ADDRESSES_KEY = "taskpilot:marketplace:addresses:v1";
 const ORDERS_KEY = "taskpilot:marketplace:orders:v1";
@@ -72,8 +74,8 @@ function records(): GoodsServiceRecord[] {
 
 /** A catalogue with one priced item, and a cart holding some of it. */
 function seed(quantity = 2) {
-  window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records()));
   window.localStorage.setItem(CART_KEY, JSON.stringify({ "id-1": quantity }));
+  return seedItems(records());
 }
 
 const SAVED: DeliveryAddress = {
@@ -130,8 +132,8 @@ describe("checkout", () => {
     push.mockClear();
   });
 
-  it("opens on the address form when nothing has been saved", () => {
-    seed();
+  it("opens on the address form when nothing has been saved", async () => {
+    await seed();
     render(createElement(CheckoutClient));
 
     expect(screen.getByLabelText("Full name")).toBeTruthy();
@@ -142,7 +144,7 @@ describe("checkout", () => {
 
   it("will not move on until the address is one a courier could use", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     render(createElement(CheckoutClient));
 
     await user.click(screen.getByRole("button", { name: "Save and deliver here" }));
@@ -155,7 +157,7 @@ describe("checkout", () => {
 
   it("fills the city and state from the PIN code", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     render(createElement(CheckoutClient));
 
     await user.type(screen.getByLabelText("PIN code"), "560001");
@@ -172,7 +174,7 @@ describe("checkout", () => {
 
   it("fills most of the form from the buyer's location when they ask it to", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     render(createElement(CheckoutClient));
 
     await user.click(
@@ -194,7 +196,7 @@ describe("checkout", () => {
 
   it("takes a buyer from a typed address through to a placed order", async () => {
     const user = userEvent.setup();
-    seed(2);
+    await seed(2);
     render(createElement(CheckoutClient));
 
     await fillAddress(user);
@@ -229,7 +231,7 @@ describe("checkout", () => {
 
   it("says plainly that no card is charged, before the button rather than after", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     saveAddresses([SAVED]);
     render(createElement(CheckoutClient));
 
@@ -244,7 +246,7 @@ describe("checkout", () => {
 
   it("offers a saved address rather than the form again", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     saveAddresses([SAVED]);
     render(createElement(CheckoutClient));
 
@@ -260,7 +262,7 @@ describe("checkout", () => {
 
   it("lets a saved address be removed", async () => {
     const user = userEvent.setup();
-    seed();
+    await seed();
     saveAddresses([SAVED]);
     render(createElement(CheckoutClient));
 
@@ -273,8 +275,8 @@ describe("checkout", () => {
     expect(screen.getByLabelText("Full name")).toBeTruthy();
   });
 
-  it("has nothing to charge for when the cart is empty", () => {
-    window.localStorage.setItem(ITEMS_KEY, JSON.stringify(records()));
+  it("has nothing to charge for when the cart is empty", async () => {
+    await seedItems(records());
     render(createElement(CheckoutClient));
 
     expect(screen.getByText("There is nothing to pay for")).toBeTruthy();
@@ -283,7 +285,7 @@ describe("checkout", () => {
 
   it("shows the same total the cart showed, on every step and on the button", async () => {
     const user = userEvent.setup();
-    seed(2);
+    await seed(2);
     saveAddresses([SAVED]);
     render(createElement(CheckoutClient));
 

@@ -15,8 +15,9 @@ import {
   nameTaken,
 } from "@/app/catalogue/products-and-services/duplicates";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
+import { installCatalogueServer, seedItems, storedItems } from "./helpers/catalogue-server";
 
-const STORAGE_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
 
 /** A record with only the fields these tests care about filled in. */
 function record(id: string, item: string): GoodsServiceRecord {
@@ -39,11 +40,11 @@ function record(id: string, item: string): GoodsServiceRecord {
 /** Put a catalogue of these names in the store the page reads from. */
 function seed(names: string[]) {
   const records = names.map((name, i) => record(`id-${i + 1}`, name));
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+  return seedItems(records);
 }
 
 function stored(): GoodsServiceRecord[] {
-  return JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
+  return storedItems();
 }
 
 /** Deleting is a move to the Deleted tab, so the catalogue is the unstamped rows. */
@@ -117,8 +118,8 @@ describe("duplicates in the catalogue", () => {
     window.localStorage.clear();
   });
 
-  it("badges the repeat in the card grid, not the original", () => {
-    seed(["Ear phone", "Ear phone"]);
+  it("badges the repeat in the card grid, not the original", async () => {
+    await seed(["Ear phone", "Ear phone"]);
     render(createElement(GoodsServicesClient));
 
     // One badge for two items with the same name: the second one.
@@ -127,7 +128,7 @@ describe("duplicates in the catalogue", () => {
 
   it("badges the repeat in list view too", async () => {
     const user = userEvent.setup();
-    seed(["Ear phone", "Ear phone"]);
+    await seed(["Ear phone", "Ear phone"]);
     render(createElement(GoodsServicesClient));
 
     await user.click(screen.getByTitle("List view"));
@@ -135,8 +136,8 @@ describe("duplicates in the catalogue", () => {
     await waitFor(() => expect(screen.getAllByText("Duplicate")).toHaveLength(1));
   });
 
-  it("leaves every card unbadged when the names are all different", () => {
-    seed(["Ear phone", "Desktop"]);
+  it("leaves every card unbadged when the names are all different", async () => {
+    await seed(["Ear phone", "Desktop"]);
     render(createElement(GoodsServicesClient));
 
     expect(screen.queryByText("Duplicate")).toBeNull();
@@ -144,7 +145,7 @@ describe("duplicates in the catalogue", () => {
 
   it("moves the repeats to the Deleted tab, keeping the first of each name", async () => {
     const user = userEvent.setup();
-    seed(["Ear phone", "Desktop", "Ear phone", "Desktop"]);
+    await seed(["Ear phone", "Desktop", "Ear phone", "Desktop"]);
     render(createElement(GoodsServicesClient));
 
     await openActions(user);
@@ -169,7 +170,7 @@ describe("duplicates in the catalogue", () => {
 
   it("says so rather than offering the action when there is nothing to remove", async () => {
     const user = userEvent.setup();
-    seed(["Ear phone", "Desktop"]);
+    await seed(["Ear phone", "Desktop"]);
     render(createElement(GoodsServicesClient));
 
     await openActions(user);

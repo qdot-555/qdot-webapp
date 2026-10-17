@@ -1,11 +1,12 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/data/store";
 import {
   profiles,
   taskConversationAttachment,
   taskConversationMessages,
 } from "@/db/schema";
-import { canManageWorkspace } from "@/lib/auth";
+import { canManageWorkspace, canWriteInWorkspace, type WorkspaceContext } from "@/lib/auth";
+import { isCollaboratorRole } from "@/lib/auth/roles";
 import { getTaskAccessContext, assertCanWrite, type TaskAccessContext } from "@/lib/worklog/server";
 import { API } from "@/lib/api-paths";
 import { richTextToPlain } from "@/lib/richtext/serialize";
@@ -14,6 +15,12 @@ import {
   decodeConversationCursor,
   encodeConversationCursor,
 } from "./cursor";
+
+import {
+  isConversationMessageVisible,
+  visibleAuthorsByAudience,
+  type ConversationViewerContext,
+} from "./boundaries";
 
 export type ConversationAttachmentDto = {
   id: string;
@@ -38,6 +45,8 @@ export type ConversationMessageDto = {
   createdAt: string;
   updatedAt: string | null;
   edited: boolean;
+  targetAudience?: string | null;
+  targetUserId?: string | null;
   attachments: ConversationAttachmentDto[];
 };
 
@@ -77,6 +86,8 @@ function toMessageDto(
     taskId: string;
     authorUserId: string;
     body: string;
+    targetAudience?: string | null;
+    targetUserId?: string | null;
     createdAt: Date;
     updatedAt: Date | null;
     authorDisplayName: string | null;
@@ -94,6 +105,8 @@ function toMessageDto(
     },
     body: row.body,
     bodyPlain: richTextToPlain(row.body),
+    targetAudience: row.targetAudience ?? "all",
+    targetUserId: row.targetUserId ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? null,
     edited: Boolean(row.updatedAt),
@@ -137,6 +150,8 @@ export async function getMessageById(
       taskId: taskConversationMessages.taskId,
       authorUserId: taskConversationMessages.authorUserId,
       body: taskConversationMessages.body,
+      targetAudience: taskConversationMessages.targetAudience,
+      targetUserId: taskConversationMessages.targetUserId,
       createdAt: taskConversationMessages.createdAt,
       updatedAt: taskConversationMessages.updatedAt,
       authorDisplayName: profiles.displayName,
@@ -153,6 +168,35 @@ export async function getMessageById(
   return toMessageDto(row, atts.get(row.id) ?? []);
 }
 
+function audienceVisibilityCondition(ctx: ConversationViewerContext): SQL {
+  const m = taskConversationMessages;
+  const byAudience = visibleAuthorsByAudience(ctx);
+  const audienceClauses = (Object.keys(byAudience) as Array<keyof typeof byAudience>)
+    .filter((a) => byAudience[a].length > 0)
+    .map((a) =>
+      and(
+        a === "all" ? or(isNull(m.targetAudience), eq(m.targetAudience, "all")) : eq(m.targetAudience, a),
+        inArray(m.authorUserId, byAudience[a])
+      )!
+    );
+
+  return or(
+    eq(m.authorUserId, ctx.callerUserId), // my own messages
+    eq(m.targetUserId, ctx.callerUserId), // addressed to me
+    // @mentioned (untargeted messages only).
+    and(
+      isNull(m.targetUserId),
+      sql`exists (
+        select 1 from mentions mn
+        where mn.source_type = 'conversation_message'
+          and mn.source_id = ${m.id}
+          and mn.mentioned_user_id = ${ctx.callerUserId}::uuid
+      )`
+    ),
+    audienceClauses.length > 0 ? and(isNull(m.targetUserId), or(...audienceClauses)) : undefined
+  )!;
+}
+
 export async function listConversationMessages(
   taskId: string,
   query: {
@@ -160,6 +204,8 @@ export async function listConversationMessages(
     before?: string | null;
     after?: string | null;
     updatedSince?: string | null;
+    allowedAuthorUserIds?: Set<string> | string[] | null;
+    viewerContext?: ConversationViewerContext | null;
   }
 ): Promise<ConversationListResult> {
   const limit = clampConversationLimit(query.limit);
@@ -167,6 +213,22 @@ export async function listConversationMessages(
   const after = decodeConversationCursor(query.after);
 
   const conditions = [eq(taskConversationMessages.taskId, taskId)];
+
+  if (query.viewerContext) {
+    conditions.push(audienceVisibilityCondition(query.viewerContext));
+  } else if (query.allowedAuthorUserIds !== undefined && query.allowedAuthorUserIds !== null) {
+    const authorIds = Array.from(query.allowedAuthorUserIds);
+    if (authorIds.length === 0) {
+      return {
+        messages: [],
+        hasMoreBefore: false,
+        hasMoreAfter: false,
+        nextBefore: null,
+        nextAfter: null,
+      };
+    }
+    conditions.push(inArray(taskConversationMessages.authorUserId, authorIds));
+  }
 
   if (query.updatedSince) {
     const since = new Date(query.updatedSince);
@@ -209,6 +271,8 @@ export async function listConversationMessages(
       taskId: taskConversationMessages.taskId,
       authorUserId: taskConversationMessages.authorUserId,
       body: taskConversationMessages.body,
+      targetAudience: taskConversationMessages.targetAudience,
+      targetUserId: taskConversationMessages.targetUserId,
       createdAt: taskConversationMessages.createdAt,
       updatedAt: taskConversationMessages.updatedAt,
       authorDisplayName: profiles.displayName,
@@ -320,6 +384,11 @@ export async function assertCanDeleteMessage(
   if (row.authorUserId === userId) return row;
   if (access.workspace && canManageWorkspace(access.workspace.role)) return row;
   return null;
+}
+
+export function assertCanConverse(workspace: WorkspaceContext | null): boolean {
+  if (!workspace) return true;
+  return canWriteInWorkspace(workspace.role) || isCollaboratorRole(workspace.role);
 }
 
 export { getTaskAccessContext, assertCanWrite };

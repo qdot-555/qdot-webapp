@@ -1,7 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
-import { History, Paperclip, Pencil, Trash2, Upload, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Building2,
+  Globe,
+  History,
+  Lock,
+  Paperclip,
+  Pencil,
+  Trash2,
+  Upload,
+  User,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -9,6 +22,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AsyncBoundary } from "@/components/loading";
 import { API } from "@/lib/api-paths";
 import type { ConversationMessageDto } from "@/lib/conversation/server";
+import type { AudienceOption, ConversationAudience } from "@/lib/conversation/boundaries";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { TaskSheetSectionLabel } from "@/components/board/task-sheet-ui";
 import { MessageHistoryDialog } from "@/components/board/MessageHistoryDialog";
 import { MentionTextarea } from "@/components/mentions/MentionTextarea";
@@ -87,11 +108,11 @@ function MessageBody({
           onKeyDown={
             onSubmit
               ? (e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    onSubmit();
-                  }
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  onSubmit();
                 }
+              }
               : undefined
           }
         />
@@ -187,6 +208,41 @@ async function uploadConversationFile(taskId: string, file: File): Promise<Pendi
   };
 }
 
+function getAudienceBadge(audience?: string | null) {
+  switch (audience) {
+    case "upstream":
+      return {
+        label: "To Project Lead",
+        icon: <ArrowUp className="h-3 w-3 text-sky-600 dark:text-sky-400" />,
+        className:
+          "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/60 dark:text-sky-300",
+      };
+    case "downstream":
+      return {
+        label: "To Collaborators",
+        icon: <ArrowDown className="h-3 w-3 text-amber-600 dark:text-amber-400" />,
+        className:
+          "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300",
+      };
+    case "customer":
+      return {
+        label: "Customer Channel",
+        icon: <User className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />,
+        className:
+          "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/60 dark:text-emerald-300",
+      };
+    case "internal":
+      return {
+        label: "Internal Team",
+        icon: <Building2 className="h-3 w-3 text-purple-600 dark:text-purple-400" />,
+        className:
+          "border-purple-200 bg-purple-50 text-purple-800 dark:border-purple-800/60 dark:bg-purple-950/60 dark:text-purple-300",
+      };
+    default:
+      return null;
+  }
+}
+
 export function TaskConversationPanel({
   taskId,
   readOnly,
@@ -213,6 +269,8 @@ export function TaskConversationPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [posting, setPosting] = useState(false);
+  const [audienceOptions, setAudienceOptions] = useState<AudienceOption[]>([]);
+  const [selectedAudience, setSelectedAudience] = useState<ConversationAudience>("all");
   const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([]);
   const [attaching, setAttaching] = useState(false);
   const [fileDragActive, setFileDragActive] = useState(false);
@@ -265,6 +323,9 @@ export function TaskConversationPanel({
       }
       const list = (data.messages ?? []) as ConversationMessageDto[];
       setMessages(list);
+      if (data.audienceOptions && Array.isArray(data.audienceOptions)) {
+        setAudienceOptions(data.audienceOptions);
+      }
       setHasMoreBefore(Boolean(data.hasMoreBefore));
       setNextBefore(data.nextBefore ?? null);
       reportCount(list.length);
@@ -341,6 +402,7 @@ export function TaskConversationPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           body: draft,
+          targetAudience: selectedAudience,
           attachments: pendingFiles.map((f) => ({
             stagingToken: f.stagingToken,
             fileName: f.fileName,
@@ -561,6 +623,22 @@ export function TaskConversationPanel({
                                 {formatTime(m.createdAt)}
                                 {m.edited ? " · edited" : ""}
                               </span>
+                              {(() => {
+                                if (!mine) return null;
+                                const badge = getAudienceBadge(m.targetAudience);
+                                if (!badge) return null;
+                                return (
+                                  <span
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium border shadow-2xs",
+                                      badge.className
+                                    )}
+                                  >
+                                    {badge.icon}
+                                    {badge.label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           ) : null}
                           {isEditing ? (
@@ -777,6 +855,30 @@ export function TaskConversationPanel({
             >
               Send
             </Button>
+            {audienceOptions.length > 1 ? (
+              <div className="flex items-center gap-1.5 ml-auto">
+                <span className="text-[11px] font-medium text-muted-foreground">To:</span>
+                <Select
+                  value={selectedAudience}
+                  onValueChange={(val) => setSelectedAudience(val as ConversationAudience)}
+                  disabled={posting}
+                >
+                  <SelectTrigger className="h-8 w-auto min-w-[150px] max-w-[240px] text-xs font-medium border-border/80 bg-background/90 shadow-2xs">
+                    <SelectValue placeholder="Audience" />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    {audienceOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                        <div className="flex flex-col text-left py-0.5">
+                          <span className="font-medium text-foreground">{opt.label}</span>
+                          <span className="text-[10px] text-muted-foreground">{opt.description}</span>
+                        </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
             <span className="text-xs text-muted-foreground">
               Or drag and drop files here
             </span>

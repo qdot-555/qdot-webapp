@@ -3,8 +3,9 @@
  * Adding a product or a service by asking.
  *
  * The catalogue is the one place the assistant writes that is not an API route —
- * Products & Services is kept in the browser — so these tests use a real
- * localStorage and read the store back afterwards.
+ * its writes go through the client store to the catalogue API — so these tests
+ * stand a small copy of that API in for `fetch` and read the store back
+ * afterwards.
  *
  * What they are really pinning down is what is *not* filled in. An item carries
  * an HSN code, a tax rate and a price that end up on invoices, and a sentence
@@ -17,24 +18,30 @@ import { parseAction } from "@/lib/help/actions";
 import { isProblem, planAction, runPlan } from "@/lib/help/run-action";
 import type { CreateItemPlan } from "@/lib/help/item-action";
 import { readLiveItems } from "@/app/catalogue/products-and-services/items-store";
-import { goodsServiceFormDefaults } from "@/lib/validations/goods-service";
+import {
+  goodsServiceFormDefaults,
+  type GoodsServiceRecord,
+} from "@/lib/validations/goods-service";
+import { installCatalogueServer, putItemsOnServer, seedItems } from "./helpers/catalogue-server";
 
-const STORAGE_KEY = "taskpilot:goods-services:v1";
+installCatalogueServer();
 
-/** Puts an item straight into storage, the way the item form would have. */
+/** One item, the way the item form would have saved it. */
+function seeded(name: string): GoodsServiceRecord[] {
+  return [
+    {
+      ...goodsServiceFormDefaults,
+      id: "seeded-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      item: name,
+      hsn: "2523",
+    } as GoodsServiceRecord,
+  ];
+}
+
+/** Puts an item in the catalogue and loads it, ready to plan against. */
 function seed(name: string) {
-  window.localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify([
-      {
-        ...goodsServiceFormDefaults,
-        id: "seeded-1",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        item: name,
-        hsn: "2523",
-      },
-    ])
-  );
+  return seedItems(seeded(name));
 }
 
 /** Plans the sentence, insisting it produced a plan rather than a refusal. */
@@ -145,7 +152,7 @@ describe("planItem", () => {
     expect(row(planned, "HSN code")).toBe("2523");
     // The catalogue is per-browser and a new item is not in the shop. Both are
     // things a seller would otherwise assume the other way round.
-    expect(planned.note).toContain("kept in this browser");
+    expect(planned.note).toContain("saved to your workspace");
     expect(planned.note).toContain("Show in online store");
     expect(planned.note).toContain("Nothing is saved until you confirm");
   });
@@ -193,7 +200,7 @@ describe("planItem", () => {
   });
 
   it("refuses a name the catalogue already uses", async () => {
-    seed("Cement Bag");
+    await seed("Cement Bag");
     const request = parseAction("add a product called Cement Bag at ₹450");
     const planned = await planAction(request!);
 
@@ -228,7 +235,7 @@ describe("runPlan, for the catalogue", () => {
     // add the same name in that time, and the catalogue treats two items with one
     // name as the same listing.
     const planned = await plan("add a product called Cement Bag at ₹450");
-    seed("Cement Bag");
+    putItemsOnServer(seeded("Cement Bag"));
 
     const result = await runPlan(planned);
 
@@ -274,7 +281,7 @@ describe("runPlan, for the catalogue", () => {
   });
 
   it("keeps what is already in the catalogue", async () => {
-    seed("Steel Rod");
+    await seed("Steel Rod");
     const planned = await plan("add a product called Cement Bag at ₹450");
     await runPlan(planned);
 

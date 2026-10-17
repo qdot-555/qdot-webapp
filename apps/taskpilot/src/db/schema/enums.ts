@@ -2,7 +2,7 @@ import { pgEnum } from "drizzle-orm/pg-core";
 
 export const priorityEnum = pgEnum("priority", ["low", "medium", "high", "urgent"]);
 export const workspaceTypeEnum = pgEnum("workspace_type", ["personal", "organization"]);
-export const membershipRoleEnum = pgEnum("membership_role", ["owner", "admin", "member", "viewer"]);
+export const membershipRoleEnum = pgEnum("membership_role", ["owner", "admin", "member", "viewer", "collaborator"]);
 export const membershipStatusEnum = pgEnum("membership_status", ["pending", "active", "suspended", "removed"]);
 export const invitationStatusEnum = pgEnum("invitation_status", ["pending", "accepted", "declined", "expired", "revoked"]);
 export const signupSourceEnum = pgEnum("signup_source", ["direct", "invitation"]);

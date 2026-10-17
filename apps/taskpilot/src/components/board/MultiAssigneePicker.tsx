@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, ChevronsUpDown, X } from "lucide-react";
+import { Check, ChevronsUpDown, Lock, X } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +26,11 @@ interface MultiAssigneePickerProps {
   value: string[];
   onChange: (userIds: string[]) => void;
   members: Member[];
+  /** User IDs that are locked (collaborators) — shown as read-only chips, excluded from dropdown. */
+  lockedUserIds?: string[];
+  lockedMembers?: { userId: string; displayName: string; avatarUrl: string | null }[];
+  /** User IDs that are assigned by upstream contractor and cannot be removed. */
+  upstreamLockedUserIds?: string[];
   placeholder?: string;
   disabled?: boolean;
   id?: string;
@@ -38,6 +43,9 @@ export function MultiAssigneePicker({
   value,
   onChange,
   members,
+  lockedUserIds = [],
+  lockedMembers = [],
+  upstreamLockedUserIds = [],
   placeholder = "Add assignees",
   disabled = false,
   id,
@@ -48,66 +56,112 @@ export function MultiAssigneePicker({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  const selectedSet = useMemo(() => new Set(value), [value]);
-  const selectedMembers = useMemo(
-    () => members.filter((m) => selectedSet.has(m.userId)),
-    [members, selectedSet]
+  const lockedSet = useMemo(() => new Set(lockedUserIds), [lockedUserIds]);
+  const upstreamLockedSet = useMemo(
+    () => new Set(upstreamLockedUserIds),
+    [upstreamLockedUserIds]
   );
-  const atCap = value.length >= TASK_ASSIGNEES.maxPerTask;
+  // Only count non-locked IDs toward the picker value
+  const nonLockedValue = useMemo(() => value.filter((id) => !lockedSet.has(id)), [value, lockedSet]);
+
+  const selectedSet = useMemo(() => new Set(nonLockedValue), [nonLockedValue]);
+  // Members available in dropdown: exclude locked (collaborator) users
+  const pickableMembers = useMemo(() => members.filter((m) => !lockedSet.has(m.userId)), [members, lockedSet]);
+  const selectedMembers = useMemo(
+    () => pickableMembers.filter((m) => selectedSet.has(m.userId)),
+    [pickableMembers, selectedSet]
+  );
+  const atCap = nonLockedValue.length >= TASK_ASSIGNEES.maxPerTask;
 
   const filteredMembers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return members;
-    return members.filter((m) => m.displayName.toLowerCase().includes(q));
-  }, [members, search]);
+    if (!q) return pickableMembers;
+    return pickableMembers.filter((m) => m.displayName.toLowerCase().includes(q));
+  }, [pickableMembers, search]);
 
   const toggle = (userId: string) => {
+    if (upstreamLockedSet.has(userId)) {
+      // Cannot toggle off upstream locked assignees
+      return;
+    }
     if (selectedSet.has(userId)) {
-      onChange(value.filter((id) => id !== userId));
+      onChange(nonLockedValue.filter((id) => id !== userId));
       return;
     }
     if (atCap) return;
-    onChange([...value, userId]);
+    onChange([...nonLockedValue, userId]);
   };
 
   const remove = (userId: string) => {
-    onChange(value.filter((id) => id !== userId));
+    if (upstreamLockedSet.has(userId)) return;
+    onChange(nonLockedValue.filter((id) => id !== userId));
   };
 
   const triggerLabel =
-    value.length === 0
+    nonLockedValue.length === 0
       ? placeholder
-      : value.length === 1
+      : nonLockedValue.length === 1
         ? (selectedMembers[0]?.displayName ?? "1 assignee")
-        : `${value.length} assignees`;
+        : `${nonLockedValue.length} assignees`;
 
   return (
     <div className={cn("space-y-2", className)}>
-      {showChips && selectedMembers.length > 0 ? (
+      {showChips && (selectedMembers.length > 0 || lockedMembers.length > 0) ? (
         <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto overscroll-contain pr-0.5">
-          {selectedMembers.map((member) => (
+          {/* Regular assignee chips */}
+          {selectedMembers.map((member) => {
+            const isUpstreamLocked = upstreamLockedSet.has(member.userId);
+            return (
+              <Badge
+                key={member.userId}
+                variant="secondary"
+                className={cn(
+                  "gap-1 font-normal",
+                  isUpstreamLocked ? "pr-1.5" : "pr-1"
+                )}
+                title={
+                  isUpstreamLocked
+                    ? "Assigned by upstream contractor (locked)"
+                    : undefined
+                }
+              >
+                <Avatar className="h-4 w-4">
+                  <AvatarImage src={member.avatarUrl ?? undefined} />
+                  <AvatarFallback className="text-[8px]">
+                    {member.displayName.slice(0, 2).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+                <span className="max-w-[10rem] truncate">{member.displayName}</span>
+                {isUpstreamLocked ? (
+                  <Lock className="h-3 w-3 opacity-60 ml-0.5" />
+                ) : !disabled ? (
+                  <button
+                    type="button"
+                    className="rounded-sm p-0.5 hover:bg-muted"
+                    aria-label={`Remove ${member.displayName}`}
+                    onClick={() => remove(member.userId)}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                ) : null}
+              </Badge>
+            );
+          })}
+          {/* Collaborator chips (locked — managed from COLLABORATE section only) */}
+          {lockedMembers.map((member) => (
             <Badge
               key={member.userId}
               variant="secondary"
-              className="gap-1 pr-1 font-normal"
+              className="gap-1 pr-1.5 font-normal"
+              title="Managed from the COLLABORATE section"
             >
               <Avatar className="h-4 w-4">
                 <AvatarImage src={member.avatarUrl ?? undefined} />
-                <AvatarFallback className="text-[8px]">
-                  {member.displayName.slice(0, 2).toUpperCase()}
+                <AvatarFallback className="text-[8px] bg-muted text-muted-foreground">
+                  {(member.displayName || "C").slice(0, 2).toUpperCase()}
                 </AvatarFallback>
               </Avatar>
-              <span className="max-w-[10rem] truncate">{member.displayName}</span>
-              {!disabled ? (
-                <button
-                  type="button"
-                  className="rounded-sm p-0.5 hover:bg-muted"
-                  aria-label={`Remove ${member.displayName}`}
-                  onClick={() => remove(member.userId)}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              ) : null}
+              <span className="max-w-[10rem] truncate">{member.displayName || "Collaborator"}</span>
             </Badge>
           ))}
         </div>
@@ -152,7 +206,8 @@ export function MultiAssigneePicker({
               <CommandGroup>
                 {filteredMembers.map((member) => {
                   const isSelected = selectedSet.has(member.userId);
-                  const blocked = !isSelected && atCap;
+                  const isUpstreamLocked = upstreamLockedSet.has(member.userId);
+                  const blocked = (!isSelected && atCap) || isUpstreamLocked;
                   return (
                     <CommandItem
                       key={member.userId}
@@ -161,12 +216,16 @@ export function MultiAssigneePicker({
                       onSelect={() => toggle(member.userId)}
                       className="items-center py-2"
                     >
-                      <Check
-                        className={cn(
-                          "mr-2 h-4 w-4 shrink-0",
-                          isSelected ? "opacity-100" : "opacity-0"
-                        )}
-                      />
+                      {isUpstreamLocked ? (
+                        <Lock className="mr-2 h-4 w-4 shrink-0 opacity-60" />
+                      ) : (
+                        <Check
+                          className={cn(
+                            "mr-2 h-4 w-4 shrink-0",
+                            isSelected ? "opacity-100" : "opacity-0"
+                          )}
+                        />
+                      )}
                       <Avatar className="mr-2 h-6 w-6 shrink-0">
                         <AvatarImage src={member.avatarUrl ?? undefined} />
                         <AvatarFallback className="text-[10px]">
@@ -176,6 +235,9 @@ export function MultiAssigneePicker({
                       <span className="min-w-0 flex-1 truncate text-sm">
                         {member.displayName}
                       </span>
+                      {isUpstreamLocked && (
+                        <span className="ml-2 text-[10px] text-muted-foreground">Locked</span>
+                      )}
                     </CommandItem>
                   );
                 })}

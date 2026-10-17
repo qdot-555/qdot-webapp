@@ -13,8 +13,31 @@ import DeletedTab from "./DeletedTab";
 import GroupsTab from "./GroupsTab";
 import ItemsTab from "./ItemsTab";
 import PriceListsTab from "./PriceListsTab";
-import { useCategories, useGroups, usePriceLists } from "./collections-store";
+import LegacyImportBanner from "./LegacyImportBanner";
+import {
+  dismissLegacyCollections,
+  importLegacyCollections,
+  useCategories,
+  useGroups,
+  useLegacyCollectionsOffer,
+  usePriceLists,
+  type LegacyCollectionsOffer,
+} from "./collections-store";
 import { useDeletedItems, useItems } from "./items-store";
+
+/** "2 categories and 1 price list are saved only in this browser. Import them into Acme?" */
+function legacyCollectionsMessage(offer: LegacyCollectionsOffer) {
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const parts = [
+    offer.lists.category.length ? count(offer.lists.category.length, "category", "categories") : "",
+    offer.lists.group.length ? count(offer.lists.group.length, "group", "groups") : "",
+    offer.lists.price_list.length ? count(offer.lists.price_list.length, "price list", "price lists") : "",
+  ].filter(Boolean);
+  const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+  return `${listed} ${offer.count === 1 ? "is" : "are"} saved only in this browser. Import ${
+    offer.count === 1 ? "it" : "them"
+  } into ${offer.workspaceName || "this workspace"}?`;
+}
 
 interface GoodsServicesClientProps {
   /** Owner or admin in an organization: they hand out access to this page. */
@@ -32,8 +55,9 @@ interface GoodsServicesClientProps {
  * Products & Services: the catalogue and the four lists that go with it, one tab
  * each, the way the reference lays them out.
  *
- * Everything is held in the browser, so each tab reads its own store rather than
- * being handed rows — nothing here has to be threaded through as props.
+ * Everything is held in the two catalogue stores, so each tab reads its own
+ * store rather than being handed rows — nothing here has to be threaded through
+ * as props.
  */
 export default function GoodsServicesClient({
   canManageAccess = false,
@@ -46,6 +70,7 @@ export default function GoodsServicesClient({
   const declaredCategories = useCategories();
   const groups = useGroups();
   const priceLists = usePriceLists();
+  const legacyCollections = useLegacyCollectionsOffer();
   const [tab, setTab] = useState("items");
 
   /**
@@ -118,6 +143,16 @@ export default function GoodsServicesClient({
             {canManageAccess && <AccessDialog initialEmails={allowedEmails} />}
           </div>
         </div>
+
+        {/* Categories, groups and price lists an earlier version kept in this
+            browser. The items have their own offer, on the Items tab. */}
+        {!readOnly && legacyCollections && (
+          <LegacyImportBanner
+            message={legacyCollectionsMessage(legacyCollections)}
+            onImport={importLegacyCollections}
+            onDismiss={dismissLegacyCollections}
+          />
+        )}
 
         {/* Tabs --------------------------------------------------------- */}
         <Tabs value={tab} onValueChange={setTab} className="gap-5">

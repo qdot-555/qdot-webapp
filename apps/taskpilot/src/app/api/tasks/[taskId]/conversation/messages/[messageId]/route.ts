@@ -7,7 +7,7 @@ import { getServerUser } from "@/lib/auth";
 import { insertConversationHistory } from "@/lib/conversation/history";
 import {
   assertCanDeleteMessage,
-  assertCanWrite,
+  assertCanConverse,
   assertMessageAuthor,
   getTaskAccessContext,
   listConversationMessages,
@@ -49,7 +49,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
     }
-    if (!assertCanWrite(access.workspace)) {
+    if (!assertCanConverse(access.workspace)) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
@@ -139,7 +139,7 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
     }
-    if (!assertCanWrite(access.workspace)) {
+    if (!assertCanConverse(access.workspace)) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
