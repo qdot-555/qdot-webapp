@@ -13,6 +13,7 @@ function supabaseHostname(): string | null {
 const supabaseHost = supabaseHostname();
 
 const nextConfig: NextConfig = {
+  transpilePackages: ["@taskpilot/notification-sdk"],
   images: {
     remotePatterns: [
       // Google OAuth profile photos (user_metadata.picture / avatar_url)

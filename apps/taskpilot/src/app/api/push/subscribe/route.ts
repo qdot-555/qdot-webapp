@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
-import { db } from "@/data/store";
-import { pushSubscriptions } from "@/db/schema";
+import { getNotificationClient } from "@/lib/notifications/client";
+import { isAllowedPushEndpoint } from "@/lib/push/endpoint";
 
 export const runtime = "nodejs";
 
@@ -21,13 +20,20 @@ const UnsubscribeSchema = z.union([
 ]);
 
 /**
- * POST /api/push/subscribe
- * Upsert the browser push subscription for the current user.
+ * POST /api/push/subscribe — session auth, proxies to notification service.
  */
 export async function POST(req: NextRequest) {
   const user = await getServerUser();
   if (!user?.id) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const client = getNotificationClient();
+  if (!client) {
+    return NextResponse.json(
+      { ok: false, error: "Notification service not configured" },
+      { status: 503 }
+    );
   }
 
   let json: unknown;
@@ -42,51 +48,45 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid subscription" }, { status: 400 });
   }
 
-  const { endpoint, keys } = parsed.data;
-  const userAgent = req.headers.get("user-agent")?.slice(0, 512) ?? null;
-  const now = new Date();
-
-  try {
-    await db
-      .insert(pushSubscriptions)
-      .values({
-        userId: user.id,
-        endpoint,
-        p256dh: keys.p256dh,
-        auth: keys.auth,
-        userAgent,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: pushSubscriptions.endpoint,
-        set: {
-          userId: user.id,
-          p256dh: keys.p256dh,
-          auth: keys.auth,
-          userAgent,
-          updatedAt: now,
-        },
-      });
-
-    return NextResponse.json({ ok: true });
-  } catch (err) {
-    console.error("[Push] subscribe failed:", err);
+  if (!isAllowedPushEndpoint(parsed.data.endpoint)) {
     return NextResponse.json(
-      { ok: false, error: "Failed to save subscription" },
-      { status: 500 }
+      { ok: false, error: "Push endpoint not allowed" },
+      { status: 400 }
     );
   }
+
+  const ok = await client.upsertSubscription({
+    userId: user.id,
+    endpoint: parsed.data.endpoint,
+    p256dh: parsed.data.keys.p256dh,
+    auth: parsed.data.keys.auth,
+    userAgent: req.headers.get("user-agent")?.slice(0, 512) ?? null,
+  });
+
+  if (!ok) {
+    return NextResponse.json(
+      { ok: false, error: "Failed to save subscription" },
+      { status: 502 }
+    );
+  }
+  return NextResponse.json({ ok: true });
 }
 
 /**
- * DELETE /api/push/subscribe
- * Remove one endpoint (owned by session) or all subscriptions for the user.
+ * DELETE /api/push/subscribe — session auth, proxies to notification service.
  */
 export async function DELETE(req: NextRequest) {
   const user = await getServerUser();
   if (!user?.id) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const client = getNotificationClient();
+  if (!client) {
+    return NextResponse.json(
+      { ok: false, error: "Notification service not configured" },
+      { status: 503 }
+    );
   }
 
   let json: unknown;
@@ -101,27 +101,18 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid request" }, { status: 400 });
   }
 
-  try {
-    if ("all" in parsed.data && parsed.data.all) {
-      await db
-        .delete(pushSubscriptions)
-        .where(eq(pushSubscriptions.userId, user.id));
-    } else if ("endpoint" in parsed.data && parsed.data.endpoint) {
-      await db
-        .delete(pushSubscriptions)
-        .where(
-          and(
-            eq(pushSubscriptions.userId, user.id),
-            eq(pushSubscriptions.endpoint, parsed.data.endpoint)
-          )
-        );
-    }
-    return NextResponse.json({ ok: true });
-  } catch (err) {
-    console.error("[Push] unsubscribe failed:", err);
+  const ok = await client.deleteSubscription({
+    userId: user.id,
+    endpoint:
+      "endpoint" in parsed.data ? parsed.data.endpoint : undefined,
+    all: "all" in parsed.data ? parsed.data.all : undefined,
+  });
+
+  if (!ok) {
     return NextResponse.json(
       { ok: false, error: "Failed to remove subscription" },
-      { status: 500 }
+      { status: 502 }
     );
   }
+  return NextResponse.json({ ok: true });
 }

@@ -4,6 +4,16 @@ import { useCallback, useEffect, useState } from "react";
 import { Bell, BellOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { BrowserPushCategoryToggles } from "@/components/push/BrowserPushCategoryToggles";
+import {
+  useUpdateUserPreferences,
+  useUserPreferences,
+} from "@/lib/hooks/useUserPreferences";
+import {
+  defaultBrowserPushPrefs,
+  mergeBrowserPushPrefs,
+  type BrowserPushCategory,
+} from "@/lib/notifications/categories";
 import {
   disableBrowserPush,
   enableBrowserPush,
@@ -18,9 +28,14 @@ type Status = {
   iosNeedsInstall: boolean;
 };
 
+type Prefs = Record<BrowserPushCategory, boolean>;
+
 export function NotificationSettings({ className }: { className?: string }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
+  const [categories, setCategories] = useState<Prefs>(defaultBrowserPushPrefs);
+  const { data: preferences, isLoading: prefsLoading } = useUserPreferences();
+  const updatePrefs = useUpdateUserPreferences();
 
   const refresh = useCallback(async () => {
     const next = await getLocalPushStatus();
@@ -31,16 +46,40 @@ export function NotificationSettings({ className }: { className?: string }) {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    if (!preferences) return;
+    setCategories(mergeBrowserPushPrefs(preferences.notifications?.browserPush));
+  }, [preferences]);
+
+  const saveCategories = async (next: Prefs) => {
+    setCategories(next);
+    try {
+      await updatePrefs.mutateAsync({
+        patch: { notifications: { browserPush: next } },
+        silent: true,
+      });
+      toast.success("Notification preferences saved");
+    } catch {
+      /* toast from hook */
+    }
+  };
+
   const onEnable = async () => {
     setBusy(true);
     try {
+      await updatePrefs.mutateAsync({
+        patch: { notifications: { browserPush: categories } },
+        silent: true,
+      });
       const result = await enableBrowserPush();
       if (result === "subscribed") {
         toast.success("Browser notifications enabled");
       } else if (result === "denied") {
         toast.error("Notification permission was denied");
       } else if (result === "ios-needs-install") {
-        toast.message("Add TaskPilot to your Home Screen to enable notifications on iPhone");
+        toast.message(
+          "Add TaskPilot to your Home Screen to enable notifications on iPhone"
+        );
       } else if (result === "unconfigured") {
         toast.error("Push notifications are not configured on this server");
       } else if (result === "unsupported") {
@@ -76,16 +115,20 @@ export function NotificationSettings({ className }: { className?: string }) {
         <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
           {enabled ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
         </span>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold">Browser notifications</h3>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Get OS alerts for Messages, tasks, mentions, and invitations — even when
-            TaskPilot is closed.
-          </p>
+        <div className="min-w-0 flex-1 space-y-4">
+          <div>
+            <h3 className="text-sm font-semibold">Browser notifications</h3>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              Choose which alerts reach this device when TaskPilot is closed. The
+              in-app notification bell is unchanged.
+            </p>
+          </div>
 
-          <dl className="mt-3 space-y-1 text-xs text-muted-foreground">
+          <dl className="space-y-1 text-xs text-muted-foreground">
             <div className="flex gap-2">
-              <dt className="w-24 shrink-0 font-medium text-foreground/80">Status</dt>
+              <dt className="w-24 shrink-0 font-medium text-foreground/80">
+                Device
+              </dt>
               <dd>
                 {!status
                   ? "Checking…"
@@ -102,13 +145,23 @@ export function NotificationSettings({ className }: { className?: string }) {
             </div>
           </dl>
 
-          <p className="mt-2 text-xs text-muted-foreground">
-            Desktop Chrome, Edge, and Firefox work after you allow permission once. On
-            iPhone, install TaskPilot to your Home Screen first — Safari tabs alone
-            cannot receive push.
+          <div>
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Notify me about
+            </h4>
+            <BrowserPushCategoryToggles
+              value={categories}
+              onChange={(next) => void saveCategories(next)}
+              disabled={busy || prefsLoading || updatePrefs.isPending}
+            />
+          </div>
+
+          <p className="text-xs text-muted-foreground">
+            Desktop Chrome, Edge, and Firefox work after you allow permission once.
+            On iPhone, install TaskPilot to your Home Screen first.
           </p>
 
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
             {!enabled ? (
               <Button
                 type="button"
@@ -118,7 +171,8 @@ export function NotificationSettings({ className }: { className?: string }) {
                   busy ||
                   !status ||
                   status.permission === "denied" ||
-                  (!status.supported && !status.iosNeedsInstall)
+                  (!status.supported && !status.iosNeedsInstall) ||
+                  !Object.values(categories).some(Boolean)
                 }
               >
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

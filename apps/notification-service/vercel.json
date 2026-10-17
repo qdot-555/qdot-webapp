@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "crons": [
+    {
+      "path": "/internal/v1/worker/drain",
+      "schedule": "* * * * *"
+    }
+  ]
+}

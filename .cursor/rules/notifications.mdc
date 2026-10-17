@@ -1,0 +1,16 @@
+---
+description: Independent notification service — emit via SDK only
+globs:
+  - apps/taskpilot/**/*.{ts,tsx}
+  - apps/notification-service/**/*.{ts,tsx}
+  - packages/notification-sdk/**/*.{ts,tsx}
+---
+
+# Notifications
+
+- TaskPilot must emit alerts only via `createNotifications` / `createNotification` from `@/lib/notifications/create` (wraps `@taskpilot/notification-sdk`).
+- Never `db.insert(notifications)` from feature/API code in TaskPilot.
+- Never import or use `web-push` inside TaskPilot — delivery lives in `apps/notification-service`.
+- Resolve portal-aware deep links with `recipientKind` + `resolveNotificationHref` before emit (facade already fills `meta.href`).
+- Call only **after** the domain transaction commits.
+- New notification types: document in `apps/taskpilot/docs/NOTIFICATIONS.md` and keep lock-screen bodies generic (no message previews / invite tokens in push payload).

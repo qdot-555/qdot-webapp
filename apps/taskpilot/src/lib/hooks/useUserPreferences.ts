@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { apiClient, ApiError } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import { API_ERRORS } from "@/lib/constants";
+import type { NotificationPreferences } from "@/lib/notifications/categories";
 
 // ============================================================================
 // Types
@@ -43,6 +44,8 @@ export interface UserPreferences {
   board_handoff?: BoardHandoffPreferences;
   /** Color theme. Omit to follow OS / next-themes default. */
   theme?: AppThemePreference;
+  /** Browser push categories and related notification prefs. */
+  notifications?: NotificationPreferences;
 }
 
 export interface PatchPreferencesInput {
@@ -51,6 +54,7 @@ export interface PatchPreferencesInput {
   product_tour?: Partial<ProductTourPreferences>;
   board_handoff?: BoardHandoffPreferences;
   theme?: AppThemePreference;
+  notifications?: NotificationPreferences;
 }
 
 // ============================================================================
@@ -125,7 +129,8 @@ export function useUpdateUserPreferences() {
         patch.app_shortcuts === undefined &&
         patch.product_tour === undefined &&
         patch.board_handoff === undefined &&
-        patch.theme === undefined
+        patch.theme === undefined &&
+        patch.notifications === undefined
       ) {
         return undefined;
       }
@@ -159,6 +164,18 @@ export function useUpdateUserPreferences() {
                       },
                     }
                   : {}),
+              },
+            }
+          : {}),
+        ...(patch.notifications !== undefined
+          ? {
+              notifications: {
+                ...(old?.notifications ?? {}),
+                ...patch.notifications,
+                browserPush: {
+                  ...(old?.notifications?.browserPush ?? {}),
+                  ...(patch.notifications.browserPush ?? {}),
+                },
               },
             }
           : {}),

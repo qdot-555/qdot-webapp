@@ -197,6 +197,7 @@ export const notifications = pgTable(
     meta: jsonb("meta"),
     entityType: text("entity_type"),
     entityId: uuid("entity_id"),
+    dedupeKey: text("dedupe_key"),
     readAt: timestamp("read_at", { withTimezone: true }),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -205,6 +206,9 @@ export const notifications = pgTable(
     index("idx_notifications_recipient").on(t.recipientUserId),
     index("idx_notifications_recipient_read").on(t.recipientUserId, t.readAt),
     index("idx_notifications_recipient_archived").on(t.recipientUserId, t.archivedAt),
+    uniqueIndex("uq_notifications_recipient_dedupe")
+      .on(t.recipientUserId, t.dedupeKey)
+      .where(sql`${t.dedupeKey} IS NOT NULL`),
   ]
 );
 

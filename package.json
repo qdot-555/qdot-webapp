@@ -8,8 +8,11 @@
   ],
   "scripts": {
     "dev": "yarn workspace taskpilot dev",
+    "dev:notify": "yarn workspace notification-service dev",
     "build": "yarn workspace taskpilot build",
+    "build:notify": "yarn workspace notification-service build",
     "start": "yarn workspace taskpilot start",
+    "start:notify": "yarn workspace notification-service start",
     "lint": "yarn workspace taskpilot lint",
     "typecheck": "yarn workspace taskpilot typecheck",
     "test": "yarn workspace taskpilot test",

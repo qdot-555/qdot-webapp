@@ -1,5 +1,31 @@
 /* TaskPilot Web Push service worker — bump SW_VERSION when behavior changes. */
-const SW_VERSION = "v1";
+const SW_VERSION = "v2";
+
+/** Same-app path: single leading slash, not protocol-relative `//`. */
+const SAME_APP_HREF = /^\/(?!\/)/;
+
+/**
+ * Resolve notification click targets to same-origin only.
+ * Relative app paths and absolute URLs matching self.location.origin are allowed.
+ */
+function safeNotificationHref(href) {
+  const fallback = "/dashboard";
+  if (typeof href !== "string" || !href) {
+    return new URL(fallback, self.location.origin).href;
+  }
+  if (SAME_APP_HREF.test(href)) {
+    return new URL(href, self.location.origin).href;
+  }
+  try {
+    const url = new URL(href);
+    if (url.origin === self.location.origin) {
+      return url.href;
+    }
+  } catch {
+    /* ignore invalid */
+  }
+  return new URL(fallback, self.location.origin).href;
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -31,7 +57,9 @@ self.addEventListener("push", (event) => {
     }
   }
 
-  const href = typeof data.href === "string" ? data.href : "/dashboard";
+  const href = safeNotificationHref(
+    typeof data.href === "string" ? data.href : "/dashboard"
+  );
   event.waitUntil(
     self.registration.showNotification(data.title || "TaskPilot", {
       body: data.body || "Open TaskPilot to view.",
@@ -45,12 +73,9 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const href =
+  const raw =
     (event.notification.data && event.notification.data.href) || "/dashboard";
-  const absolute =
-    href.startsWith("http://") || href.startsWith("https://")
-      ? href
-      : new URL(href, self.location.origin).href;
+  const absolute = safeNotificationHref(raw);
 
   event.waitUntil(
     (async () => {

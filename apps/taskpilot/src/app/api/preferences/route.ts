@@ -35,6 +35,18 @@ export const PatchPreferencesSchema = z.object({
     })
     .optional(),
   theme: z.enum(["system", "light", "dark"]).optional(),
+  notifications: z
+    .object({
+      browserPush: z
+        .object({
+          messages: z.boolean().optional(),
+          tasks: z.boolean().optional(),
+          mentions: z.boolean().optional(),
+          invitations: z.boolean().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 }).strict();
 
 /**
@@ -126,7 +138,7 @@ export async function PATCH(req: NextRequest) {
   }
 }
 
-/** Deep merge: patch overrides/extends base, one level deep for nested objects */
+/** Deep merge plain objects recursively (arrays / scalars replace). */
 function deepMerge(
   base: Record<string, unknown>,
   patch: Record<string, unknown>
@@ -143,7 +155,10 @@ function deepMerge(
       typeof baseVal === "object" &&
       !Array.isArray(baseVal)
     ) {
-      result[key] = { ...(baseVal as Record<string, unknown>), ...(patchVal as Record<string, unknown>) };
+      result[key] = deepMerge(
+        baseVal as Record<string, unknown>,
+        patchVal as Record<string, unknown>
+      );
     } else {
       result[key] = patchVal;
     }

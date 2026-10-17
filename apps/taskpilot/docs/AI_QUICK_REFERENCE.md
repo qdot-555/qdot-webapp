@@ -10,6 +10,20 @@
 - `docs/AI_AGENT_GUIDELINES.md` - Complete development guidelines
 - `docs/MULTI_TENANCY_SPEC.md` - Multi-tenancy architecture
 - `docs/TECHNICAL_OVERVIEW.md` - Project overview
+- `docs/NOTIFICATIONS.md` - Independent notification service + SDK (required for any alerts)
+
+### Notifications (critical)
+
+```typescript
+// ✅ CORRECT — after domain commit only
+await createNotifications([{ recipientUserId, type, title, meta, recipientKind }]);
+
+// ❌ WRONG — never insert notifications or call web-push from TaskPilot
+await db.insert(notifications).values({ ... });
+await webpush.sendNotification(...);
+```
+
+Service: `apps/notification-service`. SDK: `@taskpilot/notification-sdk`.
 
 ### 2. Understand the Architecture
 
