@@ -1,10 +1,11 @@
-import { and, eq, ilike, or, sql } from "drizzle-orm";
+import { and, eq, ilike, or } from "drizzle-orm";
 import { db } from "@/data/store";
 import { tasks, boards } from "@/db/schema";
 import { detectMatchedField } from "@/lib/search/matched-field";
 import { buildIlikePattern } from "@/lib/search/normalize";
 import type { SearchContext, SearchProvider, SearchResult } from "@/lib/search/types";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
+import { restrictTasksWhere, taskDelegatedToOrgCondition } from "@/lib/tasks/visibility";
 
 function buildTaskSearchCondition(query: string) {
   const like = buildIlikePattern(query);
@@ -23,24 +24,31 @@ export const taskSearchProvider: SearchProvider = {
   async search(ctx: SearchContext, query: string, limit: number): Promise<SearchResult[]> {
     const validWsId = isValidUuid(ctx.workspaceId) ? ctx.workspaceId : null;
     const validOrgId = isValidUuid(ctx.orgId) ? ctx.orgId : null;
+    const validUserId = isValidUuid(ctx.userId) ? ctx.userId : null;
 
-    const conditions = [];
-    if (validWsId) {
-      conditions.push(eq(tasks.workspaceId, validWsId));
-    }
-    if (validOrgId) {
-      conditions.push(eq(tasks.orgId, validOrgId));
-      conditions.push(sql`EXISTS (
-        SELECT 1 FROM task_delegations
-        WHERE task_delegations.task_id = ${tasks.id}
-          AND task_delegations.delegated_to_org_id = ${validOrgId}
-          AND task_delegations.status = 'active'
-          AND task_delegations.revoked_at IS NULL
-      )`);
-    }
+    // Results are filtered per caller, so an unknown caller gets none.
+    if (!validUserId || !ctx.role) return [];
 
-    if (conditions.length === 0) return [];
-    const scopeCondition = conditions.length === 1 ? conditions[0] : or(...conditions);
+    // The active workspace/org's own tasks, under the board-list policy:
+    // owners and admins see every task, other roles only tasks assigned to them.
+    const own = [];
+    if (validWsId) own.push(eq(tasks.workspaceId, validWsId));
+    if (validOrgId) own.push(eq(tasks.orgId, validOrgId));
+
+    const scopes = [];
+    if (own.length > 0) {
+      const ownScope = restrictTasksWhere({
+        role: ctx.role,
+        userId: validUserId,
+        base: own.length === 1 ? own[0] : or(...own),
+      });
+      if (ownScope) scopes.push(ownScope);
+    }
+    // Tasks delegated to the active org, by the same rule as opening one.
+    if (validOrgId) scopes.push(taskDelegatedToOrgCondition(validOrgId));
+
+    if (scopes.length === 0) return [];
+    const scopeCondition = scopes.length === 1 ? scopes[0] : or(...scopes);
 
     const rows = await db
       .select({

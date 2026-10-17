@@ -55,6 +55,34 @@ export function restrictTasksWhere(args: {
   return base ? and(base, cond) : cond;
 }
 
+/**
+ * SQL condition: `tasks.id` is delegated to `orgId` through an active edge whose
+ * ancestors are all active — the delegate rule getTaskRelationshipContext applies
+ * to a single task. A live edge left under a revoked parent does not count.
+ */
+export function taskDelegatedToOrgCondition(orgId: string): SQL {
+  return sql`exists (
+    select 1 from task_delegations td
+    where td.task_id = ${tasks.id}
+      and td.delegated_to_org_id = ${orgId}::uuid
+      and td.status = 'active'
+      and td.revoked_at is null
+      and not exists (
+        with recursive ancestors(id) as (
+          select td.parent_delegation_id
+          union
+          select p.parent_delegation_id
+          from task_delegations p
+          join ancestors a on p.id = a.id
+          where p.parent_delegation_id is not null
+        )
+        select 1 from ancestors a
+        join task_delegations anc on anc.id = a.id
+        where anc.status <> 'active'
+      )
+  )`;
+}
+
 import { getTaskRelationshipContext } from "./task-access";
 
 /**
