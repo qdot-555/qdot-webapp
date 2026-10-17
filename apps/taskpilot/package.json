@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node ../../scripts/run-vitest.mjs",
     "test:watch": "node ../../scripts/run-vitest.mjs --watch",
+    "test:pg": "node ../../scripts/run-vitest.mjs --config tests/pg/vitest.pg.config.ts",
     "coverage": "node ../../scripts/run-vitest.mjs --coverage",
     "security-audit": "yarn npm audit --all --recursive && npx snyk test",
     "drizzle:generate": "drizzle-kit generate",
