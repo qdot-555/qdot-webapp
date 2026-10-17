@@ -272,12 +272,11 @@ function DelegateTaskToPartnerDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           targetOrgId: partnerLink.partnerOrg.id,
-          initialStatus: "active",
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delegate task");
-      toast.success(`Task delegated to ${partnerLink.partnerOrg.name}`);
+      toast.success(`Delegation sent to ${partnerLink.partnerOrg.name}. It becomes active when they accept it.`);
       onOpenChange(false);
       setSelectedTaskId(null);
       setTaskSearch("");

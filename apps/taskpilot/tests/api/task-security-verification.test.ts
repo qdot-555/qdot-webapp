@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
+import type { LifecycleDb } from "@/lib/tasks/delegation-service";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { getTableName } from "drizzle-orm";
 import type { DbExecutor } from "@/lib/clone/db-executor";
@@ -105,7 +106,7 @@ export function createSecurityVerificationDb() {
   const assigneesStore = new Map<string, MockAssignee>();
   const customersStore = new Map<string, MockCustomer>();
 
-  const mockDb: DbExecutor = {
+  const mockDb = {
     select(_selection?: any): any {
       return {
         from(table: any): any {
@@ -310,7 +311,13 @@ export function createSecurityVerificationDb() {
         },
       };
     },
-  };
+  } as unknown as LifecycleDb; // execute/transaction are added below
+  // Delegation lifecycle transitions run in a transaction under a per-task lock;
+  // this in-memory store has no transactions, so run the callback directly.
+  Object.assign(mockDb, {
+    execute: async () => [],
+    transaction: async (fn: (tx: DbExecutor) => unknown) => fn(mockDb),
+  });
 
   return {
     db: mockDb,

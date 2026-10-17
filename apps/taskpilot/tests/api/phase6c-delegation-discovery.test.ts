@@ -8,6 +8,7 @@ import {
   revokeTaskDelegation,
   listPrivacyScopedDelegations,
 } from "@/lib/tasks/delegation-service";
+import type { LifecycleDb } from "@/lib/tasks/delegation-service";
 import {
   getTaskRelationshipContext,
   canOrganizationAccessTask,
@@ -103,7 +104,7 @@ function createMockDb() {
   const linksStore = new Map<string, MockOrgDelegationLink>();
   const delegationsStore = new Map<string, TaskDelegationNode>();
 
-  const mockDb: DbExecutor = {
+  const mockDb = {
     select(_selection?: any): any {
       return {
         from(table: any): any {
@@ -293,7 +294,13 @@ function createMockDb() {
         },
       };
     },
-  };
+  } as unknown as LifecycleDb; // execute/transaction are added below
+  // Delegation lifecycle transitions run in a transaction under a per-task lock;
+  // this in-memory store has no transactions, so run the callback directly.
+  Object.assign(mockDb, {
+    execute: async () => [],
+    transaction: async (fn: (tx: DbExecutor) => unknown) => fn(mockDb),
+  });
 
   return {
     mockDb,
@@ -344,7 +351,7 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       id: "mem-sub-1",
       userId: USER_SUB_VENDOR,
       orgId: ORG_SUB_VENDOR,
-      role: "member",
+      role: "admin", // acts for its org downstream: owner/admin only (S3)
       status: "active",
     });
     env.membershipsStore.set("mem-unrelated-1", {
@@ -399,7 +406,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_3RD_PARTY,
-      initialStatus: "pending",
     });
 
     expect(res.ok).toBe(true);
@@ -418,7 +424,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_3RD_PARTY,
-      initialStatus: "pending",
     });
     expect(createRes.ok).toBe(true);
     if (!createRes.ok) return;
@@ -450,7 +455,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_3RD_PARTY,
-      initialStatus: "pending",
     });
     expect(createRes.ok).toBe(true);
     if (!createRes.ok) return;
@@ -476,7 +480,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_3RD_PARTY,
-      initialStatus: "pending",
     });
     expect(createRes.ok).toBe(true);
     if (!createRes.ok) return;
@@ -535,7 +538,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_3RD_PARTY,
-      initialStatus: "pending",
     });
     expect(createRes.ok).toBe(true);
 
@@ -556,7 +558,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_3RD_PARTY,
-      initialStatus: "pending",
     });
     expect(createRes.ok).toBe(true);
     if (!createRes.ok) return;
@@ -584,7 +585,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_3RD_PARTY,
-      initialStatus: "pending",
     });
     expect(createRes.ok).toBe(true);
     if (!createRes.ok) return;
@@ -631,7 +631,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_3RD_PARTY,
-      initialStatus: "pending",
     });
     expect(del1.ok).toBe(true);
     if (!del1.ok) return;
@@ -649,7 +648,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       parentDelegationId: del1.data.id,
       actorUserId: USER_3RD_PARTY,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     expect(del2.ok).toBe(true);
     if (!del2.ok) return;
@@ -667,7 +665,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       parentDelegationId: del2.data.id,
       actorUserId: USER_CODEXE,
       targetOrgId: ORG_SUB_VENDOR,
-      initialStatus: "pending",
     });
     expect(del3.ok).toBe(true);
     if (!del3.ok) return;
@@ -706,7 +703,6 @@ describe("Phase 6C/6D — Delegation Acceptance, Membership Safety & Recipient T
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_3RD_PARTY,
-      initialStatus: "pending",
     });
     expect(del.ok).toBe(true);
     if (!del.ok) return;

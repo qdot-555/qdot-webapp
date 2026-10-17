@@ -185,12 +185,11 @@ export function TaskDelegationManager({
           body: JSON.stringify({
             targetOrgId: selectedTargetOrgId,
             parentDelegationId: incomingDelegation?.id ?? null,
-            initialStatus: "active",
           }),
         });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delegate task");
-        toast.success("Task delegated successfully");
+        toast.success("Delegation sent. It becomes active when the partner organization accepts it.");
         setDelegateDialogOpen(false);
         setSelectedTargetOrgId("");
         await loadDelegations();
@@ -233,12 +232,11 @@ export function TaskDelegationManager({
             body: JSON.stringify({
               targetOrgId: linkData.targetOrg.id,
               parentDelegationId: incomingDelegation?.id ?? null,
-              initialStatus: "active",
             }),
           });
           const delegData = await delegRes.json();
           if (delegRes.ok && delegData.ok) {
-            toast.success(`Task delegated to ${linkData.targetOrg.name || cleanEmail}`);
+            toast.success(`Delegation sent to ${linkData.targetOrg.name || cleanEmail}. It becomes active when they accept it.`);
           } else {
             toast.success(`Collaboration invitation sent to ${cleanEmail}`);
           }

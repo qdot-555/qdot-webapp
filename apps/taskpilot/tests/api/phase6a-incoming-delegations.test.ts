@@ -8,6 +8,7 @@ import {
   revokeTaskDelegation,
   listPrivacyScopedDelegations,
 } from "@/lib/tasks/delegation-service";
+import type { LifecycleDb } from "@/lib/tasks/delegation-service";
 import {
   getTaskRelationshipContext,
   canOrganizationAccessTask,
@@ -100,7 +101,7 @@ function createMockDb() {
   const linksStore = new Map<string, MockOrgDelegationLink>();
   const delegationsStore = new Map<string, TaskDelegationNode>();
 
-  const mockDb: DbExecutor = {
+  const mockDb = {
     select(_selection?: any): any {
       return {
         from(table: any): any {
@@ -290,7 +291,13 @@ function createMockDb() {
         },
       };
     },
-  };
+  } as unknown as LifecycleDb; // execute/transaction are added below
+  // Delegation lifecycle transitions run in a transaction under a per-task lock;
+  // this in-memory store has no transactions, so run the callback directly.
+  Object.assign(mockDb, {
+    execute: async () => [],
+    transaction: async (fn: (tx: DbExecutor) => unknown) => fn(mockDb),
+  });
 
   return {
     mockDb,
@@ -318,7 +325,7 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
     // Setup Memberships
     dbEnv.membershipsStore.set("mem-1", { id: "mem-1", userId: USER_APPLE, orgId: ORG_APPLE, role: "owner", status: "active" });
     dbEnv.membershipsStore.set("mem-2", { id: "mem-2", userId: USER_CODEXE, orgId: ORG_CODEXE, role: "admin", status: "active" });
-    dbEnv.membershipsStore.set("mem-3", { id: "mem-3", userId: USER_3RD_PARTY, orgId: ORG_3RD_PARTY, role: "member", status: "active" });
+    dbEnv.membershipsStore.set("mem-3", { id: "mem-3", userId: USER_3RD_PARTY, orgId: ORG_3RD_PARTY, role: "admin", status: "active" }); // acts for its org downstream: owner/admin only (S3)
     dbEnv.membershipsStore.set("mem-4", { id: "mem-4", userId: USER_AJAY, orgId: ORG_AJAY, role: "owner", status: "active" });
     dbEnv.membershipsStore.set("mem-5", { id: "mem-5", userId: USER_UNRELATED, orgId: ORG_UNRELATED, role: "member", status: "active" });
 
@@ -346,7 +353,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       targetOrgId: ORG_CODEXE,
       parentDelegationId: null,
       notes: "Please inspect this task",
-      initialStatus: "pending",
     });
 
     expect(res.ok).toBe(true);
@@ -364,7 +370,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     expect(createRes.ok).toBe(true);
 
@@ -387,7 +392,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!createRes.ok) throw new Error("Create failed");
 
@@ -409,7 +413,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!createRes.ok) throw new Error("Create failed");
 
@@ -431,7 +434,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!createRes.ok) throw new Error("Create failed");
 
@@ -453,7 +455,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!createRes.ok) throw new Error("Create failed");
     expect(createRes.data.status).toBe("pending");
@@ -474,7 +475,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!createRes.ok) throw new Error("Create failed");
 
@@ -499,7 +499,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!createRes.ok) throw new Error("Create failed");
 
@@ -524,7 +523,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!createRes.ok) throw new Error("Create failed");
 
@@ -544,7 +542,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!hop1.ok) throw new Error("Hop 1 create failed");
 
@@ -559,7 +556,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       actorUserId: USER_CODEXE,
       targetOrgId: ORG_3RD_PARTY,
       parentDelegationId: hop1.data.id,
-      initialStatus: "pending",
     });
 
     expect(hop2.ok).toBe(true);
@@ -577,7 +573,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!hop1.ok) throw new Error("Hop 1 create failed");
     await acceptTaskDelegation(dbEnv.mockDb, {
@@ -591,7 +586,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       actorUserId: USER_CODEXE,
       targetOrgId: ORG_3RD_PARTY,
       parentDelegationId: hop1.data.id,
-      initialStatus: "pending",
     });
     if (!hop2.ok) throw new Error("Hop 2 create failed");
 
@@ -614,7 +608,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!hop1.ok) throw new Error("Hop 1 create failed");
     await acceptTaskDelegation(dbEnv.mockDb, { taskId: TASK_ID, delegationId: hop1.data.id, actorUserId: USER_CODEXE });
@@ -624,7 +617,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       actorUserId: USER_CODEXE,
       targetOrgId: ORG_3RD_PARTY,
       parentDelegationId: hop1.data.id,
-      initialStatus: "pending",
     });
     if (!hop2.ok) throw new Error("Hop 2 create failed");
     await acceptTaskDelegation(dbEnv.mockDb, { taskId: TASK_ID, delegationId: hop2.data.id, actorUserId: USER_3RD_PARTY });
@@ -634,7 +626,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       actorUserId: USER_3RD_PARTY,
       targetOrgId: ORG_AJAY,
       parentDelegationId: hop2.data.id,
-      initialStatus: "pending",
     });
 
     expect(hop3.ok).toBe(true);
@@ -660,7 +651,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
 
     const listUnrelated = await listPrivacyScopedDelegations(dbEnv.mockDb, {
@@ -680,7 +670,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!hop1.ok) throw new Error("Hop 1 create failed");
 
@@ -712,7 +701,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     if (!hop1.ok) throw new Error("Hop 1 create failed");
     await acceptTaskDelegation(dbEnv.mockDb, { taskId: TASK_ID, delegationId: hop1.data.id, actorUserId: USER_CODEXE });
@@ -723,7 +711,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       actorUserId: USER_CODEXE,
       targetOrgId: ORG_3RD_PARTY,
       parentDelegationId: hop1.data.id,
-      initialStatus: "pending",
     });
     if (!hop2.ok) throw new Error("Hop 2 create failed");
     await acceptTaskDelegation(dbEnv.mockDb, { taskId: TASK_ID, delegationId: hop2.data.id, actorUserId: USER_3RD_PARTY });
@@ -734,7 +721,6 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
       actorUserId: USER_3RD_PARTY,
       targetOrgId: ORG_AJAY,
       parentDelegationId: hop2.data.id,
-      initialStatus: "pending",
     });
     if (!hop3.ok) throw new Error("Hop 3 create failed");
     await acceptTaskDelegation(dbEnv.mockDb, { taskId: TASK_ID, delegationId: hop3.data.id, actorUserId: USER_AJAY });

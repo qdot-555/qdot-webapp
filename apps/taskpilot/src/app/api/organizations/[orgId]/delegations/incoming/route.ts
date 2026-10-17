@@ -4,6 +4,7 @@ import { db } from "@/data/store";
 import { memberships, organizations, taskDelegations, tasks } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
+import { DELEGATION_MANAGER_ROLES } from "@/lib/tasks/delegation-service";
 
 type RouteContext = {
   params: Promise<{ orgId: string }>;
@@ -25,7 +26,7 @@ export async function GET(
 
     const { orgId } = await context.params;
 
-    // Verify user is active member of orgId
+    // Verify user is an active owner/admin of orgId
     const [membership] = await db
       .select({ role: memberships.role })
       .from(memberships)
@@ -38,7 +39,8 @@ export async function GET(
       )
       .limit(1);
 
-    if (!membership) {
+    // The queue is for the owners/admins who can accept or decline what is in it.
+    if (!membership || !DELEGATION_MANAGER_ROLES.includes(membership.role)) {
       return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
     }
 

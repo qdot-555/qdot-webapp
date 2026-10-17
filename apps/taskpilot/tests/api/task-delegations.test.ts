@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { getTableName } from "drizzle-orm";
 import {
-  createTaskDelegation,
+  createTaskDelegation as createPendingDelegation,
   acceptTaskDelegation,
   declineTaskDelegation,
   revokeTaskDelegation,
@@ -10,6 +10,7 @@ import {
   listPrivacyScopedDelegations,
   mapErrorCodeToStatus,
 } from "@/lib/tasks/delegation-service";
+import type { LifecycleDb } from "@/lib/tasks/delegation-service";
 import type { DbExecutor } from "@/lib/clone/db-executor";
 import type { TaskDelegationNode } from "@/lib/tasks/delegation-tree";
 import {
@@ -79,7 +80,7 @@ function createInMemoryDelegationDb() {
 
   let simulateDuplicateKeyConflict = false;
 
-  const mockDb: DbExecutor = {
+  const mockDb = {
     select(_selection?: any): any {
       return {
         from(table: any): any {
@@ -263,7 +264,13 @@ function createInMemoryDelegationDb() {
         },
       };
     },
-  };
+  } as unknown as LifecycleDb; // execute/transaction are added below
+  // Delegation lifecycle transitions run in a transaction under a per-task lock;
+  // this in-memory store has no transactions, so run the callback directly.
+  Object.assign(mockDb, {
+    execute: async () => [],
+    transaction: async (fn: (tx: DbExecutor) => unknown) => fn(mockDb),
+  });
 
   return {
     mockDb,
@@ -297,6 +304,20 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
   const USER_B = "user-b-001";
   const USER_C = "user-c-001";
   const USER_D = "user-d-001";
+
+  // New delegations always start pending (recipient consent, S3). Scenarios that need an
+  // established edge ask for initialStatus "active": the edge is created and then accepted
+  // by the recipient organization's admin, through the real lifecycle.
+  const ADMIN_OF: Record<string, string> = { [ORG_B]: USER_B, [ORG_C]: USER_C, [ORG_D]: USER_D };
+  async function createTaskDelegation(
+    db: Parameters<typeof createPendingDelegation>[0],
+    params: Parameters<typeof createPendingDelegation>[1] & { initialStatus?: "pending" | "active" }
+  ) {
+    const { initialStatus, ...rest } = params;
+    const created = await createPendingDelegation(db, rest);
+    if (!created.ok || initialStatus !== "active") return created;
+    return acceptTaskDelegation(db, { taskId: rest.taskId, delegationId: created.data.id, actorUserId: ADMIN_OF[rest.targetOrgId] });
+  }
   const USER_OUTSIDER = "user-outsider-999";
 
   let testDb: ReturnType<typeof createInMemoryDelegationDb>;
@@ -322,8 +343,8 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
     // Seed memberships
     testDb.membershipsStore.set("mem-a", { id: "mem-a", userId: USER_A, orgId: ORG_A, role: "owner", status: "active" });
     testDb.membershipsStore.set("mem-b", { id: "mem-b", userId: USER_B, orgId: ORG_B, role: "admin", status: "active" });
-    testDb.membershipsStore.set("mem-c", { id: "mem-c", userId: USER_C, orgId: ORG_C, role: "member", status: "active" });
-    testDb.membershipsStore.set("mem-d", { id: "mem-d", userId: USER_D, orgId: ORG_D, role: "member", status: "active" });
+    testDb.membershipsStore.set("mem-c", { id: "mem-c", userId: USER_C, orgId: ORG_C, role: "admin", status: "active" }); // acts for its org downstream: owner/admin only (S3)
+    testDb.membershipsStore.set("mem-d", { id: "mem-d", userId: USER_D, orgId: ORG_D, role: "admin", status: "active" }); // acts for its org downstream: owner/admin only (S3)
 
     // Seed approved collaborator circle links
     // A <-> B approved
@@ -346,7 +367,6 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
       taskId: TASK_ID,
       actorUserId: USER_A,
       targetOrgId: ORG_B,
-      initialStatus: "pending",
     });
 
     expect(res.ok).toBe(true);
@@ -697,7 +717,6 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
       taskId: TASK_ID,
       actorUserId: USER_A,
       targetOrgId: ORG_B,
-      initialStatus: "pending",
     });
     expect(resAB.ok).toBe(true);
     if (!resAB.ok) return;
@@ -721,7 +740,6 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
       taskId: TASK_ID,
       actorUserId: USER_A,
       targetOrgId: ORG_B,
-      initialStatus: "pending",
     });
     expect(resAB.ok).toBe(true);
     if (!resAB.ok) return;
@@ -745,7 +763,6 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
       taskId: TASK_ID,
       actorUserId: USER_A,
       targetOrgId: ORG_B,
-      initialStatus: "pending",
     });
     expect(resAB.ok).toBe(true);
     if (!resAB.ok) return;
@@ -769,7 +786,6 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
       taskId: TASK_ID,
       actorUserId: USER_A,
       targetOrgId: ORG_B,
-      initialStatus: "pending",
     });
     expect(resAB.ok).toBe(true);
     if (!resAB.ok) return;
@@ -978,7 +994,6 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
       actorUserId: USER_A,
       targetOrgId: ORG_B,
       parentDelegationId: null,
-      initialStatus: "pending",
     });
 
     expect(resAB2.ok).toBe(true);
@@ -1048,7 +1063,6 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
       taskId: TASK_ID,
       actorUserId: USER_A,
       targetOrgId: ORG_B,
-      initialStatus: "pending",
     });
     expect(resAB.ok).toBe(true);
     if (!resAB.ok) return;
@@ -1091,7 +1105,6 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
       taskId: TASK_ID,
       actorUserId: USER_A,
       targetOrgId: ORG_B,
-      initialStatus: "pending",
     });
 
     expect(res.ok).toBe(true);
@@ -1131,7 +1144,6 @@ describe("Phase 2: Task Delegation API & Authorization Foundation", () => {
         taskId: TASK_ID,
         actorUserId: USER_A,
         targetOrgId: ORG_B,
-        initialStatus: "pending",
       });
       expect(resAB.ok).toBe(true);
       if (!resAB.ok) return;

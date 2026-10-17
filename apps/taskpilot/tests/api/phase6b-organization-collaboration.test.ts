@@ -6,6 +6,7 @@ import {
   acceptTaskDelegation,
   isOrgInCollaboratorCircle,
 } from "@/lib/tasks/delegation-service";
+import type { LifecycleDb } from "@/lib/tasks/delegation-service";
 import {
   getTaskRelationshipContext,
   canOrganizationAccessTask,
@@ -112,7 +113,7 @@ function createMockDb() {
   const linksStore = new Map<string, MockOrgDelegationLink>();
   const delegationsStore = new Map<string, TaskDelegationNode>();
 
-  const mockDb: DbExecutor = {
+  const mockDb = {
     select(_selection?: any): any {
       return {
         from(table: any): any {
@@ -320,7 +321,13 @@ function createMockDb() {
         },
       };
     },
-  };
+  } as unknown as LifecycleDb; // execute/transaction are added below
+  // Delegation lifecycle transitions run in a transaction under a per-task lock;
+  // this in-memory store has no transactions, so run the callback directly.
+  Object.assign(mockDb, {
+    execute: async () => [],
+    transaction: async (fn: (tx: DbExecutor) => unknown) => fn(mockDb),
+  });
 
   return {
     mockDb,
@@ -532,7 +539,6 @@ describe("PHASE 6B — Organization/Workspace Collaborator Connection", () => {
       taskId: TASK_123,
       actorUserId: USER_ROOPENDRA,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "pending",
     });
     expect(createRes.ok).toBe(true);
     const delId = (createRes as any).data.id;
@@ -619,7 +625,6 @@ describe("PHASE 6B — Organization/Workspace Collaborator Connection", () => {
       taskId: TASK_123,
       actorUserId: USER_ROOPENDRA,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "active",
     });
 
     // Exactly 1 original task exists; zero clones created
@@ -642,7 +647,6 @@ describe("PHASE 6B — Organization/Workspace Collaborator Connection", () => {
       taskId: TASK_123,
       actorUserId: USER_ROOPENDRA,
       targetOrgId: ORG_CODEXE,
-      initialStatus: "active",
     });
 
     expect(dbHelper.delegationsStore.size).toBe(1);

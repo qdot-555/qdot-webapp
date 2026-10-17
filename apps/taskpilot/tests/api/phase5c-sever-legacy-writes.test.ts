@@ -12,6 +12,7 @@ import {
   acceptTaskDelegation,
   revokeTaskDelegation,
 } from "@/lib/tasks/delegation-service";
+import type { LifecycleDb } from "@/lib/tasks/delegation-service";
 import {
   getTaskRelationshipContext,
   canUserAccessTask,
@@ -105,7 +106,7 @@ function createPhase5cDb() {
   const linksStore = new Map<string, MockOrgDelegationLink>();
   const rosterStore = new Map<string, any>();
 
-  const mockDb: DbExecutor = {
+  const mockDb = {
     select(_selection?: any): any {
       return {
         from(table: any): any {
@@ -350,7 +351,13 @@ function createPhase5cDb() {
         },
       };
     },
-  };
+  } as unknown as LifecycleDb; // execute/transaction are added below
+  // Delegation lifecycle transitions run in a transaction under a per-task lock;
+  // this in-memory store has no transactions, so run the callback directly.
+  Object.assign(mockDb, {
+    execute: async () => [],
+    transaction: async (fn: (tx: DbExecutor) => unknown) => fn(mockDb),
+  });
 
   return {
     db: mockDb,
@@ -398,14 +405,14 @@ describe("Phase 5C: Sever New Legacy Collaboration Writes", () => {
       id: "m-b",
       userId: USER_B,
       orgId: ORG_B,
-      role: "member",
+      role: "admin", // acts for its org downstream: owner/admin only (S3)
       status: "active",
     });
     fixtures.membershipsStore.set("m-c", {
       id: "m-c",
       userId: USER_C,
       orgId: ORG_C,
-      role: "member",
+      role: "admin", // acts for its org downstream: owner/admin only (S3)
       status: "active",
     });
 
@@ -582,6 +589,13 @@ describe("Phase 5C: Sever New Legacy Collaboration Writes", () => {
     if (!resBC.ok) throw new Error(resBC.error);
     const delBC = resBC.data;
     expect(delBC.parentDelegationId).toBe(delAB.id);
+
+    // New delegations start pending; C must accept B -> C before it can delegate onward.
+    // This in-memory store cannot look up one delegation by id (it matches on task id
+    // too), so record C's acceptance directly; real accept is covered in
+    // tests/lib/tasks/delegation-authorization.test.ts and tests/pg.
+    expect(fixtures.delegationsStore.get(delBC.id)?.status).toBe("pending");
+    fixtures.delegationsStore.get(delBC.id)!.status = "active";
 
     // Duplicate delegation A -> B is rejected
     const dupRes = await createTaskDelegation(fixtures.db, {

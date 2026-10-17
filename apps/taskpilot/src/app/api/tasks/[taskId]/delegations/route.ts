@@ -4,6 +4,8 @@ import { db } from "@/data/store";
 import { getServerUser } from "@/lib/auth";
 import {
   createTaskDelegation,
+  DELEGATION_MANAGER_ROLES,
+  isUserAuthorizedInOrg,
   listPrivacyScopedDelegations,
   mapErrorCodeToStatus,
 } from "@/lib/tasks/delegation-service";
@@ -12,11 +14,11 @@ const RouteParamsSchema = z.object({
   taskId: z.string().uuid(),
 });
 
+// New delegations always start pending; any client-sent status is ignored.
 const CreateDelegationSchema = z.object({
   targetOrgId: z.string().uuid(),
   parentDelegationId: z.string().uuid().optional().nullable(),
   notes: z.string().max(2000).optional().nullable(),
-  initialStatus: z.enum(["pending", "active"]).optional().default("pending"),
 });
 
 import { and, eq, inArray, or } from "drizzle-orm";
@@ -36,8 +38,9 @@ export async function GET(
 
     const relCtx = await getTaskRelationshipContext(db, taskId, user.id);
 
-    // An owner-org member whose role does not reach this task sees nothing about it.
-    if (relCtx?.relationship === "OWNER_ORG_UNASSIGNED") {
+    // Only callers who can open the task see its delegations (pending, declined and
+    // revoked recipients use the incoming queue, not this list).
+    if (!relCtx?.canViewTask) {
       return NextResponse.json({ ok: false, code: "TASK_NOT_FOUND", error: "Task not found" }, { status: 404 });
     }
 
@@ -99,18 +102,23 @@ export async function GET(
       }
     }
 
+    // Delegating and terminating are for owners/admins of the caller's organization in this task.
+    const isManager = relCtx.callerOrgId
+      ? await isUserAuthorizedInOrg(db, user.id, relCtx.callerOrgId, DELEGATION_MANAGER_ROLES)
+      : false;
+
     return NextResponse.json({
       ok: true,
       delegations: result.data,
-      relationship: relCtx?.relationship ?? "UNRELATED_ORGANIZATION",
-      callerOrgId: relCtx?.callerOrgId ?? null,
+      relationship: relCtx.relationship,
+      callerOrgId: relCtx.callerOrgId ?? null,
       canDelegate: Boolean(
-        relCtx?.canModifyTask &&
-          (relCtx?.relationship === "OWNER" ||
-            relCtx?.relationship === "DIRECT_DELEGATE" ||
-            relCtx?.relationship === "DOWNSTREAM_DELEGATE")
+        isManager &&
+          (relCtx.relationship === "OWNER" ||
+            relCtx.relationship === "DIRECT_DELEGATE" ||
+            relCtx.relationship === "DOWNSTREAM_DELEGATE")
       ),
-      canTerminate: Boolean(relCtx?.relationship === "OWNER"),
+      canTerminate: Boolean(isManager && relCtx.relationship === "OWNER"),
       candidateOrgs,
     });
   } catch (err) {
@@ -145,7 +153,6 @@ export async function POST(
       targetOrgId: body.targetOrgId,
       parentDelegationId: body.parentDelegationId ?? null,
       notes: body.notes ?? null,
-      initialStatus: body.initialStatus,
     });
 
     if (!result.ok) {
@@ -155,7 +162,7 @@ export async function POST(
       );
     }
 
-    // In-App Notification to target organization members
+    // In-App Notification to the target organization's owners/admins, who can accept or decline
     try {
       const targetMembers = await db
         .select({ userId: memberships.userId })
@@ -164,7 +171,7 @@ export async function POST(
           and(
             eq(memberships.orgId, body.targetOrgId),
             eq(memberships.status, "active"),
-            inArray(memberships.role, ["owner", "admin", "member"])
+            inArray(memberships.role, DELEGATION_MANAGER_ROLES as ["owner", "admin"])
           )
         );
 

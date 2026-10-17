@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db as defaultDb } from "@/data/store";
 import {
   taskDelegations,
@@ -13,7 +13,7 @@ import { logAuditEvent } from "@/lib/audit/log";
 import {
   loadTaskDelegations,
   validateDelegationEdgeFromNodes,
-  getSubtreeDelegationIds,
+  getAncestorDelegationsFromNodes,
   getSubtreeDelegationIdsFromNodes,
   type TaskDelegationNode,
   type DelegationStatus,
@@ -35,7 +35,10 @@ export type DelegationServiceErrorCode =
   | "DELEGATION_NOT_FOUND"
   | "DELEGATION_NOT_PENDING"
   | "DELEGATION_ALREADY_ACTIVE"
-  | "DELEGATION_ALREADY_REVOKED";
+  | "DELEGATION_ALREADY_REVOKED"
+  | "DELEGATION_NOT_REVOCABLE"
+  | "ANCESTOR_NOT_ACTIVE"
+  | "DELEGATION_STATE_CHANGED";
 
 export interface DelegationServiceError {
   ok: false;
@@ -63,6 +66,7 @@ export function mapErrorCodeToStatus(code: DelegationServiceErrorCode): number {
     case "TARGET_ORGANIZATION_NOT_ALLOWED":
       return 403;
     case "DUPLICATE_ACTIVE_ORGANIZATION":
+    case "DELEGATION_STATE_CHANGED":
       return 409;
     case "SELF_DELEGATION":
     case "TARGET_IS_OWNER":
@@ -71,6 +75,8 @@ export function mapErrorCodeToStatus(code: DelegationServiceErrorCode): number {
     case "DELEGATION_NOT_PENDING":
     case "DELEGATION_ALREADY_ACTIVE":
     case "DELEGATION_ALREADY_REVOKED":
+    case "DELEGATION_NOT_REVOCABLE":
+    case "ANCESTOR_NOT_ACTIVE":
     default:
       return 400;
   }
@@ -141,13 +147,38 @@ export async function isOrgInCollaboratorCircle(
 // CORE DELEGATION SERVICE OPERATIONS
 // ============================================================================
 
+/** Roles that may create, accept, decline or revoke delegations on behalf of their organization. */
+export const DELEGATION_MANAGER_ROLES = ["owner", "admin"];
+
+/**
+ * Executor for lifecycle transitions: every transition runs in one transaction
+ * and takes the task's delegation lock first.
+ */
+export type LifecycleDb = DbExecutor & {
+  execute(query: SQL): Promise<unknown>;
+  transaction<T>(fn: (tx: LifecycleDb) => Promise<T>): Promise<T>;
+};
+
+/**
+ * Serializes every delegation transition on one task (create, accept, decline,
+ * revoke, terminate) for the rest of the transaction. State is read only after
+ * the lock is held, so a revoke cannot miss a child created at the same moment
+ * and an accept cannot resurrect a delegation revoked at the same moment.
+ */
+async function lockTaskDelegations(tx: LifecycleDb, taskId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${taskId}::text, 0))`);
+}
+
+function hasInactiveAncestor(allNodes: TaskDelegationNode[], parentDelegationId: string | null): boolean {
+  return getAncestorDelegationsFromNodes(allNodes, parentDelegationId).some((a) => a.status !== "active");
+}
+
 export interface CreateDelegationParams {
   taskId: string;
   actorUserId: string;
   targetOrgId: string;
   parentDelegationId?: string | null;
   notes?: string | null;
-  initialStatus?: "pending" | "active";
 }
 
 export interface CreateDelegationOptions {
@@ -155,162 +186,136 @@ export interface CreateDelegationOptions {
 }
 
 /**
- * Creates a new task delegation edge.
- * Server-side validates task ownership, acting organization, parent relationship,
- * collaborator circle, acyclicity, and active-duplicate constraints.
+ * Creates a new task delegation edge. It always starts pending: the recipient
+ * organization must accept it (consent).
+ * Server-side validates task ownership, acting organization (owner/admin only),
+ * parent relationship, collaborator circle, acyclicity, and active-duplicate constraints.
  */
 export async function createTaskDelegation(
-  db: DbExecutor,
+  db: LifecycleDb,
   params: CreateDelegationParams,
   options: CreateDelegationOptions = {}
 ): Promise<DelegationServiceResult<TaskDelegationNode>> {
-  const { taskId, actorUserId, targetOrgId, parentDelegationId = null, notes = null, initialStatus = "pending" } = params;
+  const { taskId, actorUserId, targetOrgId, parentDelegationId = null, notes = null } = params;
 
-  // 1. Verify task exists
-  const [task] = await db
-    .select({ id: tasks.id, orgId: tasks.orgId, workspaceId: tasks.workspaceId, title: tasks.title, boardId: tasks.boardId })
-    .from(tasks)
-    .where(eq(tasks.id, taskId))
-    .limit(1);
-
-  if (!task) {
-    return { ok: false, code: "TASK_NOT_FOUND", error: "Task not found" };
-  }
-
-  const taskOwnerOrgId = task.orgId;
-  if (!taskOwnerOrgId) {
-    return { ok: false, code: "TASK_NOT_FOUND", error: "Task has no owning organization" };
-  }
-
-  // 2. Verify target organization exists
-  const [targetOrg] = await db
-    .select({ id: organizations.id, name: organizations.name })
-    .from(organizations)
-    .where(eq(organizations.id, targetOrgId))
-    .limit(1);
-
-  if (!targetOrg) {
-    return { ok: false, code: "TARGET_ORGANIZATION_NOT_FOUND", error: "Target organization does not exist" };
-  }
-
-  // 3. Determine delegating organization and authorize actor
-  let delegatingOrgId: string;
-
-  if (parentDelegationId) {
-    // Downstream delegation: parent delegation must exist on this task and be active
-    const [parent] = await db
-      .select({
-        id: taskDelegations.id,
-        taskId: taskDelegations.taskId,
-        delegatedToOrgId: taskDelegations.delegatedToOrgId,
-        status: taskDelegations.status,
-      })
-      .from(taskDelegations)
-      .where(and(eq(taskDelegations.id, parentDelegationId), eq(taskDelegations.taskId, taskId)))
-      .limit(1);
-
-    if (!parent) {
-      return { ok: false, code: "PARENT_NOT_FOUND", error: "Parent delegation not found on this task" };
-    }
-
-    if (parent.status !== "active") {
-      return {
-        ok: false,
-        code: "PARENT_NOT_ACTIVE",
-        error: `Parent delegation is ${parent.status}. Only active delegations can be delegated downstream.`,
-      };
-    }
-
-    delegatingOrgId = parent.delegatedToOrgId;
-
-    // Caller must have authorized membership in the parent's recipient organization
-    const isCallerAuthorized = await isUserAuthorizedInOrg(db, actorUserId, delegatingOrgId);
-    if (!isCallerAuthorized) {
-      return {
-        ok: false,
-        code: "CALLER_NOT_DELEGATED_TO",
-        error: "You are not authorized to delegate on behalf of the recipient organization",
-      };
-    }
-  } else {
-    // Root delegation: delegating org is the task owner organization
-    delegatingOrgId = taskOwnerOrgId;
-
-    // Caller must have authorized membership in the task owner organization
-    const isOwnerAuthorized = await isUserAuthorizedInOrg(db, actorUserId, taskOwnerOrgId);
-    if (!isOwnerAuthorized) {
-      return {
-        ok: false,
-        code: "ROOT_DELEGATION_NOT_OWNER",
-        error: "Only authorized members of the task owner organization can create root delegations",
-      };
-    }
-  }
-
-  // 4. Validate Collaborator Circle
-  if (!options.skipCircleCheck) {
-    const inCircle = await isOrgInCollaboratorCircle(db, delegatingOrgId, targetOrgId);
-    if (!inCircle) {
-      return {
-        ok: false,
-        code: "TARGET_ORGANIZATION_NOT_ALLOWED",
-        error: "Target organization is not in your allowed collaborator circle",
-      };
-    }
-  }
-
-  // 5. Load full tree and validate graph invariants (cycles, duplicates, self-delegation)
-  const existingNodes = await loadTaskDelegations(db, taskId);
-
-  const graphValidation = validateDelegationEdgeFromNodes({
-    allNodes: existingNodes,
-    taskOwnerOrgId,
-    parentDelegationId,
-    delegatingOrgId,
-    targetOrgId,
-  });
-
-  if (!graphValidation.valid) {
-    return {
-      ok: false,
-      code: graphValidation.code || "NOT_AUTHORIZED",
-      error: graphValidation.error || "Delegation validation failed",
-    };
-  }
-
-  // 6. Transactional insert with concurrency conflict protection
+  let outcome: DelegationServiceResult<TaskDelegationNode> & { workspaceId?: string | null };
   try {
-    const [created] = await db
-      .insert(taskDelegations)
-      .values({
-        taskId,
-        parentDelegationId,
-        delegatedByOrgId: delegatingOrgId,
-        delegatedToOrgId: targetOrgId,
-        delegatedByUserId: actorUserId,
-        status: initialStatus,
-        notes,
-      })
-      .returning();
+    outcome = await db.transaction(async (tx) => {
+      await lockTaskDelegations(tx, taskId);
 
-    // 7. Audit log event
-    await logAuditEvent({
-      orgId: delegatingOrgId,
-      workspaceId: task.workspaceId ?? null,
-      actorUserId,
-      action: "task_delegation.created",
-      entityType: "task_delegation",
-      entityId: created.id,
-      meta: {
-        taskId,
+      // 1. Verify task exists
+      const [task] = await tx
+        .select({ id: tasks.id, orgId: tasks.orgId, workspaceId: tasks.workspaceId, title: tasks.title, boardId: tasks.boardId })
+        .from(tasks)
+        .where(eq(tasks.id, taskId))
+        .limit(1);
+
+      if (!task) {
+        return { ok: false as const, code: "TASK_NOT_FOUND" as const, error: "Task not found" };
+      }
+
+      const taskOwnerOrgId = task.orgId;
+      if (!taskOwnerOrgId) {
+        return { ok: false as const, code: "TASK_NOT_FOUND" as const, error: "Task has no owning organization" };
+      }
+
+      // 2. Verify target organization exists
+      const [targetOrg] = await tx
+        .select({ id: organizations.id, name: organizations.name })
+        .from(organizations)
+        .where(eq(organizations.id, targetOrgId))
+        .limit(1);
+
+      if (!targetOrg) {
+        return { ok: false as const, code: "TARGET_ORGANIZATION_NOT_FOUND" as const, error: "Target organization does not exist" };
+      }
+
+      const existingNodes = await loadTaskDelegations(tx, taskId);
+
+      // 3. Determine delegating organization and authorize actor
+      let delegatingOrgId: string;
+
+      if (parentDelegationId) {
+        // Downstream delegation: parent delegation must exist on this task and be active, as must its ancestors
+        const parent = existingNodes.find((n) => n.id === parentDelegationId);
+
+        if (!parent) {
+          return { ok: false as const, code: "PARENT_NOT_FOUND" as const, error: "Parent delegation not found on this task" };
+        }
+
+        if (parent.status !== "active" || hasInactiveAncestor(existingNodes, parent.parentDelegationId)) {
+          return {
+            ok: false as const,
+            code: "PARENT_NOT_ACTIVE" as const,
+            error: `Parent delegation is ${parent.status === "active" ? "under an inactive delegation" : parent.status}. Only active delegations can be delegated downstream.`,
+          };
+        }
+
+        delegatingOrgId = parent.delegatedToOrgId;
+
+        // Caller must be an owner/admin of the parent's recipient organization
+        if (!(await isUserAuthorizedInOrg(tx, actorUserId, delegatingOrgId, DELEGATION_MANAGER_ROLES))) {
+          return {
+            ok: false as const,
+            code: "CALLER_NOT_DELEGATED_TO" as const,
+            error: "Only an owner or admin of the recipient organization can delegate it further",
+          };
+        }
+      } else {
+        // Root delegation: delegating org is the task owner organization
+        delegatingOrgId = taskOwnerOrgId;
+
+        if (!(await isUserAuthorizedInOrg(tx, actorUserId, taskOwnerOrgId, DELEGATION_MANAGER_ROLES))) {
+          return {
+            ok: false as const,
+            code: "ROOT_DELEGATION_NOT_OWNER" as const,
+            error: "Only an owner or admin of the task owner organization can create root delegations",
+          };
+        }
+      }
+
+      // 4. Validate Collaborator Circle
+      if (!options.skipCircleCheck && !(await isOrgInCollaboratorCircle(tx, delegatingOrgId, targetOrgId))) {
+        return {
+          ok: false as const,
+          code: "TARGET_ORGANIZATION_NOT_ALLOWED" as const,
+          error: "Target organization is not in your allowed collaborator circle",
+        };
+      }
+
+      // 5. Validate graph invariants (cycles, duplicates, self-delegation)
+      const graphValidation = validateDelegationEdgeFromNodes({
+        allNodes: existingNodes,
+        taskOwnerOrgId,
         parentDelegationId,
-        delegatedByOrgId: delegatingOrgId,
-        delegatedToOrgId: targetOrgId,
-        status: initialStatus,
-      },
+        delegatingOrgId,
+        targetOrgId,
+      });
+
+      if (!graphValidation.valid) {
+        return {
+          ok: false as const,
+          code: (graphValidation.code || "NOT_AUTHORIZED") as DelegationServiceErrorCode,
+          error: graphValidation.error || "Delegation validation failed",
+        };
+      }
+
+      // 6. Insert, always pending until the recipient accepts
+      const [created] = await tx
+        .insert(taskDelegations)
+        .values({
+          taskId,
+          parentDelegationId,
+          delegatedByOrgId: delegatingOrgId,
+          delegatedToOrgId: targetOrgId,
+          delegatedByUserId: actorUserId,
+          status: "pending",
+          notes,
+        })
+        .returning();
+
+      return { ok: true as const, data: created as TaskDelegationNode, workspaceId: task.workspaceId ?? null };
     });
-
-    return { ok: true, data: created as TaskDelegationNode };
   } catch (err: unknown) {
     // Handle database unique constraint conflict (uq_active_task_delegation_org)
     const dbErr = err as { code?: string; message?: string };
@@ -323,143 +328,147 @@ export async function createTaskDelegation(
     }
     throw err;
   }
+
+  if (!outcome.ok) return outcome;
+
+  await logAuditEvent({
+    orgId: outcome.data.delegatedByOrgId,
+    workspaceId: outcome.workspaceId ?? null,
+    actorUserId,
+    action: "task_delegation.created",
+    entityType: "task_delegation",
+    entityId: outcome.data.id,
+    meta: {
+      taskId,
+      parentDelegationId,
+      delegatedByOrgId: outcome.data.delegatedByOrgId,
+      delegatedToOrgId: targetOrgId,
+      status: "pending",
+    },
+  });
+
+  return { ok: true, data: outcome.data };
+}
+
+/**
+ * Moves one pending delegation to accepted (active) or declined. Only owners/admins
+ * of the recipient organization may do it, and only while the row is still pending.
+ */
+async function respondToTaskDelegation(
+  db: LifecycleDb,
+  params: { taskId: string; delegationId: string; actorUserId: string },
+  response: "active" | "declined"
+): Promise<DelegationServiceResult<TaskDelegationNode>> {
+  const { taskId, delegationId, actorUserId } = params;
+  const verb = response === "active" ? "accept" : "decline";
+
+  const outcome = await db.transaction(async (tx): Promise<DelegationServiceResult<TaskDelegationNode>> => {
+    await lockTaskDelegations(tx, taskId);
+
+    const [delegation] = await tx
+      .select()
+      .from(taskDelegations)
+      .where(and(eq(taskDelegations.id, delegationId), eq(taskDelegations.taskId, taskId)))
+      .limit(1);
+
+    if (!delegation) {
+      return { ok: false, code: "DELEGATION_NOT_FOUND", error: "Delegation not found" };
+    }
+    if (delegation.status === "active") {
+      return { ok: false, code: "DELEGATION_ALREADY_ACTIVE", error: "Delegation is already active" };
+    }
+    if (delegation.status === "revoked") {
+      return { ok: false, code: "DELEGATION_ALREADY_REVOKED", error: `Cannot ${verb} a revoked delegation` };
+    }
+    if (delegation.status !== "pending") {
+      return { ok: false, code: "DELEGATION_NOT_PENDING", error: `Delegation is ${delegation.status}, not pending` };
+    }
+
+    if (!(await isUserAuthorizedInOrg(tx, actorUserId, delegation.delegatedToOrgId, DELEGATION_MANAGER_ROLES))) {
+      return {
+        ok: false,
+        code: "NOT_AUTHORIZED",
+        error: `Only an owner or admin of the recipient organization can ${verb} this delegation`,
+      };
+    }
+
+    if (response === "active") {
+      const allNodes = await loadTaskDelegations(tx, taskId);
+      if (hasInactiveAncestor(allNodes, delegation.parentDelegationId)) {
+        return {
+          ok: false,
+          code: "ANCESTOR_NOT_ACTIVE",
+          error: "The delegation this one depends on is no longer active",
+        };
+      }
+    }
+
+    const [updated] = await tx
+      .update(taskDelegations)
+      .set({ status: response, updatedAt: new Date() })
+      .where(and(eq(taskDelegations.id, delegationId), eq(taskDelegations.status, "pending")))
+      .returning();
+
+    if (!updated) {
+      return { ok: false, code: "DELEGATION_STATE_CHANGED", error: "The delegation changed while you were responding" };
+    }
+    return { ok: true, data: updated as TaskDelegationNode };
+  });
+
+  if (outcome.ok) {
+    await logAuditEvent({
+      orgId: outcome.data.delegatedToOrgId,
+      actorUserId,
+      action: response === "active" ? "task_delegation.accepted" : "task_delegation.declined",
+      entityType: "task_delegation",
+      entityId: delegationId,
+      meta: { taskId, delegatedByOrgId: outcome.data.delegatedByOrgId, delegatedToOrgId: outcome.data.delegatedToOrgId },
+    });
+  }
+  return outcome;
 }
 
 /**
  * Accepts a pending delegation.
- * Can only be performed by an authorized user belonging to the recipient organization.
+ * Can only be performed by an owner/admin of the recipient organization, and only
+ * while every delegation above it is still active.
  */
 export async function acceptTaskDelegation(
-  db: DbExecutor,
+  db: LifecycleDb,
   params: {
     taskId: string;
     delegationId: string;
     actorUserId: string;
   }
 ): Promise<DelegationServiceResult<TaskDelegationNode>> {
-  const { taskId, delegationId, actorUserId } = params;
-
-  const [delegation] = await db
-    .select()
-    .from(taskDelegations)
-    .where(and(eq(taskDelegations.id, delegationId), eq(taskDelegations.taskId, taskId)))
-    .limit(1);
-
-  if (!delegation) {
-    return { ok: false, code: "DELEGATION_NOT_FOUND", error: "Delegation not found" };
-  }
-
-  if (delegation.status === "active") {
-    return { ok: false, code: "DELEGATION_ALREADY_ACTIVE", error: "Delegation is already active" };
-  }
-
-  if (delegation.status === "revoked") {
-    return { ok: false, code: "DELEGATION_ALREADY_REVOKED", error: "Cannot accept a revoked delegation" };
-  }
-
-  if (delegation.status !== "pending") {
-    return { ok: false, code: "DELEGATION_NOT_PENDING", error: `Delegation is ${delegation.status}, not pending` };
-  }
-
-  // Only authorized members of the recipient organization (delegatedToOrgId) can accept
-  const isAuthorized = await isUserAuthorizedInOrg(db, actorUserId, delegation.delegatedToOrgId);
-  if (!isAuthorized) {
-    return {
-      ok: false,
-      code: "NOT_AUTHORIZED",
-      error: "You are not authorized to accept delegations on behalf of the recipient organization",
-    };
-  }
-
-  const [updated] = await db
-    .update(taskDelegations)
-    .set({
-      status: "active",
-      updatedAt: new Date(),
-    })
-    .where(eq(taskDelegations.id, delegationId))
-    .returning();
-
-  await logAuditEvent({
-    orgId: delegation.delegatedToOrgId,
-    actorUserId,
-    action: "task_delegation.accepted",
-    entityType: "task_delegation",
-    entityId: delegationId,
-    meta: { taskId, delegatedByOrgId: delegation.delegatedByOrgId, delegatedToOrgId: delegation.delegatedToOrgId },
-  });
-
-  return { ok: true, data: updated as TaskDelegationNode };
+  return respondToTaskDelegation(db, params, "active");
 }
 
 /**
  * Declines a pending delegation.
- * Can only be performed by an authorized user belonging to the recipient organization.
+ * Can only be performed by an owner/admin of the recipient organization.
  */
 export async function declineTaskDelegation(
-  db: DbExecutor,
+  db: LifecycleDb,
   params: {
     taskId: string;
     delegationId: string;
     actorUserId: string;
   }
 ): Promise<DelegationServiceResult<TaskDelegationNode>> {
-  const { taskId, delegationId, actorUserId } = params;
-
-  const [delegation] = await db
-    .select()
-    .from(taskDelegations)
-    .where(and(eq(taskDelegations.id, delegationId), eq(taskDelegations.taskId, taskId)))
-    .limit(1);
-
-  if (!delegation) {
-    return { ok: false, code: "DELEGATION_NOT_FOUND", error: "Delegation not found" };
-  }
-
-  if (delegation.status !== "pending") {
-    return { ok: false, code: "DELEGATION_NOT_PENDING", error: `Cannot decline a delegation with status '${delegation.status}'` };
-  }
-
-  // Only authorized members of the recipient organization (delegatedToOrgId) can decline
-  const isAuthorized = await isUserAuthorizedInOrg(db, actorUserId, delegation.delegatedToOrgId);
-  if (!isAuthorized) {
-    return {
-      ok: false,
-      code: "NOT_AUTHORIZED",
-      error: "You are not authorized to decline delegations on behalf of the recipient organization",
-    };
-  }
-
-  const [updated] = await db
-    .update(taskDelegations)
-    .set({
-      status: "declined",
-      updatedAt: new Date(),
-    })
-    .where(eq(taskDelegations.id, delegationId))
-    .returning();
-
-  await logAuditEvent({
-    orgId: delegation.delegatedToOrgId,
-    actorUserId,
-    action: "task_delegation.declined",
-    entityType: "task_delegation",
-    entityId: delegationId,
-    meta: { taskId, delegatedByOrgId: delegation.delegatedByOrgId, delegatedToOrgId: delegation.delegatedToOrgId },
-  });
-
-  return { ok: true, data: updated as TaskDelegationNode };
+  return respondToTaskDelegation(db, params, "declined");
 }
 
 /**
- * Revokes a delegation and its entire descendant subtree.
- * Can be performed by:
+ * Revokes a pending or active delegation and the pending/active part of its subtree.
+ * Declined and already-revoked rows keep their status and timestamps.
+ * Can be performed by an owner/admin of:
  * 1. The organization that created this delegation (delegatedByOrgId)
  * 2. The task owner organization
  * 3. An upstream ancestor organization in the delegation path
  */
 export async function revokeTaskDelegation(
-  db: DbExecutor,
+  db: LifecycleDb,
   params: {
     taskId: string;
     delegationId: string;
@@ -468,82 +477,79 @@ export async function revokeTaskDelegation(
 ): Promise<DelegationServiceResult<{ revokedDelegationIds: string[]; revokedCount: number }>> {
   const { taskId, delegationId, actorUserId } = params;
 
-  // 1. Load task and delegation
-  const [task] = await db
-    .select({ id: tasks.id, orgId: tasks.orgId })
-    .from(tasks)
-    .where(eq(tasks.id, taskId))
-    .limit(1);
+  const outcome = await db.transaction(async (tx) => {
+    await lockTaskDelegations(tx, taskId);
 
-  if (!task || !task.orgId) {
-    return { ok: false, code: "TASK_NOT_FOUND", error: "Task not found" };
-  }
+    // 1. Load task and delegation
+    const [task] = await tx
+      .select({ id: tasks.id, orgId: tasks.orgId })
+      .from(tasks)
+      .where(eq(tasks.id, taskId))
+      .limit(1);
 
-  const [delegation] = await db
-    .select()
-    .from(taskDelegations)
-    .where(and(eq(taskDelegations.id, delegationId), eq(taskDelegations.taskId, taskId)))
-    .limit(1);
+    if (!task || !task.orgId) {
+      return { ok: false as const, code: "TASK_NOT_FOUND" as const, error: "Task not found" };
+    }
 
-  if (!delegation) {
-    return { ok: false, code: "DELEGATION_NOT_FOUND", error: "Delegation not found" };
-  }
+    const allNodes = await loadTaskDelegations(tx, taskId);
+    const delegation = allNodes.find((n) => n.id === delegationId);
 
-  if (delegation.status === "revoked") {
-    return { ok: false, code: "DELEGATION_ALREADY_REVOKED", error: "Delegation is already revoked" };
-  }
+    if (!delegation) {
+      return { ok: false as const, code: "DELEGATION_NOT_FOUND" as const, error: "Delegation not found" };
+    }
+    if (delegation.status === "revoked") {
+      return { ok: false as const, code: "DELEGATION_ALREADY_REVOKED" as const, error: "Delegation is already revoked" };
+    }
+    if (delegation.status !== "pending" && delegation.status !== "active") {
+      return {
+        ok: false as const,
+        code: "DELEGATION_NOT_REVOCABLE" as const,
+        error: `A ${delegation.status} delegation cannot be revoked`,
+      };
+    }
 
-  // 2. Authorize actor: must belong to delegating org, task owner org, or an upstream ancestor org
-  const isOwner = await isUserAuthorizedInOrg(db, actorUserId, task.orgId);
-  const isDirectDelegator = await isUserAuthorizedInOrg(db, actorUserId, delegation.delegatedByOrgId);
-
-  let isAuthorized = isOwner || isDirectDelegator;
-
-  if (!isAuthorized && delegation.parentDelegationId) {
-    // Check if actor belongs to any upstream ancestor organization
-    const allNodes = await loadTaskDelegations(db, taskId);
-    const nodeMap = new Map<string, TaskDelegationNode>(allNodes.map((n) => [n.id, n]));
-    let curr = nodeMap.get(delegation.parentDelegationId);
-    while (curr) {
-      if (await isUserAuthorizedInOrg(db, actorUserId, curr.delegatedByOrgId)) {
+    // 2. Authorize actor: owner/admin of the task owner org, the delegating org, or an upstream ancestor org
+    const authorizingOrgIds = [
+      task.orgId,
+      delegation.delegatedByOrgId,
+      ...getAncestorDelegationsFromNodes(allNodes, delegation.parentDelegationId).map((a) => a.delegatedByOrgId),
+    ];
+    let isAuthorized = false;
+    for (const orgId of new Set(authorizingOrgIds)) {
+      if (await isUserAuthorizedInOrg(tx, actorUserId, orgId, DELEGATION_MANAGER_ROLES)) {
         isAuthorized = true;
         break;
       }
-      curr = curr.parentDelegationId ? nodeMap.get(curr.parentDelegationId) : undefined;
     }
-  }
 
-  if (!isAuthorized) {
+    if (!isAuthorized) {
+      return { ok: false as const, code: "NOT_AUTHORIZED" as const, error: "You are not authorized to revoke this delegation" };
+    }
+
+    // 3. Subtree under the lock: target node + all its descendants, as they are now
+    const subtreeIds = getSubtreeDelegationIdsFromNodes(allNodes, delegationId);
+
+    // 4. Revoke only rows that are still pending or active
+    const now = new Date();
+    const revoked = await tx
+      .update(taskDelegations)
+      .set({ status: "revoked", revokedAt: now, updatedAt: now })
+      .where(and(inArray(taskDelegations.id, subtreeIds), inArray(taskDelegations.status, ["pending", "active"])))
+      .returning({ id: taskDelegations.id });
+
+    const revokedDelegationIds = revoked.map((r) => r.id);
     return {
-      ok: false,
-      code: "NOT_AUTHORIZED",
-      error: "You are not authorized to revoke this delegation",
+      ok: true as const,
+      data: { revokedDelegationIds, revokedCount: revokedDelegationIds.length },
+      delegatedByOrgId: delegation.delegatedByOrgId,
     };
-  }
+  });
 
-  // 3. Subtree Discovery: Target node + all its descendant nodes
-  let subtreeIds: string[];
-  try {
-    subtreeIds = await getSubtreeDelegationIds(db, delegationId);
-  } catch {
-    const allNodes = await loadTaskDelegations(db, taskId);
-    subtreeIds = getSubtreeDelegationIdsFromNodes(allNodes, delegationId);
-  }
-
-  // 4. Atomic logical revocation of entire subtree
-  const now = new Date();
-  await db
-    .update(taskDelegations)
-    .set({
-      status: "revoked",
-      revokedAt: now,
-      updatedAt: now,
-    })
-    .where(inArray(taskDelegations.id, subtreeIds));
+  if (!outcome.ok) return outcome;
 
   // 5. Audit log
   await logAuditEvent({
-    orgId: delegation.delegatedByOrgId,
+    orgId: outcome.delegatedByOrgId,
     actorUserId,
     action: "task_delegation.revoked",
     entityType: "task_delegation",
@@ -551,18 +557,12 @@ export async function revokeTaskDelegation(
     meta: {
       taskId,
       targetDelegationId: delegationId,
-      revokedDelegationIds: subtreeIds,
-      revokedCount: subtreeIds.length,
+      revokedDelegationIds: outcome.data.revokedDelegationIds,
+      revokedCount: outcome.data.revokedCount,
     },
   });
 
-  return {
-    ok: true,
-    data: {
-      revokedDelegationIds: subtreeIds,
-      revokedCount: subtreeIds.length,
-    },
-  };
+  return { ok: true, data: outcome.data };
 }
 
 /**
@@ -570,7 +570,7 @@ export async function revokeTaskDelegation(
  * Sets all active/pending delegations for the task to revoked.
  */
 export async function terminateTaskDelegations(
-  db: DbExecutor,
+  db: LifecycleDb,
   params: {
     taskId: string;
     actorUserId: string;
@@ -578,65 +578,52 @@ export async function terminateTaskDelegations(
 ): Promise<DelegationServiceResult<{ terminatedCount: number }>> {
   const { taskId, actorUserId } = params;
 
-  const [task] = await db
-    .select({ id: tasks.id, orgId: tasks.orgId })
-    .from(tasks)
-    .where(eq(tasks.id, taskId))
-    .limit(1);
+  const outcome = await db.transaction(async (tx) => {
+    await lockTaskDelegations(tx, taskId);
 
-  if (!task || !task.orgId) {
-    return { ok: false, code: "TASK_NOT_FOUND", error: "Task not found" };
-  }
+    const [task] = await tx
+      .select({ id: tasks.id, orgId: tasks.orgId })
+      .from(tasks)
+      .where(eq(tasks.id, taskId))
+      .limit(1);
 
-  // Only authorized members of the task owner organization can terminate collaboration
-  const isOwner = await isUserAuthorizedInOrg(db, actorUserId, task.orgId, ["owner", "admin"]);
-  if (!isOwner) {
-    return {
-      ok: false,
-      code: "NOT_AUTHORIZED",
-      error: "Only owners or admins of the task owner organization can terminate all delegations",
-    };
-  }
+    if (!task || !task.orgId) {
+      return { ok: false as const, code: "TASK_NOT_FOUND" as const, error: "Task not found" };
+    }
 
-  const activeNodes = await db
-    .select({ id: taskDelegations.id })
-    .from(taskDelegations)
-    .where(
-      and(
-        eq(taskDelegations.taskId, taskId),
-        inArray(taskDelegations.status, ["pending", "active"])
-      )
-    );
+    // Only authorized members of the task owner organization can terminate collaboration
+    if (!(await isUserAuthorizedInOrg(tx, actorUserId, task.orgId, DELEGATION_MANAGER_ROLES))) {
+      return {
+        ok: false as const,
+        code: "NOT_AUTHORIZED" as const,
+        error: "Only owners or admins of the task owner organization can terminate all delegations",
+      };
+    }
 
-  if (activeNodes.length === 0) {
-    return { ok: true, data: { terminatedCount: 0 } };
-  }
+    const now = new Date();
+    const terminated = await tx
+      .update(taskDelegations)
+      .set({ status: "revoked", revokedAt: now, updatedAt: now })
+      .where(and(eq(taskDelegations.taskId, taskId), inArray(taskDelegations.status, ["pending", "active"])))
+      .returning({ id: taskDelegations.id });
 
-  const now = new Date();
-  await db
-    .update(taskDelegations)
-    .set({
-      status: "revoked",
-      revokedAt: now,
-      updatedAt: now,
-    })
-    .where(
-      and(
-        eq(taskDelegations.taskId, taskId),
-        inArray(taskDelegations.status, ["pending", "active"])
-      )
-    );
-
-  await logAuditEvent({
-    orgId: task.orgId,
-    actorUserId,
-    action: "task_delegation.terminated",
-    entityType: "task_delegation",
-    entityId: taskId,
-    meta: { taskId, terminatedCount: activeNodes.length },
+    return { ok: true as const, data: { terminatedCount: terminated.length }, orgId: task.orgId };
   });
 
-  return { ok: true, data: { terminatedCount: activeNodes.length } };
+  if (!outcome.ok) return outcome;
+
+  if (outcome.data.terminatedCount > 0) {
+    await logAuditEvent({
+      orgId: outcome.orgId,
+      actorUserId,
+      action: "task_delegation.terminated",
+      entityType: "task_delegation",
+      entityId: taskId,
+      meta: { taskId, terminatedCount: outcome.data.terminatedCount },
+    });
+  }
+
+  return { ok: true, data: outcome.data };
 }
 
 /**

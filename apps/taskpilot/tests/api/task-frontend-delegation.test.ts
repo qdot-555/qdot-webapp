@@ -57,7 +57,7 @@ describe("Phase 4: Collaborator Frontend / UI Experience Verification", () => {
     // Memberships
     fixtures.membershipsStore.set("m-a", { id: "m-a", userId: USER_A, orgId: ORG_A, role: "owner", status: "active" });
     fixtures.membershipsStore.set("m-b", { id: "m-b", userId: USER_B, orgId: ORG_B, role: "member", status: "active" });
-    fixtures.membershipsStore.set("m-c", { id: "m-c", userId: USER_C, orgId: ORG_C, role: "member", status: "active" });
+    fixtures.membershipsStore.set("m-c", { id: "m-c", userId: USER_C, orgId: ORG_C, role: "admin", status: "active" }); // acts for its org downstream: owner/admin only (S3)
     fixtures.membershipsStore.set("m-d", { id: "m-d", userId: USER_D, orgId: ORG_D, role: "member", status: "active" });
     fixtures.membershipsStore.set("m-e", { id: "m-e", userId: USER_E, orgId: ORG_E, role: "member", status: "active" });
 
