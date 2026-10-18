@@ -23,6 +23,7 @@ import { liveDelegationEdgeCondition, restrictTasksWhere, taskAssigneeVisibility
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import { buildScopedInviterMap } from "@/lib/tasks/hop-by-hop";
 import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { loadDelegatedBoardProjection } from "@/lib/tasks/delegated-board";
 
 function firstSearchParam(
   value: string | string[] | undefined
@@ -97,16 +98,22 @@ export default async function BoardPage(context: {
 
   // 2. If user is not a member of the board's workspace:
   if (!boardWorkspace) {
-    if (taskParam) {
-      // Phase 6N-2A: Open delegated task within user's own workspace at /tasks/[taskId]
-      redirect(`/tasks/${taskParam}`);
+    // A collaborator (not a member of the board's workspace) opens the board as its restricted
+    // projection: only the tasks delegated to its active organization, never the real board.
+    const projection = await loadDelegatedBoardProjection(db, {
+      userId: ctx.id,
+      callerOrgId: ctx.activeWorkspace.orgId,
+      boardId,
+    });
+    if (projection) {
+      redirect(`/collaborations/board/${boardId}${taskParam ? `?task=${encodeURIComponent(taskParam)}` : ""}`);
     }
 
+    // No board name: someone outside the owner's workspace does not learn it from a URL.
     return (
       <BoardAccessDenied
         reason="no_access"
-        resource="board"
-        boardName={boardRow.name}
+        resource={arrivedViaTaskLink ? "task" : "board"}
       />
     );
   }

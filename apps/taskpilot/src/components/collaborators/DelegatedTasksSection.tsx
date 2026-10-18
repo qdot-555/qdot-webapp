@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import type { OrgMembershipRole } from "@/lib/auth";
+import { delegatedBoardTaskHref } from "@/lib/tasks/collaboration-links";
 
 export interface ActiveDelegatedTaskItem {
   id: string;
@@ -58,7 +59,7 @@ export function DelegatedTasksSection({
         {tasks.map((task) => (
           <Link
             key={task.id}
-            href={`/tasks/${task.id}`}
+            href={delegatedBoardTaskHref(task.boardId, task.id)}
             className="group flex flex-col justify-between rounded-xl border border-border bg-card p-4 transition-all hover:border-primary/50 hover:shadow-md cursor-pointer min-h-[120px]"
           >
             <div className="space-y-2">

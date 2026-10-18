@@ -6,12 +6,17 @@ export function collaborationPartnerHref(orgId: string): string {
   return `/collaborations/${orgId}`;
 }
 
+/** A delegated task, opened over the collaborator's projection of the owner's board. */
+export function delegatedBoardTaskHref(boardId: string, taskId: string): string {
+  return `/collaborations/board/${boardId}?task=${encodeURIComponent(taskId)}`;
+}
+
 /**
- * Where a task opens: the caller's own board for its own tasks; the delegated task view for a
- * task that lives on another organization's board.
+ * Where a task opens: the caller's own board for its own tasks; the delegated board projection
+ * for a task that lives on another organization's board (never a standalone page).
  */
 export function collaborationTaskHref(task: { id: string; boardId: string; ownBoard: boolean }): string {
   return task.ownBoard
     ? `/board/${task.boardId}?task=${encodeURIComponent(task.id)}`
-    : `/tasks/${encodeURIComponent(task.id)}`;
+    : delegatedBoardTaskHref(task.boardId, task.id);
 }

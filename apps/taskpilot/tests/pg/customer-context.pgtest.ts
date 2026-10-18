@@ -136,6 +136,8 @@ describe("delegates never receive the owner's private board name", () => {
       );
       expect(results.map((r) => r.id)).toContain(taskId);
       expect(JSON.stringify(results)).not.toContain(BOARD_NAME);
+      // Opens over the collaborator's projection of the owner's board (stage 5).
+      expect(results.find((r) => r.id === taskId)!.href).toBe(`/collaborations/board/${board.boardId}?task=${taskId}`);
     });
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Building2, Clock, CheckCircle2, ShieldCheck } from "lucide-react";
@@ -11,7 +11,7 @@ import type { TaskDTO, ColumnDTO } from "@/components/board/board-types";
 import type { OrgMembershipRole } from "@/lib/auth";
 import { parseDurationInputToMinutes } from "@/lib/worklog/utils";
 
-interface TaskDetailClientProps {
+export interface TaskDetailClientProps {
   task: TaskDTO;
   column: ColumnDTO;
   columns?: ColumnDTO[];
@@ -26,6 +26,10 @@ interface TaskDetailClientProps {
   delegatingOrgName?: string | null;
   /** A collaborator's immediate upstream organization, shown as its customer (display only). */
   upstreamCustomer?: { name: string } | null;
+  /** The board this task is shown over (the delegated board projection) instead of the summary card. */
+  backdrop?: ReactNode;
+  /** Where closing the panel goes (the board without a selected task). */
+  closeHref?: string;
   /** Fields the server allows this caller to change (S4); the form and the save follow it. */
   editableFields?: string[];
 }
@@ -44,6 +48,8 @@ export function TaskDetailClient({
   workspaceName = "Workspace",
   delegatingOrgName,
   upstreamCustomer = null,
+  backdrop,
+  closeHref,
   editableFields,
 }: TaskDetailClientProps) {
   const router = useRouter();
@@ -106,6 +112,56 @@ export function TaskDetailClient({
 
   const effectiveColumns = columns.length > 0 ? columns : [column];
 
+  const formSheet = (
+    <TaskFormSheet
+      key={task.id}
+      mode="edit"
+      open={sheetOpen}
+      onOpenChange={(open) => {
+        setSheetOpen(open);
+        if (!open && closeHref) router.push(closeHref, { scroll: false });
+      }}
+      task={task}
+      readOnly={false}
+      editableFields={editableFields}
+      upstreamCustomer={upstreamCustomer}
+      boardId={boardId}
+      boardOrgId={boardOrgId || ""}
+      boardWorkspaceId={boardWorkspaceId || ""}
+      workspaceName={workspaceName}
+      boardOrgName={delegatingOrgName || "Partner"}
+      boardName={boardName || "Board"}
+      currentUserId={currentUserId}
+      currentUserRole={currentUserRole}
+      columns={effectiveColumns}
+      members={members as any}
+      customerList={[]}
+      collaboratorList={[]}
+      canCreateCustomer={false}
+      submitting={submitting}
+      setSubmitting={setSubmitting}
+      executeEditTaskPatch={executeEditTaskPatch}
+      onStatusChange={async (tId, newColId) => {
+        await executeEditTaskPatch(task, { columnId: newColId });
+        router.refresh();
+      }}
+      onTaskDeleted={() => {
+        router.push("/dashboard");
+      }}
+      onAfterMutate={() => router.refresh()}
+    />
+  );
+
+  // Over the delegated board projection: the board stays in view behind the panel.
+  if (backdrop) {
+    return (
+      <>
+        {backdrop}
+        {formSheet}
+      </>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 space-y-6">
       <div className="flex items-center justify-between">
@@ -163,42 +219,7 @@ export function TaskDetailClient({
         </div>
       </div>
 
-      <TaskFormSheet
-        key={task.id}
-        mode="edit"
-        open={sheetOpen}
-        onOpenChange={(open) => {
-          setSheetOpen(open);
-        }}
-        task={task}
-        readOnly={false}
-        editableFields={editableFields}
-        upstreamCustomer={upstreamCustomer}
-        boardId={boardId}
-        boardOrgId={boardOrgId || ""}
-        boardWorkspaceId={boardWorkspaceId || ""}
-        workspaceName={workspaceName}
-        boardOrgName={delegatingOrgName || "Partner"}
-        boardName={boardName || "Board"}
-        currentUserId={currentUserId}
-        currentUserRole={currentUserRole}
-        columns={effectiveColumns}
-        members={members as any}
-        customerList={[]}
-        collaboratorList={[]}
-        canCreateCustomer={false}
-        submitting={submitting}
-        setSubmitting={setSubmitting}
-        executeEditTaskPatch={executeEditTaskPatch}
-        onStatusChange={async (tId, newColId) => {
-          await executeEditTaskPatch(task, { columnId: newColId });
-          router.refresh();
-        }}
-        onTaskDeleted={() => {
-          router.push("/dashboard");
-        }}
-        onAfterMutate={() => router.refresh()}
-      />
+      {formSheet}
     </div>
   );
 }

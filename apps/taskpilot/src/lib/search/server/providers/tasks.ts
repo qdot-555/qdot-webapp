@@ -7,6 +7,7 @@ import type { SearchContext, SearchProvider, SearchResult } from "@/lib/search/t
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import { restrictTasksWhere, taskDelegatedToOrgCondition } from "@/lib/tasks/visibility";
 import { DELEGATED_BOARD_LABEL } from "@/lib/tasks/collaboration-display";
+import { delegatedBoardTaskHref } from "@/lib/tasks/collaboration-links";
 
 function buildTaskSearchCondition(query: string) {
   const like = buildIlikePattern(query);
@@ -77,7 +78,8 @@ export const taskSearchProvider: SearchProvider = {
         { label: "Title", value: row.title },
         { label: "Description", value: row.description },
       ]),
-      href: `/tasks/${row.id}`,
+      // A delegated task opens over the collaborator's projection of the owner's board.
+      href: row.taskOrgId && row.taskOrgId !== validOrgId ? delegatedBoardTaskHref(row.boardId, row.id) : `/tasks/${row.id}`,
     }));
   },
 };
