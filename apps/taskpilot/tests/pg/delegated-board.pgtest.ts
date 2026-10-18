@@ -252,3 +252,59 @@ describe("entry points open the projection, not a standalone page", () => {
     expect(["no_access", "not_found"]).toContain(el.props.reason);
   });
 });
+
+describe("follow-up: three-column workflow, placement and moves through the projection", () => {
+  it("columns follow the owner board's order, and an In Progress task renders in In Progress", async () => {
+    await db.raw`update tasks set column_id = ${COL.doing} where id = ${T.t2}`;
+    const p = (await projection("adminB"))!;
+    expect(p.columns.map((c) => c.id)).toEqual([COL.todo, COL.doing, COL.done]);
+    expect(p.tasks.find((t) => t.id === T.t2)!.columnId).toBe(COL.doing);
+    await db.raw`update tasks set column_id = ${COL.todo} where id = ${T.t2}`;
+  });
+
+  it("a board move by a delegate (any role) changes the one task row, seen by the owner", async () => {
+    const move = async (label: string, toColumnId: string, boardId = board.boardId) => {
+      as(label);
+      const { POST } = await import("@/app/api/tasks/move/route");
+      return ((await POST(req({ boardId, taskId: T.t2, toColumnId, newIndex: 0 }))) as Response).status;
+    };
+    expect(await move("viewerB", COL.doing)).toBe(200);
+    expect(await move("staffB", COL.done)).toBe(200);
+    as("adminA");
+    const { GET } = await import("@/app/api/tasks/[taskId]/route");
+    const a = await ((await GET(req(), { params: Promise.resolve({ taskId: T.t2 }) })) as Response).json();
+    expect(a.task.columnId).toBe(COL.done);
+    expect((await projection("adminB"))!.tasks.find((t) => t.id === T.t2)!.columnId).toBe(COL.done);
+    // Invalid and cross-board targets stay refused, and change nothing.
+    const [otherCol] = await db.raw`select id from columns where board_id = ${board2} limit 1`;
+    expect(await move("adminB", otherCol.id)).toBe(400);
+    expect(await move("adminB", crypto.randomUUID())).toBe(400);
+    expect(await move("adminB", COL.todo, board2)).toBe(400);
+    expect((await db.raw`select column_id from tasks where id = ${T.t2}`)[0].column_id).toBe(COL.done);
+    expect(await move("adminB", COL.todo)).toBe(200);
+  });
+
+  it("creator-only board actions are refused for collaborators on the server", async () => {
+    const before = await db.raw`select id, name, position from columns where board_id = ${board.boardId} order by position`;
+    const taskCount = Number((await db.raw`select count(*)::int n from tasks where board_id = ${board.boardId}`)[0].n);
+    for (const label of ["adminB", "viewerB"]) {
+      as(label);
+      const tasksRoute = await import("@/app/api/tasks/route");
+      const create = (await tasksRoute.POST(req({ boardId: board.boardId, columnId: COL.todo, title: "Injected by delegate" }))) as Response;
+      expect([400, 403, 404]).toContain(create.status);
+      const cols = await import("@/app/api/boards/[boardId]/columns/route");
+      expect([403, 404]).toContain(((await cols.POST(req({ name: "Delegate column" }), { params: Promise.resolve({ boardId: board.boardId }) })) as Response).status);
+      const col = await import("@/app/api/boards/[boardId]/columns/[columnId]/route");
+      expect([403, 404]).toContain(((await col.PATCH(req({ name: "Renamed" }), { params: Promise.resolve({ boardId: board.boardId, columnId: COL.todo }) })) as Response).status);
+      expect([403, 404]).toContain(((await col.DELETE(req(), { params: Promise.resolve({ boardId: board.boardId, columnId: COL.done }) })) as Response).status);
+      const boardRoute = await import("@/app/api/boards/[boardId]/route");
+      expect([403, 404]).toContain(((await boardRoute.PATCH(req({ name: "Renamed board" }), { params: Promise.resolve({ boardId: board.boardId }) })) as Response).status);
+      expect([403, 404]).toContain(((await boardRoute.DELETE(req(), { params: Promise.resolve({ boardId: board.boardId }) })) as Response).status);
+      const task = await import("@/app/api/tasks/[taskId]/route");
+      expect([403, 404]).toContain(((await task.DELETE(req(), { params: Promise.resolve({ taskId: T.t2 }) })) as Response).status);
+    }
+    expect(await db.raw`select id, name, position from columns where board_id = ${board.boardId} order by position`).toEqual(before);
+    expect(Number((await db.raw`select count(*)::int n from tasks where board_id = ${board.boardId}`)[0].n)).toBe(taskCount);
+    expect((await db.raw`select name from boards where id = ${board.boardId}`)[0].name).toBe(BOARD_NAME);
+  });
+});

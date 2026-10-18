@@ -13,6 +13,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export type ProjectedTaskCard = {
   id: string;
   title: string;
+  /** Read-only for collaborators; used for board search. */
+  description: string | null;
   priority: "low" | "medium" | "high" | "urgent";
   columnId: string;
   position: number;
@@ -68,6 +70,7 @@ export async function loadDelegatedBoardProjection(
     .select({
       id: tasks.id,
       title: tasks.title,
+      description: tasks.description,
       priority: tasks.priority,
       columnId: tasks.columnId,
       position: tasks.position,
@@ -93,6 +96,7 @@ export async function loadDelegatedBoardProjection(
     cards.push({
       id: row.id,
       title: row.title,
+      description: row.description ?? null,
       priority: (row.priority as ProjectedTaskCard["priority"]) || "medium",
       columnId: row.columnId,
       position: row.position ?? 0,

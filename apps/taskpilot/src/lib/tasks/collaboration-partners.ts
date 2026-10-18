@@ -126,3 +126,65 @@ export async function loadPartnerCollaboration(
 
   return { partner: { id: partner.id, name: partner.name }, tasks: visible };
 }
+
+export type CollaborationPartner = {
+  id: string;
+  name: string;
+  /** "upstream": the partner delegates tasks to the caller's org; "downstream": the reverse; or both. */
+  relation: "upstream" | "downstream" | "both";
+  taskCount: number;
+};
+
+/**
+ * The active organization's immediate collaboration neighbours (Decision C), for the
+ * Collaboration landing page: every organization on the other end of a live delegation edge
+ * with the caller's org, kept only when the caller may open at least one task shared with it —
+ * by the same rule as the partner view itself. No directory lookup, no task titles or people.
+ */
+export async function listCollaborationPartners(
+  db: DbExecutor,
+  args: { userId: string; callerOrgId: string | null | undefined }
+): Promise<CollaborationPartner[] | null> {
+  const { userId, callerOrgId } = args;
+  if (!callerOrgId) return null;
+  const [membership] = await db
+    .select({ role: memberships.role })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.orgId, callerOrgId),
+        eq(memberships.userId, userId),
+        eq(memberships.status, "active"),
+        ne(memberships.role, "collaborator")
+      )
+    )
+    .limit(1);
+  if (!membership) return null;
+
+  const edges = await db
+    .select({ by: taskDelegations.delegatedByOrgId, to: taskDelegations.delegatedToOrgId })
+    .from(taskDelegations)
+    .where(
+      and(
+        or(eq(taskDelegations.delegatedByOrgId, callerOrgId), eq(taskDelegations.delegatedToOrgId, callerOrgId)),
+        eq(taskDelegations.status, "active"),
+        liveDelegationEdgeCondition(taskDelegations.id)
+      )
+    );
+  const partnerIds = [...new Set(edges.map((e) => (e.by === callerOrgId ? e.to : e.by)))].filter((id) => id !== callerOrgId);
+
+  const partners: CollaborationPartner[] = [];
+  for (const partnerOrgId of partnerIds) {
+    const view = await loadPartnerCollaboration(db, { userId, callerOrgId, partnerOrgId });
+    if (!view) continue;
+    const up = view.tasks.some((t) => t.direction === "from_partner");
+    const down = view.tasks.some((t) => t.direction === "to_partner");
+    partners.push({
+      id: view.partner.id,
+      name: view.partner.name,
+      relation: up && down ? "both" : up ? "upstream" : "downstream",
+      taskCount: view.tasks.length,
+    });
+  }
+  return partners.sort((a, b) => a.name.localeCompare(b.name));
+}

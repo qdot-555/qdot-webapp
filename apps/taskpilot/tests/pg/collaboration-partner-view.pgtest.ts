@@ -188,3 +188,62 @@ describe("the page", () => {
     expect(JSON.stringify(missing.props)).not.toContain(orgs.D.orgId);
   });
 });
+
+describe("follow-up: the Collaboration landing (GET /api/collaborations and /collaborations)", () => {
+  async function partners(label: string) {
+    as(label);
+    const { GET } = await import("@/app/api/collaborations/route");
+    const res = (await GET(req("http://x/api/collaborations"))) as Response;
+    const text = await res.text();
+    const body = JSON.parse(text);
+    const key = (id: string) => ORG_KEYS.find((k) => orgs[k].orgId === id) ?? id;
+    return {
+      status: res.status, text, body,
+      names: ((body.partners ?? []) as Array<{ id: string; relation: string }>).map((p) => `${key(p.id)}:${p.relation}`).sort(),
+    };
+  }
+  const CASES: Array<[string, string[]]> = [
+    ["adminA", ["B:downstream", "X:downstream"]],         // P is pending: not a collaborator
+    ["staffA", ["B:downstream", "X:downstream"]],          // via task1 (assigned) only
+    ["adminB", ["A:upstream", "C:downstream", "E:downstream"]], // F revoked: not listed
+    ["viewerB", ["A:upstream", "C:downstream", "E:downstream"]],
+    ["adminC", ["B:upstream", "D:downstream"]],
+    ["adminD", ["C:upstream"]],
+    ["adminX", ["A:upstream"]],
+    ["adminT", []],                                         // stale edge under a revoked parent
+    ["adminY", []],
+    ["adminP", []],                                         // pending recipient
+  ];
+  for (const [label, expected] of CASES) {
+    it(`${label}: ${expected.join(", ") || "none"}`, async () => {
+      const r = await partners(label);
+      expect(r.status).toBe(200);
+      expect(r.names).toEqual(expected.sort());
+      const listed = expected.map((e) => e.split(":")[0]);
+      for (const k of ORG_KEYS.filter((k) => !listed.includes(k) && k !== ROLE[label][0])) {
+        expect(mentions(r.text, k), `${label} must not learn about ${k}`).toBe(false);
+      }
+      expect(r.text).not.toContain("Partner view task"); // no task titles or staff in the list
+      expect(r.text).not.toContain("@example.test");
+    });
+  }
+
+  it("a legacy collaborator membership gets no collaboration list", async () => {
+    const r = await partners("legacyA");
+    expect([403, 404]).toContain(r.status);
+    expect(mentions(r.text, "B")).toBe(false);
+  });
+
+  it("the page lists the partners, and offers an invitation only to owners/admins when empty", async () => {
+    const { default: Page } = await import("@/app/collaborations/page");
+    as("adminB");
+    const el = (await Page()) as { props: Record<string, any> };
+    expect(el.props.partners.map((p: { name: string }) => p.name).sort()).toEqual(["Org A", "Org C", "Org E"]);
+    as("adminY");
+    const emptyAdmin = (await Page()) as { props: Record<string, any> };
+    expect(emptyAdmin.props.partners).toEqual([]);
+    expect(emptyAdmin.props.canInvite).toBe(true);
+    as("viewerB");
+    expect(((await Page()) as { props: Record<string, any> }).props.canInvite).toBe(false);
+  });
+});

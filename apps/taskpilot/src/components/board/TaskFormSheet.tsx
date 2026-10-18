@@ -941,7 +941,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     params.set("task", editTask.id);
     if (activeTab && activeTab !== "overview") params.set("tab", activeTab);
     if (fullWindow) params.set("view", "full");
-    const url = `${window.location.origin}/board/${boardId}?${params.toString()}`;
+    // A collaborator's link opens its projection of the board, never the owner's real board.
+    const path = collaboratorView ? `/collaborations/board/${boardId}` : `/board/${boardId}`;
+    const url = `${window.location.origin}${path}?${params.toString()}`;
     void navigator.clipboard.writeText(url).then(
       () => toast.success("Link copied"),
       () => toast.error("Could not copy link")
