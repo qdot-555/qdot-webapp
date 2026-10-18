@@ -37,3 +37,17 @@ describe("delegated task links", () => {
     expect(screen.getByRole("link", { name: /from us/i }).getAttribute("href")).toBe("/board/board-b?task=task-2");
   });
 });
+
+describe("partner screen tabs", () => {
+  const row = (id: string, direction: "from_partner" | "to_partner") => ({
+    id, title: `Task ${id}`, priority: "medium", status: "Todo", completed: false, direction, boardId: "b", ownBoard: direction === "to_partner", boardLabel: "Board",
+  });
+  it("one direction only: no tabs (All would be the same list)", () => {
+    render(createElement(PartnerCollaborationView, { partner: { id: "o", name: "Acme Local" }, tasks: [row("1", "from_partner")] }));
+    expect(screen.queryByRole("tablist")).toBeNull();
+  });
+  it("both directions: All / Delegated to us / Delegated by us", () => {
+    render(createElement(PartnerCollaborationView, { partner: { id: "o", name: "Acme Local" }, tasks: [row("1", "from_partner"), row("2", "to_partner")] }));
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["All", "Delegated to us", "Delegated by us"]);
+  });
+});

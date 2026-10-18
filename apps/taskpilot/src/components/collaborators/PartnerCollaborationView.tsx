@@ -80,6 +80,8 @@ export function PartnerCollaborationView({ partner, tasks, workspaceName = "Work
 
       {/* Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* Tabs only when tasks go both ways; otherwise "All" would be the same list. */}
+        {fromPartner > 0 && toPartner > 0 ? (
         <div role="tablist" aria-label="Shared tasks" className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
           {tabs.map((t) => (
             <button
@@ -98,6 +100,7 @@ export function PartnerCollaborationView({ partner, tasks, workspaceName = "Work
             </button>
           ))}
         </div>
+        ) : <span />}
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tasks…" className="h-9 pl-8" aria-label="Search shared tasks" />
