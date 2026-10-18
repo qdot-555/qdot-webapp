@@ -368,7 +368,9 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
   });
 
   // 2. Codexe can retrieve the incoming pending delegation
-  it("2. Codexe can retrieve the incoming pending delegation", async () => {
+  // A pending recipient is not yet a collaboration neighbour: it finds the request in its
+  // incoming queue (/api/organizations/:orgId/delegations/incoming), not in the task's list.
+  it("2. The delegating org lists the pending request; the pending recipient gets no task neighbour list", async () => {
     const createRes = await createTaskDelegation(dbEnv.mockDb, {
       taskId: TASK_ID,
       actorUserId: USER_APPLE,
@@ -376,17 +378,15 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
     });
     expect(createRes.ok).toBe(true);
 
-    const listRes = await listPrivacyScopedDelegations(dbEnv.mockDb, {
-      taskId: TASK_ID,
-      actorUserId: USER_CODEXE,
-    });
+    const appleList = await listPrivacyScopedDelegations(dbEnv.mockDb, { taskId: TASK_ID, actorUserId: USER_APPLE });
+    expect(appleList.ok).toBe(true);
+    if (!appleList.ok) return;
+    expect(appleList.data.length).toBe(1);
+    expect(appleList.data[0].delegatedToOrgId).toBe(ORG_CODEXE);
+    expect(appleList.data[0].status).toBe("pending");
 
-    expect(listRes.ok).toBe(true);
-    if (!listRes.ok) return;
-
-    expect(listRes.data.length).toBe(1);
-    expect(listRes.data[0].delegatedToOrgId).toBe(ORG_CODEXE);
-    expect(listRes.data[0].status).toBe("pending");
+    const codexeList = await listPrivacyScopedDelegations(dbEnv.mockDb, { taskId: TASK_ID, actorUserId: USER_CODEXE });
+    expect(codexeList.ok).toBe(false);
   });
 
   // 3. Apple cannot accept its own outgoing delegation
@@ -592,17 +592,15 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
     });
     if (!hop2.ok) throw new Error("Hop 2 create failed");
 
-    const list3rd = await listPrivacyScopedDelegations(dbEnv.mockDb, {
-      taskId: TASK_ID,
-      actorUserId: USER_3RD_PARTY,
-    });
+    // Codexe (the delegating org) sees its pending child; the 3rd party is not a neighbour yet.
+    const listCodexe = await listPrivacyScopedDelegations(dbEnv.mockDb, { taskId: TASK_ID, actorUserId: USER_CODEXE });
+    expect(listCodexe.ok).toBe(true);
+    if (!listCodexe.ok) return;
+    const pendingChild = listCodexe.data.find((d) => d.delegatedToOrgId === ORG_3RD_PARTY);
+    expect(pendingChild?.status).toBe("pending");
 
-    expect(list3rd.ok).toBe(true);
-    if (!list3rd.ok) return;
-
-    expect(list3rd.data.length).toBe(1);
-    expect(list3rd.data[0].delegatedToOrgId).toBe(ORG_3RD_PARTY);
-    expect(list3rd.data[0].status).toBe("pending");
+    const list3rd = await listPrivacyScopedDelegations(dbEnv.mockDb, { taskId: TASK_ID, actorUserId: USER_3RD_PARTY });
+    expect(list3rd.ok).toBe(false);
   });
 
   // 12. Ajay's can receive a pending delegation at the next hop
@@ -637,15 +635,13 @@ describe("PHASE 6A: Incoming Delegation / Recipient Flow Tests", () => {
     expect(hop3.data.delegatedToOrgId).toBe(ORG_AJAY);
     expect(hop3.data.status).toBe("pending");
 
-    const listAjay = await listPrivacyScopedDelegations(dbEnv.mockDb, {
-      taskId: TASK_ID,
-      actorUserId: USER_AJAY,
-    });
-    expect(listAjay.ok).toBe(true);
-    if (listAjay.ok) {
-      expect(listAjay.data.length).toBe(1);
-      expect(listAjay.data[0].delegatedToOrgId).toBe(ORG_AJAY);
+    const list3rd = await listPrivacyScopedDelegations(dbEnv.mockDb, { taskId: TASK_ID, actorUserId: USER_3RD_PARTY });
+    expect(list3rd.ok).toBe(true);
+    if (list3rd.ok) {
+      expect(list3rd.data.find((d) => d.delegatedToOrgId === ORG_AJAY)?.status).toBe("pending");
     }
+    const listAjay = await listPrivacyScopedDelegations(dbEnv.mockDb, { taskId: TASK_ID, actorUserId: USER_AJAY });
+    expect(listAjay.ok).toBe(false);
   });
 
   // 13. Unrelated organizations cannot see pending requests

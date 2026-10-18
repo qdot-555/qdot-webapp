@@ -47,6 +47,7 @@ export async function GET(
     const result = await listPrivacyScopedDelegations(db, {
       taskId,
       actorUserId: user.id,
+      context: relCtx,
     });
 
     if (!result.ok) {
@@ -56,8 +57,15 @@ export async function GET(
       );
     }
 
+    // Delegating and terminating are for owners/admins of the caller's organization in this task.
+    const isManager =
+      relCtx.callerOrgId && relCtx.callerOrgRole !== "collaborator"
+        ? await isUserAuthorizedInOrg(db, user.id, relCtx.callerOrgId, DELEGATION_MANAGER_ROLES)
+        : false;
+
+    // Partner candidates (the caller org's own approved links) only for people who may delegate.
     let candidateOrgs: Array<{ id: string; name: string }> = [];
-    if (relCtx?.callerOrgId) {
+    if (isManager && relCtx.callerOrgId) {
       const callerOrgId = relCtx.callerOrgId;
       try {
         const approvedLinks = await db
@@ -101,11 +109,6 @@ export async function GET(
         // Fallback gracefully if circle query fails
       }
     }
-
-    // Delegating and terminating are for owners/admins of the caller's organization in this task.
-    const isManager = relCtx.callerOrgId
-      ? await isUserAuthorizedInOrg(db, user.id, relCtx.callerOrgId, DELEGATION_MANAGER_ROLES)
-      : false;
 
     return NextResponse.json({
       ok: true,

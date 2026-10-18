@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { TASK_ASSIGNEES } from "@/config/task-assignees";
 import { memberships, profiles, taskAssignees, workspaces } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
@@ -206,6 +206,15 @@ export async function copyTaskAssignees(
 }
 
 /** Load raw assignee user ids for a single task (no profile join). */
+/**
+ * SQL form of the owner scope below, for queries over many tasks: rows with no delegation
+ * edge, made by the task's own organization (or untagged). Delegate orgs' rows never match.
+ */
+export function ownerScopedAssigneeCondition(): SQL {
+  return sql`(${taskAssignees.delegationId} is null and (${taskAssignees.sourceOrgId} is null
+    or ${taskAssignees.sourceOrgId} = (select owner_t.org_id from tasks owner_t where owner_t.id = ${taskAssignees.taskId})))`;
+}
+
 /**
  * Assignees the task's own organization made (rows without a delegation edge, from the
  * owner org or untagged). Use this when copying assignees to a new task: a delegate's

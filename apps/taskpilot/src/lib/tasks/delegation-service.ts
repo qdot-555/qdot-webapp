@@ -17,9 +17,11 @@ import {
   validateDelegationEdgeFromNodes,
   getAncestorDelegationsFromNodes,
   getSubtreeDelegationIdsFromNodes,
+  isLiveDelegationNode,
   type TaskDelegationNode,
   type DelegationStatus,
 } from "@/lib/tasks/delegation-tree";
+import { getTaskRelationshipContext, type TaskRelationshipContext } from "@/lib/tasks/task-access";
 
 export type DelegationServiceErrorCode =
   | "TASK_NOT_FOUND"
@@ -695,96 +697,62 @@ export async function terminateTaskDelegations(
 }
 
 /**
- * Returns privacy-scoped delegations for the caller's organization context.
- * Enforces Contract Section 16:
- * - Owner org sees its direct children.
- * - Downstream org sees its incoming parent edge and its direct outgoing children.
- * - Sibling branches, deep ancestors, and deep descendants are omitted.
+ * The task's collaboration neighbours from the caller's own position in the delegation tree
+ * (immediate neighbours only — Decision C):
+ * - the owner org sees its root edges;
+ * - a delegate sees its own incoming edge and that edge's direct children.
+ * Only live active edges and pending children are relationships; revoked, declined and stale
+ * edges (an "active" edge under a revoked ancestor) are not listed. Other branches and deeper
+ * hops are never included. A legacy collaborator membership in the owner org gets no list.
  */
 export async function listPrivacyScopedDelegations(
   db: DbExecutor,
   params: {
     taskId: string;
     actorUserId: string;
+    /** The caller's relationship to the task, as the route resolved it (active org). */
+    context?: TaskRelationshipContext | null;
   }
 ): Promise<DelegationServiceResult<TaskDelegationNode[]>> {
   const { taskId, actorUserId } = params;
+  const context = params.context ?? (await getTaskRelationshipContext(db, taskId, actorUserId));
 
-  const [task] = await db
-    .select({ id: tasks.id, orgId: tasks.orgId })
-    .from(tasks)
-    .where(eq(tasks.id, taskId))
-    .limit(1);
-
-  if (!task || !task.orgId) {
-    return { ok: false, code: "TASK_NOT_FOUND", error: "Task not found" };
-  }
-
-  const allNodes = await loadTaskDelegations(db, taskId);
-
-  // Discover all active organizations the actor belongs to
-  const userMemberships = await db
-    .select({ orgId: memberships.orgId, role: memberships.role })
-    .from(memberships)
-    .where(and(eq(memberships.userId, actorUserId), eq(memberships.status, "active")));
-
-  const userOrgIds = new Set(userMemberships.map((m) => m.orgId));
-
-  // 1. If actor belongs to task owner organization, return root delegations
-  const isOwnerOrg = userOrgIds.has(task.orgId);
-
-  const visibleNodes = new Set<TaskDelegationNode>();
-
-  if (isOwnerOrg) {
-    for (const node of allNodes) {
-      if (node.delegatedByOrgId === task.orgId) {
-        visibleNodes.add(node);
-      }
-    }
-  }
-
-  // 2. For each participating downstream org the user belongs to:
-  for (const orgId of userOrgIds) {
-    for (const node of allNodes) {
-      // Incoming parent delegation to this org
-      if (node.delegatedToOrgId === orgId) {
-        visibleNodes.add(node);
-      }
-      // Outgoing child delegation from this org
-      if (node.delegatedByOrgId === orgId) {
-        visibleNodes.add(node);
-      }
-    }
-  }
-
-  if (visibleNodes.size === 0 && !isOwnerOrg) {
+  if (!context?.canViewTask) {
     return { ok: false, code: "NOT_AUTHORIZED", error: "You do not have access to delegations on this task" };
   }
 
-  const nodesList = Array.from(visibleNodes);
-  if (nodesList.length > 0) {
+  const allNodes = await loadTaskDelegations(db, taskId);
+  const isRelationship = (n: TaskDelegationNode) =>
+    (n.status === "active" && isLiveDelegationNode(allNodes, n)) ||
+    (n.status === "pending" && !hasInactiveAncestor(allNodes, n.parentDelegationId) && !n.revokedAt);
+
+  let visible: TaskDelegationNode[] = [];
+  if (context.relationship === "OWNER") {
+    visible = context.callerOrgRole === "collaborator" ? [] : allNodes.filter((n) => n.parentDelegationId === null && isRelationship(n));
+  } else if (context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE") {
+    const incoming = allNodes.find((n) => n.id === context.delegationId);
+    visible = [
+      ...(incoming && isRelationship(incoming) ? [incoming] : []),
+      ...allNodes.filter((n) => n.parentDelegationId === context.delegationId && isRelationship(n)),
+    ];
+  }
+
+  if (visible.length > 0) {
     try {
-      const orgIdSet = new Set<string>();
-      for (const n of nodesList) {
-        if (n.delegatedByOrgId) orgIdSet.add(n.delegatedByOrgId);
-        if (n.delegatedToOrgId) orgIdSet.add(n.delegatedToOrgId);
-      }
-      const orgIds = Array.from(orgIdSet);
-      if (orgIds.length > 0) {
-        const orgRows = await db
-          .select({ id: organizations.id, name: organizations.name })
-          .from(organizations)
-          .where(inArray(organizations.id, orgIds));
-        const orgNameMap = new Map(orgRows.map((r) => [r.id, r.name]));
-        for (const n of nodesList) {
-          n.delegatedByOrgName = orgNameMap.get(n.delegatedByOrgId) || null;
-          n.delegatedToOrgName = orgNameMap.get(n.delegatedToOrgId) || null;
-        }
+      const orgIds = [...new Set(visible.flatMap((n) => [n.delegatedByOrgId, n.delegatedToOrgId]))];
+      const orgRows = await db
+        .select({ id: organizations.id, name: organizations.name })
+        .from(organizations)
+        .where(inArray(organizations.id, orgIds));
+      const orgNameMap = new Map(orgRows.map((r) => [r.id, r.name]));
+      for (const n of visible) {
+        n.delegatedByOrgName = orgNameMap.get(n.delegatedByOrgId) || null;
+        n.delegatedToOrgName = orgNameMap.get(n.delegatedToOrgId) || null;
       }
     } catch {
       // Graceful fallback if org name query fails
     }
   }
 
-  return { ok: true, data: nodesList };
+  return { ok: true, data: visible };
 }
