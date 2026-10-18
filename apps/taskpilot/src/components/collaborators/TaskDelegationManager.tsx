@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Building2,
   Plus,
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { collaborationPartnerHref } from "@/lib/tasks/collaboration-links";
 import type {
   TaskDelegationDTO,
   DelegationRelationshipContext,
@@ -273,7 +275,7 @@ export function TaskDelegationManager({
       <div className="flex items-center gap-2">
         <Building2 className="h-4 w-4 text-muted-foreground" />
         <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          Delegation
+          Collaboration
         </h4>
       </div>
 
@@ -282,9 +284,19 @@ export function TaskDelegationManager({
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-muted/30 rounded-lg p-2.5 border border-border/60">
           <div>
             Delegated by:{" "}
-            <span className="font-semibold text-foreground">
-              {incomingDelegation.delegatedByOrgName || "Partner Organization"}
-            </span>
+            {incomingDelegation.status === "active" ? (
+              <Link
+                href={collaborationPartnerHref(incomingDelegation.delegatedByOrgId)}
+                className="font-semibold text-foreground underline-offset-2 hover:underline"
+                aria-label={`Open collaboration with ${incomingDelegation.delegatedByOrgName || "the delegating organization"}`}
+              >
+                {incomingDelegation.delegatedByOrgName || "Partner Organization"}
+              </Link>
+            ) : (
+              <span className="font-semibold text-foreground">
+                {incomingDelegation.delegatedByOrgName || "Partner Organization"}
+              </span>
+            )}
           </div>
           {incomingDelegation.status === "pending" && !readOnly && (
             <div className="flex items-center gap-1.5">
@@ -321,7 +333,13 @@ export function TaskDelegationManager({
               className="h-8 gap-1.5 pl-2.5 pr-1.5 text-xs font-medium bg-muted/60 hover:bg-muted border border-border/70"
             >
               <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>{d.delegatedToOrgName || "Partner"}</span>
+              <Link
+                href={collaborationPartnerHref(d.delegatedToOrgId)}
+                className="underline-offset-2 hover:underline"
+                aria-label={`Open collaboration with ${d.delegatedToOrgName || "partner organization"}`}
+              >
+                {d.delegatedToOrgName || "Partner"}
+              </Link>
               {!readOnly && (
                 <button
                   type="button"

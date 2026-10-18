@@ -92,12 +92,13 @@ describe("Phase 4: Component Rendering & UI Verification", () => {
     render(createElement(TaskDelegationManager, { taskId: "task-01" }));
 
     await waitFor(() => {
-      // Delegation header visible
-      expect(screen.getByText("Delegation")).toBeTruthy();
+      // Collaboration header visible
+      expect(screen.getByText("Collaboration")).toBeTruthy();
     });
 
-    // Delegated by Acme Corp partner name visible
+    // Delegated by Acme Corp: a link to the collaboration view of that immediate neighbour
     expect(screen.getByText("Acme Corp")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /open collaboration with acme corp/i }).getAttribute("href")).toBe("/collaborations/org-a");
 
     // Delegate to another organization button visible because canDelegate = true
     expect(screen.getByRole("button", { name: /delegate to another organization/i })).toBeTruthy();
@@ -186,11 +187,12 @@ describe("Phase 4: Component Rendering & UI Verification", () => {
     render(createElement(TaskDelegationManager, { taskId: "task-01" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Delegation")).toBeTruthy();
+      expect(screen.getByText("Collaboration")).toBeTruthy();
     });
 
-    // Collaborator chip rendered
+    // Collaborator chip rendered, linking to that neighbour's collaboration view
     expect(screen.getByText("Beta Solutions")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /open collaboration with beta solutions/i }).getAttribute("href")).toBe("/collaborations/org-b");
     // Owner sees Delegate to another organization button
     expect(screen.getByRole("button", { name: /delegate to another organization/i })).toBeTruthy();
   });
@@ -261,7 +263,7 @@ describe("Phase 4: Component Rendering & UI Verification", () => {
     const { unmount } = render(createElement(TaskDelegationManager, { taskId: "task-01" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Delegation")).toBeTruthy();
+      expect(screen.getByText("Collaboration")).toBeTruthy();
     });
     unmount();
 

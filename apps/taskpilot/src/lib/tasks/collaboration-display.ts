@@ -9,7 +9,7 @@ import type { TaskRelationshipContext } from "@/lib/tasks/task-access";
  * immediate upstream (delegating) organization as its customer — display only, never a stored
  * customer record.
  */
-export const DELEGATED_BOARD_LABEL = "Delegated tasks";
+export { DELEGATED_BOARD_LABEL } from "@/lib/tasks/collaboration-links";
 
 export function isDelegateContext(ctx: TaskRelationshipContext | null | undefined): boolean {
   return ctx?.relationship === "DIRECT_DELEGATE" || ctx?.relationship === "DOWNSTREAM_DELEGATE";
