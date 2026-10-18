@@ -69,7 +69,8 @@ export async function POST(
               taskId,
               delegationId,
               delegatedToOrgId: result.data.delegatedToOrgId,
-              href: `/board/${task?.boardId}?task=${taskId}`,
+              // The link is chosen for the recipient (its board, or its projection if it is itself a collaborator).
+              boardId: task?.boardId,
             },
           },
         ]);

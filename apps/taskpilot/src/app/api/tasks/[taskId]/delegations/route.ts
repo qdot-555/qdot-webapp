@@ -209,7 +209,8 @@ export async function POST(
               delegationId: result.data.id,
               delegatedByOrgId: result.data.delegatedByOrgId,
               delegatedToOrgId: body.targetOrgId,
-              href: `/board/${task?.boardId}?task=${taskId}`,
+              // A pending request is answered from the dashboard; the task opens once accepted.
+              href: "/dashboard",
             },
           }))
         );

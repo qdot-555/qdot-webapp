@@ -541,6 +541,8 @@ export interface TaskEscalationEmailData {
   urgencyLevel: string;
   message?: string | null;
   isCustomerEscalation?: boolean;
+  /** Where the task opens for the recipient (a collaborator org's projection); defaults to the board. */
+  taskPath?: string;
 }
 
 /**
@@ -561,10 +563,11 @@ export async function sendTaskEscalationEmail(
     urgencyLevel,
     message,
     isCustomerEscalation,
+    taskPath,
   } = data;
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  const taskUrl = `${appUrl}/board/${boardId}?task=${taskId}`;
+  const taskUrl = `${appUrl}${taskPath ?? `/board/${boardId}?task=${taskId}`}`;
   const subject = isCustomerEscalation
     ? `[Customer Escalation] ${escalatorName}: "${taskTitle}" requires attention`
     : `[Escalation] Urgent: "${taskTitle}" requires your attention`;

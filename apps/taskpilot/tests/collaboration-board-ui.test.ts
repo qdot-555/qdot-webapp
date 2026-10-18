@@ -115,3 +115,63 @@ describe("the collaborator's projected board", () => {
     expect(screen.getByText(/no delegated tasks match/i)).toBeTruthy();
   });
 });
+
+describe("follow-up 2: sorting, density and drag on the collaborator board", () => {
+  const renderBoard = () =>
+    render(createElement(ProjectedBoardClient, {
+      boardId: "board-a",
+      title: "Delegated tasks",
+      workspaceName: "Beta Local",
+      columns: COLUMNS,
+      tasks: [card("t1", "Zeta survey", "c-todo", "low"), card("t2", "Alpha install", "c-todo", "urgent"), card("t3", "Mid check", "c-doing")],
+    } as never));
+
+  it("each column has the owner's Sort by… menu, with sort options only (no rename/delete)", async () => {
+    const userEvent = (await import("@testing-library/user-event")).default;
+    const user = userEvent.setup();
+    renderBoard();
+    const todo = screen.getAllByTestId("projected-column")[0];
+    expect(within(todo).getAllByText(/survey|install/i).map((e) => e.textContent)).toEqual(["Zeta survey", "Alpha install"]);
+    await user.click(within(todo).getByRole("button", { name: /todo sort options/i }));
+    expect(screen.queryByRole("menuitem", { name: /rename/i })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /delete/i })).toBeNull();
+    await user.click(screen.getByText(/sort by/i));
+    // Radix menu items select on keyboard in jsdom (real clicks are covered by the browser test).
+    (await screen.findByRole("menuitemradio", { name: /title \(a–z\)/i })).focus();
+    await user.keyboard("{Enter}");
+    expect(within(screen.getAllByTestId("projected-column")[0]).getAllByText(/survey|install/i).map((e) => e.textContent)).toEqual(["Alpha install", "Zeta survey"]);
+  });
+
+  it("has the owner's Compact / Comfortable card toggle", () => {
+    renderBoard();
+    const compact = screen.getByRole("button", { name: /compact cards/i });
+    const comfortable = screen.getByRole("button", { name: /comfortable cards/i });
+    expect(compact.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(comfortable);
+    expect(comfortable.getAttribute("aria-pressed")).toBe("true");
+    expect(compact.getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+describe("follow-up 2: what a drop on the collaborator board does", () => {
+  it("between columns: a status move to that column; within a column, or onto nothing: no move (no reordering)", async () => {
+    const { resolveProjectedMove } = await import("@/lib/tasks/projected-board-moves");
+    const tasks = [
+      { id: "t1", columnId: "c-todo" },
+      { id: "t2", columnId: "c-todo" },
+      { id: "t3", columnId: "c-doing" },
+    ];
+    const columnIds = ["c-todo", "c-doing", "c-done"];
+    // Dropped on a column.
+    expect(resolveProjectedMove({ tasks, columnIds, activeId: "t1", overId: "c-done" })).toEqual({ taskId: "t1", fromColumnId: "c-todo", toColumnId: "c-done" });
+    // Dropped on a card in another column → that card's column.
+    expect(resolveProjectedMove({ tasks, columnIds, activeId: "t1", overId: "t3" })).toEqual({ taskId: "t1", fromColumnId: "c-todo", toColumnId: "c-doing" });
+    // Same column (onto the column or a sibling card): nothing — collaborators do not reorder.
+    expect(resolveProjectedMove({ tasks, columnIds, activeId: "t1", overId: "c-todo" })).toBeNull();
+    expect(resolveProjectedMove({ tasks, columnIds, activeId: "t1", overId: "t2" })).toBeNull();
+    // Nowhere, unknown task or column.
+    expect(resolveProjectedMove({ tasks, columnIds, activeId: "t1", overId: null })).toBeNull();
+    expect(resolveProjectedMove({ tasks, columnIds, activeId: "nope", overId: "c-done" })).toBeNull();
+    expect(resolveProjectedMove({ tasks, columnIds, activeId: "t1", overId: "other-board-col" })).toBeNull();
+  });
+});

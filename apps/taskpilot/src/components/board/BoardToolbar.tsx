@@ -4,12 +4,10 @@ import { useRef } from "react";
 import Link from "next/link";
 import {
   Copy,
-  LayoutList,
   MoreHorizontal,
   Pencil,
   Plus,
   Repeat,
-  Rows3,
   Search,
   Settings,
   X,
@@ -30,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import BoardSwitcher from "@/components/board/BoardSwitcher";
+import { CardDensityToggle } from "@/components/board/CardDensityToggle";
 import { BoardFilterPopover } from "@/components/board/BoardFilterPopover";
 import type { Member } from "@/components/board/board-types";
 import type { CustomerLite } from "@/lib/customer-lite";
@@ -193,52 +192,7 @@ export function BoardToolbar({
             activeFilterCount={activeFilterCount}
           />
           {cardDensity && onCardDensityChange ? (
-            <div
-              role="group"
-              aria-label="Card density"
-              className="inline-flex h-9 shrink-0 items-center rounded-lg border border-border bg-muted/40 p-0.5"
-            >
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-pressed={cardDensity === "compact"}
-                    aria-label="Compact cards"
-                    onClick={() => onCardDensityChange("compact")}
-                    className={cn(
-                      "inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all",
-                      cardDensity === "compact"
-                        ? "bg-background text-foreground shadow-sm ring-1 ring-border/60"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <Rows3 className="h-3.5 w-3.5" aria-hidden />
-                    <span className="hidden sm:inline">Compact</span>
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>Compact cards — scan more tasks</TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-pressed={cardDensity === "expanded"}
-                    aria-label="Comfortable cards"
-                    onClick={() => onCardDensityChange("expanded")}
-                    className={cn(
-                      "inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all",
-                      cardDensity === "expanded"
-                        ? "bg-background text-foreground shadow-sm ring-1 ring-border/60"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <LayoutList className="h-3.5 w-3.5" aria-hidden />
-                    <span className="hidden sm:inline">Comfortable</span>
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>Comfortable cards — show details</TooltipContent>
-              </Tooltip>
-            </div>
+            <CardDensityToggle cardDensity={cardDensity} onCardDensityChange={onCardDensityChange} />
           ) : null}
           {!readOnly ? (
             <DropdownMenu>

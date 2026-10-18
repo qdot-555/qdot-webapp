@@ -23,6 +23,7 @@ import { canUserViewTask } from "@/lib/tasks/visibility";
 import { filterAssigneesForRelationship, getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 import { isDelegateContext } from "@/lib/tasks/collaboration-display";
+import { delegatedBoardTaskHref } from "@/lib/tasks/collaboration-links";
 
 type RouteContext = {
   params: Promise<{ taskId: string }>;
@@ -463,6 +464,8 @@ export async function POST(req: NextRequest, context: RouteContext) {
         urgencyLevel,
         message,
         isCustomerEscalation,
+        // Recipients are the escalating org's own people: a collaborator org's open its projection.
+        ...(isDelegateContext(escalatorCtx) ? { taskPath: delegatedBoardTaskHref(task.boardId, task.id) } : {}),
       });
       emailSent = emailResult.success;
     } catch (mailErr) {

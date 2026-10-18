@@ -110,8 +110,9 @@ describe("escalation recipients are the caller org's own people", () => {
     expect(h.emails).toEqual([]);
     expect(((await POST(req({ recipientUserId: U.staffB2, urgencyLevel: "urgent", message: "Need help" }), params())) as Response).status).toBe(200);
     expect(h.emails.map((m) => m.recipientEmail)).toEqual([EMAIL.staffB2]);
-    // The email names the caller's own organization, not the owner.
+    // The email names the caller's own organization, not the owner, and links to its projection.
     expect(h.emails[0].organizationName).toBe("Org B");
+    expect(h.emails[0].taskPath).toBe(`/collaborations/board/${board.boardId}?task=${taskId}`);
   });
 });
 
