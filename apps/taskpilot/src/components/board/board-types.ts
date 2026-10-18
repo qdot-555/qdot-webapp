@@ -179,10 +179,13 @@ export type DescriptionHistoryAttachmentEntry = {
 export type DescriptionHistoryEntry = {
   id: string;
   taskId: string;
-  editedByUserId: string;
+  /** Null when the editor is outside the viewer's organization. */
+  editedByUserId: string | null;
   createdAt: string;
   editorDisplayName: string | null;
   editorAvatarUrl: string | null;
+  /** Edited by someone outside the viewer's organization (identity withheld). */
+  editorIsExternal?: boolean;
   previousText: string | null;
   nextText: string | null;
   attachments: DescriptionHistoryAttachmentEntry[];

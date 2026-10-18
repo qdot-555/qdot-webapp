@@ -61,7 +61,7 @@ import { logAuditEvent } from "@/lib/audit/log";
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
 
-/** The delegation the caller acts under changed or ended while the request was in flight. */
+/** The caller's access to the task (its delegation, or a field it is changing) changed or ended while the request was in flight. */
 class AssigneeScopeChangedError extends Error {
   constructor() {
     super("Your access to this task changed; reload it and try again");
@@ -434,7 +434,10 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       : [];
     let newDescriptionMentionKeys = new Set<string>();
 
+    // Every write to an organization's task goes through the transaction below, which re-checks
+    // the caller under the task's delegation lock (a revocation cannot slip in before commit).
     const needsWriteTx =
+      Boolean(taskOrgId) ||
       columnId !== undefined ||
       assigneesChanged ||
       shouldRecordDescriptionHistory ||
@@ -472,21 +475,26 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
             );
           }
         }
-        let txOldAssigneeIds = oldAssigneeIds;
-        if (assigneesChanged) {
-          // Same lock as the delegation lifecycle: an assignment and a revocation of the
-          // caller's delegation cannot interleave, so no row is written under a dead edge.
+        // The delegation lifecycle's lock (taken after the board lock — the order every path
+        // uses). Under it the caller must still hold the same live relationship and every field
+        // it is changing: a write cannot commit after a revocation of its delegation (or of an
+        // ancestor edge) has committed, and a revocation waits for a write already under way.
+        let lockedCtx: Awaited<ReturnType<typeof getTaskRelationshipContext>> = null;
+        if (taskOrgId) {
           await lockTaskDelegations(tx, taskId);
-          const lockedCtx = taskOrgId ? await getTaskRelationshipContext(tx, taskId, user.id) : null;
+          lockedCtx = await getTaskRelationshipContext(tx, taskId, user.id);
+          const editableNow = editableTaskFields(lockedCtx);
           if (
-            taskOrgId &&
-            (!lockedCtx ||
-              !editableTaskFields(lockedCtx).has("assigneeUserIds") ||
-              lockedCtx.relationship !== relCtx?.relationship ||
-              lockedCtx.delegationId !== relCtx?.delegationId)
+            !lockedCtx?.canViewTask ||
+            lockedCtx.relationship !== relCtx?.relationship ||
+            lockedCtx.delegationId !== relCtx?.delegationId ||
+            requestedFields.some((field) => !editableNow.has(field))
           ) {
             throw new AssigneeScopeChangedError();
           }
+        }
+        let txOldAssigneeIds = oldAssigneeIds;
+        if (assigneesChanged) {
           txOldAssigneeIds = await loadScopedAssigneeUserIds(tx, taskId, lockedCtx);
         }
         await tx.update(tasks).set(updateData).where(eq(tasks.id, taskId));

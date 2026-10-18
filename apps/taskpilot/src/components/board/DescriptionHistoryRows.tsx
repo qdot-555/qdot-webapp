@@ -61,7 +61,9 @@ export function DescriptionHistoryRow({
       <div className="min-w-0 flex-1 pt-0.5">
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Description</p>
         <p className="text-sm leading-snug">
-          <span className="font-medium">{entry.editorDisplayName ?? "Someone"}</span>
+          <span className="font-medium">
+            {entry.editorIsExternal ? "Another organization" : entry.editorDisplayName ?? "Someone"}
+          </span>
           {" updated the description"}
         </p>
         <TextSnippet label="Previous" text={entry.previousText} />

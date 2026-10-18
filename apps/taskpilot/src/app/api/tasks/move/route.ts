@@ -6,7 +6,7 @@ import { eq, inArray } from "drizzle-orm";
 import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { isCollaboratorRole } from "@/lib/auth/roles";
 import { isTransitionAllowed } from "@/lib/workflow";
-import { formatDbError, moveTaskToColumn } from "@/lib/tasks/move";
+import { formatDbError, moveTaskToColumn, TaskAccessChangedError } from "@/lib/tasks/move";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { editableTaskFields, getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { logAuditEvent } from "@/lib/audit/log";
@@ -37,11 +37,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
     // Moving changes the shared status: the caller must be allowed to change it (S4 field policy).
+    let authorize: ((tx: Parameters<typeof getTaskRelationshipContext>[0]) => Promise<boolean>) | undefined;
     if (access.task.orgId) {
       const relCtx = await getTaskRelationshipContext(db, taskId, user.id);
       if (!editableTaskFields(relCtx).has("columnId")) {
         return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
       }
+      // Same check again inside the move, under the task's delegation lock.
+      authorize = async (tx) => {
+        const locked = await getTaskRelationshipContext(tx, taskId, user.id);
+        return editableTaskFields(locked).has("columnId") && locked?.delegationId === relCtx?.delegationId;
+      };
     }
 
     const current = await db
@@ -65,7 +71,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await moveTaskToColumn({ boardId, taskId, toColumnId, newIndex });
+    await moveTaskToColumn({ boardId, taskId, toColumnId, newIndex, authorize });
 
     logAuditEvent({
       orgId: access.task.orgId ?? null,
@@ -79,6 +85,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true });
   } catch (e) {
+    if (e instanceof TaskAccessChangedError) {
+      return NextResponse.json({ ok: false, error: e.message }, { status: 409 });
+    }
     return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
   }
 }
