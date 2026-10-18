@@ -193,6 +193,7 @@ export async function loadTaskDetailView(ctx: UserContext, taskId: string): Prom
       boardWorkspaceId: delegate ? "" : taskRow.workspaceId,
       boardName: delegate ? DELEGATED_BOARD_LABEL : taskRow.boardName || "Board",
       upstreamCustomer,
+      collaboratorView: delegate,
       currentUserId: ctx.id,
       currentUserRole: activeWorkspace.role,
       workspaceName: activeWorkspace.name,

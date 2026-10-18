@@ -518,6 +518,8 @@ export type TaskFormSheetProps =
       editableFields?: string[];
       /** A collaborator's immediate upstream organization, shown as its customer (display only). */
       upstreamCustomer?: { name: string } | null;
+      /** A collaborator org's view of a delegated task: no Time tab (the server refuses its time data). */
+      collaboratorView?: boolean;
       boardId: string;
       boardName: string;
       currentUserId?: string;
@@ -640,6 +642,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     return field === "columnId" ? false : isCollaborator;
   };
   const canManageTask = !readOnly && (editableSet ? editableSet.has("title") : !isCollaborator);
+  const collaboratorView = props.mode === "edit" && Boolean(props.collaboratorView);
   const canSaveFields =
     !readOnly &&
     (editableSet
@@ -1391,7 +1394,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         </PropertyRow>
 
         <PropertyRow label="Assignees">
-          {readOnly ? (
+          {readOnly || (editableSet !== null && !editableSet.has("assigneeUserIds")) ? (
             <p className="pt-1.5 text-sm font-medium">
               {(editTask?.assignees ?? []).length > 0
                 ? (editTask?.assignees ?? [])
@@ -1820,7 +1823,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   );
 
   const timeTabLayout =
-    isEdit && editTask ? (
+    isEdit && editTask && !collaboratorView ? (
       <div className="px-4 py-4">
         <TaskWorklogPanel
           task={editTask}
@@ -1838,9 +1841,11 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         <TabsTrigger value="overview" className={taskSheetTabTriggerClass}>
           Overview
         </TabsTrigger>
-        <TabsTrigger value="time" className={taskSheetTabTriggerClass}>
-          Time
-        </TabsTrigger>
+        {collaboratorView ? null : (
+          <TabsTrigger value="time" className={taskSheetTabTriggerClass}>
+            Time
+          </TabsTrigger>
+        )}
         <TabsTrigger value="activity" className={taskSheetTabTriggerClass}>
           Activity
         </TabsTrigger>

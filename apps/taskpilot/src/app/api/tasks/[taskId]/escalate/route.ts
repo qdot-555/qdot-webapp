@@ -20,6 +20,9 @@ import { portalCustomerForUser } from "@/lib/customers/portal";
 import { sendTaskEscalationEmail } from "@/lib/email";
 import { filterEscalationsForViewer } from "@/lib/tasks/escalations";
 import { canUserViewTask } from "@/lib/tasks/visibility";
+import { filterAssigneesForRelationship, getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
+import { isDelegateContext } from "@/lib/tasks/collaboration-display";
 
 type RouteContext = {
   params: Promise<{ taskId: string }>;
@@ -172,13 +175,12 @@ async function getEligibleRecipients({
   const callerMembership = allOrgMemberships.find((m) => m.userId === currentUserId);
   const isCollab = Boolean(callerMembership && isCollaboratorRole(callerMembership.role));
 
-  // Find all assignees assigned to this task (excluding the caller)
-  const taskCollabRows = await db
-    .select({ userId: taskAssignees.userId })
-    .from(taskAssignees)
-    .where(eq(taskAssignees.taskId, taskId));
-
-  const taskCollabUserIds = taskCollabRows
+  // The task's assignees in the caller's own scope (excluding the caller): each organization
+  // escalates within its own team, never to another organization's people.
+  const callerCtx = await getTaskRelationshipContext(db, taskId, currentUserId);
+  if (!callerCtx?.canViewTask) return [];
+  const assigneeRows = (await loadTaskAssigneesByTaskIds(db, [taskId])).get(taskId) ?? [];
+  const taskCollabUserIds = filterAssigneesForRelationship(assigneeRows, callerCtx)
     .map((r) => r.userId)
     .filter((id) => id !== currentUserId);
 
@@ -433,12 +435,15 @@ export async function POST(req: NextRequest, context: RouteContext) {
       selectedRecipient = eligibleRecipients[0];
     }
 
-    const orgRow = targetOrgId
+    // A collaborator's escalation stays inside its own organization: name that org, not the owner.
+    const escalatorCtx = await getTaskRelationshipContext(db, taskId, user.id);
+    const emailOrgId = isDelegateContext(escalatorCtx) ? escalatorCtx?.callerOrgId ?? null : targetOrgId;
+    const orgRow = emailOrgId
       ? (
           await db
             .select({ name: organizations.name })
             .from(organizations)
-            .where(eq(organizations.id, targetOrgId))
+            .where(eq(organizations.id, emailOrgId))
             .limit(1)
         )[0]
       : undefined;

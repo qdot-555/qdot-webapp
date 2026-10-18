@@ -26,6 +26,8 @@ export interface TaskDetailClientProps {
   delegatingOrgName?: string | null;
   /** A collaborator's immediate upstream organization, shown as its customer (display only). */
   upstreamCustomer?: { name: string } | null;
+  /** A collaborator org's view of a delegated task (no time tracking: the server refuses it). */
+  collaboratorView?: boolean;
   /** The board this task is shown over (the delegated board projection) instead of the summary card. */
   backdrop?: ReactNode;
   /** Where closing the panel goes (the board without a selected task). */
@@ -48,6 +50,7 @@ export function TaskDetailClient({
   workspaceName = "Workspace",
   delegatingOrgName,
   upstreamCustomer = null,
+  collaboratorView = false,
   backdrop,
   closeHref,
   editableFields,
@@ -125,6 +128,7 @@ export function TaskDetailClient({
       readOnly={false}
       editableFields={editableFields}
       upstreamCustomer={upstreamCustomer}
+      collaboratorView={collaboratorView}
       boardId={boardId}
       boardOrgId={boardOrgId || ""}
       boardWorkspaceId={boardWorkspaceId || ""}

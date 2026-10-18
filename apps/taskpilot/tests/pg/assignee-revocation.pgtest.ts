@@ -228,12 +228,18 @@ describe("assignment changes race revocation (real PostgreSQL)", () => {
     // Hold the task lock in an open transaction that revokes, then commit.
     const c = db.scopedConnection();
     let commit!: () => void;
+    let locked!: () => void;
     const held = new Promise<void>((r) => (commit = r));
+    const lockTaken = new Promise<void>((r) => (locked = r));
     const revoking = (c.db as unknown as LifecycleDb).transaction(async (tx) => {
       await tx.execute((await import("drizzle-orm")).sql`select pg_advisory_xact_lock(hashtextextended(${taskId}::text, 0))`);
+      locked();
       await held;
       return null;
     });
+    // Start the assignment only once the lock is really held (otherwise, under load, the
+    // assignment can take the lock first and the test no longer exercises "revoke first").
+    await lockTaken;
     const patching = patchAssign(taskId, [U.staffB, U.staffB2]);
     expect(await settledWithin(patching, 500)).toBe(false);   // assignment waits on the lock
     await db.raw`update task_delegations set status = 'revoked', revoked_at = now() where id = ${AB}`;
