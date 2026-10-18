@@ -43,6 +43,8 @@ import {
 } from "@/lib/animations";
 import { useWorkspaces, useSwitchWorkspace, type Workspace } from "@/lib/hooks/useWorkspaces";
 import { usePendingInvitations } from "@/lib/hooks/useInvitations";
+import { useQuery } from "@tanstack/react-query";
+import type { CollaborationPartner } from "@/lib/tasks/collaboration-partners";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CreateOrganizationDialog from "./CreateOrganizationDialog";
@@ -375,6 +377,24 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const orgWorkspaces = filteredWorkspaces.filter(
     (w) => w.type === "organization" && w.role !== "collaborator"
   );
+  // The active organization's collaboration partners (immediate neighbours, server-checked).
+  const showPartners = activeWorkspace?.type === "organization" && activeWorkspace.role !== "collaborator";
+  const { data: partnersData } = useQuery({
+    queryKey: ["collaborationPartners", activeWorkspaceId],
+    queryFn: async (): Promise<{ partners: CollaborationPartner[] }> => {
+      const res = await fetch("/api/collaborations");
+      if (!res.ok) return { partners: [] };
+      return res.json();
+    },
+    enabled: open && Boolean(showPartners),
+    staleTime: 1000 * 60,
+  });
+  const partners = useMemo(() => {
+    const list = showPartners ? partnersData?.partners ?? [] : [];
+    const q = search.trim().toLowerCase();
+    return q ? list.filter((p) => p.name.toLowerCase().includes(q)) : list;
+  }, [showPartners, partnersData, search]);
+
   const collaborationWorkspaces = filteredWorkspaces.filter(
     (w) => w.type === "organization" && w.role === "collaborator"
   );
@@ -569,6 +589,35 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                             isSwitching={switchingId === workspace.id}
                             copiedId={copiedId}
                           />
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Collaborator organizations of the active organization */}
+                    {partners.length > 0 && (
+                      <div data-testid="switcher-collaborators">
+                        <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                          Collaborators
+                        </div>
+                        {partners.map((p) => (
+                          <Link
+                            key={p.id}
+                            href={`/collaborations/${p.id}`}
+                            onClick={() => setOpen(false)}
+                            className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent focus:bg-accent focus:outline-none"
+                          >
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                              <Handshake className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <span className="block truncate font-medium">{p.name}</span>
+                              <span className="block text-xs text-muted-foreground">
+                                {p.relation === "upstream" ? "Delegates to us" : p.relation === "downstream" ? "We delegate to them" : "Both directions"}
+                                {" · "}
+                                {p.taskCount} shared task{p.taskCount === 1 ? "" : "s"}
+                              </span>
+                            </div>
+                          </Link>
                         ))}
                       </div>
                     )}

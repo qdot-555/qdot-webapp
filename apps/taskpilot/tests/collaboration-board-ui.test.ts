@@ -22,6 +22,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { WorkspaceSwitcher } from "@/components/workspace/WorkspaceSwitcher";
 import { ProjectedBoardClient } from "@/components/collaborators/ProjectedBoardClient";
 
@@ -32,7 +33,12 @@ function openSwitcher(role: string, type: "organization" | "personal" = "organiz
     workspaces: [{ id: "ws-b", name: "Beta Local", slug: "beta", type, orgId: "org-b", role, createdAt: "2026-10-01T00:00:00Z" }],
     activeWorkspaceId: "ws-b",
   };
-  render(createElement(WorkspaceSwitcher, {}));
+  global.fetch = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ ok: true, partners: [{ id: "org-a", name: "Acme Local", relation: "upstream", taskCount: 2 }] }),
+  })) as unknown as typeof fetch;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(createElement(QueryClientProvider, { client }, createElement(WorkspaceSwitcher, {})));
   fireEvent.click(screen.getByRole("combobox", { name: /select workspace/i }));
 }
 
@@ -44,6 +50,16 @@ describe("workspace dropdown: Collaboration entry", () => {
       expect(link.getAttribute("href")).toBe("/collaborations");
     });
   }
+  it("lists the active org's collaborator organizations, each opening its collaboration screen", async () => {
+    openSwitcher("admin");
+    const section = await screen.findByTestId("switcher-collaborators");
+    expect(within(section).getByText("Collaborators")).toBeTruthy();
+    const row = within(section).getByRole("link", { name: /acme local/i });
+    expect(row.getAttribute("href")).toBe("/collaborations/org-a");
+    expect(row.textContent).toMatch(/delegates to us.*2 shared tasks/i);
+    expect(global.fetch).toHaveBeenCalledWith("/api/collaborations");
+  });
+
   it("a legacy collaborator membership does not", () => {
     openSwitcher("collaborator");
     expect(screen.queryByRole("link", { name: /^collaboration$/i })).toBeNull();
