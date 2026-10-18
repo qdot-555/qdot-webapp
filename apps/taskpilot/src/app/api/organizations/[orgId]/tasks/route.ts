@@ -5,7 +5,7 @@ import { eq, and, desc, inArray, isNull, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { canManageCollaborators } from "@/lib/auth/roles";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
-import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
+import { liveDelegationEdgeCondition, taskDelegatedToOrgCondition } from "@/lib/tasks/visibility";
 
 type RouteContext = {
   params: Promise<{ orgId: string }>;
@@ -117,6 +117,16 @@ export async function GET(req: NextRequest, context: RouteContext) {
         and(
           eq(taskAssignees.userId, user.id),
           tasks.orgId ? sql`${tasks.orgId} != ${orgId}` : sql`1=1`,
+          // An assignment row alone grants nothing: it must be current (made by the owner or
+          // under a live delegation) and the caller must still reach the task through an org.
+          sql`(${taskAssignees.delegationId} is null or ${liveDelegationEdgeCondition(taskAssignees.delegationId)})`,
+          sql`exists (
+            select 1 from memberships reach_m
+            where reach_m.user_id = ${user.id}
+              and reach_m.status = 'active'
+              and reach_m.role <> 'collaborator'
+              and (reach_m.org_id = ${tasks.orgId} or ${taskDelegatedToOrgCondition(sql`reach_m.org_id`)})
+          )`,
           excludeArchivedClonesCondition()
         )
       )

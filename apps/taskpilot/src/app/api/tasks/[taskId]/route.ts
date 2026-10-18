@@ -7,12 +7,14 @@ import { isTransitionAllowed } from "@/lib/workflow";
 import { canWriteInWorkspace, getServerUser, validateWorkspaceAccess } from "@/lib/auth";
 import {
   editableTaskFields,
+  filterAssigneesForRelationship,
   getTaskRelationshipContext,
   validateAssigneesForRelationship,
   syncAssigneesForRelationship,
 } from "@/lib/tasks/task-access";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 import { loadTaskDelegations } from "@/lib/tasks/delegation-tree";
+import { lockTaskDelegations } from "@/lib/tasks/delegation-service";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { insertDelegationHistoryWithAttachments } from "@/lib/delegation";
 import { buildDelegationRelatedChanges, getTaskSnapshotForDelegation } from "@/lib/delegation-related-changes";
@@ -42,7 +44,6 @@ import {
 import {
   assigneeSetsEqual,
   diffAssignees,
-  loadAssigneeUserIdsForTask,
   syncTaskAssignees,
   validateTaskAssigneeIds,
 } from "@/lib/tasks/assignees";
@@ -52,6 +53,23 @@ import { logAuditEvent } from "@/lib/audit/log";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
+
+/** The delegation the caller acts under changed or ended while the request was in flight. */
+class AssigneeScopeChangedError extends Error {
+  constructor() {
+    super("Your access to this task changed; reload it and try again");
+  }
+}
+
+/** Assignee ids in the caller's own scope; every row for tasks without an owning organization. */
+async function loadScopedAssigneeUserIds(
+  executor: Parameters<typeof loadTaskAssigneesByTaskIds>[0],
+  taskId: string,
+  ctx: Awaited<ReturnType<typeof getTaskRelationshipContext>>
+): Promise<string[]> {
+  const rows = (await loadTaskAssigneesByTaskIds(executor, [taskId])).get(taskId) ?? [];
+  return (ctx ? filterAssigneesForRelationship(rows, ctx) : rows).map((a) => a.userId);
+}
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -236,7 +254,9 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       }
     }
 
-    const oldAssigneeIds = await loadAssigneeUserIdsForTask(db, taskId);
+    // Each organization manages only its own assignees: the request, the diff, the history
+    // entry and the notifications are all within the caller's scope (all rows for orgless tasks).
+    const oldAssigneeIds = await loadScopedAssigneeUserIds(db, taskId, relCtx);
     let nextAssigneeIds =
       assigneeUserIds !== undefined ? [...new Set(assigneeUserIds)] : oldAssigneeIds;
     let assigneesChanged =
@@ -424,6 +444,23 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
 
     if (needsWriteTx) {
       await db.transaction(async (tx) => {
+        let txOldAssigneeIds = oldAssigneeIds;
+        if (assigneesChanged) {
+          // Same lock as the delegation lifecycle: an assignment and a revocation of the
+          // caller's delegation cannot interleave, so no row is written under a dead edge.
+          await lockTaskDelegations(tx, taskId);
+          const lockedCtx = taskOrgId ? await getTaskRelationshipContext(tx, taskId, user.id) : null;
+          if (
+            taskOrgId &&
+            (!lockedCtx ||
+              !editableTaskFields(lockedCtx).has("assigneeUserIds") ||
+              lockedCtx.relationship !== relCtx?.relationship ||
+              lockedCtx.delegationId !== relCtx?.delegationId)
+          ) {
+            throw new AssigneeScopeChangedError();
+          }
+          txOldAssigneeIds = await loadScopedAssigneeUserIds(tx, taskId, lockedCtx);
+        }
         await tx.update(tasks).set(updateData).where(eq(tasks.id, taskId));
         if (customerIds !== undefined) {
           await syncTaskCustomers(tx, taskId, customerIds);
@@ -440,7 +477,7 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
           if (assigneesChanged) {
             const del = await insertDelegationHistoryWithAttachments(tx, {
               taskId,
-              fromAssigneeUserIds: oldAssigneeIds,
+              fromAssigneeUserIds: txOldAssigneeIds,
               toAssigneeUserIds: nextAssigneeIds,
               delegatedByUserId: user.id,
               reason: trimmedDelegationReason,
@@ -549,7 +586,10 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
           entityId: taskId,
         });
       }
-      await createNotifications(notifs);
+      // The change is committed; a delivery failure must not turn the response into an error.
+      await createNotifications(notifs).catch((err) =>
+        console.error("[tasks] assignment notification failed", err)
+      );
     }
 
     const previouslyOnTask = new Set(oldAssigneeIds);
@@ -577,7 +617,10 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
           entityId: taskId,
         });
       }
-      await createNotifications(notifs);
+      // The change is committed; a delivery failure must not turn the response into an error.
+      await createNotifications(notifs).catch((err) =>
+        console.error("[tasks] assignment notification failed", err)
+      );
     }
 
     if (newDescriptionMentionKeys.size > 0) {
@@ -613,6 +656,9 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
 
     return NextResponse.json({ ok: true, columnId: toColumnId });
   } catch (e) {
+    if (e instanceof AssigneeScopeChangedError) {
+      return NextResponse.json({ ok: false, error: e.message }, { status: 409 });
+    }
     return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
   }
 }
@@ -755,60 +801,24 @@ export async function GET(req: NextRequest, context: { params: Promise<{ taskId:
       }
     }
 
-    // Immediate child organizations (active outgoing delegations)
-    const immediateChildOrgs = new Map<string, string>();
-    for (const node of allDelegationNodes) {
-      if (node.status === "active") {
-        if (isOwner && node.parentDelegationId === null) {
-          immediateChildOrgs.set(node.delegatedToOrgId, node.delegatedToOrgName || "Partner Organization");
-        } else if (!isOwner && callerOrgId && node.delegatedByOrgId === callerOrgId) {
-          immediateChildOrgs.set(node.delegatedToOrgId, node.delegatedToOrgName || "Partner Organization");
-        }
-      }
-    }
-
-    // Load assignees and filter according to immediate-neighbor visibility rule (Section 8)
+    // Assignees: each organization sees only its own team (no other org's people, in any hop).
     let assignees: Array<{
       userId: string;
       displayName?: string | null;
-      email?: string | null;
       avatarUrl?: string | null;
       isUpstreamLocked?: boolean;
-      sourceOrgId?: string | null;
       sourceOrgName?: string | null;
     }> = [];
 
     try {
       const assigneeMap = await loadTaskAssigneesByTaskIds(db, [taskId]);
-      const rawAssignees = assigneeMap.get(taskId) || [];
-
-      for (const a of rawAssignees) {
-        const aOrgId = a.sourceOrgId || relCtx.taskOwnerOrgId;
-
-        if (callerOrgId && aOrgId === callerOrgId) {
-          // Caller's own team: editable
-          assignees.push({
-            ...a,
-            isUpstreamLocked: false,
-            sourceOrgName: "My Team",
-          });
-        } else if (immediateParentOrgId && aOrgId === immediateParentOrgId) {
-          // Immediate parent's assignees: visible + locked
-          assignees.push({
-            ...a,
-            isUpstreamLocked: true,
-            sourceOrgName: immediateParentOrgName || "Partner",
-          });
-        } else if (immediateChildOrgs.has(aOrgId)) {
-          // Immediate child's assignees: visible + locked
-          assignees.push({
-            ...a,
-            isUpstreamLocked: true,
-            sourceOrgName: immediateChildOrgs.get(aOrgId) || "Partner",
-          });
-        }
-        // Assignees from hops further away are not exposed
-      }
+      assignees = filterAssigneesForRelationship(assigneeMap.get(taskId) || [], relCtx).map((a) => ({
+        userId: a.userId,
+        displayName: a.displayName,
+        avatarUrl: a.avatarUrl,
+        isUpstreamLocked: false,
+        sourceOrgName: "My Team",
+      }));
     } catch {
       // Graceful fallback
     }

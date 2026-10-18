@@ -28,6 +28,7 @@ import {
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 import { loadAssigneeUserIdsForTask } from "@/lib/tasks/assignees";
+import { canUserViewTask } from "@/lib/tasks/visibility";
 import {
   resolveAttachmentForCommit,
   type ClientAttachmentInput,
@@ -307,9 +308,13 @@ export async function POST(req: NextRequest, context: RouteContext) {
       });
     };
 
-    const assigneeIdsToNotify = assigneeIds.filter(
-      (id) => id !== user.id && isRecipientAllowed(id)
-    );
+    // Only people who can still open the task: an assignment row left under a revoked
+    // delegation is not a reason to send them the task's conversation.
+    const assigneeIdsToNotify: string[] = [];
+    for (const id of assigneeIds) {
+      if (id === user.id || !isRecipientAllowed(id)) continue;
+      if (await canUserViewTask(db, { taskId, userId: id })) assigneeIdsToNotify.push(id);
+    }
     if (assigneeIdsToNotify.length > 0) {
       const title = taskMeta?.title ?? "Task";
       const preview = mentionPreview(body);

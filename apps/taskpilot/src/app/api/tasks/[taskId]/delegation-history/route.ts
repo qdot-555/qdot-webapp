@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { profiles, taskDelegationAttachment } from "@/db/schema";
-import { inArray, sql } from "drizzle-orm";
+import { memberships, profiles, taskDelegationAttachment } from "@/db/schema";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/worklog/server";
+import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -30,6 +31,15 @@ function parseRelatedChanges(raw: unknown): Record<string, { from: string | null
     out[k] = { from, to };
   }
   return Object.keys(out).length ? out : null;
+}
+
+function withoutCustomers(
+  changes: ReturnType<typeof parseRelatedChanges>,
+  canViewCustomer: boolean
+): ReturnType<typeof parseRelatedChanges> {
+  if (!changes || canViewCustomer) return changes;
+  const { customers: _hidden, ...rest } = changes;
+  return Object.keys(rest).length ? rest : null;
 }
 
 function asUuidArray(raw: unknown): string[] {
@@ -69,7 +79,34 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       ORDER BY h.created_at DESC
     `);
 
-    const historyRows = Array.from(rows) as unknown as Record<string, unknown>[];
+    let historyRows = Array.from(rows) as unknown as Record<string, unknown>[];
+
+    // Each organization sees only its own assignment history: entries its own people made,
+    // naming only its own people. Customer names only for callers allowed to see customers.
+    // Tasks without an owning organization keep the full history.
+    let canViewCustomer = true;
+    const relCtx = access.task.orgId ? await getTaskRelationshipContext(db, taskId, user.id) : null;
+    if (access.task.orgId) {
+      if (!relCtx?.canViewTask) {
+        return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
+      }
+      canViewCustomer = relCtx.canViewCustomer;
+      const scopeOrgId = relCtx.relationship === "OWNER" ? relCtx.taskOwnerOrgId : relCtx.callerOrgId;
+      const memberRows = scopeOrgId
+        ? await db
+            .select({ userId: memberships.userId })
+            .from(memberships)
+            .where(and(eq(memberships.orgId, scopeOrgId), ne(memberships.role, "collaborator")))
+        : [];
+      const ownPeople = new Set(memberRows.map((m) => m.userId));
+      historyRows = historyRows
+        .filter((r) => ownPeople.has(String(r.delegated_by_user_id)))
+        .map((r) => ({
+          ...r,
+          from_assignee_user_ids: asUuidArray(r.from_assignee_user_ids).filter((id) => ownPeople.has(id)),
+          to_assignee_user_ids: asUuidArray(r.to_assignee_user_ids).filter((id) => ownPeople.has(id)),
+        }));
+    }
 
     const allUserIds = new Set<string>();
     for (const r of historyRows) {
@@ -118,7 +155,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       byDisplayName: r.by_display_name ?? null,
       byAvatarUrl: r.by_avatar_url ?? null,
       reason: (r.reason != null ? String(r.reason) : null) as string | null,
-      relatedChanges: parseRelatedChanges(r.related_changes),
+      relatedChanges: withoutCustomers(parseRelatedChanges(r.related_changes), canViewCustomer),
       attachments: [] as {
         id: string;
         fileName: string;

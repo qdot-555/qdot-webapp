@@ -1,6 +1,8 @@
-import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db as defaultDb } from "@/data/store";
 import {
+  taskAssignees,
+  taskDelegationHistory,
   taskDelegations,
   tasks,
   organizations,
@@ -165,7 +167,7 @@ export type LifecycleDb = DbExecutor & {
  * the lock is held, so a revoke cannot miss a child created at the same moment
  * and an accept cannot resurrect a delegation revoked at the same moment.
  */
-async function lockTaskDelegations(tx: LifecycleDb, taskId: string): Promise<void> {
+export async function lockTaskDelegations(tx: LifecycleDb, taskId: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${taskId}::text, 0))`);
 }
 
@@ -460,6 +462,54 @@ export async function declineTaskDelegation(
 }
 
 /**
+ * Ends the current assignments made under revoked delegation edges (rows tagged with the
+ * edge, and untagged rows a revoked recipient org added) and records that in the task's
+ * assignment history. Historical entries are kept. Runs inside the revoking transaction,
+ * under the task lock, so a concurrent assignment cannot slip in a row afterwards.
+ */
+async function endAssignmentsUnderRevokedEdges(
+  tx: LifecycleDb,
+  params: { taskId: string; taskOwnerOrgId: string; revokedIds: string[]; allNodes: TaskDelegationNode[]; actorUserId: string }
+): Promise<string[]> {
+  const { taskId, taskOwnerOrgId, revokedIds, allNodes, actorUserId } = params;
+  if (revokedIds.length === 0) return [];
+  // Untagged (legacy) rows are attributed by org: only for orgs left with no other active edge.
+  const stillActiveOrgIds = new Set(
+    allNodes.filter((n) => !revokedIds.includes(n.id) && n.status === "active").map((n) => n.delegatedToOrgId)
+  );
+  const revokedOrgIds = [
+    ...new Set(allNodes.filter((n) => revokedIds.includes(n.id)).map((n) => n.delegatedToOrgId)),
+  ].filter((orgId) => orgId !== taskOwnerOrgId && !stillActiveOrgIds.has(orgId));
+
+  const removed = await tx
+    .delete(taskAssignees)
+    .where(
+      and(
+        eq(taskAssignees.taskId, taskId),
+        or(
+          inArray(taskAssignees.delegationId, revokedIds),
+          revokedOrgIds.length > 0
+            ? and(isNull(taskAssignees.delegationId), inArray(taskAssignees.sourceOrgId, revokedOrgIds))
+            : sql`false`
+        )
+      )
+    )
+    .returning({ userId: taskAssignees.userId });
+
+  const removedUserIds = [...new Set(removed.map((r) => r.userId))];
+  if (removedUserIds.length > 0) {
+    await tx.insert(taskDelegationHistory).values({
+      taskId,
+      fromAssigneeUserIds: removedUserIds,
+      toAssigneeUserIds: [],
+      delegatedByUserId: actorUserId,
+      reason: "Delegation revoked: assignments made under it ended",
+    });
+  }
+  return removedUserIds;
+}
+
+/**
  * Revokes a pending or active delegation and the pending/active part of its subtree.
  * Declined and already-revoked rows keep their status and timestamps.
  * Can be performed by an owner/admin of:
@@ -538,6 +588,14 @@ export async function revokeTaskDelegation(
       .returning({ id: taskDelegations.id });
 
     const revokedDelegationIds = revoked.map((r) => r.id);
+    await endAssignmentsUnderRevokedEdges(tx, {
+      taskId,
+      taskOwnerOrgId: task.orgId,
+      // The whole subtree: also clears rows left behind under edges revoked before this cleanup existed.
+      revokedIds: revokedDelegationIds.length > 0 ? subtreeIds : [],
+      allNodes,
+      actorUserId,
+    });
     return {
       ok: true as const,
       data: { revokedDelegationIds, revokedCount: revokedDelegationIds.length },
@@ -606,6 +664,16 @@ export async function terminateTaskDelegations(
       .set({ status: "revoked", revokedAt: now, updatedAt: now })
       .where(and(eq(taskDelegations.taskId, taskId), inArray(taskDelegations.status, ["pending", "active"])))
       .returning({ id: taskDelegations.id });
+
+    // Every edge on the task is now inactive: no delegate assignment remains current.
+    const nodesAfter = await loadTaskDelegations(tx, taskId);
+    await endAssignmentsUnderRevokedEdges(tx, {
+      taskId,
+      taskOwnerOrgId: task.orgId,
+      revokedIds: terminated.length > 0 ? nodesAfter.map((n) => n.id) : [],
+      allNodes: nodesAfter,
+      actorUserId,
+    });
 
     return { ok: true as const, data: { terminatedCount: terminated.length }, orgId: task.orgId };
   });

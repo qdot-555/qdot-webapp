@@ -270,6 +270,9 @@ function createInMemoryDelegationDb() {
   Object.assign(mockDb, {
     execute: async () => [],
     transaction: async (fn: (tx: DbExecutor) => unknown) => fn(mockDb),
+    // No task_assignees here: revocation's assignment cleanup finds nothing to end
+    // (covered against real Postgres in tests/pg/assignee-revocation.pgtest.ts).
+    delete: () => ({ where: () => ({ returning: async () => [] }) }),
   });
 
   return {

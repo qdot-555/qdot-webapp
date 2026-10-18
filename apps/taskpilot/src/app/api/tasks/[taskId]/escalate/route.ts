@@ -19,6 +19,7 @@ import { canViewAllTasks, isCollaboratorRole } from "@/lib/auth/roles";
 import { portalCustomerForUser } from "@/lib/customers/portal";
 import { sendTaskEscalationEmail } from "@/lib/email";
 import { filterEscalationsForViewer } from "@/lib/tasks/escalations";
+import { canUserViewTask } from "@/lib/tasks/visibility";
 
 type RouteContext = {
   params: Promise<{ taskId: string }>;
@@ -52,13 +53,14 @@ async function verifyCallerTaskAccess({
   taskOrgId: string | null;
   taskWorkspaceId?: string | null;
 }): Promise<boolean> {
-  // 1. Direct assignee
+  // 1. Direct assignee — only while the caller can still open the task (an assignment row
+  // left under a revoked delegation grants nothing).
   const [assignee] = await db
     .select({ id: taskAssignees.id })
     .from(taskAssignees)
     .where(and(eq(taskAssignees.taskId, taskId), eq(taskAssignees.userId, userId)))
     .limit(1);
-  if (assignee) return true;
+  if (assignee && (await canUserViewTask(db, { taskId, userId }))) return true;
 
   // 2. Org / Workspace membership check
   if (taskOrgId) {

@@ -3,7 +3,11 @@ import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { tasks, boards, columns, organizations, taskDelegations, memberships, profiles } from "@/db/schema";
 import { eq, and, isNull, asc } from "drizzle-orm";
-import { editableTaskFields, getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import {
+  editableTaskFields,
+  filterAssigneesForRelationship,
+  getTaskRelationshipContext,
+} from "@/lib/tasks/task-access";
 import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
@@ -92,11 +96,12 @@ export default async function TaskDetailPage({
     // Graceful fallback
   }
 
-  // Load assignees
+  // Load assignees: the caller's own organization's team only
   let assignees: Array<{ userId: string; displayName: string | null; avatarUrl: string | null; isUpstreamLocked?: boolean }> = [];
   try {
     const assigneeMap = await loadTaskAssigneesByTaskIds(db, [taskId]);
-    const list = assigneeMap.get(taskId) || [];
+    const all = assigneeMap.get(taskId) || [];
+    const list = relCtx ? filterAssigneesForRelationship(all, relCtx) : all;
     assignees = list.map((a) => ({
       userId: a.userId,
       displayName: a.displayName ?? null,

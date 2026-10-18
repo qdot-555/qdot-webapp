@@ -442,8 +442,9 @@ export function filterAssigneesForRelationship(
   context: TaskRelationshipContext
 ): TaskAssigneeLite[] {
   if (context.relationship === "OWNER") {
+    // The owner's own rows: no delegation edge, and made by the owner org (or untagged).
     return assigneesList.filter(
-      (a) => a.delegationId === null || a.sourceOrgId === context.taskOwnerOrgId
+      (a) => !a.delegationId && (!a.sourceOrgId || a.sourceOrgId === context.taskOwnerOrgId)
     );
   }
 
@@ -677,10 +678,8 @@ export async function syncAssigneesForRelationship(
       .where(
         and(
           eq(taskAssignees.taskId, taskId),
-          or(
-            isNull(taskAssignees.delegationId),
-            eq(taskAssignees.sourceOrgId, context.taskOwnerOrgId)
-          )
+          isNull(taskAssignees.delegationId),
+          or(isNull(taskAssignees.sourceOrgId), eq(taskAssignees.sourceOrgId, context.taskOwnerOrgId))
         )
       );
 

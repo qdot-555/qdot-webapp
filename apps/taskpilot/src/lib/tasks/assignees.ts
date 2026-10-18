@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { TASK_ASSIGNEES } from "@/config/task-assignees";
 import { memberships, profiles, taskAssignees, workspaces } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
@@ -206,6 +206,31 @@ export async function copyTaskAssignees(
 }
 
 /** Load raw assignee user ids for a single task (no profile join). */
+/**
+ * Assignees the task's own organization made (rows without a delegation edge, from the
+ * owner org or untagged). Use this when copying assignees to a new task: a delegate's
+ * team belongs to that delegation, not to the task.
+ */
+export async function loadOwnerScopedAssigneeUserIds(
+  db: DbExecutor,
+  taskId: string,
+  ownerOrgId: string | null
+): Promise<string[]> {
+  const rows = await db
+    .select({ userId: taskAssignees.userId })
+    .from(taskAssignees)
+    .where(
+      and(
+        eq(taskAssignees.taskId, taskId),
+        isNull(taskAssignees.delegationId),
+        ownerOrgId
+          ? or(isNull(taskAssignees.sourceOrgId), eq(taskAssignees.sourceOrgId, ownerOrgId))
+          : isNull(taskAssignees.sourceOrgId)
+      )
+    );
+  return rows.map((r) => r.userId);
+}
+
 export async function loadAssigneeUserIdsForTask(
   db: DbExecutor,
   taskId: string
