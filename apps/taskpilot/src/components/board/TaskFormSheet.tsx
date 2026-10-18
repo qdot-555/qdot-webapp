@@ -516,6 +516,8 @@ export type TaskFormSheetProps =
       readOnly: boolean;
       /** Fields the server allows this caller to change (S4). When set, it decides each field. */
       editableFields?: string[];
+      /** A collaborator's immediate upstream organization, shown as its customer (display only). */
+      upstreamCustomer?: { name: string } | null;
       boardId: string;
       boardName: string;
       currentUserId?: string;
@@ -1679,6 +1681,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const customerSection = (
     <TaskCustomersSection
       customers={displayCustomers}
+      upstreamOrganization={props.mode === "edit" ? props.upstreamCustomer ?? null : null}
       onViewCustomer={isCollaborator ? undefined : setViewCustomerId}
       picker={
         fieldReadOnly("customerIds") ? undefined : (

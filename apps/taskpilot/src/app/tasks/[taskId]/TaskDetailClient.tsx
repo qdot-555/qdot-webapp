@@ -24,6 +24,8 @@ interface TaskDetailClientProps {
   currentUserRole?: OrgMembershipRole;
   workspaceName?: string;
   delegatingOrgName?: string | null;
+  /** A collaborator's immediate upstream organization, shown as its customer (display only). */
+  upstreamCustomer?: { name: string } | null;
   /** Fields the server allows this caller to change (S4); the form and the save follow it. */
   editableFields?: string[];
 }
@@ -41,6 +43,7 @@ export function TaskDetailClient({
   currentUserRole,
   workspaceName = "Workspace",
   delegatingOrgName,
+  upstreamCustomer = null,
   editableFields,
 }: TaskDetailClientProps) {
   const router = useRouter();
@@ -170,6 +173,7 @@ export function TaskDetailClient({
         task={task}
         readOnly={false}
         editableFields={editableFields}
+        upstreamCustomer={upstreamCustomer}
         boardId={boardId}
         boardOrgId={boardOrgId || ""}
         boardWorkspaceId={boardWorkspaceId || ""}

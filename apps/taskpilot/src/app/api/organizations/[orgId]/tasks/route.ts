@@ -6,6 +6,7 @@ import { getServerUser } from "@/lib/auth";
 import { canManageCollaborators } from "@/lib/auth/roles";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import { liveDelegationEdgeCondition, taskDelegatedToOrgCondition } from "@/lib/tasks/visibility";
+import { DELEGATED_BOARD_LABEL } from "@/lib/tasks/collaboration-display";
 
 type RouteContext = {
   params: Promise<{ orgId: string }>;
@@ -59,6 +60,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         completedAt: tasks.completedAt,
         boardId: tasks.boardId,
         boardName: boards.name,
+        taskOrgId: tasks.orgId,
         columnId: tasks.columnId,
         columnName: columns.name,
       })
@@ -78,6 +80,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         completedAt: tasks.completedAt,
         boardId: tasks.boardId,
         boardName: boards.name,
+        taskOrgId: tasks.orgId,
         columnId: tasks.columnId,
         columnName: columns.name,
       })
@@ -106,6 +109,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         completedAt: tasks.completedAt,
         boardId: tasks.boardId,
         boardName: boards.name,
+        taskOrgId: tasks.orgId,
         columnId: tasks.columnId,
         columnName: columns.name,
       })
@@ -186,7 +190,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
         title: t.title,
         priority: t.priority,
         completedAt: t.completedAt ? t.completedAt.toISOString() : null,
-        boardName: t.boardName,
+        // Another org's board name stays private: delegated tasks carry a neutral label.
+        boardName: t.taskOrgId === orgId ? t.boardName : DELEGATED_BOARD_LABEL,
         columnName: t.columnName,
         currentCollaborator: collaboratorMap.get(t.id) ?? null,
       })),

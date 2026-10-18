@@ -1,15 +1,15 @@
 import { redirect } from "next/navigation";
 import { getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
-import { tasks, boards, columns, organizations, taskDelegations, memberships, profiles } from "@/db/schema";
-import { eq, and, isNull, asc } from "drizzle-orm";
+import { tasks, boards, columns, memberships, profiles } from "@/db/schema";
+import { and, eq, asc } from "drizzle-orm";
 import {
   editableTaskFields,
   filterAssigneesForRelationship,
   getTaskRelationshipContext,
 } from "@/lib/tasks/task-access";
-import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
+import { DELEGATED_BOARD_LABEL, isDelegateContext, loadUpstreamCustomer } from "@/lib/tasks/collaboration-display";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import BoardAccessDenied from "@/components/access/BoardAccessDenied";
 import { TaskDetailClient } from "./TaskDetailClient";
@@ -155,32 +155,11 @@ export default async function TaskDetailPage({
     }
   }
 
-  // Resolve delegating org name if delegated
-  let delegatingOrgName: string | null = null;
-  if (relCtx.relationship === "DIRECT_DELEGATE" || relCtx.relationship === "DOWNSTREAM_DELEGATE") {
-    const [delRow] = await db
-      .select({ delegatedByOrgId: taskDelegations.delegatedByOrgId })
-      .from(taskDelegations)
-      .where(
-        and(
-          eq(taskDelegations.taskId, taskId),
-          ctx.activeWorkspace.orgId ? eq(taskDelegations.delegatedToOrgId, ctx.activeWorkspace.orgId) : undefined,
-          eq(taskDelegations.status, "active"),
-          isNull(taskDelegations.revokedAt),
-          liveDelegationEdgeCondition(taskDelegations.id)
-        )
-      )
-      .limit(1);
-
-    if (delRow?.delegatedByOrgId) {
-      const [delOrg] = await db
-        .select({ name: organizations.name })
-        .from(organizations)
-        .where(eq(organizations.id, delRow.delegatedByOrgId))
-        .limit(1);
-      delegatingOrgName = delOrg?.name ?? null;
-    }
-  }
+  // A collaborator's view: its immediate upstream organization as customer, a neutral board
+  // label and no owner-org identity (the owner's board name and ids stay private).
+  const delegate = isDelegateContext(relCtx);
+  const upstreamCustomer = await loadUpstreamCustomer(db, relCtx);
+  const delegatingOrgName = upstreamCustomer?.name ?? null;
 
   const initialTask: TaskDTO = {
     id: taskRow.id,
@@ -215,9 +194,10 @@ export default async function TaskDetailPage({
       columns={boardColumns.length > 0 ? boardColumns : [initialColumn]}
       members={members}
       boardId={taskRow.boardId}
-      boardOrgId={taskRow.orgId}
-      boardWorkspaceId={taskRow.workspaceId}
-      boardName={taskRow.boardName || "Board"}
+      boardOrgId={delegate ? "" : taskRow.orgId}
+      boardWorkspaceId={delegate ? "" : taskRow.workspaceId}
+      boardName={delegate ? DELEGATED_BOARD_LABEL : taskRow.boardName || "Board"}
+      upstreamCustomer={upstreamCustomer}
       currentUserId={ctx.id}
       currentUserRole={ctx.activeWorkspace.role}
       workspaceName={ctx.activeWorkspace.name}

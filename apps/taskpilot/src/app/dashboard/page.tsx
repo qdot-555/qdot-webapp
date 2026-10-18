@@ -14,6 +14,7 @@ import HomeAssistant from "@/components/dashboard/HomeAssistant";
 import PendingInvitationsBanner from "@/components/invitations/PendingInvitationsBanner";
 import PendingDelegationsBanner from "@/components/collaborators/PendingDelegationsBanner";
 import { DelegatedTasksSection } from "@/components/collaborators/DelegatedTasksSection";
+import { DELEGATED_BOARD_LABEL } from "@/lib/tasks/collaboration-display";
 import { WorkspaceSwitchRedirect } from "@/components/workspace/WorkspaceSwitchRedirect";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -153,8 +154,9 @@ export default async function DashboardPage() {
       dueDate: r.dueDate ? r.dueDate.toISOString() : null,
       updatedAt: r.updatedAt ? r.updatedAt.toISOString() : new Date().toISOString(),
       boardId: r.boardId,
-      boardName: r.boardName || "Board",
-      workspaceId: r.workspaceId,
+      // Tasks delegated to us live on another org's board: its name and workspace stay private.
+      boardName: isCollaborator ? r.boardName || "Board" : DELEGATED_BOARD_LABEL,
+      workspaceId: isCollaborator ? r.workspaceId : null,
       columnId: r.columnId,
       columnName: r.columnName || "In Progress",
       delegatedByOrgId: r.delegatedByOrgId,

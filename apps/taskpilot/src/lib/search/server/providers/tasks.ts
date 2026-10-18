@@ -6,6 +6,7 @@ import { buildIlikePattern } from "@/lib/search/normalize";
 import type { SearchContext, SearchProvider, SearchResult } from "@/lib/search/types";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import { restrictTasksWhere, taskDelegatedToOrgCondition } from "@/lib/tasks/visibility";
+import { DELEGATED_BOARD_LABEL } from "@/lib/tasks/collaboration-display";
 
 function buildTaskSearchCondition(query: string) {
   const like = buildIlikePattern(query);
@@ -58,6 +59,7 @@ export const taskSearchProvider: SearchProvider = {
         priority: tasks.priority,
         boardId: tasks.boardId,
         boardName: boards.name,
+        taskOrgId: tasks.orgId,
       })
       .from(tasks)
       .leftJoin(boards, eq(boards.id, tasks.boardId))
@@ -69,7 +71,8 @@ export const taskSearchProvider: SearchProvider = {
       id: row.id,
       type: "task" as const,
       title: row.title,
-      subtitle: `${row.boardName ?? "Board"} · ${row.priority ?? "normal"} priority`,
+      // A task delegated to the active org lives on another org's board: its name stays private.
+      subtitle: `${(row.taskOrgId && row.taskOrgId === validOrgId) || !row.taskOrgId ? row.boardName ?? "Board" : DELEGATED_BOARD_LABEL} · ${row.priority ?? "normal"} priority`,
       matchedField: detectMatchedField(query, [
         { label: "Title", value: row.title },
         { label: "Description", value: row.description },

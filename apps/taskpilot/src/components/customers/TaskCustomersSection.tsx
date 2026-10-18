@@ -12,6 +12,8 @@ interface TaskCustomersSectionProps {
   picker?: ReactNode;
   /** Opens full customer details when a summary card is activated. */
   onViewCustomer?: (customerId: string) => void;
+  /** For a collaborator: its immediate upstream organization, shown as its customer (read only). */
+  upstreamOrganization?: { name: string } | null;
   className?: string;
 }
 
@@ -19,6 +21,7 @@ export function TaskCustomersSection({
   customers,
   picker,
   onViewCustomer,
+  upstreamOrganization = null,
   className,
 }: TaskCustomersSectionProps) {
   return (
@@ -26,6 +29,16 @@ export function TaskCustomersSection({
       <TaskSheetSectionLabel>Customers</TaskSheetSectionLabel>
 
       {picker ? <div className="space-y-2">{picker}</div> : null}
+
+      {upstreamOrganization ? (
+        <div className="flex items-start gap-3 rounded-lg bg-muted/40 px-3 py-2.5" data-testid="upstream-customer">
+          <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          <div className="min-w-0">
+            <p className="text-base font-medium leading-snug text-foreground">{upstreamOrganization.name}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">Delegating organization</p>
+          </div>
+        </div>
+      ) : null}
 
       {customers.length > 0 ? (
         <ul className="max-h-[min(40vh,20rem)] space-y-2 overflow-y-auto overscroll-contain pr-1">
@@ -122,7 +135,7 @@ export function TaskCustomersSection({
             );
           })}
         </ul>
-      ) : (
+      ) : upstreamOrganization ? null : (
         <div className="rounded-lg bg-muted/40 px-4 py-3.5">
           <p className="text-sm text-muted-foreground">No customers linked</p>
         </div>

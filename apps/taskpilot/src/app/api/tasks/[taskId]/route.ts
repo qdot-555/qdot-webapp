@@ -15,6 +15,7 @@ import {
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 import { loadTaskDelegations } from "@/lib/tasks/delegation-tree";
 import { lockTaskDelegations } from "@/lib/tasks/delegation-service";
+import { DELEGATED_BOARD_LABEL, isDelegateContext, loadUpstreamCustomer } from "@/lib/tasks/collaboration-display";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { insertDelegationHistoryWithAttachments } from "@/lib/delegation";
 import { buildDelegationRelatedChanges, getTaskSnapshotForDelegation } from "@/lib/delegation-related-changes";
@@ -814,13 +815,13 @@ export async function GET(req: NextRequest, context: { params: Promise<{ taskId:
     let immediateParentOrgName: string | null = null;
     let immediateParentWorkspaceName: string | null = null;
 
+    // The caller's own incoming edge (never another edge of its org, never a fallback to the owner).
+    const upstreamCustomer = await loadUpstreamCustomer(db, relCtx);
     if (!isOwner && callerOrgId) {
-      const incomingNode = allDelegationNodes.find((n) => n.delegatedToOrgId === callerOrgId);
+      const incomingNode = allDelegationNodes.find((n) => n.id === relCtx.delegationId);
       if (incomingNode) {
         immediateParentOrgId = incomingNode.delegatedByOrgId;
-        immediateParentOrgName = incomingNode.delegatedByOrgName || null;
-      } else {
-        immediateParentOrgId = relCtx.taskOwnerOrgId;
+        immediateParentOrgName = upstreamCustomer?.name ?? null;
       }
 
       if (immediateParentOrgId) {
@@ -885,10 +886,14 @@ export async function GET(req: NextRequest, context: { params: Promise<{ taskId:
       }
     }
 
+    // A collaborator sees a neutral board label and no owner-org identity (Decision E).
+    const delegate = isDelegateContext(relCtx);
     return NextResponse.json({
       ok: true,
       task: {
         ...taskRow,
+        ...(delegate ? { boardName: DELEGATED_BOARD_LABEL, orgId: null, workspaceId: null } : {}),
+        upstreamCustomer,
         isDelegated: relCtx.relationship !== "OWNER",
         delegatedFromOrgName: immediateParentOrgName ?? null,
         delegatedFromWorkspaceName: immediateParentWorkspaceName ?? null,
@@ -904,7 +909,7 @@ export async function GET(req: NextRequest, context: { params: Promise<{ taskId:
       canViewInternalAssignees: relCtx.canViewInternalAssignees,
       canAccessAttachments: relCtx.canAccessAttachments,
       callerOrgId: relCtx.callerOrgId,
-      taskOwnerOrgId: relCtx.taskOwnerOrgId,
+      taskOwnerOrgId: delegate ? null : relCtx.taskOwnerOrgId,
     });
   } catch (e) {
     return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
