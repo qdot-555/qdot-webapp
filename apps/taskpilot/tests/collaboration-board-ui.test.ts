@@ -42,12 +42,12 @@ function openSwitcher(role: string, type: "organization" | "personal" = "organiz
   fireEvent.click(screen.getByRole("combobox", { name: /select workspace/i }));
 }
 
-describe("workspace dropdown: Collaboration entry", () => {
+describe("workspace dropdown: collaborator organizations", () => {
   for (const role of ["owner", "admin", "member", "viewer"]) {
-    it(`an organization ${role} sees Collaboration, linking to /collaborations`, () => {
+    it(`an organization ${role} sees the Collaborators section, and no separate Collaboration entry`, async () => {
       openSwitcher(role);
-      const link = screen.getByRole("link", { name: /^collaboration$/i });
-      expect(link.getAttribute("href")).toBe("/collaborations");
+      expect(await screen.findByTestId("switcher-collaborators")).toBeTruthy();
+      expect(screen.queryByRole("link", { name: /^collaboration$/i })).toBeNull();
     });
   }
   it("lists the active org's collaborator organizations, each opening its collaboration screen", async () => {
@@ -60,13 +60,12 @@ describe("workspace dropdown: Collaboration entry", () => {
     expect(global.fetch).toHaveBeenCalledWith("/api/collaborations");
   });
 
-  it("a legacy collaborator membership does not", () => {
+  it("a legacy collaborator membership or a personal workspace gets no Collaborators section", () => {
     openSwitcher("collaborator");
-    expect(screen.queryByRole("link", { name: /^collaboration$/i })).toBeNull();
-  });
-  it("a personal workspace does not", () => {
+    expect(screen.queryByTestId("switcher-collaborators")).toBeNull();
+    cleanup();
     openSwitcher("owner", "personal");
-    expect(screen.queryByRole("link", { name: /^collaboration$/i })).toBeNull();
+    expect(screen.queryByTestId("switcher-collaborators")).toBeNull();
   });
 });
 

@@ -684,19 +684,6 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                   <Plus className="h-4 w-4" />
                   <span>Create organization</span>
                 </motion.button>
-                {activeWorkspace?.type === "organization" && activeWorkspace.role !== "collaborator" && (
-                  // The active organization's immediate collaboration partners (server-checked).
-                  <Link href="/collaborations" onClick={() => setOpen(false)}>
-                    <motion.div
-                      whileHover={{ x: 2 }}
-                      whileTap={{ scale: 0.98 }}
-                      className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-                    >
-                      <Handshake className="h-4 w-4" />
-                      <span>Collaboration</span>
-                    </motion.div>
-                  </Link>
-                )}
                 {activeWorkspace?.role !== "collaborator" && (
                   <Link
                     href={activeWorkspace?.type === "organization" ? "/settings/team" : "/settings"}

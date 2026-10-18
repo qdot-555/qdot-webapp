@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, ArrowLeftRight, Building2, Handshake } from "lucide-react";
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, ArrowLeftRight, Building2, Handshake } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { CollaborationPartner } from "@/lib/tasks/collaboration-partners";
@@ -24,12 +24,6 @@ const RELATION = {
 export function CollaborationLanding({ partners, workspaceName = "Workspace", canInvite }: CollaborationLandingProps) {
   return (
     <div className="mx-auto max-w-5xl space-y-8 px-4 py-8">
-      <Button asChild variant="ghost" size="sm" className="gap-1.5 text-muted-foreground">
-        <Link href="/dashboard">
-          <ArrowLeft className="h-4 w-4" /> Back to Dashboard
-        </Link>
-      </Button>
-
       <header className="space-y-1">
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-foreground">
           <Handshake className="h-6 w-6 text-primary" />
