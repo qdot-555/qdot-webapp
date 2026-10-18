@@ -14,8 +14,12 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { LayoutGrid, Search } from "lucide-react";
+import { LayoutGrid, Search, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BoardFilterPopover } from "@/components/board/BoardFilterPopover";
+import { BoardMenu } from "@/components/board/BoardMenu";
+import { applyBoardFilters, type BoardDueFilter } from "@/lib/board-filters";
 import { BoardColumn } from "@/components/board/BoardColumn";
 import { CardDensityToggle } from "@/components/board/CardDensityToggle";
 import {
@@ -47,8 +51,6 @@ interface ProjectedBoardClientProps {
   selectedTaskId?: string | null;
 }
 
-const PRIORITIES = ["low", "medium", "high", "urgent"] as const;
-const plain = (html: string | null) => (html ?? "").replace(/<[^>]*>/g, " ").toLowerCase();
 const noop = () => {};
 /** Per-browser view preferences for a projection are kept apart from the owner's board ones. */
 const prefsKey = (boardId: string) => `collab:${boardId}`;
@@ -75,8 +77,8 @@ function toTaskDTO(t: ProjectedTaskCard): TaskDTO {
 /**
  * A collaborator's restricted view of another organization's board, in the same board layout
  * the owner uses (workflow columns and task cards from BoardColumn/TaskCard): only the tasks
- * delegated to the viewer's organization, with search, a priority filter, per-column sorting and
- * Compact/Comfortable cards. Dragging a card to another column changes its status (the same move
+ * delegated to the viewer's organization, with the owner's toolbar (search, Filters, Compact/
+ * Comfortable, and the board menu with every option disabled) and per-column sorting. Dragging a card to another column changes its status (the same move
  * route as the owner's board, checked by the server); cards are never reordered within a column,
  * because that order is the owner's. Board-level editing stays off: no adding tasks, no column
  * rename/delete or settings. The server enforces all of this — this view only mirrors it.
@@ -84,7 +86,9 @@ function toTaskDTO(t: ProjectedTaskCard): TaskDTO {
 export function ProjectedBoardClient({ boardId, title, workspaceName = "Workspace", columns, tasks: serverTasks }: ProjectedBoardClientProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const [priority, setPriority] = useState<"" | (typeof PRIORITIES)[number]>("");
+  const [filterAssignee, setFilterAssignee] = useState<string | null>(null);
+  const [filterPriority, setFilterPriority] = useState<string | null>(null);
+  const [filterDue, setFilterDue] = useState<BoardDueFilter>(null);
   const [tasks, setTasks] = useState(serverTasks);
   const [movingTaskId, setMovingTaskId] = useState<string | null>(null);
   const [columnSorts, setColumnSorts] = useState<Record<string, BoardSortKind>>({});
@@ -147,20 +151,30 @@ export function ProjectedBoardClient({ boardId, title, workspaceName = "Workspac
     }
   }
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return tasks.filter(
-      (t) =>
-        (!q || t.title.toLowerCase().includes(q) || plain(t.description).includes(q)) &&
-        (!priority || t.priority === priority)
-    );
-  }, [tasks, query, priority]);
+  // The owner's board filters, over the collaborator's own data (own-org assignees, no customers).
+  const visible = useMemo(
+    () =>
+      applyBoardFilters(tasks.map(toTaskDTO), {
+        searchQuery: query,
+        assignee: filterAssignee,
+        priority: filterPriority,
+        customerId: null,
+        due: filterDue,
+      }),
+    [tasks, query, filterAssignee, filterPriority, filterDue]
+  );
+  const ownMembers = useMemo(() => {
+    const byId = new Map<string, { userId: string; displayName: string; avatarUrl: string | null }>();
+    for (const t of tasks) for (const a of t.assignees) byId.set(a.userId, { userId: a.userId, displayName: a.displayName ?? "Member", avatarUrl: a.avatarUrl });
+    return [...byId.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }, [tasks]);
+  const activeFilterCount = [filterAssignee, filterPriority, filterDue].filter((v) => v !== null).length;
 
   const byColumn = useMemo(() => {
     const map = new Map<string, TaskDTO[]>();
-    for (const t of [...visible].sort((a, b) => a.position - b.position)) {
+    for (const t of [...visible].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))) {
       const list = map.get(t.columnId) ?? [];
-      list.push(toTaskDTO(t));
+      list.push(t);
       map.set(t.columnId, list);
     }
     for (const [columnId, list] of map) {
@@ -170,7 +184,13 @@ export function ProjectedBoardClient({ boardId, title, workspaceName = "Workspac
     return map;
   }, [visible, columnSorts]);
 
-  const filtering = query.trim() !== "" || priority !== "";
+  const filtering = query.trim() !== "" || activeFilterCount > 0;
+  const clearAll = () => {
+    setQuery("");
+    setFilterAssignee(null);
+    setFilterPriority(null);
+    setFilterDue(null);
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="delegated-board">
@@ -183,7 +203,44 @@ export function ProjectedBoardClient({ boardId, title, workspaceName = "Workspac
               <p className="truncate text-xs text-muted-foreground">Tasks delegated to {workspaceName}</p>
             </div>
           </div>
+          {/* Same order as the owner's toolbar: Search, Filters, Compact/Comfortable, board menu. */}
           <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1 sm:min-w-[280px] sm:flex-none">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search title or description..."
+                className={`h-9 w-full pl-8 text-sm sm:min-w-[280px] ${query ? "pr-8" : ""}`}
+                aria-label="Search delegated tasks"
+              />
+              {query ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="absolute right-0.5 top-1/2 h-7 w-7 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  aria-label="Clear search"
+                  onClick={() => setQuery("")}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              ) : null}
+            </div>
+            <BoardFilterPopover
+              filterAssignee={filterAssignee}
+              onFilterAssigneeChange={setFilterAssignee}
+              filterPriority={filterPriority}
+              onFilterPriorityChange={setFilterPriority}
+              filterCustomerId={null}
+              onFilterCustomerIdChange={noop}
+              filterDue={filterDue}
+              onFilterDueChange={setFilterDue}
+              members={ownMembers}
+              customers={[]}
+              showAssigneeFilter
+              activeFilterCount={activeFilterCount}
+            />
             <CardDensityToggle
               cardDensity={cardDensity}
               onCardDensityChange={(d) => {
@@ -192,34 +249,25 @@ export function ProjectedBoardClient({ boardId, title, workspaceName = "Workspac
                 setDensityOverrides(new Set());
               }}
             />
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search title or description..."
-                className="h-9 w-64 pl-8"
-                aria-label="Search delegated tasks"
-              />
-            </div>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span>Priority</span>
-              <select
-                aria-label="Priority"
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as typeof priority)}
-                className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
-              >
-                <option value="">All</option>
-                {PRIORITIES.map((p) => (
-                  <option key={p} value={p}>
-                    {p[0].toUpperCase() + p.slice(1)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <BoardMenu
+              canManageWorkflow={false}
+              showDevRecurring={process.env.NODE_ENV === "development"}
+              disabledReason={`Only the board owner's team can change this board. ${workspaceName} can move tasks between columns and manage its own assignees.`}
+            />
           </div>
         </div>
+        {filtering ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+            {activeFilterCount > 0 || query ? (
+              <Button variant="link" size="sm" className="h-auto p-0 text-xs text-muted-foreground" onClick={clearAll}>
+                Clear all
+              </Button>
+            ) : null}
+            <span className="text-muted-foreground">
+              Showing {visible.length} of {tasks.length} tasks
+            </span>
+          </div>
+        ) : null}
       </div>
 
       {filtering && visible.length === 0 ? (

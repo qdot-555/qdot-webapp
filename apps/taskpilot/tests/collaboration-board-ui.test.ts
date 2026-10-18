@@ -84,15 +84,39 @@ describe("the collaborator's projected board", () => {
     expect(within(columns[2]).getByText("Ship report")).toBeTruthy();
   });
 
-  it("search and the priority filter narrow the cards", () => {
+  it("search narrows the cards (the Filters popover is exercised in the browser test)", () => {
     renderBoard();
     fireEvent.change(screen.getByPlaceholderText(/search title/i), { target: { value: "calibrate" } });
     expect(screen.queryByText("Install site sensors")).toBeNull();
     expect(screen.getByText("Calibrate meters")).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText(/search title/i), { target: { value: "" } });
-    fireEvent.change(screen.getByLabelText(/priority/i), { target: { value: "high" } });
-    expect(screen.getByText("Install site sensors")).toBeTruthy();
-    expect(screen.queryByText("Calibrate meters")).toBeNull();
+    expect(screen.getByText(/showing 1 of 3 tasks/i)).toBeTruthy();
+  });
+
+  it("the toolbar has the owner's order: Search, Filters, Compact/Comfortable, board menu", () => {
+    renderBoard();
+    const order = [
+      screen.getByPlaceholderText(/search title/i),
+      screen.getByRole("button", { name: /^filters/i }),
+      screen.getByRole("button", { name: /compact cards/i }),
+      screen.getByRole("button", { name: /comfortable cards/i }),
+      screen.getByRole("button", { name: /board menu/i }),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.queryByLabelText(/^priority$/i)).toBeNull(); // the old inline priority select is gone
+  });
+
+  it("the board menu shows the owner's options, all disabled for collaborators", async () => {
+    const userEvent = (await import("@testing-library/user-event")).default;
+    const user = userEvent.setup();
+    renderBoard();
+    await user.click(screen.getByRole("button", { name: /board menu/i }));
+    for (const name of ["Rename board", "Duplicate board", "Board settings", "Add column"]) {
+      const item = await screen.findByRole("menuitem", { name });
+      expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
+    }
+    expect(screen.getByText(/only .* can change this board/i)).toBeTruthy();
   });
 
   it("opening a card goes to the task over this projection", () => {

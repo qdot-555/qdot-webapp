@@ -3,38 +3,21 @@
 import { useRef } from "react";
 import Link from "next/link";
 import {
-  Copy,
-  MoreHorizontal,
-  Pencil,
   Plus,
-  Repeat,
   Search,
-  Settings,
   X,
 } from "lucide-react";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import BoardSwitcher from "@/components/board/BoardSwitcher";
 import { CardDensityToggle } from "@/components/board/CardDensityToggle";
+import { BoardMenu } from "@/components/board/BoardMenu";
 import { BoardFilterPopover } from "@/components/board/BoardFilterPopover";
 import type { Member } from "@/components/board/board-types";
 import type { CustomerLite } from "@/lib/customer-lite";
 import type { BoardDueFilter } from "@/lib/board-filters";
 import type { CardDensity } from "@/lib/board-card-density";
-import { cn } from "@/lib/utils";
 
 export type BoardFilterChip = {
   id: string;
@@ -195,47 +178,15 @@ export function BoardToolbar({
             <CardDensityToggle cardDensity={cardDensity} onCardDensityChange={onCardDensityChange} />
           ) : null}
           {!readOnly ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="h-9 w-9 shrink-0" aria-label="Board menu">
-                  <MoreHorizontal className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {canManageWorkflow && onRenameBoard ? (
-                  <DropdownMenuItem onClick={onRenameBoard}>
-                    <Pencil className="h-4 w-4" />
-                    Rename board
-                  </DropdownMenuItem>
-                ) : null}
-                {canManageWorkflow ? (
-                  <DropdownMenuItem onClick={onDuplicateBoard}>
-                    <Copy className="h-4 w-4" />
-                    Duplicate board
-                  </DropdownMenuItem>
-                ) : null}
-                {canManageWorkflow ? (
-                  <DropdownMenuItem onClick={onOpenBoardSettings}>
-                    <Settings className="h-4 w-4" />
-                    Board settings
-                  </DropdownMenuItem>
-                ) : null}
-                {canManageWorkflow ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuItem onClick={onAddColumn}>
-                  <Plus className="h-4 w-4" />
-                  Add column
-                </DropdownMenuItem>
-                {showDevRecurring ? (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={onRunDevRecurring}>
-                      <Repeat className="h-4 w-4" />
-                      Run recurring (dev)
-                    </DropdownMenuItem>
-                  </>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <BoardMenu
+              canManageWorkflow={canManageWorkflow}
+              onRenameBoard={onRenameBoard}
+              onDuplicateBoard={onDuplicateBoard}
+              onOpenBoardSettings={onOpenBoardSettings}
+              onAddColumn={onAddColumn}
+              showDevRecurring={showDevRecurring}
+              onRunDevRecurring={onRunDevRecurring}
+            />
           ) : null}
         </div>
       </div>
