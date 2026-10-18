@@ -7,6 +7,7 @@ import { getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { canUserViewTask } from "@/lib/tasks/visibility";
 import { resolveReadAdapter } from "@/lib/storage/resolver";
+import { historyEntryInScope, loadAssignmentHistoryScope } from "@/lib/tasks/assignment-history-scope";
 import type { StoredObjectRef } from "@/lib/storage/types";
 
 const Params = z.object({
@@ -51,6 +52,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
         contentType: taskDelegationAttachment.contentType,
         sizeBytes: taskDelegationAttachment.sizeBytes,
         checksum: taskDelegationAttachment.checksum,
+        delegatedByUserId: taskDelegationHistory.delegatedByUserId,
+        taskOrgId: tasks.orgId,
       })
       .from(taskDelegationAttachment)
       .innerJoin(
@@ -62,6 +65,12 @@ export async function GET(req: NextRequest, context: RouteContext) {
       .limit(1);
 
     if (!row) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+    // A handoff file belongs to the assignment entry it was attached to: only the org whose
+    // entry it is may read it (same scope as the assignment history list).
+    const scope = await loadAssignmentHistoryScope(db, { taskId, taskOrgId: row.taskOrgId, userId: user.id });
+    if (!scope || !historyEntryInScope(scope, row.delegatedByUserId)) {
       return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     }
 

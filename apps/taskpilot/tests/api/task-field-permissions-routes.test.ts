@@ -103,21 +103,20 @@ async function patch(name: keyof typeof PERSONA, body: Record<string, unknown>) 
 beforeEach(() => { h.db = null; });
 
 describe("PATCH /api/tasks/:id — active delegate (owner/admin and member)", () => {
-  const allowed: Array<[string, unknown]> = [
-    ["columnId", COL], ["description", "<p>updated by delegate</p>"], ["priority", "high"], ["dueDate", "2026-12-01"],
-    ["originalEstimateMinutes", 120], ["remainingEstimateMinutes", 60],
-  ];
+  // Decision A: collaborators change the status and their own org's assignees only.
   for (const who of ["delegateAdmin", "delegateMember"] as const) {
-    for (const [field, value] of allowed) {
-      it(`${who} may update ${field}`, async () => {
-        const r = await patch(who, { [field]: value });
-        expect(r.status).toBe(200);
-        expect(r.wrote).toBe(true);
-      });
-    }
+    it(`${who} may update columnId`, async () => {
+      const r = await patch(who, { columnId: COL });
+      expect(r.status).toBe(200);
+      expect(r.wrote).toBe(true);
+    });
   }
 
-  for (const [field, value] of [["title", "Renamed"], ["customerIds", []]] as const) {
+  const readOnly: Array<[string, unknown]> = [
+    ["title", "Renamed"], ["customerIds", []], ["description", "<p>updated by delegate</p>"], ["priority", "high"],
+    ["dueDate", "2026-12-01"], ["originalEstimateMinutes", 120], ["remainingEstimateMinutes", 60],
+  ];
+  for (const [field, value] of readOnly) {
     it(`delegateAdmin cannot update ${field}, and nothing is written`, async () => {
       const r = await patch("delegateAdmin", { [field]: value });
       expect(r.status).toBe(403);
@@ -131,10 +130,10 @@ describe("PATCH /api/tasks/:id — active delegate (owner/admin and member)", ()
     expect(r.wrote).toBe(false);
   });
 
-  it("a mixed request (allowed priority + forbidden title) is rejected whole — priority is not applied", async () => {
-    const r = await patch("delegateAdmin", { priority: "urgent", title: "Renamed" });
+  it("a mixed request (allowed status + forbidden priority) is rejected whole — the status is not applied", async () => {
+    const r = await patch("delegateAdmin", { columnId: COL, priority: "urgent" });
     expect(r.status).toBe(403);
-    expect(String(r.body.error)).toMatch(/title/);
+    expect(String(r.body.error)).toMatch(/priority/);
     expect(r.wrote).toBe(false);
   });
 
@@ -154,13 +153,19 @@ describe("PATCH /api/tasks/:id — active delegate (owner/admin and member)", ()
 });
 
 describe("PATCH /api/tasks/:id — callers who may not edit", () => {
-  for (const [who, expected] of [["delegateViewer", 403], ["pending", 404], ["declined", 404], ["revoked", 404], ["unrelated", 404]] as const) {
+  for (const [who, expected] of [["pending", 404], ["declined", 404], ["revoked", 404], ["unrelated", 404]] as const) {
     it(`${who}: status change refused (${expected}) and nothing written`, async () => {
       const r = await patch(who, { columnId: COL });
       expect(r.status).toBe(expected);
       expect(r.wrote).toBe(false);
     });
   }
+  it("delegate-org viewer: may change the status only (Decision B)", async () => {
+    expect((await patch("delegateViewer", { columnId: COL })).status).toBe(200);
+    const r = await patch("delegateViewer", { priority: "high" });
+    expect(r.status).toBe(403);
+    expect(r.wrote).toBe(false);
+  });
   it("owner-org viewer: refused, nothing written", async () => {
     const r = await patch("viewerAssigned", { priority: "high" });
     expect(r.status).toBe(403);
@@ -192,10 +197,8 @@ describe("status through the move route", () => {
   it("an active delegate member moves the shared status", async () => {
     expect((await move("delegateMember")).status).toBe(200);
   });
-  it("an active delegate-org viewer cannot", async () => {
-    const r = await move("delegateViewer");
-    expect(r.status).toBe(403);
-    expect(r.wrote).toBe(false);
+  it("an active delegate-org viewer moves it too (Decision B)", async () => {
+    expect((await move("delegateViewer")).status).toBe(200);
   });
 });
 
@@ -235,16 +238,13 @@ describe("GET /api/tasks/:id reports the caller's editable fields and hides cust
   };
   it("active delegate admin", async () => {
     const b = await get("delegateAdmin");
-    expect([...b.editableFields].sort()).toEqual([
-      "assigneeUserIds", "columnId", "delegationAttachments", "delegationReason", "description", "dueDate",
-      "originalEstimateMinutes", "priority", "remainingEstimateMinutes",
-    ]);
+    expect([...b.editableFields].sort()).toEqual(["assigneeUserIds", "columnId", "delegationAttachments", "delegationReason"]);
     expect(b.task.customers).toEqual([]);
   });
   it("active delegate-org viewer", async () => {
     const b = await get("delegateViewer");
-    expect(b.editableFields).toEqual([]);
-    expect(b.canModifyTask).toBe(false);
+    expect(b.editableFields).toEqual(["columnId"]);
+    expect(b.canModifyTask).toBe(false); // only the status, not general edits
   });
   it("owner-org admin", async () => {
     const b = await get("ownerAdmin");

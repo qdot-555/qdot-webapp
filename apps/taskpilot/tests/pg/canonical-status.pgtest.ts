@@ -153,12 +153,13 @@ describe("one status, seen the same by every authorized participant", () => {
     for (const viewer of AUTHORIZED) expect(await read(viewer, taskId)).toEqual({ status: 200, columnId: COL.doing, done: false });
   });
 
-  it("a delegate-org viewer reads the same status but cannot change it (S4)", async () => {
+  it("a delegate-org viewer reads the same status and may change it (Decision B), nothing else", async () => {
     const { taskId } = await treeTask();
     expect(await patchStatus("adminC", taskId, COL.doing)).toBe(200);
     expect(await read("viewerB", taskId)).toEqual({ status: 200, columnId: COL.doing, done: false });
-    expect(await patchStatus("viewerB", taskId, COL.done)).toBe(403);
-    expect([403, 404]).toContain(await move("viewerB", taskId, COL.done));
+    expect(await patchStatus("viewerB", taskId, COL.done)).toBe(200);
+    for (const viewer of AUTHORIZED) expect(await read(viewer, taskId)).toEqual({ status: 200, columnId: COL.done, done: true });
+    expect(await move("viewerB", taskId, COL.doing)).toBe(200);
     expect((await rowOf(taskId)).column_id).toBe(COL.doing);
   });
 
@@ -264,7 +265,7 @@ describe("concurrent status changes keep column and completion consistent", () =
     h.gate = { reached, wait: new Promise<void>((r) => (release = r)) };
     // B re-sends 'Done' (what its screen shows); it reads the current row, then pauses.
     const pending = (async () => {
-      as("adminB");
+      as("adminA");
       const { PATCH } = await import("@/app/api/tasks/[taskId]/route");
       return ((await PATCH(req({ columnId: COL.done, priority: "high" }), params(taskId))) as Response).status;
     })();
@@ -283,7 +284,7 @@ describe("concurrent status changes keep column and completion consistent", () =
     const atGate = new Promise<void>((r) => (reached = r));
     h.gate = { reached, wait: new Promise<void>((r) => (release = r)) };
     const pending = (async () => {
-      as("adminB");
+      as("adminA");
       const { PATCH } = await import("@/app/api/tasks/[taskId]/route");
       return ((await PATCH(req({ columnId: COL.todo, priority: "low" }), params(taskId))) as Response).status;
     })();
@@ -303,12 +304,12 @@ describe("concurrent status changes keep column and completion consistent", () =
     const atGate = new Promise<void>((r) => (reached = r));
     h.gate = { reached, wait: new Promise<void>((r) => (release = r)) };
     const pending = (async () => {
-      as("adminB");
+      as("adminA");
       const { PATCH } = await import("@/app/api/tasks/[taskId]/route");
       return ((await PATCH(req({ priority: "urgent" }), params(taskId))) as Response).status;
     })();
     await atGate;
-    expect(await move("adminA", taskId, COL.done)).toBe(200);
+    expect(await move("adminX", taskId, COL.done)).toBe(200);
     release();
     expect(await pending).toBe(200);
     const r = await rowOf(taskId);

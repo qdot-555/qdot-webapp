@@ -15,10 +15,7 @@ const ALL = [
   "assigneeUserIds", "columnId", "customerIds", "delegationAttachments", "delegationReason", "description",
   "descriptionAttachments", "dueDate", "originalEstimateMinutes", "priority", "remainingEstimateMinutes", "title",
 ];
-const DELEGATE = [
-  "assigneeUserIds", "columnId", "delegationAttachments", "delegationReason", "description", "dueDate",
-  "originalEstimateMinutes", "priority", "remainingEstimateMinutes",
-];
+const DELEGATE = ["assigneeUserIds", "columnId", "delegationAttachments", "delegationReason"];
 const LEGACY_COLLABORATOR = ["assigneeUserIds", "columnId", "delegationAttachments", "delegationReason"];
 
 function ctxFor(memberships: Array<{ orgId: string; role: OrgMembershipRole }>, opts: { assigned?: boolean; edge?: string | null } = {}) {
@@ -58,16 +55,16 @@ describe("editableTaskFields", () => {
   });
 
   for (const role of ["owner", "admin", "member"] as const) {
-    it(`an active delegate (${role}) may change status, description, priority, dates, estimates and own-org assignees only`, async () => {
+    it(`an active delegate (${role}) may change status and own-org assignees (with a handoff note) only`, async () => {
       expect(await fields([{ orgId: B, role }], { edge: "active" })).toEqual(DELEGATE);
     });
   }
 
-  it("an active delegate-org viewer may change nothing (default deny)", async () => {
+  it("an active delegate-org viewer may change the status only (Decision B)", async () => {
     const ctx = await ctxFor([{ orgId: B, role: "viewer" }], { edge: "active" });
     expect(ctx?.canViewTask).toBe(true);
     expect(ctx?.canModifyTask).toBe(false);
-    expect([...editableTaskFields(ctx)]).toEqual([]);
+    expect([...editableTaskFields(ctx)]).toEqual(["columnId"]);
   });
 
   for (const edge of ["pending", "declined", "revoked"]) {
@@ -81,7 +78,7 @@ describe("editableTaskFields", () => {
     expect(await fields([{ orgId: A, role: "member" }])).toEqual([]);
   });
 
-  it("delegates never get title, customers or description attachments", () => {
-    for (const f of ["title", "customerIds", "descriptionAttachments"]) expect(DELEGATE).not.toContain(f);
+  it("delegates never get title, customers, description, priority, dates, estimates or description files", () => {
+    for (const f of ["title", "customerIds", "descriptionAttachments", "description", "priority", "dueDate", "originalEstimateMinutes", "remainingEstimateMinutes"]) expect(DELEGATE).not.toContain(f);
   });
 });

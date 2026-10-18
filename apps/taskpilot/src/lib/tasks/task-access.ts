@@ -530,22 +530,20 @@ export const OWNER_EDITABLE_TASK_FIELDS: readonly string[] = [
 ];
 
 /**
- * An active delegate may update status, description, priority, due date and estimates,
- * and assign members of its own organization (validateAssigneesForRelationship enforces
- * the boundary). Title, customers, board/workspace identity and description attachments
- * stay with the owner organization.
+ * An active delegate writer (owner/admin/member of the collaborator org) may change the shared
+ * status and assign members of its own organization, with a handoff note and attachments
+ * (validateAssigneesForRelationship enforces the org boundary). Title, description, priority,
+ * due date, estimates, customers and description attachments stay with the owner organization.
  */
 export const DELEGATE_EDITABLE_TASK_FIELDS: readonly string[] = [
   "columnId",
-  "description",
-  "priority",
-  "dueDate",
-  "originalEstimateMinutes",
-  "remainingEstimateMinutes",
   "assigneeUserIds",
   "delegationReason",
   "delegationAttachments",
 ];
+
+/** Delegate-org viewers may change only the shared status. */
+export const DELEGATE_VIEWER_EDITABLE_TASK_FIELDS: readonly string[] = ["columnId"];
 
 /** Legacy collaborator memberships in the owner org keep their narrow, existing set. */
 export const LEGACY_COLLABORATOR_EDITABLE_TASK_FIELDS: readonly string[] = [
@@ -561,9 +559,13 @@ export const LEGACY_COLLABORATOR_EDITABLE_TASK_FIELDS: readonly string[] = [
  * non-active relationship yields an empty set.
  */
 export function editableTaskFields(context: TaskRelationshipContext | null | undefined): ReadonlySet<string> {
-  if (!context?.canViewTask || !context.canModifyTask) return new Set();
+  if (!context?.canViewTask) return new Set();
   const role = context.callerOrgRole ?? null;
   if (!role) return new Set();
+  const isDelegate = context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE";
+  // Every authorized member of the collaborator org may move the shared status, viewers included.
+  if (isDelegate && role === "viewer") return new Set(DELEGATE_VIEWER_EDITABLE_TASK_FIELDS);
+  if (!context.canModifyTask) return new Set();
 
   if (context.relationship === "OWNER") {
     if (role === "collaborator") return new Set(LEGACY_COLLABORATOR_EDITABLE_TASK_FIELDS);

@@ -130,6 +130,12 @@ describe("Task PATCH Authorization Inconsistency Analysis", () => {
         workspaceId: "ws-a",
         customerIds: ["c1"],
         customers: [{ id: "c1" }],
+        // Decision A: these stay with the owner organization.
+        description: "New",
+        priority: "high",
+        dueDate: "2025-01-01",
+        originalEstimateMinutes: 120,
+        remainingEstimateMinutes: 60,
       };
 
       for (const [field, value] of Object.entries(forbiddenFields)) {
@@ -139,12 +145,8 @@ describe("Task PATCH Authorization Inconsistency Analysis", () => {
       }
 
       const allowedFields = {
-        description: "New",
-        priority: "high",
-        dueDate: "2025-01-01",
-        originalEstimateMinutes: 120,
-        remainingEstimateMinutes: 60,
         columnId: "col-1",
+        assigneeUserIds: ["u-b"],
       };
 
       for (const [field, value] of Object.entries(allowedFields)) {
@@ -175,7 +177,7 @@ describe("Task PATCH Authorization Inconsistency Analysis", () => {
       const result = validateCollaboratorTaskMutation(forbidden, downstreamContext);
       expect(result.valid).toBe(false);
 
-      const allowed = { description: "New" };
+      const allowed = { columnId: "col-1" };
       const allowedResult = validateCollaboratorTaskMutation(allowed, downstreamContext);
       expect(allowedResult.valid).toBe(true);
     });

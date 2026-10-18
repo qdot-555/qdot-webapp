@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { memberships, profiles, taskDelegationAttachment } from "@/db/schema";
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { profiles, taskDelegationAttachment } from "@/db/schema";
+import { inArray, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/worklog/server";
-import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { historyEntryInScope, loadAssignmentHistoryScope } from "@/lib/tasks/assignment-history-scope";
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -84,23 +84,15 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     // Each organization sees only its own assignment history: entries its own people made,
     // naming only its own people. Customer names only for callers allowed to see customers.
     // Tasks without an owning organization keep the full history.
-    let canViewCustomer = true;
-    const relCtx = access.task.orgId ? await getTaskRelationshipContext(db, taskId, user.id) : null;
-    if (access.task.orgId) {
-      if (!relCtx?.canViewTask) {
-        return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
-      }
-      canViewCustomer = relCtx.canViewCustomer;
-      const scopeOrgId = relCtx.relationship === "OWNER" ? relCtx.taskOwnerOrgId : relCtx.callerOrgId;
-      const memberRows = scopeOrgId
-        ? await db
-            .select({ userId: memberships.userId })
-            .from(memberships)
-            .where(and(eq(memberships.orgId, scopeOrgId), ne(memberships.role, "collaborator")))
-        : [];
-      const ownPeople = new Set(memberRows.map((m) => m.userId));
+    const scope = await loadAssignmentHistoryScope(db, { taskId, taskOrgId: access.task.orgId, userId: user.id });
+    if (!scope) {
+      return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
+    }
+    const canViewCustomer = scope.canViewCustomer;
+    if (!scope.all) {
+      const ownPeople = scope.ownPeople;
       historyRows = historyRows
-        .filter((r) => ownPeople.has(String(r.delegated_by_user_id)))
+        .filter((r) => historyEntryInScope(scope, String(r.delegated_by_user_id)))
         .map((r) => ({
           ...r,
           from_assignee_user_ids: asUuidArray(r.from_assignee_user_ids).filter((id) => ownPeople.has(id)),
