@@ -142,21 +142,31 @@ export async function GET(req: NextRequest, context: RouteContext) {
     const taskRows = Array.from(dedupedTaskMap.values());
     const allTaskIds = taskRows.map((t) => t.id);
 
-    // Fetch assigned assignees/collaborators on any of these tasks
+    // This organization's own assignees on these tasks — never another org's people. Own rows:
+    // made by this org without a delegation edge (untagged rows count for the task's owner), or
+    // made under a live delegation to this org.
     const collabRows = allTaskIds.length > 0
       ? await db
           .select({
             taskId: taskAssignees.taskId,
             userId: taskAssignees.userId,
             displayName: profiles.displayName,
-            email: profiles.email,
           })
           .from(taskAssignees)
+          .innerJoin(tasks, eq(tasks.id, taskAssignees.taskId))
           .innerJoin(profiles, eq(profiles.userId, taskAssignees.userId))
           .where(
             and(
               inArray(taskAssignees.taskId, allTaskIds),
-              sql`${taskAssignees.userId} != ${user.id}`
+              sql`${taskAssignees.userId} != ${user.id}`,
+              sql`(
+                (${taskAssignees.delegationId} is null and (
+                  ${taskAssignees.sourceOrgId} = ${orgId}::uuid
+                  or (${taskAssignees.sourceOrgId} is null and ${tasks.orgId} = ${orgId}::uuid)))
+                or (${taskAssignees.delegationId} is not null
+                  and ${taskAssignees.sourceOrgId} = ${orgId}::uuid
+                  and ${liveDelegationEdgeCondition(taskAssignees.delegationId)})
+              )`
             )
           )
       : [];
@@ -165,7 +175,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     for (const row of collabRows) {
       collaboratorMap.set(row.taskId, {
         userId: row.userId,
-        displayName: row.displayName || row.email.split("@")[0],
+        displayName: row.displayName || "Team member",
       });
     }
 

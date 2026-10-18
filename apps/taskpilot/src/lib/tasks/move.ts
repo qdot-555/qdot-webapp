@@ -2,6 +2,7 @@ import { db } from "@/data/store";
 import { columns, tasks } from "@/db/schema";
 import { completedAtForTransition } from "@/lib/tasks/completion";
 import { lockBoardIdsInOrder } from "@/lib/tasks/relocate-policy";
+import { isTransitionAllowed } from "@/lib/workflow";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -42,6 +43,32 @@ export async function applyPositions(tx: Tx, orderedIds: string[]) {
     FROM (VALUES ${values}) AS v(id, pos)
     WHERE t.id = v.id
   `);
+}
+
+/** A status change that is not valid for the task's board as it is now (under the board lock). */
+export class TaskStatusChangeError extends Error {}
+
+/**
+ * Under the board lock: the target must be a column of this board, and the move from the
+ * task's current column (re-read under the lock) must be allowed by the board's workflow.
+ */
+export async function assertStatusChangeAllowed(
+  tx: Tx,
+  boardId: string,
+  fromColumnId: string,
+  toColumnId: string
+): Promise<void> {
+  const [target] = await tx
+    .select({ boardId: columns.boardId })
+    .from(columns)
+    .where(eq(columns.id, toColumnId))
+    .limit(1);
+  if (!target || target.boardId !== boardId) {
+    throw new TaskStatusChangeError("Column does not belong to this board");
+  }
+  if (fromColumnId !== toColumnId && !(await isTransitionAllowed(boardId, fromColumnId, toColumnId))) {
+    throw new TaskStatusChangeError("Workflow does not allow moving tasks from this column to the target column");
+  }
 }
 
 export async function lockBoard(tx: Tx, boardId: string) {
@@ -92,6 +119,7 @@ export async function moveTaskToColumn(params: {
         }
 
         const fromColumnId = current.columnId;
+        await assertStatusChangeAllowed(tx, boardId, fromColumnId, toColumnId);
 
         if (fromColumnId === toColumnId) {
           const siblings = await tx

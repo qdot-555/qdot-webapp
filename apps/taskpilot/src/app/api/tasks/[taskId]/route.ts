@@ -32,7 +32,13 @@ import {
 } from "@/lib/mentions/server";
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
-import { formatDbError, reindexAfterColumnChange } from "@/lib/tasks/move";
+import {
+  assertStatusChangeAllowed,
+  formatDbError,
+  lockBoard,
+  reindexAfterColumnChange,
+  TaskStatusChangeError,
+} from "@/lib/tasks/move";
 import { completedAtForTransition } from "@/lib/tasks/completion";
 import { TASK_PATCH_BOARD_ID_ERROR, taskPatchRejectsBoardId } from "@/lib/tasks/relocate-policy";
 import { syncTaskCustomers, validateTaskCustomerIds, loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
@@ -226,10 +232,11 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     const fromColumnId = current[0].columnId as string;
     const toColumnId = columnId ?? fromColumnId;
 
-    const [fromColumn, toColumn] = await Promise.all([
-      db.select({ columnKind: columns.columnKind, boardId: columns.boardId }).from(columns).where(eq(columns.id, fromColumnId)).limit(1),
-      db.select({ columnKind: columns.columnKind, boardId: columns.boardId }).from(columns).where(eq(columns.id, toColumnId)).limit(1),
-    ]);
+    const toColumn = await db
+      .select({ boardId: columns.boardId })
+      .from(columns)
+      .where(eq(columns.id, toColumnId))
+      .limit(1);
 
     if (!toColumn[0]) {
       return NextResponse.json({ ok: false, error: "Target column not found" }, { status: 400 });
@@ -241,8 +248,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       );
     }
 
-    const fromColumnKind = fromColumn[0]?.columnKind ?? "active";
-    const toColumnKind = toColumn[0]?.columnKind ?? "active";
 
     if (toColumnId !== fromColumnId) {
       const allowed = await isTransitionAllowed(boardId, fromColumnId, toColumnId);
@@ -377,8 +382,10 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       }
     }
 
+    // The status is written only when the request carries one; a stale copy of the column
+    // read above must never be written back (it would undo a concurrent move).
     const updateData: {
-      columnId: string;
+      columnId?: string;
       updatedAt: Date;
       title?: string;
       description?: string | null;
@@ -388,9 +395,9 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       remainingEstimateMinutes?: number | null;
       completedAt?: Date | null;
     } = {
-      columnId: toColumnId,
       updatedAt: new Date(),
     };
+    if (columnId !== undefined) updateData.columnId = columnId;
     if (title !== undefined) updateData.title = title;
     if (description !== undefined) updateData.description = sanitizedDescription ?? null;
     if (priority !== undefined) updateData.priority = priority;
@@ -400,13 +407,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     }
     if (remainingEstimateMinutes !== undefined) {
       updateData.remainingEstimateMinutes = remainingEstimateMinutes ?? null;
-    }
-    if (toColumnId !== fromColumnId) {
-      updateData.completedAt = completedAtForTransition(
-        fromColumnKind,
-        toColumnKind,
-        current[0].completedAt
-      );
     }
 
     let relatedChanges: Record<string, unknown> | null = null;
@@ -434,16 +434,43 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     let newDescriptionMentionKeys = new Set<string>();
 
     const needsWriteTx =
+      columnId !== undefined ||
       assigneesChanged ||
       shouldRecordDescriptionHistory ||
       customerIds !== undefined;
 
+    let statusFromColumnId = fromColumnId;
     let newDescriptionAttachmentIds: string[] = [];
     let newDelegationAttachmentIds: string[] = [];
     let customersSynced: string[] | undefined;
 
     if (needsWriteTx) {
       await db.transaction(async (tx) => {
+        if (columnId !== undefined) {
+          // Status changes serialize with board moves (the same board lock, taken first) and
+          // are decided from the row as it is now, not as it was read before the transaction.
+          await lockBoard(tx, boardId);
+          const [locked] = await tx
+            .select({ columnId: tasks.columnId, completedAt: tasks.completedAt })
+            .from(tasks)
+            .where(eq(tasks.id, taskId))
+            .limit(1);
+          if (!locked) throw new TaskStatusChangeError("Task not found");
+          await assertStatusChangeAllowed(tx, boardId, locked.columnId, columnId);
+          statusFromColumnId = locked.columnId;
+          if (locked.columnId !== columnId) {
+            const kinds = await tx
+              .select({ id: columns.id, columnKind: columns.columnKind })
+              .from(columns)
+              .where(inArray(columns.id, [locked.columnId, columnId]));
+            const kindById = new Map(kinds.map((k) => [k.id, k.columnKind]));
+            updateData.completedAt = completedAtForTransition(
+              kindById.get(locked.columnId),
+              kindById.get(columnId),
+              locked.completedAt
+            );
+          }
+        }
         let txOldAssigneeIds = oldAssigneeIds;
         if (assigneesChanged) {
           // Same lock as the delegation lifecycle: an assignment and a revocation of the
@@ -635,12 +662,12 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
     }
 
 
-    if (toColumnId !== fromColumnId) {
+    if (columnId !== undefined && columnId !== statusFromColumnId) {
       await reindexAfterColumnChange({
         boardId,
         taskId,
-        fromColumnId,
-        toColumnId,
+        fromColumnId: statusFromColumnId,
+        toColumnId: columnId,
       });
     }
 
@@ -654,10 +681,15 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       meta: { boardId, toColumnId },
     }).catch(() => {});
 
-    return NextResponse.json({ ok: true, columnId: toColumnId });
+    // The status as stored now (a concurrent move may have changed it since this request read it).
+    const [stored] = await db.select({ columnId: tasks.columnId }).from(tasks).where(eq(tasks.id, taskId)).limit(1);
+    return NextResponse.json({ ok: true, columnId: stored?.columnId ?? toColumnId });
   } catch (e) {
     if (e instanceof AssigneeScopeChangedError) {
       return NextResponse.json({ ok: false, error: e.message }, { status: 409 });
+    }
+    if (e instanceof TaskStatusChangeError) {
+      return NextResponse.json({ ok: false, error: e.message }, { status: 400 });
     }
     return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
   }
