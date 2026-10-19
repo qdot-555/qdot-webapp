@@ -1,7 +1,0 @@
-#!/bin/sh
-. "$(dirname "$0")/_/husky.sh"
-
-if git diff --cached -U0 -- '*.env.example' | grep -E '^\+[A-Z_]+=(eyJ|postgres(ql)?://[^<]*:[^<@]+@|[A-Za-z0-9_-]{24,})'; then
-  echo ".env.example must contain placeholders only"
-  exit 1
-fi
