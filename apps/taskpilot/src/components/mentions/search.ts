@@ -70,15 +70,18 @@ function mapCustomers(rows: RawCustomer[]): MentionSuggestion[] {
   }));
 }
 
-/** Server-backed search scoped to a task's workspace (preferred). */
-export function createTaskMentionSearch(taskId: string, limit = 6): MentionSearchFn {
+/**
+ * Server-backed search scoped to a task. With `audience` (a conversation message being written),
+ * only people who will read that message are suggested; without it, the task description's readers.
+ */
+export function createTaskMentionSearch(taskId: string, limit = 6, audience?: string | null): MentionSearchFn {
   return async (query: string) => {
     const q = query.trim();
-    const cacheKey = `${taskId}|${limit}|${q.toLowerCase()}`;
+    const cacheKey = `${taskId}|${audience ?? ""}|${limit}|${q.toLowerCase()}`;
     const cached = cacheGet(cacheKey);
     if (cached) return cached;
 
-    const res = await fetch(API.MENTION_SEARCH({ taskId, q, limit }));
+    const res = await fetch(API.MENTION_SEARCH({ taskId, q, limit, audience }));
     if (!res.ok) return EMPTY;
     const data = (await res.json()) as {
       ok: boolean;

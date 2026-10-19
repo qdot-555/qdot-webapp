@@ -2,11 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/data/store";
-import { memberships, organizations, orgDelegationLinks, profiles, taskDelegations } from "@/db/schema";
+import { memberships, organizations, orgDelegationLinks, profiles } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
 import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/roles";
 import { createNotifications } from "@/lib/notifications/create";
-import { getSubtreeDelegationIdsFromNodes } from "@/lib/tasks/delegation-tree";
+import { revokePartnerLink } from "@/lib/tasks/delegation-service";
 import { logAuditEvent } from "@/lib/audit/log";
 
 type RouteContext = {
@@ -156,64 +156,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     return NextResponse.json({ ok: true, link: updated });
   } else {
-    // Revocation: allowed by owner/admin in either source or target organization (orgId)
-    // Atomically cascade revocation to directional task delegations and their downstream subtrees
-    const updated = await db.transaction(async (tx) => {
-      const [updatedLink] = await tx
-        .update(orgDelegationLinks)
-        .set({
-          status: "revoked",
-        })
-        .where(eq(orgDelegationLinks.id, linkId))
-        .returning();
-
-      // Find direct delegations on this specific edge (sourceOrgId -> targetOrgId)
-      const directDelegations = await tx
-        .select({
-          id: taskDelegations.id,
-          taskId: taskDelegations.taskId,
-        })
-        .from(taskDelegations)
-        .where(
-          and(
-            eq(taskDelegations.delegatedByOrgId, link.sourceOrgId),
-            eq(taskDelegations.delegatedToOrgId, link.targetOrgId),
-            inArray(taskDelegations.status, ["active", "pending"])
-          )
-        );
-
-      const allRevokeIds = new Set<string>();
-
-      for (const d of directDelegations) {
-        const allTaskNodes = await tx
-          .select()
-          .from(taskDelegations)
-          .where(eq(taskDelegations.taskId, d.taskId));
-
-        const subtreeIds = getSubtreeDelegationIdsFromNodes(
-          allTaskNodes as any,
-          d.id,
-          ["active", "pending"]
-        );
-        for (const sId of subtreeIds) {
-          allRevokeIds.add(sId);
-        }
-      }
-
-      if (allRevokeIds.size > 0) {
-        const now = new Date();
-        await tx
-          .update(taskDelegations)
-          .set({
-            status: "revoked",
-            revokedAt: now,
-            updatedAt: now,
-          })
-          .where(inArray(taskDelegations.id, Array.from(allRevokeIds)));
-      }
-
-      return updatedLink;
-    });
+    // Revocation (or rejecting a pending request): owner/admin of either organization.
+    // Atomically revokes the delegations between the two organizations and their subtrees.
+    const result = await revokePartnerLink(db, { linkId, actorUserId: user.id });
+    if (!result.ok) {
+      return NextResponse.json({ ok: false, error: "Link not found" }, { status: 404 });
+    }
+    const updated = result.link;
 
     await logAuditEvent({
       orgId,
@@ -224,9 +173,11 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       meta: {
         sourceOrgId: link.sourceOrgId,
         targetOrgId: link.targetOrgId,
+        revokedDelegationIds: result.revokedDelegationIds,
+        taskIds: result.taskIds,
       },
     });
 
-    return NextResponse.json({ ok: true, link: updated });
+    return NextResponse.json({ ok: true, link: updated, revokedDelegationCount: result.revokedDelegationIds.length });
   }
 }

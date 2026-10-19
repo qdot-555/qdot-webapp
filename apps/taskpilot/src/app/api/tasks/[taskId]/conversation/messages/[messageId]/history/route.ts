@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/conversation/server";
+import { canUserReadMessage } from "@/lib/conversation/audience";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -23,6 +24,10 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     const access = await getTaskAccessContext(taskId, user.id);
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
+    }
+    // The edit history is the message's own content: only someone who can read the message.
+    if (!(await canUserReadMessage(db, { taskId, userId: user.id, messageId, taskOrgId: access.task.orgId ?? null }))) {
+      return NextResponse.json({ ok: false, error: "Message not found" }, { status: 404 });
     }
 
     const rows = await db.execute(sql`

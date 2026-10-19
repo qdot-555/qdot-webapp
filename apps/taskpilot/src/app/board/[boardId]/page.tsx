@@ -6,7 +6,8 @@ import {
   validateWorkspaceAccess,
 } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks, taskWorklogs, taskConversationMessages, memberships, profiles, organizations, invitations, taskEscalations, contractorRoster, taskDelegations, workspaces } from "@/db/schema";
+import { countVisibleConversationMessages } from "@/lib/conversation/audience";
+import { boards, columns, tasks, taskWorklogs, memberships, profiles, organizations, invitations, taskEscalations, contractorRoster, taskDelegations, workspaces } from "@/db/schema";
 import { eq, asc, desc, sql, and, or, inArray, isNotNull, isNull } from "drizzle-orm";
 import BoardClient from "./BoardClient";
 import BoardAccessDenied from "@/components/access/BoardAccessDenied";
@@ -231,18 +232,8 @@ export default async function BoardPage(context: {
           .from(taskWorklogs)
           .where(inArray(taskWorklogs.taskId, taskIds))
           .groupBy(taskWorklogs.taskId),
-    taskIds.length === 0
-      ? Promise.resolve([])
-      : db
-          .select({
-            taskId: taskConversationMessages.taskId,
-            conversationMessageCount: sql<number>`count(${taskConversationMessages.id})::int`.as(
-              "conversation_message_count"
-            ),
-          })
-          .from(taskConversationMessages)
-          .where(inArray(taskConversationMessages.taskId, taskIds))
-          .groupBy(taskConversationMessages.taskId),
+    // Counted as this viewer may read them (audience and delegation boundaries).
+    countVisibleConversationMessages(db, { userId: ctx.id, taskIds }),
     taskIds.length === 0
       ? Promise.resolve([])
       : db
@@ -292,9 +283,7 @@ export default async function BoardPage(context: {
     activeDelegationsByTaskId.set(d.taskId, list);
   }
   const worklogsByTaskId = new Map(worklogRows.map((w) => [w.taskId, w]));
-  const conversationCountByTaskId = new Map(
-    conversationRows.map((c) => [c.taskId, Number(c.conversationMessageCount ?? 0)])
-  );
+  const conversationCountByTaskId = conversationRows;
 
   let delegatorInfo: {
     userId: string;

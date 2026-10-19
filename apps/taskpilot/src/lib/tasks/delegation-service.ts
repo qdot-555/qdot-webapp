@@ -173,6 +173,15 @@ export async function lockTaskDelegations(tx: LifecycleDb, taskId: string): Prom
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${taskId}::text, 0))`);
 }
 
+/**
+ * Serializes partner-link revocation against delegation creation between one pair of
+ * organizations (either direction). Lock order everywhere: org pair, then task delegations.
+ */
+export async function lockOrgPair(tx: LifecycleDb, orgA: string, orgB: string): Promise<void> {
+  const [x, y] = [orgA, orgB].sort();
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`org-pair:${x}:${y}`}::text, 0))`);
+}
+
 function hasInactiveAncestor(allNodes: TaskDelegationNode[], parentDelegationId: string | null): boolean {
   return getAncestorDelegationsFromNodes(allNodes, parentDelegationId).some((a) => a.status !== "active");
 }
@@ -205,6 +214,17 @@ export async function createTaskDelegation(
   let outcome: DelegationServiceResult<TaskDelegationNode> & { workspaceId?: string | null };
   try {
     outcome = await db.transaction(async (tx) => {
+      // The delegating org comes from immutable fields (the task's org, or the parent edge's
+      // recipient), so it can be read before the locks: take the org-pair lock first, then the
+      // task lock, and the collaborator-circle check below cannot race a link revocation.
+      const [pre] = parentDelegationId
+        ? await tx
+            .select({ orgId: taskDelegations.delegatedToOrgId })
+            .from(taskDelegations)
+            .where(and(eq(taskDelegations.id, parentDelegationId), eq(taskDelegations.taskId, taskId)))
+            .limit(1)
+        : await tx.select({ orgId: tasks.orgId }).from(tasks).where(eq(tasks.id, taskId)).limit(1);
+      if (pre?.orgId) await lockOrgPair(tx, pre.orgId, targetOrgId);
       await lockTaskDelegations(tx, taskId);
 
       // 1. Verify task exists
@@ -694,6 +714,94 @@ export async function terminateTaskDelegations(
   }
 
   return { ok: true, data: outcome.data };
+}
+
+/**
+ * Revokes a partner link and, in the same transaction, every pending or active delegation
+ * between the two organizations (either direction — a link authorizes both) with the subtrees
+ * under them. Unrelated branches and paths that reach either org through a third org are kept.
+ * If another approved link still connects the pair, those delegations remain authorized and stay.
+ * Task records, delegation rows (now revoked) and history are kept; memberships are untouched.
+ * Locks: org pair, then each task's delegation lock in task-id order.
+ */
+export async function revokePartnerLink(
+  db: LifecycleDb,
+  params: { linkId: string; actorUserId: string }
+): Promise<
+  | { ok: true; link: typeof orgDelegationLinks.$inferSelect; revokedDelegationIds: string[]; taskIds: string[] }
+  | { ok: false; code: "LINK_NOT_FOUND" }
+> {
+  const outcome = await db.transaction(async (tx) => {
+    const [link] = await tx.select().from(orgDelegationLinks).where(eq(orgDelegationLinks.id, params.linkId)).limit(1);
+    if (!link) return { ok: false as const, code: "LINK_NOT_FOUND" as const };
+    const [a, b] = [link.sourceOrgId, link.targetOrgId];
+    await lockOrgPair(tx, a, b);
+
+    const [updated] = await tx
+      .update(orgDelegationLinks)
+      .set({ status: "revoked" })
+      .where(eq(orgDelegationLinks.id, params.linkId))
+      .returning();
+
+    const [stillLinked] = await tx
+      .select({ id: orgDelegationLinks.id })
+      .from(orgDelegationLinks)
+      .where(
+        and(
+          or(
+            and(eq(orgDelegationLinks.sourceOrgId, a), eq(orgDelegationLinks.targetOrgId, b)),
+            and(eq(orgDelegationLinks.sourceOrgId, b), eq(orgDelegationLinks.targetOrgId, a))
+          ),
+          eq(orgDelegationLinks.status, "approved")
+        )
+      )
+      .limit(1);
+    if (stillLinked) return { ok: true as const, link: updated, revokedDelegationIds: [], taskIds: [] };
+
+    // No new edge between the pair can appear now (creation takes the pair lock first).
+    const pairEdge = or(
+      and(eq(taskDelegations.delegatedByOrgId, a), eq(taskDelegations.delegatedToOrgId, b)),
+      and(eq(taskDelegations.delegatedByOrgId, b), eq(taskDelegations.delegatedToOrgId, a))
+    );
+    const taskRows = await tx
+      .select({ taskId: taskDelegations.taskId })
+      .from(taskDelegations)
+      .where(and(pairEdge, inArray(taskDelegations.status, ["pending", "active"])))
+      .groupBy(taskDelegations.taskId);
+    const taskIds = taskRows.map((r) => r.taskId).sort();
+
+    const revokedDelegationIds: string[] = [];
+    for (const taskId of taskIds) {
+      await lockTaskDelegations(tx, taskId);
+      const [task] = await tx.select({ orgId: tasks.orgId }).from(tasks).where(eq(tasks.id, taskId)).limit(1);
+      const allNodes = await loadTaskDelegations(tx, taskId);
+      const roots = allNodes.filter(
+        (n) =>
+          (n.status === "pending" || n.status === "active") &&
+          ((n.delegatedByOrgId === a && n.delegatedToOrgId === b) || (n.delegatedByOrgId === b && n.delegatedToOrgId === a))
+      );
+      const subtree = [...new Set(roots.flatMap((r) => getSubtreeDelegationIdsFromNodes(allNodes, r.id)))];
+      if (subtree.length === 0) continue;
+      const now = new Date();
+      const revoked = await tx
+        .update(taskDelegations)
+        .set({ status: "revoked", revokedAt: now, updatedAt: now })
+        .where(and(inArray(taskDelegations.id, subtree), inArray(taskDelegations.status, ["pending", "active"])))
+        .returning({ id: taskDelegations.id });
+      revokedDelegationIds.push(...revoked.map((r) => r.id));
+      if (task?.orgId) {
+        await endAssignmentsUnderRevokedEdges(tx, {
+          taskId,
+          taskOwnerOrgId: task.orgId,
+          revokedIds: revoked.length > 0 ? subtree : [],
+          allNodes,
+          actorUserId: params.actorUserId,
+        });
+      }
+    }
+    return { ok: true as const, link: updated, revokedDelegationIds, taskIds };
+  });
+  return outcome;
 }
 
 /**

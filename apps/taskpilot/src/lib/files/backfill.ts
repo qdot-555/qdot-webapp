@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { upsertExplorerEntriesForAttachment } from "@/lib/files/index-writer";
+import { ownerStaffVisibleMessageIds } from "@/lib/conversation/audience";
 import { enqueueFileExplorerOp } from "@/lib/files/outbox";
 import { getActiveStorageConnection } from "@/lib/storage/connections";
 import {
@@ -81,6 +82,8 @@ type AttRow = {
   boardId: string;
   workspaceId: string;
   orgId: string;
+  /** Conversation attachments: the parent message (its audience decides who may see the file). */
+  messageId?: string;
 };
 
 async function fetchNextDescriptionBatch(orgId: string, cursorId: string | null): Promise<AttRow[]> {
@@ -173,6 +176,7 @@ async function fetchNextConversationBatch(orgId: string, cursorId: string | null
   const result = await db.execute<Record<string, unknown>>(sql`
     SELECT
       a.id::text AS id,
+      m.id::text AS message_id,
       m.task_id::text AS task_id,
       a.file_name AS file_name,
       a.content_type AS content_type,
@@ -198,6 +202,7 @@ async function fetchNextConversationBatch(orgId: string, cursorId: string | null
   return (Array.from(result) as unknown as Array<Record<string, unknown>>).map((r) => ({
     kind: "conversation" as const,
     id: String(r.id),
+    messageId: String(r.message_id),
     taskId: String(r.task_id),
     fileName: String(r.file_name),
     contentType: (r.content_type as string) ?? null,
@@ -346,7 +351,13 @@ export async function advanceBackfillForOrg(orgId: string): Promise<{
         .where(eq(fileExplorerBackfillCheckpoint.orgId, orgId));
       return { phase: nextPhase, indexed, remapped };
     }
+    // Only files of messages the owner's staff may read belong in its explorer.
+    const ownerVisible = new Map<string, Set<string>>();
+    for (const taskId of new Set(batch.map((a) => a.taskId))) {
+      ownerVisible.set(taskId, await ownerStaffVisibleMessageIds(db, taskId, batch.filter((a) => a.taskId === taskId).map((a) => a.messageId!)));
+    }
     for (const att of batch) {
+      if (!ownerVisible.get(att.taskId)?.has(att.messageId!)) continue;
       const customers = await customerIdsForTask(att.taskId);
       await upsertExplorerEntriesForAttachment(
         {

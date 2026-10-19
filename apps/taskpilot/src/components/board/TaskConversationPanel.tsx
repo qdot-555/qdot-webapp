@@ -367,7 +367,13 @@ export function TaskConversationPanel({
   }, [focusMessageId, messages]);
 
   const groups = useMemo(() => groupByDay(messages), [messages]);
-  const mentionSearch = useMemo(() => createTaskMentionSearch(taskId), [taskId]);
+  // Suggestions follow the audience: only people who will read the message are offered.
+  const mentionSearch = useMemo(() => createTaskMentionSearch(taskId, 6, selectedAudience), [taskId, selectedAudience]);
+  const editingAudience = messages.find((x) => x.id === editingId)?.targetAudience ?? "all";
+  const editMentionSearch = useMemo(
+    () => createTaskMentionSearch(taskId, 6, editingAudience),
+    [taskId, editingAudience]
+  );
 
   const loadOlder = async () => {
     if (!nextBefore || loadingOlder) return;
@@ -646,7 +652,7 @@ export function TaskConversationPanel({
                               <MessageBody
                                 value={editBody}
                                 onChange={setEditBody}
-                                search={mentionSearch}
+                                search={editMentionSearch}
                                 onSubmit={() => void saveEdit(m.id)}
                               />
                               <div className="flex gap-2">

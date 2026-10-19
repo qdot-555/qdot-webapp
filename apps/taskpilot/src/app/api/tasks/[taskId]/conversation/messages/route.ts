@@ -19,16 +19,10 @@ import {
 } from "@/lib/conversation/server";
 import { getDelegationWorkspaceSegmentForTask } from "@/lib/delegation-task-access";
 import { indexAttachmentsAfterCommit } from "@/lib/files/index-writer";
-import {
-  mentionPreview,
-  notifyNewMentions,
-  resolveAndValidateMentions,
-  syncMentions,
-} from "@/lib/mentions/server";
+import { mentionPreview, notifyNewMentions, syncMentions, type ResolvedMention } from "@/lib/mentions/server";
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 import { loadAssigneeUserIdsForTask } from "@/lib/tasks/assignees";
-import { canUserViewTask } from "@/lib/tasks/visibility";
 import {
   resolveAttachmentForCommit,
   type ClientAttachmentInput,
@@ -36,9 +30,12 @@ import {
 } from "@/lib/storage/commit";
 import type { StorageScope } from "@/lib/storage/types";
 import {
-  isConversationMessageVisible,
-  resolveConversationBoundaryContext,
-} from "@/lib/conversation/boundaries";
+  canRecipientRead,
+  loadMentionCandidates,
+  resolveConversationAudience,
+  resolveMentionsAgainstCandidates,
+} from "@/lib/conversation/audience";
+import { canPostWithAudience } from "@/lib/conversation/audience-policy";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -79,12 +76,10 @@ export async function GET(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
     }
 
-    const viewerContext = await resolveConversationBoundaryContext(db, {
-      taskId,
-      callerUserId: user.id,
-      orgId: access.task.orgId ?? null,
-      workspaceRole: access.workspace?.role ?? null,
-    });
+    const audience = access.task.orgId ? await resolveConversationAudience(db, taskId, user.id) : undefined;
+    if (audience === null) {
+      return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
+    }
 
     const { searchParams } = req.nextUrl;
     const limitRaw = searchParams.get("limit");
@@ -93,13 +88,13 @@ export async function GET(req: NextRequest, context: RouteContext) {
       before: searchParams.get("before"),
       after: searchParams.get("after"),
       updatedSince: searchParams.get("updatedSince"),
-      viewerContext,
+      audience,
     });
 
     return NextResponse.json({
       ok: true,
       ...result,
-      audienceOptions: viewerContext?.audienceOptions ?? [],
+      audienceOptions: audience?.audienceOptions ?? [],
     });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
@@ -123,12 +118,11 @@ export async function POST(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
-    const viewerContext = await resolveConversationBoundaryContext(db, {
-      taskId,
-      callerUserId: user.id,
-      orgId: access.task.orgId ?? null,
-      workspaceRole: access.workspace?.role ?? null,
-    });
+    const audience = access.task.orgId ? await resolveConversationAudience(db, taskId, user.id) : undefined;
+    if (audience === null) {
+      return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
+    }
+    const sender = audience?.viewer ?? null;
 
     if (parsed.targetAudience === "direct" && !parsed.targetUserId) {
       return NextResponse.json(
@@ -136,14 +130,23 @@ export async function POST(req: NextRequest, context: RouteContext) {
         { status: 400 }
       );
     }
-
-    if (parsed.targetUserId) {
-      if (viewerContext && !viewerContext.allowedAuthorUserIds.has(parsed.targetUserId)) {
-        return NextResponse.json(
-          { ok: false, error: "targetUserId is not an allowed recipient in this conversation" },
-          { status: 400 }
-        );
-      }
+    // Only the audiences the sender is offered; a direct recipient must be able to read it.
+    if (sender && !canPostWithAudience(sender, parsed.targetAudience, Boolean(parsed.targetUserId))) {
+      return NextResponse.json({ ok: false, error: "This audience is not available to you" }, { status: 400 });
+    }
+    if (
+      sender &&
+      parsed.targetUserId &&
+      (parsed.targetUserId === user.id ||
+        !(await canRecipientRead(db, taskId, sender, parsed.targetUserId, {
+          targetAudience: "direct",
+          targetUserId: parsed.targetUserId,
+        })))
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "targetUserId is not an allowed recipient in this conversation" },
+        { status: 400 }
+      );
     }
 
     const idempotencyKey = req.headers.get("Idempotency-Key")?.trim() || null;
@@ -202,14 +205,19 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
     const assigneeIds = await loadAssigneeUserIdsForTask(db, taskId);
     const orgId = access.task.orgId;
-    const resolvedMentions = orgId
-      ? await resolveAndValidateMentions(body, {
-          orgId,
-          workspaceId: access.task.workspaceId ?? null,
-          createdByUserId: user.id,
-          taskId,
-        })
-      : [];
+    // Mentions must be people who will read this message; a mention never widens the audience.
+    let resolvedMentions: ResolvedMention[] = [];
+    if (orgId && sender) {
+      const candidates = await loadMentionCandidates(db, taskId, sender, {
+        kind: "conversation",
+        audience: parsed.targetUserId ? "direct" : parsed.targetAudience,
+      });
+      const checked = resolveMentionsAgainstCandidates(body, candidates);
+      if (!checked.ok) {
+        return NextResponse.json({ ok: false, error: checked.error }, { status: 400 });
+      }
+      resolvedMentions = checked.resolved;
+    }
 
     const { insertedId, newMentionKeys, attachmentIds } = await db.transaction(async (tx) => {
       const [inserted] = await tx
@@ -286,34 +294,14 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
     const created = await getMessageById(taskId, insertedId);
 
-    const isRecipientAllowed = (recipientId: string) => {
-      if (!viewerContext) return true;
-      return isConversationMessageVisible({
-        viewerUserId: recipientId,
-        viewerIsCustomer: viewerContext.customerUserIds.includes(recipientId),
-        viewerIsCollaborator: !viewerContext.regularOrgMemberIds.has(recipientId),
-        viewerIsSubCollaborator: Boolean(
-          viewerContext.inviterMap.get(recipientId) &&
-            !viewerContext.regularOrgMemberIds.has(viewerContext.inviterMap.get(recipientId)!)
-        ),
-        viewerDelegatorUserId: viewerContext.inviterMap.get(recipientId) ?? null,
-        regularOrgMemberIds: viewerContext.regularOrgMemberIds,
-        customerUserIds: viewerContext.customerUserIds,
-        inviterMap: viewerContext.inviterMap,
-        message: {
-          authorUserId: user.id,
-          targetAudience: parsed.targetAudience ?? "all",
-          targetUserId: parsed.targetUserId ?? null,
-        },
-      });
-    };
-
-    // Only people who can still open the task: an assignment row left under a revoked
-    // delegation is not a reason to send them the task's conversation.
+    const messageAudience = { targetAudience: parsed.targetAudience ?? "all", targetUserId: parsed.targetUserId ?? null };
+    // Only people who can open the task now and read this message (its audience, their seat).
+    const canRead = (id: string) =>
+      sender ? canRecipientRead(db, taskId, sender, id, messageAudience) : Promise.resolve(true);
     const assigneeIdsToNotify: string[] = [];
     for (const id of assigneeIds) {
-      if (id === user.id || !isRecipientAllowed(id)) continue;
-      if (await canUserViewTask(db, { taskId, userId: id })) assigneeIdsToNotify.push(id);
+      if (id === user.id) continue;
+      if (await canRead(id)) assigneeIdsToNotify.push(id);
     }
     if (assigneeIdsToNotify.length > 0) {
       const title = taskMeta?.title ?? "Task";
@@ -339,9 +327,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
     if (newMentionKeys.size > 0) {
       await notifyNewMentions({
-        resolved: resolvedMentions.filter(
-          (m) => !m.recipientUserId || isRecipientAllowed(m.recipientUserId)
-        ),
+        resolved: resolvedMentions,
         newKeys: newMentionKeys,
         sourceType: "conversation_message",
         taskId,

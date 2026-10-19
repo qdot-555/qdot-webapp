@@ -3,6 +3,7 @@
  */
 
 import { db } from "@/data/store";
+import { ownerStaffVisibleMessageIds } from "@/lib/conversation/audience";
 import {
   boards,
   fileExplorerEntries,
@@ -237,10 +238,13 @@ export async function indexAttachmentsAfterCommit(input: {
       );
     }
   } else if (input.kind === "conversation") {
-    const rows = await db
+    const all = await db
       .select()
       .from(taskConversationAttachment)
       .where(inArray(taskConversationAttachment.id, input.attachmentIds));
+    // Only files of messages the owner's staff may read belong in its explorer.
+    const ownerVisible = await ownerStaffVisibleMessageIds(db, input.taskId, all.map((r) => r.messageId));
+    const rows = all.filter((r) => ownerVisible.has(r.messageId));
     for (const row of rows) {
       await upsertExplorerEntriesForAttachment(
         {
@@ -457,7 +461,8 @@ export async function syncExplorerForTaskCustomers(
     .select({ id: taskConversationMessages.id })
     .from(taskConversationMessages)
     .where(eq(taskConversationMessages.taskId, taskId));
-  const convIds = convMsgs.map((m) => m.id);
+  const ownerVisibleConv = await ownerStaffVisibleMessageIds(db, taskId, convMsgs.map((m) => m.id));
+  const convIds = convMsgs.map((m) => m.id).filter((id) => ownerVisibleConv.has(id));
   if (convIds.length > 0) {
     const atts = await db
       .select()

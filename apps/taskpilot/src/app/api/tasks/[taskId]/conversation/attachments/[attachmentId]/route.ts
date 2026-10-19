@@ -7,6 +7,7 @@ import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { canUserViewTask } from "@/lib/tasks/visibility";
 import { resolveReadAdapter } from "@/lib/storage/resolver";
+import { canUserReadMessage } from "@/lib/conversation/audience";
 import type { StoredObjectRef } from "@/lib/storage/types";
 
 const Params = z.object({
@@ -20,6 +21,7 @@ async function loadAttachmentRow(taskId: string, attachmentId: string) {
   const [row] = await db
     .select({
       id: taskConversationAttachment.id,
+      messageId: taskConversationAttachment.messageId,
       storagePath: taskConversationAttachment.storagePath,
       storageProvider: taskConversationAttachment.storageProvider,
       storageConnectionId: taskConversationAttachment.storageConnectionId,
@@ -81,7 +83,11 @@ export async function GET(req: NextRequest, context: RouteContext) {
     }
 
     const row = await loadAttachmentRow(taskId, attachmentId);
-    if (!row) {
+    // An attachment has its message's audience: a guessed id of a hidden message is "not found".
+    if (
+      !row ||
+      !(await canUserReadMessage(db, { taskId, userId: user.id, messageId: row.messageId, taskOrgId: access.task.orgId ?? null }))
+    ) {
       return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     }
 
@@ -147,7 +153,11 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     }
 
     const row = await loadAttachmentRow(taskId, attachmentId);
-    if (!row) {
+    // An attachment has its message's audience: a guessed id of a hidden message is "not found".
+    if (
+      !row ||
+      !(await canUserReadMessage(db, { taskId, userId: user.id, messageId: row.messageId, taskOrgId: access.task.orgId ?? null }))
+    ) {
       return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     }
 
