@@ -277,7 +277,7 @@ export function ProjectedBoardClient({ boardId, title, workspaceName = "Workspac
       ) : null}
 
       {/* Same columns and cards as the owner's board, read-only at board level. */}
-      <DndContext sensors={sensors} collisionDetection={closestCorners} onDragEnd={onDragEnd}>
+      <DndContext id={`projected-dnd-${boardId}`} sensors={sensors} collisionDetection={closestCorners} onDragEnd={onDragEnd}>
         <div className="flex min-h-0 flex-1 gap-4 overflow-x-auto p-4 sm:gap-5 sm:p-6">
           {columns.map((c) => (
             <div key={c.id} className="flex h-full min-h-0" data-testid="projected-column" data-column-name={c.name}>

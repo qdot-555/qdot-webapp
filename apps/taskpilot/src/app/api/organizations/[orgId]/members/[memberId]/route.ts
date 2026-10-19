@@ -233,15 +233,17 @@ export async function DELETE(
     const orgTaskIds = Array.from(new Set(orgAssigneeTasks.map((t) => t.taskId)));
 
     await db.transaction(async (tx) => {
-      // 1. Remove from task assignments strictly within this org's tasks
-      if (orgTaskIds.length > 0) {
-        await tx.delete(taskAssignees).where(
-          and(
-            inArray(taskAssignees.taskId, orgTaskIds),
-            inArray(taskAssignees.userId, userIdsToRemoveFromOrg)
-          )
-        );
-      }
+      // 1. Remove their task assignments made by this org: on its own tasks, and the internal
+      //    assignments it made on tasks delegated to it (otherwise a removed person would stay
+      //    listed as this org's assignee on another org's task).
+      await tx.delete(taskAssignees).where(
+        and(
+          inArray(taskAssignees.userId, userIdsToRemoveFromOrg),
+          orgTaskIds.length > 0
+            ? or(inArray(taskAssignees.taskId, orgTaskIds), eq(taskAssignees.sourceOrgId, orgId))
+            : eq(taskAssignees.sourceOrgId, orgId)
+        )
+      );
 
       // 2. Remove memberships
       if (membershipIdsToDelete.size > 0) {

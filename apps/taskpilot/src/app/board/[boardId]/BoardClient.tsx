@@ -1507,6 +1507,8 @@ export default function BoardClient({
 
       {/* Columns */}
       <DndContext
+        // A stable id keeps dnd-kit's aria-describedby the same on server and client (no hydration mismatch).
+        id={`board-dnd-${boardId}`}
         sensors={sensors}
         collisionDetection={closestCorners}
         onDragStart={(e) => {

@@ -468,12 +468,15 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
     }
 
     await db.transaction(async (tx) => {
-      // 1. Remove from task assignments strictly within affectedOrgIds' tasks
-      if (orgTaskIds.length > 0 && userIdsToRemoveFromOrg.length > 0) {
+      // 1. Remove their task assignments made by these orgs: on their own tasks, and the
+      //    internal assignments they made on tasks delegated to them.
+      if (userIdsToRemoveFromOrg.length > 0) {
         await tx.delete(taskAssignees).where(
           and(
-            inArray(taskAssignees.taskId, orgTaskIds),
-            inArray(taskAssignees.userId, userIdsToRemoveFromOrg)
+            inArray(taskAssignees.userId, userIdsToRemoveFromOrg),
+            orgTaskIds.length > 0
+              ? or(inArray(taskAssignees.taskId, orgTaskIds), inArray(taskAssignees.sourceOrgId, affectedOrgIds))
+              : inArray(taskAssignees.sourceOrgId, affectedOrgIds)
           )
         );
       }

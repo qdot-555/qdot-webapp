@@ -1,5 +1,6 @@
 import { db } from "@/data/store";
 import { sql } from "drizzle-orm";
+import { ownOrgAssigneeSql } from "@/lib/tasks/own-assignee-sql";
 import { formatBucketLabel, intervalSqlForGranularity, resolveReportRange } from "@/lib/reports/utils";
 import type { ProductivityReportData, ReportCommonFilters } from "@/lib/reports/types";
 
@@ -15,7 +16,7 @@ export async function fetchProductivityReport(params: {
   const intervalSql = intervalSqlForGranularity(filters.granularity);
 
   const assigneeExistsFilter = filters.assigneeUserId
-    ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)`
+    ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ${ownOrgAssigneeSql} AND ta.user_id = ${filters.assigneeUserId}::uuid)`
     : sql``;
   const assigneeJoinFilter = filters.assigneeUserId
     ? sql`AND ta.user_id = ${filters.assigneeUserId}::uuid`
@@ -85,7 +86,7 @@ export async function fetchProductivityReport(params: {
       FROM tasks t
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces ws ON ws.id = b.workspace_id
-      INNER JOIN task_assignees ta ON ta.task_id = t.id
+      INNER JOIN task_assignees ta ON ta.task_id = t.id AND ${ownOrgAssigneeSql}
       LEFT JOIN profiles p ON p.user_id = ta.user_id
       WHERE ws.org_id = ${orgId}::uuid
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
