@@ -16,12 +16,15 @@ import { isLikelyHtml } from "@/lib/richtext/serialize";
 import { parseMentionsFromHtml } from "@/lib/mentions/html";
 import { uniqueMentions } from "@/lib/mentions/token";
 import type { ResolvedMention } from "@/lib/mentions/server";
+import { loadMessageAttributions } from "./attribution";
 import {
   audienceOptionsForSeat,
   authorSeatFromViewer,
   isMessageVisibleTo,
   normalizeAudience,
   seatAllows,
+  seatFromAttribution,
+  type StoredAttribution,
   type AudienceOption,
   type AuthorSeat,
   type PolicyMessage,
@@ -71,7 +74,14 @@ export async function resolveViewerSeat(db: DbExecutor, taskId: string, userId: 
           .limit(1);
         assignedOrManager = Boolean(row);
       }
-      return { kind: "delegate", userId, orgId: rel.callerOrgId, parentOrgId: edge.delegatedByOrgId, assignedOrManager };
+      return {
+        kind: "delegate",
+        userId,
+        orgId: rel.callerOrgId,
+        parentOrgId: edge.delegatedByOrgId,
+        assignedOrManager,
+        delegationId: rel.delegationId,
+      };
     }
     return null;
   }
@@ -157,6 +167,67 @@ export async function loadAuthorSeats(
   return out;
 }
 
+/**
+ * Everything needed to place the authors of some tasks' messages: the seat recorded on each
+ * attributed message (migration 0073), and for legacy messages the inferred, dated seats.
+ */
+export type SeatBook = {
+  ownerOrgByTask: Map<string, string>;
+  edgesById: Map<string, { id: string; taskId: string; delegatedToOrgId: string; delegatedByOrgId: string }>;
+  inferred: Map<string, Map<string, AuthorSeat[]>>;
+  attributions: Map<string, StoredAttribution>;
+};
+
+export async function loadSeatBook(
+  db: DbExecutor,
+  args: { taskIds: string[]; authorIds: string[]; messageIds?: string[] }
+): Promise<SeatBook> {
+  const taskIds = [...new Set(args.taskIds)];
+  const [taskRows, edges, inferred, attributions] = await Promise.all([
+    taskIds.length ? db.select({ id: tasks.id, orgId: tasks.orgId }).from(tasks).where(inArray(tasks.id, taskIds)) : [],
+    taskIds.length
+      ? db
+          .select({
+            id: taskDelegations.id,
+            taskId: taskDelegations.taskId,
+            delegatedToOrgId: taskDelegations.delegatedToOrgId,
+            delegatedByOrgId: taskDelegations.delegatedByOrgId,
+          })
+          .from(taskDelegations)
+          .where(inArray(taskDelegations.taskId, taskIds))
+      : [],
+    loadAuthorSeats(db, taskIds, [...new Set(args.authorIds)]),
+    loadMessageAttributions(db, { taskIds, messageIds: args.messageIds }),
+  ]);
+  return {
+    ownerOrgByTask: new Map(taskRows.filter((t) => t.orgId).map((t) => [t.id, t.orgId!])),
+    edgesById: new Map(edges.map((e) => [e.id, e])),
+    inferred,
+    attributions,
+  };
+}
+
+/**
+ * The author seats a message is judged by. An attributed message has exactly the recorded seat
+ * (or none, if the record does not fit the task: fail closed); a legacy message has the
+ * inferred seats, filtered by date in isMessageVisibleTo.
+ */
+export function seatsForMessage(book: SeatBook, taskId: string, message: { id?: string; authorUserId: string }): AuthorSeat[] {
+  const attribution = message.id ? book.attributions.get(message.id) : undefined;
+  if (attribution) {
+    const ownerOrgId = book.ownerOrgByTask.get(taskId);
+    if (!ownerOrgId) return [];
+    const edge = attribution.authorDelegationId ? book.edgesById.get(attribution.authorDelegationId) : null;
+    const seat = seatFromAttribution(attribution, {
+      ownerOrgId,
+      authorUserId: message.authorUserId,
+      edge: edge && edge.taskId === taskId ? edge : null,
+    });
+    return seat ? [seat] : [];
+  }
+  return book.inferred.get(taskId)?.get(message.authorUserId) ?? [];
+}
+
 /** A viewer's resolved conversation policy on one task. */
 export type ConversationAudienceContext = {
   taskId: string;
@@ -178,14 +249,14 @@ export async function resolveConversationAudience(
     .from(taskConversationMessages)
     .where(eq(taskConversationMessages.taskId, taskId))
     .groupBy(taskConversationMessages.authorUserId);
-  const seats = await loadAuthorSeats(db, [taskId], authorRows.map((r) => r.authorUserId));
-  const seatsByAuthor = seats.get(taskId) ?? new Map<string, AuthorSeat[]>();
+  const book = await loadSeatBook(db, { taskIds: [taskId], authorIds: authorRows.map((r) => r.authorUserId) });
+  const seatsByAuthor = book.inferred.get(taskId) ?? new Map<string, AuthorSeat[]>();
   return {
     taskId,
     viewer,
     audienceOptions: audienceOptionsForSeat(viewer),
     seatsByAuthor,
-    isVisible: (message) => isMessageVisibleTo(viewer, message, seatsByAuthor.get(message.authorUserId) ?? []),
+    isVisible: (message) => isMessageVisibleTo(viewer, message, seatsForMessage(book, taskId, message)),
   };
 }
 
@@ -340,6 +411,7 @@ export async function countVisibleConversationMessages(
   if (args.taskIds.length === 0) return counts;
   const rows = await db
     .select({
+      id: taskConversationMessages.id,
       taskId: taskConversationMessages.taskId,
       authorUserId: taskConversationMessages.authorUserId,
       targetAudience: taskConversationMessages.targetAudience,
@@ -370,10 +442,10 @@ export async function countVisibleConversationMessages(
       viewers.set(t.id, await resolveViewerSeat(db, t.id, args.userId));
     }
   }
-  const seats = await loadAuthorSeats(db, taskIds, [...new Set(rows.map((r) => r.authorUserId))]);
+  const book = await loadSeatBook(db, { taskIds, authorIds: rows.map((r) => r.authorUserId) });
   for (const r of rows) {
     const viewer = viewers.get(r.taskId);
-    const ok = viewer === undefined ? true : viewer !== null && isMessageVisibleTo(viewer, r, seats.get(r.taskId)?.get(r.authorUserId) ?? []);
+    const ok = viewer === undefined ? true : viewer !== null && isMessageVisibleTo(viewer, r, seatsForMessage(book, r.taskId, r));
     if (ok) counts.set(r.taskId, (counts.get(r.taskId) ?? 0) + 1);
   }
   return counts;
@@ -400,11 +472,11 @@ export async function ownerStaffVisibleMessageIds(db: DbExecutor, taskId: string
         : eq(taskConversationMessages.taskId, taskId)
     );
   if (!task?.orgId) return new Set(rows.map((r) => r.id)); // no org: no tree, no tenants to separate
-  const seats = (await loadAuthorSeats(db, [taskId], [...new Set(rows.map((r) => r.authorUserId))])).get(taskId);
+  const book = await loadSeatBook(db, { taskIds: [taskId], authorIds: rows.map((r) => r.authorUserId), messageIds: rows.map((r) => r.id) });
   // A staff seat that is not any author: the message is judged by its audience, not by authorship.
   const staff: ViewerSeat = { kind: "owner", userId: "00000000-0000-0000-0000-000000000000", orgId: task.orgId };
   return new Set(
-    rows.filter((r) => !r.targetUserId && isMessageVisibleTo(staff, r, seats?.get(r.authorUserId) ?? [])).map((r) => r.id)
+    rows.filter((r) => !r.targetUserId && isMessageVisibleTo(staff, r, seatsForMessage(book, taskId, r))).map((r) => r.id)
   );
 }
 
@@ -430,6 +502,6 @@ export async function canUserReadMessage(
   if (!args.taskOrgId) return true; // tasks without an organization have no tenants to separate
   const viewer = await resolveViewerSeat(db, args.taskId, args.userId);
   if (!viewer) return false;
-  const seats = (await loadAuthorSeats(db, [args.taskId], [row.authorUserId])).get(args.taskId)?.get(row.authorUserId) ?? [];
-  return isMessageVisibleTo(viewer, row, seats);
+  const book = await loadSeatBook(db, { taskIds: [args.taskId], authorIds: [row.authorUserId], messageIds: [args.messageId] });
+  return isMessageVisibleTo(viewer, row, seatsForMessage(book, args.taskId, { id: args.messageId, authorUserId: row.authorUserId }));
 }

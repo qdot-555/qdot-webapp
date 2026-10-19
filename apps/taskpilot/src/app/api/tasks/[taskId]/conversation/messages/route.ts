@@ -35,7 +35,8 @@ import {
   resolveConversationAudience,
   resolveMentionsAgainstCandidates,
 } from "@/lib/conversation/audience";
-import { canPostWithAudience } from "@/lib/conversation/audience-policy";
+import { attributionForSeat, canPostWithAudience } from "@/lib/conversation/audience-policy";
+import { recordMessageAttribution } from "@/lib/conversation/attribution";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -231,6 +232,9 @@ export async function POST(req: NextRequest, context: RouteContext) {
           idempotencyKey,
         })
         .returning({ id: taskConversationMessages.id });
+
+      // The author's position now, resolved on the server (never from the request); write-once.
+      await recordMessageAttribution(tx, inserted.id, sender ? attributionForSeat(sender) : null);
 
       await insertConversationHistory(tx, {
         taskId,

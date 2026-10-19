@@ -351,8 +351,10 @@ describe("paging over hidden messages", () => {
     const seen: string[] = [];
     let before: string | null = null;
     for (let page = 0; page < 20; page++) {
-      const url = `http://x/api?limit=20${before ? `&before=${encodeURIComponent(before)}` : ""}`;
-      const json = await ((await GET(req(undefined, url), { params: Promise.resolve({ taskId: t }) })) as Response).json();
+      const url: string = `http://x/api?limit=20${before ? `&before=${encodeURIComponent(before)}` : ""}`;
+      const json: { messages: Array<{ id: string }>; hasMoreBefore: boolean; nextBefore: string | null } = await (
+        (await GET(req(undefined, url), { params: Promise.resolve({ taskId: t }) })) as Response
+      ).json();
       const ids = (json.messages as Array<{ id: string }>).map((m) => m.id);
       if (json.hasMoreBefore) expect(ids.length).toBe(20);
       seen.unshift(...ids);

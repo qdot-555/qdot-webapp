@@ -42,6 +42,8 @@ export type ViewerSeat =
       parentOrgId: string;
       /** Assigned to the task in its own org, or an owner/admin of it. */
       assignedOrManager: boolean;
+      /** The live delegation edge the viewer's org holds (recorded as authorship when they write). */
+      delegationId?: string;
     }
   | { kind: "customer"; userId: string; ownerOrgId: string };
 
@@ -54,6 +56,7 @@ export type AuthorSeat = (
 ) & { from?: Date | null; until?: Date | null };
 
 export type PolicyMessage = {
+  id?: string;
   authorUserId: string;
   targetAudience?: string | null;
   targetUserId?: string | null;
@@ -203,5 +206,65 @@ export function authorSeatFromViewer(viewer: ViewerSeat): AuthorSeat {
       return { kind: "delegate", orgId: viewer.orgId, parentOrgId: viewer.parentOrgId };
     case "customer":
       return { kind: "customer", ownerOrgId: viewer.ownerOrgId };
+  }
+}
+
+/**
+ * The position stored on a message when it was written (migration 0073). All null on legacy
+ * messages, which are judged by the inferred seats instead.
+ */
+export type StoredAttribution = {
+  authorOrgId: string | null;
+  authorSeat: string | null;
+  authorDelegationId: string | null;
+};
+
+/** What to record for a message the viewer writes now; null when the seat cannot be recorded. */
+export function attributionForSeat(viewer: ViewerSeat): StoredAttribution | null {
+  switch (viewer.kind) {
+    case "owner":
+      return { authorOrgId: viewer.orgId, authorSeat: "owner", authorDelegationId: null };
+    case "legacy":
+      return { authorOrgId: viewer.orgId, authorSeat: "legacy", authorDelegationId: null };
+    case "delegate":
+      return viewer.delegationId ? { authorOrgId: viewer.orgId, authorSeat: "delegate", authorDelegationId: viewer.delegationId } : null;
+    case "customer":
+      return { authorOrgId: viewer.ownerOrgId, authorSeat: "customer", authorDelegationId: null };
+  }
+}
+
+/**
+ * The author's one seat from a stored attribution, checked against the task as it is recorded:
+ * - `undefined`: no attribution (legacy message) — use the inferred seats;
+ * - `null`: an attribution that does not fit the task (wrong owner org, missing or mismatched
+ *   edge) — fail closed, the message is shown to its author only.
+ * The edge is the one written down, whatever happened to it since (revoked, replaced): it says
+ * only who the author was then. Whether a viewer may open the task at all is decided elsewhere,
+ * from the live tree, so an attribution never grants access.
+ */
+export function seatFromAttribution(
+  attribution: StoredAttribution | null | undefined,
+  task: {
+    ownerOrgId: string;
+    authorUserId: string;
+    edge?: { id: string; delegatedToOrgId: string; delegatedByOrgId: string } | null;
+  }
+): AuthorSeat | null | undefined {
+  if (!attribution?.authorSeat) return undefined;
+  const { authorOrgId, authorSeat, authorDelegationId } = attribution;
+  switch (authorSeat) {
+    case "owner":
+      return authorOrgId === task.ownerOrgId && !authorDelegationId ? { kind: "owner", orgId: authorOrgId } : null;
+    case "legacy":
+      return authorOrgId === task.ownerOrgId && !authorDelegationId ? { kind: "legacy", orgId: authorOrgId, userId: task.authorUserId } : null;
+    case "customer":
+      return authorOrgId === task.ownerOrgId && !authorDelegationId ? { kind: "customer", ownerOrgId: authorOrgId } : null;
+    case "delegate": {
+      const edge = task.edge;
+      if (!authorOrgId || !edge || edge.id !== authorDelegationId || edge.delegatedToOrgId !== authorOrgId) return null;
+      return { kind: "delegate", orgId: authorOrgId, parentOrgId: edge.delegatedByOrgId };
+    }
+    default:
+      return null;
   }
 }
