@@ -6,7 +6,7 @@ import { memberships, organizations, orgDelegationLinks, profiles } from "@/db/s
 import { getServerUser } from "@/lib/auth";
 import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/roles";
 import { createNotifications } from "@/lib/notifications/create";
-import { revokePartnerLink } from "@/lib/tasks/delegation-service";
+import { approvePartnerLink, revokePartnerLink } from "@/lib/tasks/delegation-service";
 import { logAuditEvent } from "@/lib/audit/log";
 
 type RouteContext = {
@@ -99,15 +99,15 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       );
     }
 
-    const [updated] = await db
-      .update(orgDelegationLinks)
-      .set({
-        status: "approved",
-        approvedByUserId: user.id,
-        approvedAt: new Date(),
-      })
-      .where(eq(orgDelegationLinks.id, linkId))
-      .returning();
+    // Approving also accepts the task delegations sent together with this request.
+    const approval = await approvePartnerLink(db, { linkId, actorUserId: user.id });
+    if (!approval.ok) {
+      return NextResponse.json(
+        { ok: false, error: approval.code === "NOT_AUTHORIZED" ? "Not authorized" : "Link not found" },
+        { status: approval.code === "NOT_AUTHORIZED" ? 403 : 404 }
+      );
+    }
+    const updated = approval.link;
 
     // Notify requester in source organization
     const sourceAdmins = await db
@@ -154,7 +154,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       console.warn("Could not create approval notification:", notifErr);
     }
 
-    return NextResponse.json({ ok: true, link: updated });
+    return NextResponse.json({ ok: true, link: updated, acceptedDelegationCount: approval.acceptedDelegationIds.length });
   } else {
     // Revocation (or rejecting a pending request): owner/admin of either organization.
     // Atomically revokes the delegations between the two organizations and their subtrees.

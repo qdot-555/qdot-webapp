@@ -3,6 +3,8 @@ import { z } from "zod";
 import { and, eq, or, inArray, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
 import { memberships, organizations, orgDelegationLinks, profiles, taskDelegations, tasks, invitations } from "@/db/schema";
+import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { recordInvitationTask } from "@/lib/invitations/task-invitation";
 import { getServerUser } from "@/lib/auth";
 import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/roles";
 import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
@@ -19,6 +21,8 @@ const CreateLinkSchema = z.object({
   email: z.string().email().optional(),
   contactUserId: z.string().uuid().optional().nullable(),
   notes: z.string().max(500).optional().nullable(),
+  // Invited from this task: it travels with the invitation (validated below, never trusted).
+  taskId: z.string().uuid().optional().nullable(),
 }).refine((data) => Boolean(data.targetOrgId || data.email), {
   message: "Either targetOrgId or email is required",
 });
@@ -254,7 +258,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: false, error: parsed.error.issues[0]?.message || "Invalid input" }, { status: 400 });
   }
 
-  const { targetOrgId: explicitTargetOrgId, email: rawEmail, contactUserId } = parsed.data;
+  const { targetOrgId: explicitTargetOrgId, email: rawEmail, contactUserId, taskId: fromTaskId } = parsed.data;
 
   const [callerOrg] = await db
     .select({ id: organizations.id, name: organizations.name })
@@ -332,6 +336,10 @@ export async function POST(req: NextRequest, context: RouteContext) {
         })
         .returning();
 
+      // From a task the caller's organization may delegate: the task travels with the invitation.
+      const travellingTask = fromTaskId ? await delegableTaskFor(fromTaskId, orgId, user.id) : null;
+      const taskRecorded = travellingTask ? await recordInvitationTask(db, invitation.id, travellingTask) : false;
+
       // Send email
       sendInvitationEmail({
         recipientEmail: targetEmail,
@@ -367,6 +375,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
         ok: true,
         message: `Collaboration invitation sent to ${targetEmail}`,
         isEmailInvitation: true,
+        taskRecorded,
         invitation: {
           id: invitation.id,
           email: invitation.email,
@@ -432,7 +441,12 @@ export async function POST(req: NextRequest, context: RouteContext) {
         .returning();
       linkRecord = reopened;
     } else {
-      return NextResponse.json({ ok: true, link: existing, message: "Link already exists" });
+      return NextResponse.json({
+        ok: true,
+        link: existing,
+        message: "Link already exists",
+        targetOrg: { id: targetOrg.id, name: targetOrg.name },
+      });
     }
   } else {
     const [inserted] = await db
@@ -495,4 +509,31 @@ export async function POST(req: NextRequest, context: RouteContext) {
     link: linkRecord,
     targetOrg: { id: targetOrg.id, name: targetOrg.name },
   });
+}
+
+/**
+ * The task (and the edge it re-delegates from) the caller's organization may delegate: its owner,
+ * or an organization the task is actively delegated to. Null otherwise.
+ */
+async function delegableTaskFor(
+  taskId: string,
+  orgId: string,
+  userId: string
+): Promise<{ taskId: string; parentDelegationId: string | null } | null> {
+  const ctx = await getTaskRelationshipContext(db, taskId, userId);
+  if (!ctx?.canViewTask || ctx.callerOrgId !== orgId) return null;
+  if (ctx.relationship === "OWNER") return { taskId, parentDelegationId: null };
+  if (ctx.relationship !== "DIRECT_DELEGATE" && ctx.relationship !== "DOWNSTREAM_DELEGATE") return null;
+  const [edge] = await db
+    .select({ id: taskDelegations.id })
+    .from(taskDelegations)
+    .where(
+      and(
+        eq(taskDelegations.taskId, taskId),
+        eq(taskDelegations.delegatedToOrgId, orgId),
+        eq(taskDelegations.status, "active")
+      )
+    )
+    .limit(1);
+  return edge ? { taskId, parentDelegationId: edge.id } : null;
 }

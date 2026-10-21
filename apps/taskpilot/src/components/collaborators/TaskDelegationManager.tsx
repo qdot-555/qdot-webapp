@@ -9,6 +9,8 @@ import {
   Check,
   RefreshCw,
   AlertTriangle,
+  Mail,
+  Clock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +30,9 @@ import type {
   DelegationRelationshipContext,
 } from "@/components/board/board-types";
 
+/** An email invitation sent from this task to someone without an organization yet. */
+type PendingTaskInvitation = { id: string; email: string; createdAt: string; expiresAt: string | null };
+
 interface TaskDelegationManagerProps {
   taskId: string;
   readOnly?: boolean;
@@ -43,6 +48,7 @@ export function TaskDelegationManager({
 }: TaskDelegationManagerProps) {
   const [loading, setLoading] = useState(true);
   const [delegations, setDelegations] = useState<TaskDelegationDTO[]>([]);
+  const [pendingInvitations, setPendingInvitations] = useState<PendingTaskInvitation[]>([]);
   const [meta, setMeta] = useState<DelegationRelationshipContext | null>(null);
 
   // Dialog States
@@ -55,6 +61,7 @@ export function TaskDelegationManager({
   // Revoke Dialog State
   const [revokeTarget, setRevokeTarget] = useState<TaskDelegationDTO | null>(null);
   const [submittingRevoke, setSubmittingRevoke] = useState(false);
+  const [cancelInvitation, setCancelInvitation] = useState<PendingTaskInvitation | null>(null);
 
   // Fetch privacy-scoped delegations and relationship context
   const loadDelegations = async (signal?: AbortSignal) => {
@@ -69,6 +76,7 @@ export function TaskDelegationManager({
         throw new Error(data.error || "Failed to load delegations");
       }
       setDelegations(data.delegations || []);
+      setPendingInvitations(data.pendingInvitations || []);
       const candidateOrgs = data.candidateOrgs || [];
       setMeta({
         relationship: data.relationship,
@@ -104,14 +112,11 @@ export function TaskDelegationManager({
     ? delegations.find((d) => d.delegatedToOrgId === callerOrgId)
     : null;
 
-  // Active outgoing child delegations
-  const activeOutgoing = delegations.filter((d) => {
-    if (d.status !== "active") return false;
-    if (isOwner) {
-      return d.parentDelegationId === null;
-    }
-    return callerOrgId && d.delegatedByOrgId === callerOrgId;
-  });
+  // Outgoing child delegations: active ones, then those still waiting for an answer
+  const isOwnOutgoing = (d: TaskDelegationDTO) =>
+    isOwner ? d.parentDelegationId === null : Boolean(callerOrgId && d.delegatedByOrgId === callerOrgId);
+  const activeOutgoing = delegations.filter((d) => d.status === "active" && isOwnOutgoing(d));
+  const pendingOutgoing = delegations.filter((d) => d.status === "pending" && isOwnOutgoing(d));
 
   // Action: Accept incoming delegation
   const handleAccept = async (delegationId: string) => {
@@ -164,12 +169,34 @@ export function TaskDelegationManager({
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to revoke delegation");
-      toast.success("Collaborator access revoked");
+      toast.success(revokeTarget.status === "pending" ? "Invitation cancelled" : "Collaborator access revoked");
       setRevokeTarget(null);
       await loadDelegations();
       onDelegationChange?.();
     } catch (err: any) {
       toast.error(err.message || "Failed to revoke delegation");
+    } finally {
+      setSubmittingRevoke(false);
+    }
+  };
+
+  // Action: Cancel an email invitation sent from this task
+  const handleConfirmCancelInvitation = async () => {
+    if (!cancelInvitation || !callerOrgId) return;
+    try {
+      setSubmittingRevoke(true);
+      const res = await fetch(`/api/organizations/${callerOrgId}/invitations/${cancelInvitation.id}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to cancel invitation");
+      toast.success("Invitation cancelled");
+      setCancelInvitation(null);
+      await loadDelegations();
+      onDelegationChange?.();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to cancel invitation");
     } finally {
       setSubmittingRevoke(false);
     }
@@ -222,7 +249,7 @@ export function TaskDelegationManager({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ email: cleanEmail }),
+          body: JSON.stringify({ email: cleanEmail, taskId }),
         });
         const linkData = await linkRes.json();
         if (!linkRes.ok || !linkData.ok) {
@@ -242,10 +269,16 @@ export function TaskDelegationManager({
           });
           const delegData = await delegRes.json();
           if (delegRes.ok && delegData.ok) {
-            toast.success(`Delegation sent to ${linkData.targetOrg.name || cleanEmail}. It becomes active when they accept it.`);
+            toast.success(`Invitation sent to ${linkData.targetOrg.name || cleanEmail}. The task becomes active when they accept.`);
           } else {
-            toast.success(`Collaboration invitation sent to ${cleanEmail}`);
+            throw new Error(delegData.error || "Could not delegate the task to this organization");
           }
+        } else if (linkData.isEmailInvitation) {
+          toast.success(
+            linkData.taskRecorded
+              ? `Invitation sent to ${cleanEmail}. The task is shared once they join and accept.`
+              : `Collaboration invitation sent to ${cleanEmail}`
+          );
         } else {
           toast.success(linkData.message || `Collaboration invitation sent to ${cleanEmail}`);
         }
@@ -357,6 +390,58 @@ export function TaskDelegationManager({
             </Badge>
           ))}
 
+          {pendingOutgoing.map((d) => (
+            <Badge
+              key={d.id}
+              variant="secondary"
+              className="h-8 gap-1.5 pl-2.5 pr-1.5 text-xs font-medium bg-amber-500/10 border border-amber-500/30 text-foreground"
+              data-testid="pending-delegation-chip"
+            >
+              <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{d.delegatedToOrgName || "Partner"}</span>
+              <span className="inline-flex items-center gap-1 rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                <Clock className="h-3 w-3" />
+                Invitation pending
+              </span>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => setRevokeTarget(d)}
+                  className="ml-1 rounded-sm p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                  aria-label={`Cancel invitation to ${d.delegatedToOrgName || "partner organization"}`}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </Badge>
+          ))}
+
+          {pendingInvitations.map((inv) => (
+            <Badge
+              key={inv.id}
+              variant="secondary"
+              className="h-8 gap-1.5 pl-2.5 pr-1.5 text-xs font-medium bg-amber-500/10 border border-amber-500/30 text-foreground"
+              data-testid="pending-invitation-chip"
+            >
+              <Mail className="h-3.5 w-3.5 text-muted-foreground" />
+              <span>{inv.email}</span>
+              <span className="inline-flex items-center gap-1 rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                <Clock className="h-3 w-3" />
+                Invitation pending
+              </span>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => setCancelInvitation(inv)}
+                  className="ml-1 rounded-sm p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                  aria-label={`Cancel invitation to ${inv.email}`}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </Badge>
+          ))}
+
           {!readOnly && meta?.canDelegate && (
             <Button
               type="button"
@@ -373,7 +458,11 @@ export function TaskDelegationManager({
             </Button>
           )}
 
-          {!incomingDelegation && activeOutgoing.length === 0 && !meta?.canDelegate && (
+          {!incomingDelegation &&
+            activeOutgoing.length === 0 &&
+            pendingOutgoing.length === 0 &&
+            pendingInvitations.length === 0 &&
+            !meta?.canDelegate && (
             <span className="text-xs text-muted-foreground italic">No external collaborators</span>
           )}
         </div>
@@ -449,7 +538,7 @@ export function TaskDelegationManager({
                   autoFocus
                 />
                 <p className="text-[11px] text-muted-foreground pt-1">
-                  They will receive an invitation to collaborate. Once connected, they will receive scoped access to this task.
+                  They will receive one invitation for the partnership and this task. The task is shared with them when they accept.
                 </p>
               </div>
             )}
@@ -488,11 +577,21 @@ export function TaskDelegationManager({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangle className="h-5 w-5" />
-              Remove Collaborator
+              {revokeTarget?.status === "pending" ? "Cancel Invitation" : "Remove Collaborator"}
             </DialogTitle>
             <DialogDescription>
-              Are you sure you want to revoke access to this task for{" "}
-              <strong>{revokeTarget?.delegatedToOrgName || "this collaborator"}</strong>?
+              {revokeTarget?.status === "pending" ? (
+                <>
+                  Cancel the invitation to{" "}
+                  <strong>{revokeTarget?.delegatedToOrgName || "this organization"}</strong>? They will no
+                  longer be able to accept this task.
+                </>
+              ) : (
+                <>
+                  Are you sure you want to revoke access to this task for{" "}
+                  <strong>{revokeTarget?.delegatedToOrgName || "this collaborator"}</strong>?
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
 
@@ -503,7 +602,7 @@ export function TaskDelegationManager({
               onClick={() => setRevokeTarget(null)}
               disabled={submittingRevoke}
             >
-              Cancel
+              {revokeTarget?.status === "pending" ? "Keep" : "Cancel"}
             </Button>
             <Button
               variant="destructive"
@@ -511,7 +610,35 @@ export function TaskDelegationManager({
               onClick={handleConfirmRevoke}
               disabled={submittingRevoke}
             >
-              {submittingRevoke ? "Removing..." : "Revoke Access"}
+              {submittingRevoke
+                ? "Removing..."
+                : revokeTarget?.status === "pending"
+                  ? "Cancel Invitation"
+                  : "Revoke Access"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* DIALOG 3: Cancel an email invitation sent from this task */}
+      <Dialog open={Boolean(cancelInvitation)} onOpenChange={(open) => !open && setCancelInvitation(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <AlertTriangle className="h-5 w-5" />
+              Cancel Invitation
+            </DialogTitle>
+            <DialogDescription>
+              Cancel the invitation to <strong>{cancelInvitation?.email}</strong>? The link in their email
+              will stop working.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setCancelInvitation(null)} disabled={submittingRevoke}>
+              Keep
+            </Button>
+            <Button variant="destructive" size="sm" onClick={handleConfirmCancelInvitation} disabled={submittingRevoke}>
+              {submittingRevoke ? "Cancelling..." : "Cancel Invitation"}
             </Button>
           </DialogFooter>
         </DialogContent>

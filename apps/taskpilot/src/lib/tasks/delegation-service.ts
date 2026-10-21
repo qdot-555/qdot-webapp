@@ -147,6 +147,48 @@ export async function isOrgInCollaboratorCircle(
   return Boolean(approvedLink);
 }
 
+/** The pending partnership request one organization sent another (null when none). */
+async function pendingLinkRequest(db: DbExecutor, sourceOrgId: string, targetOrgId: string) {
+  const [link] = await db
+    .select({ id: orgDelegationLinks.id })
+    .from(orgDelegationLinks)
+    .where(
+      and(
+        eq(orgDelegationLinks.sourceOrgId, sourceOrgId),
+        eq(orgDelegationLinks.targetOrgId, targetOrgId),
+        eq(orgDelegationLinks.status, "pending")
+      )
+    )
+    .limit(1);
+  return link ?? null;
+}
+
+/**
+ * Withdraws the pending partnership request an unanswered task invitation came with, once no
+ * other task is still waiting on it (declined or cancelled: one invitation, one answer).
+ * Caller holds the pair lock.
+ */
+async function withdrawRequestIfUnused(db: DbExecutor, byOrgId: string, toOrgId: string): Promise<void> {
+  const request = await pendingLinkRequest(db, byOrgId, toOrgId);
+  if (!request) return;
+  const [otherPending] = await db
+    .select({ id: taskDelegations.id })
+    .from(taskDelegations)
+    .where(
+      and(
+        eq(taskDelegations.delegatedByOrgId, byOrgId),
+        eq(taskDelegations.delegatedToOrgId, toOrgId),
+        eq(taskDelegations.status, "pending")
+      )
+    )
+    .limit(1);
+  if (otherPending) return;
+  await db
+    .update(orgDelegationLinks)
+    .set({ status: "revoked" })
+    .where(and(eq(orgDelegationLinks.id, request.id), eq(orgDelegationLinks.status, "pending")));
+}
+
 // ============================================================================
 // CORE DELEGATION SERVICE OPERATIONS
 // ============================================================================
@@ -298,8 +340,14 @@ export async function createTaskDelegation(
         }
       }
 
-      // 4. Validate Collaborator Circle
-      if (!options.skipCircleCheck && !(await isOrgInCollaboratorCircle(tx, delegatingOrgId, targetOrgId))) {
+      // 4. Validate Collaborator Circle. A partnership request the delegating org itself sent and
+      //    that is still pending also qualifies: the task travels with it as one invitation, and
+      //    the delegation (pending, granting nothing) becomes active when the recipient accepts.
+      if (
+        !options.skipCircleCheck &&
+        !(await isOrgInCollaboratorCircle(tx, delegatingOrgId, targetOrgId)) &&
+        !(await pendingLinkRequest(tx, delegatingOrgId, targetOrgId))
+      ) {
         return {
           ok: false as const,
           code: "TARGET_ORGANIZATION_NOT_ALLOWED" as const,
@@ -387,6 +435,14 @@ async function respondToTaskDelegation(
   const verb = response === "active" ? "accept" : "decline";
 
   const outcome = await db.transaction(async (tx): Promise<DelegationServiceResult<TaskDelegationNode>> => {
+    // The edge's organizations never change: take the pair lock first (order: pair, then task),
+    // since answering may also answer the partnership request it came with.
+    const [pre] = await tx
+      .select({ by: taskDelegations.delegatedByOrgId, to: taskDelegations.delegatedToOrgId })
+      .from(taskDelegations)
+      .where(and(eq(taskDelegations.id, delegationId), eq(taskDelegations.taskId, taskId)))
+      .limit(1);
+    if (pre) await lockOrgPair(tx, pre.by, pre.to);
     await lockTaskDelegations(tx, taskId);
 
     const [delegation] = await tx
@@ -435,6 +491,19 @@ async function respondToTaskDelegation(
 
     if (!updated) {
       return { ok: false, code: "DELEGATION_STATE_CHANGED", error: "The delegation changed while you were responding" };
+    }
+
+    // One invitation, one answer: the partnership request this task came with.
+    if (response === "active") {
+      const request = await pendingLinkRequest(tx, delegation.delegatedByOrgId, delegation.delegatedToOrgId);
+      if (request) {
+        await tx
+          .update(orgDelegationLinks)
+          .set({ status: "approved", approvedByUserId: actorUserId, approvedAt: new Date() })
+          .where(and(eq(orgDelegationLinks.id, request.id), eq(orgDelegationLinks.status, "pending")));
+      }
+    } else {
+      await withdrawRequestIfUnused(tx, delegation.delegatedByOrgId, delegation.delegatedToOrgId);
     }
     return { ok: true, data: updated as TaskDelegationNode };
   });
@@ -550,6 +619,14 @@ export async function revokeTaskDelegation(
   const { taskId, delegationId, actorUserId } = params;
 
   const outcome = await db.transaction(async (tx) => {
+    // Pair lock first (order: pair, then task): cancelling an unanswered invitation may also
+    // withdraw the partnership request it came with.
+    const [pre] = await tx
+      .select({ by: taskDelegations.delegatedByOrgId, to: taskDelegations.delegatedToOrgId })
+      .from(taskDelegations)
+      .where(and(eq(taskDelegations.id, delegationId), eq(taskDelegations.taskId, taskId)))
+      .limit(1);
+    if (pre) await lockOrgPair(tx, pre.by, pre.to);
     await lockTaskDelegations(tx, taskId);
 
     // 1. Load task and delegation
@@ -610,6 +687,9 @@ export async function revokeTaskDelegation(
       .returning({ id: taskDelegations.id });
 
     const revokedDelegationIds = revoked.map((r) => r.id);
+    if (delegation.status === "pending") {
+      await withdrawRequestIfUnused(tx, delegation.delegatedByOrgId, delegation.delegatedToOrgId);
+    }
     await endAssignmentsUnderRevokedEdges(tx, {
       taskId,
       taskOwnerOrgId: task.orgId,
@@ -714,6 +794,75 @@ export async function terminateTaskDelegations(
   }
 
   return { ok: true, data: outcome.data };
+}
+
+/**
+ * Approves a partnership request (the target organization's owner/admin) and, in the same
+ * transaction, accepts the pending task delegations the requesting organization sent with it
+ * (one invitation, one acceptance) — each only while every delegation above it is still active.
+ * Locks: org pair, then each task's delegation lock in task-id order.
+ */
+export async function approvePartnerLink(
+  db: LifecycleDb,
+  params: { linkId: string; actorUserId: string }
+): Promise<
+  | { ok: true; link: typeof orgDelegationLinks.$inferSelect; acceptedDelegationIds: string[] }
+  | { ok: false; code: "LINK_NOT_FOUND" | "NOT_AUTHORIZED" }
+> {
+  const outcome = await db.transaction(async (tx) => {
+    const [link] = await tx.select().from(orgDelegationLinks).where(eq(orgDelegationLinks.id, params.linkId)).limit(1);
+    if (!link) return { ok: false as const, code: "LINK_NOT_FOUND" as const };
+    await lockOrgPair(tx, link.sourceOrgId, link.targetOrgId);
+    if (!(await isUserAuthorizedInOrg(tx, params.actorUserId, link.targetOrgId, DELEGATION_MANAGER_ROLES))) {
+      return { ok: false as const, code: "NOT_AUTHORIZED" as const };
+    }
+    const [updated] = await tx
+      .update(orgDelegationLinks)
+      .set({ status: "approved", approvedByUserId: params.actorUserId, approvedAt: new Date() })
+      .where(eq(orgDelegationLinks.id, params.linkId))
+      .returning();
+
+    const pending = await tx
+      .select({ id: taskDelegations.id, taskId: taskDelegations.taskId })
+      .from(taskDelegations)
+      .where(
+        and(
+          eq(taskDelegations.delegatedByOrgId, link.sourceOrgId),
+          eq(taskDelegations.delegatedToOrgId, link.targetOrgId),
+          eq(taskDelegations.status, "pending")
+        )
+      );
+    const acceptedDelegationIds: string[] = [];
+    for (const taskId of [...new Set(pending.map((p) => p.taskId))].sort()) {
+      await lockTaskDelegations(tx, taskId);
+      const allNodes = await loadTaskDelegations(tx, taskId);
+      for (const node of allNodes) {
+        if (node.status !== "pending" || node.revokedAt) continue;
+        if (node.delegatedByOrgId !== link.sourceOrgId || node.delegatedToOrgId !== link.targetOrgId) continue;
+        if (hasInactiveAncestor(allNodes, node.parentDelegationId)) continue;
+        const [accepted] = await tx
+          .update(taskDelegations)
+          .set({ status: "active", updatedAt: new Date() })
+          .where(and(eq(taskDelegations.id, node.id), eq(taskDelegations.status, "pending")))
+          .returning({ id: taskDelegations.id });
+        if (accepted) acceptedDelegationIds.push(accepted.id);
+      }
+    }
+    return { ok: true as const, link: updated, acceptedDelegationIds };
+  });
+  if (outcome.ok) {
+    for (const id of outcome.acceptedDelegationIds) {
+      await logAuditEvent({
+        orgId: outcome.link.targetOrgId,
+        actorUserId: params.actorUserId,
+        action: "task_delegation.accepted",
+        entityType: "task_delegation",
+        entityId: id,
+        meta: { viaPartnershipApproval: params.linkId },
+      });
+    }
+  }
+  return outcome;
 }
 
 /**

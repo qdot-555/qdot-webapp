@@ -24,6 +24,7 @@ const CreateDelegationSchema = z.object({
 import { and, eq, inArray, or } from "drizzle-orm";
 import { organizations, orgDelegationLinks } from "@/db/schema";
 import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { listPendingTaskInvitations } from "@/lib/invitations/task-invitation";
 
 export async function GET(
   _req: NextRequest,
@@ -110,9 +111,16 @@ export async function GET(
       }
     }
 
+    // Email invitations this organization sent from the task, not yet answered (managers only).
+    const pendingInvitations =
+      isManager && relCtx.callerOrgId
+        ? await listPendingTaskInvitations(db, { taskId, orgId: relCtx.callerOrgId }).catch(() => [])
+        : [];
+
     return NextResponse.json({
       ok: true,
       delegations: result.data,
+      pendingInvitations,
       relationship: relCtx.relationship,
       callerOrgId: relCtx.callerOrgId ?? null,
       canDelegate: Boolean(

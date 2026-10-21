@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { nanoid } from "nanoid";
 import { db } from "@/data/store";
-import { organizations, workspaces, memberships, profiles } from "@/db/schema";
+import { organizations, orgDelegationLinks, workspaces, memberships, profiles } from "@/db/schema";
+import { acceptedTaskInvitationsAwaitingOrg, completeTaskInvitation } from "@/lib/invitations/task-invitation";
 import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 
@@ -167,6 +168,34 @@ export async function POST(req: NextRequest) {
         updatedAt: now,
       })
       .where(eq(profiles.userId, user.id));
+
+    // Collaborator invitations from a task this user accepted before having an organization:
+    // connect the new organization with the inviter and hand the task over now.
+    try {
+      for (const inv of await acceptedTaskInvitationsAwaitingOrg(db, user.id)) {
+        if (inv.orgId === newOrg.id) continue;
+        await db
+          .insert(orgDelegationLinks)
+          .values({
+            sourceOrgId: inv.orgId,
+            targetOrgId: newOrg.id,
+            status: "approved",
+            requestedByUserId: inv.invitedByUserId,
+            approvedByUserId: user.id,
+            approvedAt: new Date(),
+          })
+          .onConflictDoNothing();
+        await completeTaskInvitation(db, {
+          invitationId: inv.id,
+          inviterOrgId: inv.orgId,
+          inviterUserId: inv.invitedByUserId,
+          recipientOrgId: newOrg.id,
+          recipientUserId: user.id,
+        });
+      }
+    } catch (err) {
+      console.error("[organizations] task invitation hand-over failed:", err);
+    }
 
     return NextResponse.json({
       ok: true,

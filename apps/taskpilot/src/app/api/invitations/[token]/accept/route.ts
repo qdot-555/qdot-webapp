@@ -14,6 +14,8 @@ import {
 } from "@/db/schema";
 import { eq, and, or, inArray, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import { approvePartnerLink } from "@/lib/tasks/delegation-service";
+import { completeTaskInvitation } from "@/lib/invitations/task-invitation";
 import { setWorkspaceCookie } from "@/lib/workspace-middleware";
 import {
   validateTokenFormat,
@@ -144,7 +146,7 @@ export async function POST(
       if (preferredOrg && preferredOrg.orgId !== inv.orgId) {
         const recipientOrgId = preferredOrg.orgId;
         const [existingLink] = await db
-          .select({ id: orgDelegationLinks.id })
+          .select({ id: orgDelegationLinks.id, status: orgDelegationLinks.status, sourceOrgId: orgDelegationLinks.sourceOrgId })
           .from(orgDelegationLinks)
           .where(
             or(
@@ -160,7 +162,15 @@ export async function POST(
           )
           .limit(1);
 
-        if (existingLink) {
+        // A pending request from the inviter: approving it through the service also accepts the
+        // tasks sent with it. Otherwise (or when the invitee may not approve), as before.
+        const approvedViaService =
+          existingLink?.status === "pending" && existingLink.sourceOrgId === inv.orgId
+            ? (await approvePartnerLink(db, { linkId: existingLink.id, actorUserId: user.id })).ok
+            : false;
+        if (approvedViaService) {
+          // Approved, with its tasks.
+        } else if (existingLink) {
           await db
             .update(orgDelegationLinks)
             .set({
@@ -179,6 +189,15 @@ export async function POST(
             approvedAt: new Date(),
           });
         }
+
+        // Invited from a task: delegate it to the invitee's organization and accept it.
+        await completeTaskInvitation(db, {
+          invitationId: inv.id,
+          inviterOrgId: inv.orgId,
+          inviterUserId: inv.invitedByUserId,
+          recipientOrgId,
+          recipientUserId: user.id,
+        }).catch((err) => console.error("[invitations/accept] task hand-over failed:", err));
       }
 
       await db
