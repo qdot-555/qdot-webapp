@@ -1,5 +1,6 @@
 "use client";
 
+import type { UpstreamCustomerCard } from "@/components/customers/TaskCustomersSection";
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -25,7 +26,7 @@ export interface TaskDetailClientProps {
   workspaceName?: string;
   delegatingOrgName?: string | null;
   /** A collaborator's immediate upstream organization, shown as its customer (display only). */
-  upstreamCustomer?: { name: string } | null;
+  upstreamCustomer?: UpstreamCustomerCard | null;
   /** A collaborator org's view of a delegated task (no time tracking: the server refuses it). */
   collaboratorView?: boolean;
   /** The board this task is shown over (the delegated board projection) instead of the summary card. */

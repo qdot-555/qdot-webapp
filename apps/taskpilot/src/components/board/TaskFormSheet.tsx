@@ -1,5 +1,6 @@
 "use client";
 
+import type { UpstreamCustomerCard } from "@/components/customers/TaskCustomersSection";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -517,7 +518,7 @@ export type TaskFormSheetProps =
       /** Fields the server allows this caller to change (S4). When set, it decides each field. */
       editableFields?: string[];
       /** A collaborator's immediate upstream organization, shown as its customer (display only). */
-      upstreamCustomer?: { name: string } | null;
+      upstreamCustomer?: UpstreamCustomerCard | null;
       /** A collaborator org's view of a delegated task: no Time tab (the server refuses its time data). */
       collaboratorView?: boolean;
       boardId: string;

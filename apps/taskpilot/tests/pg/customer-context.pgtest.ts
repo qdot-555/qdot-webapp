@@ -80,7 +80,8 @@ describe("the immediate upstream organization is the collaborator's customer", (
     it(`${label}: ${upstream ?? "no upstream customer (owner keeps its own customers)"}`, async () => {
       const r = await taskGet(label);
       expect(r.status).toBe(200);
-      expect(r.body.task.upstreamCustomer ?? null).toEqual(upstream ? { name: upstream } : null);
+      // Only the immediate parent; these orgs have no company profile, so the card has the name only.
+      expect(r.body.task.upstreamCustomer ?? null).toEqual(upstream ? { name: upstream, companyName: null, email: null, phoneNumber: null, gstin: null } : null);
       if (upstream) {
         expect(r.body.task.customers).toEqual([]);
         expect(r.text).not.toContain("Secret Customer");
@@ -104,7 +105,7 @@ describe("the immediate upstream organization is the collaborator's customer", (
     for (const label of DELEGATES) {
       as(label);
       const el = (await Page({ params: Promise.resolve({ taskId }) })) as { props: Record<string, any> };
-      expect(el.props.upstreamCustomer).toEqual({ name: UPSTREAM[label] });
+      expect(el.props.upstreamCustomer).toEqual({ name: UPSTREAM[label], companyName: null, email: null, phoneNumber: null, gstin: null });
       expect(el.props.task.customers).toEqual([]);
     }
   });
