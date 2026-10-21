@@ -15,7 +15,9 @@ import {
   tasks,
 } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
-import { canViewAllTasks, isCollaboratorRole } from "@/lib/auth/roles";
+import { canViewAllTasks } from "@/lib/auth/roles";
+import { resolveViewerSeat } from "@/lib/conversation/audience";
+import { loadNeighborContacts, loadTaskNeighbors } from "@/lib/conversation/neighbors";
 import { portalCustomerForUser } from "@/lib/customers/portal";
 import { sendTaskEscalationEmail } from "@/lib/email";
 import { filterEscalationsForViewer } from "@/lib/tasks/escalations";
@@ -41,6 +43,9 @@ interface TargetRecipientInfo {
   email: string;
   roleLabel: string;
   avatarUrl?: string | null;
+  /** A contact of the organization the task was delegated to (not the escalator's own team). */
+  external?: boolean;
+  organizationName?: string;
 }
 
 /**
@@ -57,14 +62,10 @@ async function verifyCallerTaskAccess({
   taskOrgId: string | null;
   taskWorkspaceId?: string | null;
 }): Promise<boolean> {
-  // 1. Direct assignee — only while the caller can still open the task (an assignment row
-  // left under a revoked delegation grants nothing).
-  const [assignee] = await db
-    .select({ id: taskAssignees.id })
-    .from(taskAssignees)
-    .where(and(eq(taskAssignees.taskId, taskId), eq(taskAssignees.userId, userId)))
-    .limit(1);
-  if (assignee && (await canUserViewTask(db, { taskId, userId }))) return true;
+  // 1. Anyone who can open the task: the owner organization's people the board rule lets see it,
+  // and every member of an organization it is live-delegated to (not only assignees). An
+  // assignment row left under a revoked delegation grants nothing.
+  if (await canUserViewTask(db, { taskId, userId })) return true;
 
   // 2. Org / Workspace membership check
   if (taskOrgId) {
@@ -172,61 +173,32 @@ async function getEligibleRecipients({
     return results;
   }
 
-  // Non-customer caller (Org member or Collaborator)
-  const callerMembership = allOrgMemberships.find((m) => m.userId === currentUserId);
-  const isCollab = Boolean(callerMembership && isCollaboratorRole(callerMembership.role));
-
-  // The task's assignees in the caller's own scope (excluding the caller): each organization
-  // escalates within its own team, never to another organization's people.
+  // Non-customer caller (the owner organization's people or a collaborator organization's):
+  // escalation goes down the delegation tree only — to the caller's own team's assignees on the
+  // task, and to the contacts of the organizations the caller's organization delegated it to
+  // (their assignees, else their owners/admins). Never to the organization above, a sibling
+  // branch or anything further down than the next level.
   const callerCtx = await getTaskRelationshipContext(db, taskId, currentUserId);
   if (!callerCtx?.canViewTask) return [];
   const assigneeRows = (await loadTaskAssigneesByTaskIds(db, [taskId])).get(taskId) ?? [];
-  const taskCollabUserIds = filterAssigneesForRelationship(assigneeRows, callerCtx)
+  const ownTeamIds = filterAssigneesForRelationship(assigneeRows, callerCtx)
     .map((r) => r.userId)
     .filter((id) => id !== currentUserId);
 
-  if (taskCollabUserIds.length === 0) {
-    return [];
-  }
-
-  const regularOrgMemberIds = new Set(
-    allOrgMemberships
-      .filter((m) => m.role === "owner" || m.role === "admin" || m.role === "member")
-      .map((m) => m.userId)
-  );
-
-  const inviterMap = new Map<string, string>();
-  for (const m of allOrgMemberships) {
-    if (m.invitedByUserId) inviterMap.set(m.userId, m.invitedByUserId);
-  }
-
-  let eligibleUserIds: string[] = [];
-  let roleLabel = "Direct Collaborator";
-
-  if (!isCollab) {
-    // Org Member / Creator (Tier 1): Can escalate to Direct Collaborators
-    eligibleUserIds = taskCollabUserIds.filter((uid) => {
-      const inviter = inviterMap.get(uid);
-      if (inviter && !regularOrgMemberIds.has(inviter)) {
-        return false;
+  const below: Array<{ userId: string; organizationName: string }> = [];
+  const seat = await resolveViewerSeat(db, taskId, currentUserId);
+  if (seat) {
+    const { neighbors } = await loadTaskNeighbors(db, taskId, seat);
+    for (const n of neighbors.filter((x) => x.relation === "child")) {
+      for (const userId of await loadNeighborContacts(db, taskId, n)) {
+        if (userId !== currentUserId && !ownTeamIds.includes(userId)) below.push({ userId, organizationName: n.orgName });
       }
-      return true;
-    });
-    roleLabel = "Direct Collaborator";
-  } else {
-    // Collaborator (Tier 2/3): Can escalate to Sub-collaborators invited by them
-    eligibleUserIds = taskCollabUserIds.filter((uid) => {
-      const inviter = inviterMap.get(uid);
-      return inviter === currentUserId;
-    });
-    roleLabel = "Sub-collaborator";
+    }
   }
+  const ids = [...new Set([...ownTeamIds, ...below.map((b) => b.userId)])];
+  if (ids.length === 0) return [];
 
-  if (eligibleUserIds.length === 0) {
-    return [];
-  }
-
-  const collabProfiles = await db
+  const recipientProfiles = await db
     .select({
       userId: profiles.userId,
       displayName: profiles.displayName,
@@ -234,17 +206,33 @@ async function getEligibleRecipients({
       avatarUrl: profiles.avatarUrl,
     })
     .from(profiles)
-    .where(inArray(profiles.userId, eligibleUserIds));
+    .where(inArray(profiles.userId, ids));
+  const byId = new Map(recipientProfiles.filter((p) => Boolean(p.email)).map((p) => [p.userId, p]));
+  const out: TargetRecipientInfo[] = [];
+  for (const userId of ownTeamIds) {
+    const p = byId.get(userId);
+    if (p) out.push({ userId, name: p.displayName || p.email.split("@")[0], email: p.email, roleLabel: "Your team", avatarUrl: p.avatarUrl ?? null });
+  }
+  for (const b of below) {
+    const p = byId.get(b.userId);
+    if (p && !out.some((r) => r.userId === b.userId)) {
+      out.push({
+        userId: b.userId,
+        name: p.displayName || "Collaborator contact",
+        email: p.email,
+        roleLabel: b.organizationName,
+        avatarUrl: p.avatarUrl ?? null,
+        external: true,
+        organizationName: b.organizationName,
+      });
+    }
+  }
+  return out;
+}
 
-  return collabProfiles
-    .filter((p) => Boolean(p.email))
-    .map((p) => ({
-      userId: p.userId,
-      name: p.displayName || p.email.split("@")[0],
-      email: p.email,
-      roleLabel,
-      avatarUrl: p.avatarUrl ?? null,
-    }));
+/** Another organization's contact is shown by name and organization, never by email. */
+function forDisplay(r: TargetRecipientInfo): TargetRecipientInfo {
+  return r.external ? { ...r, email: "" } : r;
 }
 
 /**
@@ -464,8 +452,11 @@ export async function POST(req: NextRequest, context: RouteContext) {
         urgencyLevel,
         message,
         isCustomerEscalation,
-        // Recipients are the escalating org's own people: a collaborator org's open its projection.
-        ...(isDelegateContext(escalatorCtx) ? { taskPath: delegatedBoardTaskHref(task.boardId, task.id) } : {}),
+        // Each recipient opens their own view: a collaborator organization's people (the escalator's
+        // own team when it is a collaborator, or the organization below) open its projection.
+        ...(isDelegateContext(escalatorCtx) || selectedRecipient.external
+          ? { taskPath: delegatedBoardTaskHref(task.boardId, task.id) }
+          : {}),
       });
       emailSent = emailResult.success;
     } catch (mailErr) {
@@ -507,6 +498,9 @@ export async function POST(req: NextRequest, context: RouteContext) {
             boardId: task.boardId,
             taskId: task.id,
             tab: "escalate",
+            ...(isDelegateContext(escalatorCtx) || selectedRecipient.external
+              ? { href: `${delegatedBoardTaskHref(task.boardId, task.id)}&tab=escalate` }
+              : {}),
             urgencyLevel,
             escalatedByName: callerDisplayName,
             message: message || null,
@@ -524,7 +518,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
         taskId: escalation.taskId,
         urgencyLevel: escalation.urgencyLevel,
         message: escalation.message,
-        recipientEmail: escalation.recipientEmail,
+        recipientEmail: selectedRecipient.external ? "" : escalation.recipientEmail,
         recipientName: selectedRecipient.name,
         escalatorName: callerDisplayName,
         createdAt: escalation.createdAt.toISOString(),
@@ -624,7 +618,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
       isCustomer,
     });
 
-    const targetRecipient = eligibleRecipients[0] ?? null;
+    const shownRecipients = eligibleRecipients.map(forDisplay);
+    const targetRecipient = shownRecipients[0] ?? null;
 
     // 4. Fetch all raw escalation rows for this task
     const rows = await db
@@ -650,7 +645,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       return NextResponse.json({
         ok: true,
         isCustomer,
-        eligibleRecipients,
+        eligibleRecipients: shownRecipients,
         targetRecipient,
         escalations: [],
       });
@@ -672,18 +667,36 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
     const profileMap = new Map(profileRows.map((p) => [p.userId, p]));
 
+    // The other organization's person (a recipient below the viewer's organization) is shown by
+    // name only: no email, and no name derived from it.
+    const viewerSeat = isCustomer ? null : await resolveViewerSeat(db, taskId, user.id);
+    const ownOrgPeople = new Set(
+      viewerSeat && viewerSeat.kind !== "customer"
+        ? (
+            await db
+              .select({ userId: memberships.userId })
+              .from(memberships)
+              .where(and(eq(memberships.orgId, viewerSeat.orgId), inArray(memberships.userId, userIds)))
+          ).map((m) => m.userId)
+        : userIds
+    );
+
     const escalations = visibleRows.map((r) => {
       const sender = profileMap.get(r.escalatedByUserId);
       const recipient = profileMap.get(r.recipientUserId);
+      const sameOrg = ownOrgPeople.has(r.recipientUserId) || r.recipientUserId === user.id;
       return {
         id: r.id,
         taskId: r.taskId,
         urgencyLevel: r.urgencyLevel,
         message: r.message,
-        recipientEmail: r.recipientEmail,
-        recipientName: recipient?.displayName || r.recipientEmail.split("@")[0],
+        recipientEmail: sameOrg ? r.recipientEmail : "",
+        recipientName: recipient?.displayName || (sameOrg ? r.recipientEmail.split("@")[0] : "Collaborator contact"),
         recipientAvatarUrl: recipient?.avatarUrl ?? null,
-        escalatorName: sender?.displayName || sender?.email?.split("@")[0] || "Unknown",
+        escalatorName:
+          sender?.displayName ||
+          (ownOrgPeople.has(r.escalatedByUserId) || r.escalatedByUserId === user.id ? sender?.email?.split("@")[0] : null) ||
+          "Unknown",
         escalatorAvatarUrl: sender?.avatarUrl ?? null,
         createdAt: r.createdAt ? (typeof r.createdAt === "string" ? r.createdAt : r.createdAt.toISOString()) : new Date().toISOString(),
       };
@@ -692,7 +705,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     return NextResponse.json({
       ok: true,
       isCustomer,
-      eligibleRecipients,
+      eligibleRecipients: shownRecipients,
       targetRecipient,
       escalations,
     });

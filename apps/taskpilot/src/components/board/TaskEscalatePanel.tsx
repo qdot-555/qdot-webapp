@@ -24,6 +24,9 @@ export interface TargetRecipientInfo {
   email: string;
   roleLabel: string;
   avatarUrl?: string | null;
+  /** A contact of the organization this task was delegated to (email not shown). */
+  external?: boolean;
+  organizationName?: string;
 }
 
 interface TaskEscalatePanelProps {
@@ -142,7 +145,7 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
   const headerTitle = isCustomer ? "Escalate to Project Lead" : "Task Escalation via Email";
   const headerSubtitle = isCustomer
     ? "Notify the project lead or admin directly when this task requires urgent attention or delivery is delayed."
-    : "Notify the assigned collaborator within your tier boundary when a task requires urgent intervention.";
+    : "Notify your team's assignees, or the organization you delegated this task to, when it needs urgent attention.";
 
   return (
     <div className="space-y-6 px-5 py-4 max-w-2xl">
@@ -171,7 +174,7 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
             <span>
               {isCustomer
                 ? "Project lead information not found for this task."
-                : "No collaborator is assigned to this task within your tier boundary to escalate to."}
+                : "There is no one to escalate to: nobody else on your team is assigned, and the task is not delegated further."}
             </span>
           </div>
         ) : (
@@ -191,12 +194,14 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
                   </Badge>
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {activeRecipient.email || "No email"}
+                  {activeRecipient.external
+                    ? `Collaborator · ${activeRecipient.organizationName ?? activeRecipient.roleLabel}`
+                    : activeRecipient.email || "No email"}
                 </p>
               </div>
             </div>
             <Badge variant="secondary" className="text-xs font-normal">
-              Direct Boundary
+              {activeRecipient.external ? "Delegated to" : "Your team"}
             </Badge>
           </div>
         )}
@@ -240,7 +245,7 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
                           </AvatarFallback>
                         </Avatar>
                         <span className="font-medium text-foreground">{rec.name}</span>
-                        <span className="text-muted-foreground text-[11px]">({rec.email})</span>
+                        {rec.email ? <span className="text-muted-foreground text-[11px]">({rec.email})</span> : null}
                         <Badge
                           variant="outline"
                           className="text-[9px] px-1.5 py-0 h-3.5 bg-muted/40 font-normal ml-auto"
@@ -297,7 +302,9 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
           <div className="pt-1 flex items-center justify-between">
             <p className="text-[11px] text-muted-foreground flex items-center gap-1">
               <Mail className="h-3 w-3" />
-              Will be dispatched to {activeRecipient.email}
+              {activeRecipient.external
+                ? `Will be emailed to ${activeRecipient.name} at ${activeRecipient.organizationName ?? activeRecipient.roleLabel}`
+                : `Will be dispatched to ${activeRecipient.email}`}
             </p>
             <Button
               type="button"

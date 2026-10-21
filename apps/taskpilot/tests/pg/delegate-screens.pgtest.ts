@@ -3,7 +3,7 @@ import { approveLink, openTestDb, seedBoard, seedOrgs } from "./race-db";
 
 // Collaboration Stage 6 — the Time and Escalate tabs of the task panel, on real PostgreSQL.
 // Tree A→B→C. Each org's people stay with that org:
-// - Escalation recipients are only the caller org's own assignees on the task (never another
+// - Escalation recipients are the caller org's own assignees plus the next organization down (never another
 //   org's people, names or emails), and a guessed recipient from another org is refused.
 // - Worklogs: delegates may not log time (unchanged) and do not receive the owner's (or another
 //   org's) time entries, authors or time summary.
@@ -74,45 +74,54 @@ beforeAll(async () => {
 });
 afterAll(() => db.end());
 
-describe("escalation recipients are the caller org's own people", () => {
-  const OWN: Record<string, string[]> = { adminA: ["staffA"], staffB: ["staffB2"], staffB2: ["staffB"], staffC: [] };
-  for (const [label, own] of Object.entries(OWN)) {
-    it(`${label}: ${own.join(", ")} only, and no other org's names or emails`, async () => {
+describe("escalation recipients: own team's assignees and the next organization down", () => {
+  // A → B → C. Recipients: own assignees, plus the contacts (assignees) of the org one level down.
+  const CAN: Record<string, string[]> = {
+    adminA: ["staffA", "staffB", "staffB2"],
+    staffB: ["staffB2", "staffC"],
+    staffB2: ["staffB", "staffC"],
+    staffC: [],
+  };
+  for (const [label, can] of Object.entries(CAN)) {
+    it(`${label}: ${can.join(", ") || "nobody"}; never upward; other orgs' emails never shown`, async () => {
       as(label);
       const { GET } = await import("@/app/api/tasks/[taskId]/escalate/route");
       const res = (await GET(req(), params())) as Response;
       expect(res.status).toBe(200);
       const text = await res.text();
       const body = JSON.parse(text);
-      expect((body.eligibleRecipients as Array<{ userId: string }>).map((r) => r.userId).sort()).toEqual(own.map((k) => U[k]).sort());
-      for (const other of ["staffA", "staffB", "staffB2", "staffC"].filter((k) => !own.includes(k) && k !== label)) {
-        expect(text).not.toContain(EMAIL[other]);
-        expect(text).not.toContain(`Person ${other}`);
+      expect((body.eligibleRecipients as Array<{ userId: string }>).map((r) => r.userId).sort()).toEqual(can.map((k) => U[k]).sort());
+      const ownOrg = label === "adminA" ? ["staffA"] : label === "staffC" ? ["staffC"] : ["staffB", "staffB2"];
+      for (const other of ["staffA", "staffB", "staffB2", "staffC"].filter((k) => !ownOrg.includes(k))) {
+        expect(text, `${label} sees ${other}'s email`).not.toContain(EMAIL[other]);
       }
+      if (label !== "adminA") expect(text).not.toContain("Person staffA"); // the root's staff never reach below
     });
   }
 
-  it("unassigned delegate admins cannot open escalation at all (existing access rule, unchanged)", async () => {
+  it("a collaborator organization's unassigned admin can escalate too (anyone who can open the task)", async () => {
     const { GET } = await import("@/app/api/tasks/[taskId]/escalate/route");
-    for (const label of ["adminB", "adminC"]) {
-      as(label);
-      expect(((await GET(req(), params())) as Response).status).toBe(403);
-    }
+    as("adminB");
+    const b = (await GET(req(), params())) as Response;
+    expect(b.status).toBe(200);
+    as("adminC");
+    expect(((await GET(req(), params())) as Response).status).toBe(200);
   });
 
-  it("a delegate escalating to another org's person (guessed id) is refused; its own teammate works", async () => {
+  it("escalating upward (guessed id) is refused; the own team and the next org down work", async () => {
     as("staffB");
     const { POST } = await import("@/app/api/tasks/[taskId]/escalate/route");
     h.emails.length = 0;
-    for (const foreign of ["staffA", "staffC"]) {
-      expect(((await POST(req({ recipientUserId: U[foreign], urgencyLevel: "urgent" }), params())) as Response).status).toBe(400);
-    }
+    expect(((await POST(req({ recipientUserId: U.staffA, urgencyLevel: "urgent" }), params())) as Response).status).toBe(400);
     expect(h.emails).toEqual([]);
     expect(((await POST(req({ recipientUserId: U.staffB2, urgencyLevel: "urgent", message: "Need help" }), params())) as Response).status).toBe(200);
-    expect(h.emails.map((m) => m.recipientEmail)).toEqual([EMAIL.staffB2]);
-    // The email names the caller's own organization, not the owner, and links to its projection.
-    expect(h.emails[0].organizationName).toBe("Org B");
-    expect(h.emails[0].taskPath).toBe(`/collaborations/board/${board.boardId}?task=${taskId}`);
+    expect(((await POST(req({ recipientUserId: U.staffC, urgencyLevel: "urgent" }), params())) as Response).status).toBe(200);
+    expect(h.emails.map((m) => m.recipientEmail)).toEqual([EMAIL.staffB2, EMAIL.staffC]);
+    // The emails name the caller's own organization, not the owner, and link to the projection.
+    for (const m of h.emails) {
+      expect(m.organizationName).toBe("Org B");
+      expect(m.taskPath).toBe(`/collaborations/board/${board.boardId}?task=${taskId}`);
+    }
   });
 });
 
