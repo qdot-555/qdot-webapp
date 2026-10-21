@@ -134,10 +134,16 @@ describe("the collaborator's projected board", () => {
     expect(screen.getByText(/only .* can change this board/i)).toBeTruthy();
   });
 
-  it("opening a card goes to the task over this projection", () => {
+  it("opening a card opens its panel at once and loads it, without a page navigation", () => {
+    window.history.replaceState(null, "", "/collaborations/board/board-a");
+    const fetchMock = vi.fn(() => new Promise(() => {})); // still loading
+    global.fetch = fetchMock as unknown as typeof fetch;
     renderBoard();
     fireEvent.click(screen.getByText("Install site sensors"));
-    expect(h.push).toHaveBeenCalledWith("/collaborations/board/board-a?task=t1", { scroll: false });
+    expect(window.location.search).toBe("?task=t1");
+    expect(h.push).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith("/api/collaborations/board/board-a/tasks/t1", expect.objectContaining({ cache: "no-store" }));
+    expect(screen.getByTestId("task-panel-loading")).toBeTruthy();
   });
 
   it("has no creator-only controls (add task, add/rename/delete column, board settings)", () => {

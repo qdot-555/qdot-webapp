@@ -310,12 +310,13 @@ export function TaskConversationPanel({
     onCountRef.current?.(count);
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetch(API.TASK_CONVERSATION_MESSAGES(taskId));
+      const res = await fetch(API.TASK_CONVERSATION_MESSAGES(taskId), { signal });
       const data = await res.json();
+      if (signal?.aborted) return;
       if (!res.ok || !data.ok) {
         setMessages([]);
         setLoadError(data.error ?? "Could not load conversation");
@@ -329,11 +330,13 @@ export function TaskConversationPanel({
       setHasMoreBefore(Boolean(data.hasMoreBefore));
       setNextBefore(data.nextBefore ?? null);
       reportCount(list.length);
-    } catch {
+    } catch (e) {
+      // The panel closed (or switched task) before the answer came: nothing to show.
+      if ((e as Error)?.name === "AbortError" || signal?.aborted) return;
       setMessages([]);
       setLoadError("Failed to load conversation");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [taskId, reportCount]);
 
@@ -343,7 +346,9 @@ export function TaskConversationPanel({
   }, [taskId]);
 
   useEffect(() => {
-    void load();
+    const request = new AbortController();
+    void load(request.signal);
+    return () => request.abort();
   }, [load]);
 
   useEffect(() => {

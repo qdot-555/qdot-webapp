@@ -190,13 +190,42 @@ describe("one canonical task behind every projection", () => {
 });
 
 describe("the projected board page", () => {
-  it("renders the board, and the selected task's sheet over it", async () => {
+  it("renders the board, with the selected task's panel data for a direct link", async () => {
     const el = await page("adminB", board.boardId, T.t2);
-    expect(el.props.task.id).toBe(T.t2);
-    expect(el.props.boardName).toBe("Delegated tasks");
-    expect(el.props.backdrop.props.tasks.map((t: { id: string }) => t.id)).toContain(T.t2);
-    expect(el.props.editableFields).toEqual(expect.arrayContaining(["columnId"]));
-    expect(JSON.stringify(el.props.task)).not.toContain(BOARD_NAME);
+    expect(el.props.tasks.map((t: { id: string }) => t.id)).toContain(T.t2);
+    const panel = el.props.initialPanel;
+    expect(panel.task.id).toBe(T.t2);
+    expect(panel.boardName).toBe("Delegated tasks");
+    expect(panel.editableFields).toEqual(expect.arrayContaining(["columnId"]));
+    expect(JSON.stringify(panel)).not.toContain(BOARD_NAME);
+  });
+
+  // The panel API opens tasks from the board without a page navigation: the page's own checks.
+  async function panelApi(label: string, taskId: string, boardId = board.boardId) {
+    as(label);
+    const { GET } = await import("@/app/api/collaborations/board/[boardId]/tasks/[taskId]/route");
+    const res = (await GET(req(), { params: Promise.resolve({ boardId, taskId }) })) as Response;
+    return { status: res.status, body: await res.json() };
+  }
+
+  it("panel API: the delegate gets exactly the page's panel data", async () => {
+    const r = await panelApi("adminB", T.t2);
+    expect(r.status).toBe(200);
+    const el = await page("adminB", board.boardId, T.t2);
+    expect(r.body.panel).toEqual(JSON.parse(JSON.stringify(el.props.initialPanel)));
+    expect(JSON.stringify(r.body)).not.toContain(BOARD_NAME);
+  });
+
+  it("panel API: tasks outside the projection, other boards, unrelated orgs and the owner's members get not found", async () => {
+    for (const t of [T.t3, T.t7, T.t5, T.t6, crypto.randomUUID(), "not-a-uuid"]) {
+      expect((await panelApi("adminB", t)).status, nameOf(t)).toBe(404);
+    }
+    expect((await panelApi("adminB", T.t7, board2)).status).toBe(200); // the same task on its own board
+    for (const label of ["adminY", "adminS"]) expect((await panelApi(label, T.t2)).status, label).toBe(404);
+    const owner = await panelApi("adminA", T.t2);
+    expect(owner.status).toBe(404);
+    expect(owner.body.useBoard).toBe(`/board/${board.boardId}?task=${T.t2}`);
+    expect(JSON.stringify(owner.body)).not.toContain("panel");
   });
 
   it("without a selected task, renders the board alone", async () => {

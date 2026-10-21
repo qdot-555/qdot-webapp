@@ -33,6 +33,8 @@ export interface TaskDetailClientProps {
   backdrop?: ReactNode;
   /** Where closing the panel goes (the board without a selected task). */
   closeHref?: string;
+  /** Closing handled by the board that opened the panel (no navigation); renders the panel only. */
+  onClose?: () => void;
   /** Fields the server allows this caller to change (S4); the form and the save follow it. */
   editableFields?: string[];
 }
@@ -54,6 +56,7 @@ export function TaskDetailClient({
   collaboratorView = false,
   backdrop,
   closeHref,
+  onClose,
   editableFields,
 }: TaskDetailClientProps) {
   const router = useRouter();
@@ -123,7 +126,8 @@ export function TaskDetailClient({
       open={sheetOpen}
       onOpenChange={(open) => {
         setSheetOpen(open);
-        if (!open && closeHref) router.push(closeHref, { scroll: false });
+        if (!open && onClose) onClose();
+        else if (!open && closeHref) router.push(closeHref, { scroll: false });
       }}
       task={task}
       readOnly={false}
@@ -158,7 +162,7 @@ export function TaskDetailClient({
   );
 
   // Over the delegated board projection: the board stays in view behind the panel.
-  if (backdrop) {
+  if (backdrop || onClose) {
     return (
       <>
         {backdrop}

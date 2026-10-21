@@ -57,11 +57,12 @@ export function TaskDelegationManager({
   const [submittingRevoke, setSubmittingRevoke] = useState(false);
 
   // Fetch privacy-scoped delegations and relationship context
-  const loadDelegations = async () => {
+  const loadDelegations = async (signal?: AbortSignal) => {
     try {
       setLoading(true);
       const res = await fetch(`/api/tasks/${taskId}/delegations`, {
         credentials: "include",
+        signal,
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -80,16 +81,19 @@ export function TaskDelegationManager({
         setInviteMode("email");
       }
     } catch (err: any) {
+      // The panel closed before the answer came: not an error.
+      if (err?.name === "AbortError" || signal?.aborted) return;
       console.error("[TaskDelegationManager] Load error:", err);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (taskId) {
-      loadDelegations();
-    }
+    if (!taskId) return;
+    const request = new AbortController();
+    void loadDelegations(request.signal);
+    return () => request.abort();
   }, [taskId]);
 
   const callerOrgId = meta?.callerOrgId;

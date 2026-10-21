@@ -1,15 +1,11 @@
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
 import { db } from "@/data/store";
-import { boards } from "@/db/schema";
-import { getUserContext, validateWorkspaceAccess } from "@/lib/auth";
+import { getUserContext } from "@/lib/auth";
 import BoardAccessDenied from "@/components/access/BoardAccessDenied";
 import { ProjectedBoardClient } from "@/components/collaborators/ProjectedBoardClient";
-import { TaskDetailClient } from "@/app/tasks/[taskId]/TaskDetailClient";
-import { loadTaskDetailView } from "@/app/tasks/[taskId]/load-task-detail";
+import { isOwnBoardMember, loadProjectedTaskPanel } from "./load-projected-task";
 import { loadDelegatedBoardProjection } from "@/lib/tasks/delegated-board";
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
 
 /**
@@ -31,13 +27,9 @@ export default async function DelegatedBoardPage({
 
   const { boardId } = await params;
   const taskId = first((await searchParams).task);
-  const boardHref = `/collaborations/board/${boardId}`;
 
-  if (UUID_RE.test(boardId)) {
-    const [board] = await db.select({ workspaceId: boards.workspaceId }).from(boards).where(eq(boards.id, boardId)).limit(1);
-    if (board?.workspaceId && (await validateWorkspaceAccess(ctx.id, board.workspaceId))) {
-      redirect(`/board/${boardId}${taskId ? `?task=${encodeURIComponent(taskId)}` : ""}`);
-    }
+  if (await isOwnBoardMember(ctx, boardId)) {
+    redirect(`/board/${boardId}${taskId ? `?task=${encodeURIComponent(taskId)}` : ""}`);
   }
 
   const projection = await loadDelegatedBoardProjection(db, {
@@ -47,7 +39,13 @@ export default async function DelegatedBoardPage({
   });
   if (!projection) return <BoardAccessDenied reason="not_found" resource="board" />;
 
-  const boardView = (
+  // A direct link (or a refresh) with ?task= renders that task's panel; opening and closing
+  // panels from the board itself happens in the browser (ProjectedBoardClient) without a
+  // page navigation.
+  const initialPanel = taskId ? await loadProjectedTaskPanel(ctx, boardId, taskId, projection) : null;
+  if (taskId && !initialPanel) return <BoardAccessDenied reason="not_found" resource="task" />;
+
+  return (
     <ProjectedBoardClient
       boardId={boardId}
       title={projection.title}
@@ -55,17 +53,7 @@ export default async function DelegatedBoardPage({
       columns={projection.columns}
       tasks={projection.tasks}
       selectedTaskId={taskId}
+      initialPanel={initialPanel}
     />
   );
-  if (!taskId) return boardView;
-
-  // The selected task must be one of the projected tasks of this very board.
-  if (!projection.tasks.some((t) => t.id === taskId)) {
-    return <BoardAccessDenied reason="not_found" resource="task" />;
-  }
-  const view = await loadTaskDetailView(ctx, taskId);
-  if (view.kind === "denied" || view.boardId !== boardId) {
-    return <BoardAccessDenied reason="not_found" resource="task" />;
-  }
-  return <TaskDetailClient {...view.props} backdrop={boardView} closeHref={boardHref} />;
 }

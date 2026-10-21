@@ -49,11 +49,14 @@ export function DescriptionAttachmentsCumulative({
 
   useEffect(() => {
     let cancelled = false;
+    const request = new AbortController();
     (async () => {
       setLoading(true);
       try {
         const data = await apiClient.get<{ ok: boolean; history?: DescriptionHistoryEntry[] }>(
-          API.TASK_DESCRIPTION_HISTORY(taskId)
+          API.TASK_DESCRIPTION_HISTORY(taskId),
+          undefined,
+          { signal: request.signal }
         );
         const history = data?.history ?? [];
         const seen = new Set<string>();
@@ -83,6 +86,7 @@ export function DescriptionAttachmentsCumulative({
     })();
     return () => {
       cancelled = true;
+      request.abort();
     };
   }, [taskId, refreshKey]);
 

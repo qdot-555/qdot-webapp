@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   DndContext,
@@ -40,6 +40,12 @@ import { resolveProjectedMove } from "@/lib/tasks/projected-board-moves";
 import type { ColumnDTO, TaskDTO } from "@/components/board/board-types";
 import type { ProjectedTaskCard } from "@/lib/tasks/delegated-board";
 import { delegatedBoardTaskHref } from "@/lib/tasks/collaboration-links";
+import { TaskDetailClient, type TaskDetailClientProps } from "@/app/tasks/[taskId]/TaskDetailClient";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+
+/** The task panel's data, as the server builds it for this board (same checks as the page). */
+export type ProjectedTaskPanel = Omit<TaskDetailClientProps, "backdrop" | "closeHref" | "onClose">;
 
 interface ProjectedBoardClientProps {
   boardId: string;
@@ -49,6 +55,8 @@ interface ProjectedBoardClientProps {
   columns: ColumnDTO[];
   tasks: ProjectedTaskCard[];
   selectedTaskId?: string | null;
+  /** The panel of the task in the URL on a direct link or a refresh (server-rendered). */
+  initialPanel?: ProjectedTaskPanel | null;
 }
 
 const noop = () => {};
@@ -83,8 +91,90 @@ function toTaskDTO(t: ProjectedTaskCard): TaskDTO {
  * because that order is the owner's. Board-level editing stays off: no adding tasks, no column
  * rename/delete or settings. The server enforces all of this — this view only mirrors it.
  */
-export function ProjectedBoardClient({ boardId, title, workspaceName = "Workspace", columns, tasks: serverTasks }: ProjectedBoardClientProps) {
+export function ProjectedBoardClient({
+  boardId,
+  title,
+  workspaceName = "Workspace",
+  columns,
+  tasks: serverTasks,
+  initialPanel = null,
+}: ProjectedBoardClientProps) {
   const router = useRouter();
+
+  // The open task panel lives here, like the owner's board: opening and closing only update the
+  // URL (no page navigation), so a quick reopen can never hit a half-finished close. The data
+  // comes from the read-only panel API, which runs the board page's own checks.
+  const boardHref = `/collaborations/board/${boardId}`;
+  const [panel, setPanel] = useState<{ taskId: string; props: ProjectedTaskPanel | null } | null>(
+    initialPanel ? { taskId: initialPanel.task.id, props: initialPanel } : null
+  );
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
+  const panelRequest = useRef<AbortController | null>(null);
+
+  // A refresh (after a save) brings fresh data for the task in the URL.
+  useEffect(() => {
+    if (!initialPanel) return;
+    setPanel((p) => (p && p.taskId === initialPanel.task.id ? { taskId: p.taskId, props: initialPanel } : p));
+  }, [initialPanel]);
+
+  const loadPanel = useCallback(
+    async (taskId: string) => {
+      panelRequest.current?.abort();
+      const request = new AbortController();
+      panelRequest.current = request;
+      setPanel({ taskId, props: null });
+      try {
+        const res = await fetch(`/api/collaborations/board/${boardId}/tasks/${taskId}`, { signal: request.signal, cache: "no-store" });
+        const data = (await res.json().catch(() => null)) as { ok?: boolean; panel?: ProjectedTaskPanel } | null;
+        if (request.signal.aborted) return;
+        if (!res.ok || !data?.ok || !data.panel) {
+          setPanel(null);
+          window.history.replaceState(null, "", boardHref);
+          toast.error("This task is no longer available");
+          return;
+        }
+        setPanel((p) => (p?.taskId === taskId ? { taskId, props: data.panel! } : p));
+      } catch (e) {
+        if ((e as Error).name === "AbortError") return;
+        setPanel(null);
+        window.history.replaceState(null, "", boardHref);
+        toast.error("Couldn't open the task. Try again.");
+      }
+    },
+    [boardId, boardHref]
+  );
+
+  const openTask = useCallback(
+    (taskId: string) => {
+      if (panelRef.current?.taskId === taskId) return;
+      window.history.pushState(null, "", delegatedBoardTaskHref(boardId, taskId));
+      void loadPanel(taskId);
+    },
+    [boardId, loadPanel]
+  );
+
+  const closeTask = useCallback(() => {
+    panelRequest.current?.abort();
+    setPanel(null);
+    window.history.replaceState(null, "", boardHref);
+  }, [boardHref]);
+
+  // Back / forward follow the URL.
+  useEffect(() => {
+    const onPop = () => {
+      const taskId = new URLSearchParams(window.location.search).get("task");
+      if (!taskId) {
+        panelRequest.current?.abort();
+        setPanel(null);
+      } else if (taskId !== panelRef.current?.taskId) {
+        void loadPanel(taskId);
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [loadPanel]);
+  useEffect(() => () => panelRequest.current?.abort(), []);
   const [query, setQuery] = useState("");
   const [filterAssignee, setFilterAssignee] = useState<string | null>(null);
   const [filterPriority, setFilterPriority] = useState<string | null>(null);
@@ -297,7 +387,7 @@ export function ProjectedBoardClient({ boardId, title, workspaceName = "Workspac
                 sourceColumnId={null}
                 canMoveTo={() => false}
                 persistingMoveTaskId={movingTaskId}
-                onOpenTask={(t) => router.push(delegatedBoardTaskHref(boardId, t.id), { scroll: false })}
+                onOpenTask={(t) => openTask(t.id)}
                 isTaskExpanded={isExpanded}
                 onToggleTaskExpanded={(id) =>
                   setDensityOverrides((prev) => {
@@ -325,6 +415,19 @@ export function ProjectedBoardClient({ boardId, title, workspaceName = "Workspac
           ))}
         </div>
       </DndContext>
+      {panel?.props ? (
+        <TaskDetailClient key={panel.taskId} {...panel.props} onClose={closeTask} />
+      ) : panel ? (
+        <Sheet open onOpenChange={(open) => { if (!open) closeTask(); }}>
+          <SheetContent side="right" className="flex h-full w-full flex-col gap-4 border-l p-6 lg:max-w-4xl" data-testid="task-panel-loading">
+            <SheetTitle className="sr-only">Opening task</SheetTitle>
+            <Skeleton className="h-7 w-2/3" />
+            <Skeleton className="h-4 w-1/3" />
+            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-40 w-full" />
+          </SheetContent>
+        </Sheet>
+      ) : null}
     </div>
   );
 }
