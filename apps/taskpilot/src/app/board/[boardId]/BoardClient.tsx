@@ -25,7 +25,6 @@ import {
   DndContext,
   DragEndEvent,
   DragOverEvent,
-  DragOverlay,
   KeyboardSensor,
   MouseSensor,
   TouchSensor,
@@ -47,6 +46,7 @@ import {
   type RelocateBoardOption,
 } from "@/components/board/RelocateCompletedTaskDialog";
 import { BoardColumn } from "@/components/board/BoardColumn";
+import { BoardDragOverlay } from "@/components/board/BoardDragOverlay";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
 import { useCollaborators } from "@/lib/hooks/useCollaborators";
@@ -113,12 +113,10 @@ import {
   Trash2,
   Copy,
   Plus,
-  Ban,
   AlertTriangle,
   Repeat,
   GitBranch,
   Settings,
-  GripVertical,
   Check,
 } from "lucide-react";
 import {
@@ -1646,33 +1644,10 @@ export default function BoardClient({
           )}
         </div>
 
-        <DragOverlay dropAnimation={null}>
-          {activeId ? (
-            <div
-              className={`
-                flex items-stretch gap-2 overflow-hidden rounded-lg border-2 p-3 pl-0 text-sm
-                bg-card
-                shadow-2xl
-                rotate-[2deg] scale-105
-                ${overInvalidColumn ? "border-muted-foreground/50 ring-2 ring-muted-foreground/30" : "border-primary/40 ring-2 ring-primary/15"}
-              `}
-              style={{ minWidth: 220, maxWidth: 340 }}
-            >
-              <div className="-my-3 flex w-6 shrink-0 items-center justify-center border-r border-border/50 bg-muted/60 text-primary">
-                <GripVertical className="h-4 w-4" aria-hidden />
-              </div>
-              <span className="min-w-0 flex-1 font-medium leading-snug">
-                {items.find((t) => t.id === activeId)?.title}
-              </span>
-              {overInvalidColumn && (
-                <div className="mt-2 flex items-center gap-1.5 rounded-md bg-muted/80 px-2 py-1 text-xs text-muted-foreground">
-                  <Ban className="h-3.5 w-3.5 shrink-0" />
-                  <span>Drop not allowed</span>
-                </div>
-              )}
-            </div>
-          ) : null}
-        </DragOverlay>
+        <BoardDragOverlay
+          title={activeId ? (items.find((t) => t.id === activeId)?.title ?? "") : null}
+          invalid={overInvalidColumn}
+        />
       </DndContext>
 
       {!readOnly && !isCollaborator && (

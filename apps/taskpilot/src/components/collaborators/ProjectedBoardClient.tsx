@@ -11,6 +11,7 @@ import {
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragStartEvent,
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { toast } from "sonner";
@@ -21,6 +22,7 @@ import { BoardFilterPopover } from "@/components/board/BoardFilterPopover";
 import { BoardMenu } from "@/components/board/BoardMenu";
 import { applyBoardFilters, type BoardDueFilter } from "@/lib/board-filters";
 import { BoardColumn } from "@/components/board/BoardColumn";
+import { BoardDragOverlay } from "@/components/board/BoardDragOverlay";
 import { CardDensityToggle } from "@/components/board/CardDensityToggle";
 import {
   BOARD_SORT_DEFAULT,
@@ -181,6 +183,9 @@ export function ProjectedBoardClient({
   const [filterDue, setFilterDue] = useState<BoardDueFilter>(null);
   const [tasks, setTasks] = useState(serverTasks);
   const [movingTaskId, setMovingTaskId] = useState<string | null>(null);
+  // The card being dragged, drawn floating above the columns (the same as the owner's board).
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const onDragStart = (event: DragStartEvent) => setDraggingTaskId(String(event.active.id));
   const [columnSorts, setColumnSorts] = useState<Record<string, BoardSortKind>>({});
   const [cardDensity, setCardDensity] = useState<CardDensity>(CARD_DENSITY_DEFAULT);
   const [densityOverrides, setDensityOverrides] = useState<Set<string>>(new Set());
@@ -206,6 +211,7 @@ export function ProjectedBoardClient({
   );
 
   async function onDragEnd(event: DragEndEvent) {
+    setDraggingTaskId(null);
     const move = resolveProjectedMove({
       tasks,
       columnIds,
@@ -367,7 +373,7 @@ export function ProjectedBoardClient({
       ) : null}
 
       {/* Same columns and cards as the owner's board, read-only at board level. */}
-      <DndContext id={`projected-dnd-${boardId}`} sensors={sensors} collisionDetection={closestCorners} onDragEnd={onDragEnd}>
+      <DndContext id={`projected-dnd-${boardId}`} sensors={sensors} collisionDetection={closestCorners} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDraggingTaskId(null)}>
         <div className="flex min-h-0 flex-1 gap-4 overflow-x-auto p-4 sm:gap-5 sm:p-6">
           {columns.map((c) => (
             <div key={c.id} className="flex h-full min-h-0" data-testid="projected-column" data-column-name={c.name}>
@@ -414,6 +420,7 @@ export function ProjectedBoardClient({
             </div>
           ))}
         </div>
+        <BoardDragOverlay title={draggingTaskId ? (tasks.find((t) => t.id === draggingTaskId)?.title ?? "") : null} />
       </DndContext>
       {panel?.props ? (
         <TaskDetailClient key={panel.taskId} {...panel.props} onClose={closeTask} />
