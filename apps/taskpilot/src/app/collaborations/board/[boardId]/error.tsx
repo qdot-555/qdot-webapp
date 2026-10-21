@@ -14,7 +14,7 @@ export default function DelegatedBoardError({ reset }: { error: Error; reset: ()
       <div className="flex gap-2">
         <Button size="sm" onClick={() => reset()}>Try again</Button>
         <Button asChild size="sm" variant="outline">
-          <Link href="/collaborations">Collaboration</Link>
+          <Link href="/dashboard">Dashboard</Link>
         </Button>
       </div>
     </div>

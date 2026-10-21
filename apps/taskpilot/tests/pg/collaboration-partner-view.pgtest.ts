@@ -234,16 +234,18 @@ describe("follow-up: the Collaboration landing (GET /api/collaborations and /col
     expect(mentions(r.text, "B")).toBe(false);
   });
 
-  it("the page lists the partners, and offers an invitation only to owners/admins when empty", async () => {
+  it("there is no landing page: /collaborations redirects to the dashboard (partners open from the dropdown)", async () => {
     const { default: Page } = await import("@/app/collaborations/page");
-    as("adminB");
-    const el = (await Page()) as { props: Record<string, any> };
-    expect(el.props.partners.map((p: { name: string }) => p.name).sort()).toEqual(["Org A", "Org C", "Org E"]);
-    as("adminY");
-    const emptyAdmin = (await Page()) as { props: Record<string, any> };
-    expect(emptyAdmin.props.partners).toEqual([]);
-    expect(emptyAdmin.props.canInvite).toBe(true);
-    as("viewerB");
-    expect(((await Page()) as { props: Record<string, any> }).props.canInvite).toBe(false);
+    for (const label of ["adminB", "adminY", "viewerB"]) {
+      as(label);
+      let digest = "";
+      try {
+        Page();
+      } catch (e) {
+        digest = String((e as { digest?: string }).digest ?? e);
+      }
+      expect(digest, label).toContain("NEXT_REDIRECT");
+      expect(digest, label).toContain("/dashboard");
+    }
   });
 });
