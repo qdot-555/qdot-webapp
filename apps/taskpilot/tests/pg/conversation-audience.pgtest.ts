@@ -172,19 +172,20 @@ describe("@mentions", () => {
     return { status: res.status, members: (json.members ?? []).map((m: { id: string }) => m.id) as string[], customers: (json.customers ?? []).map((c: { id: string }) => c.id) as string[] };
   };
 
-  it("suggestions are the sender's own people who will read it, never another org's", async () => {
+  it("suggestions: own people, plus the contacts of directly linked organizations who will read it", async () => {
+    // Contacts: an org's assignees on the task, else its owners/admins (C and R assigned nobody).
     const a = await search("adminA", "all");
-    expect(new Set(a.members)).toEqual(new Set([U.staffA, U.legacyA]));
+    expect(new Set(a.members)).toEqual(new Set([U.staffA, U.legacyA, U.assignedB, U.adminC, U.adminR]));
     expect(a.customers).toEqual([customerId]);
     const aCustomer = await search("adminA", "customer");
-    expect(aCustomer.members).toEqual([U.staffA]);       // the legacy collaborator does not read it
+    expect(aCustomer.members).toEqual([U.staffA]);       // no collaborator, no legacy collaborator reads it
     expect(aCustomer.customers).toEqual([customerId]);
     expect((await search("adminA", "internal")).customers).toEqual([]);
     const b = await search("adminB", "all");
-    expect(new Set(b.members)).toEqual(new Set([U.staffB, U.assignedB]));
+    expect(new Set(b.members)).toEqual(new Set([U.staffB, U.assignedB, U.staffA, U.staffD])); // own + A's assignee + D's
     expect(b.customers).toEqual([]);
-    expect((await search("adminB", "upstream")).members).toEqual([]);
-    expect(new Set((await search("staffD", "all")).members)).toEqual(new Set([U.adminD]));
+    expect((await search("adminB", "upstream")).members).toEqual([U.staffA]);
+    expect(new Set((await search("staffD", "all")).members)).toEqual(new Set([U.adminD, U.assignedB])); // never A's people
     expect((await search("legacyA", "all")).customers).toEqual([]);
   });
 

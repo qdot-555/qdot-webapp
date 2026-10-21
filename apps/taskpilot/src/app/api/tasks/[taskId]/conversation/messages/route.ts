@@ -36,6 +36,7 @@ import {
   resolveMentionsAgainstCandidates,
 } from "@/lib/conversation/audience";
 import { attributionForSeat, canPostWithAudience } from "@/lib/conversation/audience-policy";
+import { anonymizeMentionsForPreview } from "@/lib/conversation/neighbors";
 import { recordMessageAttribution } from "@/lib/conversation/attribution";
 
 const ParamsSchema = z.object({
@@ -309,7 +310,8 @@ export async function POST(req: NextRequest, context: RouteContext) {
     }
     if (assigneeIdsToNotify.length > 0) {
       const title = taskMeta?.title ?? "Task";
-      const preview = mentionPreview(body);
+      // Assignees in several organizations get this preview: no mentioned names in it.
+      const preview = mentionPreview(anonymizeMentionsForPreview(body));
       await createNotifications(
         assigneeIdsToNotify.map((assigneeId) => ({
           recipientUserId: assigneeId,

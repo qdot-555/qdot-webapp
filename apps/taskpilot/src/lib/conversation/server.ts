@@ -17,6 +17,7 @@ import {
 } from "./cursor";
 
 import type { ConversationAudienceContext } from "./audience";
+import { buildMentionMasker } from "./neighbors";
 
 export type ConversationAttachmentDto = {
   id: string;
@@ -305,7 +306,12 @@ export async function listConversationMessages(
     taskId,
     chronological.map((r) => r.id)
   );
-  const messages = chronological.map((r) => toMessageDto(r, attMap.get(r.id) ?? []));
+  // Mentioned people the reader may not know (other branches, further up or down the chain,
+  // customers for collaborators) are shown as a neutral chip.
+  const mask = query.audience
+    ? await buildMentionMasker(db, taskId, query.audience.viewer, chronological.map((r) => r.body))
+    : (b: string) => b;
+  const messages = chronological.map((r) => toMessageDto({ ...r, body: mask(r.body) }, attMap.get(r.id) ?? []));
 
   const first = messages[0];
   const last = messages[messages.length - 1];

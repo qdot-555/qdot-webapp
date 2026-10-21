@@ -17,6 +17,7 @@ import { parseMentionsFromHtml } from "@/lib/mentions/html";
 import { uniqueMentions } from "@/lib/mentions/token";
 import type { ResolvedMention } from "@/lib/mentions/server";
 import { loadMessageAttributions } from "./attribution";
+import { loadNeighborContacts, loadTaskNeighbors } from "./neighbors";
 import {
   audienceOptionsForSeat,
   authorSeatFromViewer,
@@ -277,7 +278,12 @@ export async function canRecipientRead(
 /** The audience a mention is checked against: a conversation audience, or the shared description. */
 export type MentionScope = { kind: "conversation"; audience: string | null | undefined } | { kind: "description" };
 
-export type MentionCandidates = { memberIds: Set<string>; customers: Map<string, string | null> };
+export type MentionCandidates = {
+  memberIds: Set<string>;
+  customers: Map<string, string | null>;
+  /** People of a neighbour organization (its owner or collaborator), with that org's name. */
+  memberOrgNames?: Map<string, string>;
+};
 
 /**
  * People the sender may discover and mention on a task for one audience: only people of the
@@ -326,6 +332,27 @@ export async function loadMentionCandidates(
     }
   }
 
+  // Conversations only: the contacts of the organizations directly linked on this task — the one
+  // that delegated it (its assignees, else its owners/admins) and the ones it was delegated to —
+  // when they would read this audience. Never siblings or organizations further away; never in
+  // the task description, which every organization on the task reads.
+  const memberOrgNames = new Map<string, string>();
+  if (audience !== null && (sender.kind === "owner" || sender.kind === "delegate")) {
+    const { neighbors } = await loadTaskNeighbors(db, taskId, sender);
+    for (const n of neighbors) {
+      for (const userId of await loadNeighborContacts(db, taskId, n)) {
+        if (userId === sender.userId || memberIds.has(userId)) continue;
+        const seat: ViewerSeat =
+          n.seat.kind === "owner"
+            ? { kind: "owner", userId, orgId: n.seat.orgId }
+            : { kind: "delegate", userId, orgId: n.seat.orgId, parentOrgId: n.seat.parentOrgId, assignedOrManager: true };
+        if (!seatAllows(authorSeat, audience, seat)) continue;
+        memberIds.add(userId);
+        memberOrgNames.set(userId, n.orgName);
+      }
+    }
+  }
+
   const customerReads =
     sender.kind === "owner" && (audience === null || seatAllows(authorSeat, audience, { kind: "customer", userId: "", ownerOrgId: sender.orgId }));
   if (customerReads) {
@@ -336,7 +363,7 @@ export async function loadMentionCandidates(
       .where(and(eq(taskCustomers.taskId, taskId), eq(customers.isActive, true), isNull(customers.removedAt)));
     for (const r of rows) customerMap.set(r.id, r.userId ?? null);
   }
-  return { memberIds, customers: customerMap };
+  return { memberIds, customers: customerMap, memberOrgNames };
 }
 
 /** Mention search results for the picker, limited to the candidates. */
@@ -346,15 +373,21 @@ export async function searchMentionCandidates(
   query: { q: string; limit: number; types: Set<string> }
 ) {
   const q = query.q.trim().toLowerCase();
-  let members: Array<{ id: string; displayName: string; email: string; avatarUrl: string | null }> = [];
+  let members: Array<{ id: string; displayName: string; email: string; avatarUrl: string | null; organizationName?: string }> = [];
   if (query.types.has("member") && candidates.memberIds.size > 0) {
     const rows = await db
       .select({ userId: profiles.userId, displayName: profiles.displayName, email: profiles.email, avatarUrl: profiles.avatarUrl })
       .from(profiles)
       .where(inArray(profiles.userId, [...candidates.memberIds]));
     members = rows
-      .map((r) => ({ id: r.userId, displayName: r.displayName ?? r.email ?? "Unknown", email: r.email ?? "", avatarUrl: r.avatarUrl ?? null }))
-      .filter((m) => !q || m.displayName.toLowerCase().includes(q) || m.email.toLowerCase().includes(q))
+      .map((r) => {
+        const organizationName = candidates.memberOrgNames?.get(r.userId);
+        // Another organization's people are shown with their organization, never their email.
+        return organizationName
+          ? { id: r.userId, displayName: r.displayName ?? "Member", email: "", avatarUrl: r.avatarUrl ?? null, organizationName }
+          : { id: r.userId, displayName: r.displayName ?? r.email ?? "Unknown", email: r.email ?? "", avatarUrl: r.avatarUrl ?? null };
+      })
+      .filter((m) => !q || m.displayName.toLowerCase().includes(q) || m.email.toLowerCase().includes(q) || (m.organizationName ?? "").toLowerCase().includes(q))
       .sort((a, b) => a.displayName.localeCompare(b.displayName))
       .slice(0, query.limit);
   }

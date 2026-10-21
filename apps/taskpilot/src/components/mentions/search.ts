@@ -13,6 +13,8 @@ type RawMember = {
   displayName: string;
   email: string;
   avatarUrl: string | null;
+  /** Set for a person of another organization (the task's owner or a collaborator). */
+  organizationName?: string;
 };
 type RawCustomer = {
   id: string;
@@ -54,7 +56,7 @@ function mapMembers(rows: RawMember[]): MentionSuggestion[] {
     type: "member" as const,
     id: x.id,
     label: x.displayName,
-    secondary: x.email || null,
+    secondary: x.organizationName || x.email || null,
     avatarUrl: x.avatarUrl,
   }));
 }
