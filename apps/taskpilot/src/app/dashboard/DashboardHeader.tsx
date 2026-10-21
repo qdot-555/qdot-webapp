@@ -7,6 +7,7 @@ import { LayoutGrid } from "lucide-react";
 import HeaderActions from "@/components/HeaderActions";
 import BackButton from "@/components/layout/BackButton";
 import GlobalSearch from "@/components/search/GlobalSearch";
+import { Suspense } from "react";
 import WorkspaceSwitcher from "@/components/workspace/WorkspaceSwitcher";
 import { resolveBackFallback } from "@/lib/back-navigation";
 import { cn } from "@/lib/utils";
@@ -68,12 +69,15 @@ export default function DashboardHeader({
             />
 
             <div className="min-w-0 flex-1 sm:flex-initial">
-              <WorkspaceSwitcher
-                className={cn(
-                  "h-9 max-w-full rounded-lg border border-border/60 bg-muted/30 px-2.5 shadow-sm",
-                  "hover:bg-muted/50 data-[state=open]:bg-muted/60"
-                )}
-              />
+              {/* The switcher reads the URL (useSearchParams), so it renders inside a Suspense boundary. */}
+              <Suspense fallback={<div className="h-9 w-40 max-w-full rounded-lg border border-border/60 bg-muted/30" aria-hidden />}>
+                <WorkspaceSwitcher
+                  className={cn(
+                    "h-9 max-w-full rounded-lg border border-border/60 bg-muted/30 px-2.5 shadow-sm",
+                    "hover:bg-muted/50 data-[state=open]:bg-muted/60"
+                  )}
+                />
+              </Suspense>
             </div>
           </div>
 

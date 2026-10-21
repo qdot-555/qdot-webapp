@@ -133,6 +133,14 @@ export type CollaborationPartner = {
   /** "upstream": the partner delegates tasks to the caller's org; "downstream": the reverse; or both. */
   relation: "upstream" | "downstream" | "both";
   taskCount: number;
+  /**
+   * Tasks this partner delegated to the caller's org, and the boards they sit on — so the
+   * workspace dropdown can name the partner while one of them is open. Only ids the caller can
+   * already open (they appear in its own links); for a deeper collaborator the board belongs to
+   * an organization further up, but it is listed under the immediate partner, never named.
+   */
+  incomingTaskIds: string[];
+  incomingBoardIds: string[];
 };
 
 /**
@@ -184,6 +192,8 @@ export async function listCollaborationPartners(
       name: view.partner.name,
       relation: up && down ? "both" : up ? "upstream" : "downstream",
       taskCount: view.tasks.length,
+      incomingTaskIds: view.tasks.filter((t) => t.direction === "from_partner").map((t) => t.id),
+      incomingBoardIds: [...new Set(view.tasks.filter((t) => t.direction === "from_partner" && !t.ownBoard).map((t) => t.boardId))],
     });
   }
   return partners.sort((a, b) => a.name.localeCompare(b.name));
