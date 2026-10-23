@@ -141,8 +141,7 @@ export async function GET(
   }
 }
 
-import { createNotifications } from "@/lib/notifications/create";
-import { tasks, memberships } from "@/db/schema";
+import { notifyIncomingDelegation } from "@/lib/tasks/delegation-notify";
 
 export async function POST(
   req: NextRequest,
@@ -173,59 +172,8 @@ export async function POST(
       );
     }
 
-    // In-App Notification to the target organization's owners/admins, who can accept or decline
-    try {
-      const targetMembers = await db
-        .select({ userId: memberships.userId })
-        .from(memberships)
-        .where(
-          and(
-            eq(memberships.orgId, body.targetOrgId),
-            eq(memberships.status, "active"),
-            inArray(memberships.role, DELEGATION_MANAGER_ROLES as ["owner", "admin"])
-          )
-        );
-
-      if (targetMembers.length > 0) {
-        const [delegatingOrg] = await db
-          .select({ name: organizations.name })
-          .from(organizations)
-          .where(eq(organizations.id, result.data.delegatedByOrgId))
-          .limit(1);
-
-        const [task] = await db
-          .select({ title: tasks.title, boardId: tasks.boardId })
-          .from(tasks)
-          .where(eq(tasks.id, taskId))
-          .limit(1);
-
-        const delegatingOrgName = delegatingOrg?.name ?? "A partner organization";
-        const taskTitle = task?.title ?? "A task";
-
-        await createNotifications(
-          targetMembers.map((m) => ({
-            recipientUserId: m.userId,
-            type: "task_delegation",
-            title: `Incoming Task Delegation from ${delegatingOrgName}`,
-            body: `"${taskTitle}" has been delegated to your organization.`,
-            entityType: "task",
-            entityId: taskId,
-            recipientKind: "member",
-            meta: {
-              taskId,
-              boardId: task?.boardId,
-              delegationId: result.data.id,
-              delegatedByOrgId: result.data.delegatedByOrgId,
-              delegatedToOrgId: body.targetOrgId,
-              // A pending request is answered from the dashboard; the task opens once accepted.
-              href: "/dashboard",
-            },
-          }))
-        );
-      }
-    } catch (notifErr) {
-      console.warn("[Delegations POST] Notification creation warning:", notifErr);
-    }
+    // In-app notification to the target organization's owners/admins, who can accept or decline
+    await notifyIncomingDelegation(db, { taskId, delegation: result.data });
 
     return NextResponse.json({ ok: true, delegation: result.data }, { status: 201 });
   } catch (err) {

@@ -244,7 +244,8 @@ export function TaskDelegationManager({
       }
       try {
         setSubmittingDelegate(true);
-        // Step 1: Send invitation / link organization
+        // One request: the server sends the invitation and, when it can, the task with it. The
+        // reply never says which organization the address belongs to.
         const linkRes = await fetch(`/api/organizations/${callerOrgId}/delegation-links`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -255,33 +256,11 @@ export function TaskDelegationManager({
         if (!linkRes.ok || !linkData.ok) {
           throw new Error(linkData.error || "Failed to send collaboration invite");
         }
-
-        // Step 2: If target organization was resolved, delegate task directly
-        if (linkData.targetOrg?.id) {
-          const delegRes = await fetch(`/api/tasks/${taskId}/delegations`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            credentials: "include",
-            body: JSON.stringify({
-              targetOrgId: linkData.targetOrg.id,
-              parentDelegationId: incomingDelegation?.id ?? null,
-            }),
-          });
-          const delegData = await delegRes.json();
-          if (delegRes.ok && delegData.ok) {
-            toast.success(`Invitation sent to ${linkData.targetOrg.name || cleanEmail}. The task becomes active when they accept.`);
-          } else {
-            throw new Error(delegData.error || "Could not delegate the task to this organization");
-          }
-        } else if (linkData.isEmailInvitation) {
-          toast.success(
-            linkData.taskRecorded
-              ? `Invitation sent to ${cleanEmail}. The task is shared once they join and accept.`
-              : `Collaboration invitation sent to ${cleanEmail}`
-          );
-        } else {
-          toast.success(linkData.message || `Collaboration invitation sent to ${cleanEmail}`);
-        }
+        toast.success(
+          linkData.taskShared
+            ? `Invitation sent to ${cleanEmail}. The task is shared when they accept.`
+            : `Invitation sent to ${cleanEmail}. Once you are connected, you can delegate this task to them.`
+        );
 
         setDelegateDialogOpen(false);
         setInviteEmail("");
@@ -398,7 +377,7 @@ export function TaskDelegationManager({
               data-testid="pending-delegation-chip"
             >
               <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>{d.delegatedToOrgName || "Partner"}</span>
+              <span>{d.delegatedToOrgName || "Invited organization"}</span>
               <span className="inline-flex items-center gap-1 rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
                 <Clock className="h-3 w-3" />
                 Invitation pending
@@ -408,7 +387,7 @@ export function TaskDelegationManager({
                   type="button"
                   onClick={() => setRevokeTarget(d)}
                   className="ml-1 rounded-sm p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                  aria-label={`Cancel invitation to ${d.delegatedToOrgName || "partner organization"}`}
+                  aria-label={`Cancel invitation to ${d.delegatedToOrgName || "invited organization"}`}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -583,7 +562,7 @@ export function TaskDelegationManager({
               {revokeTarget?.status === "pending" ? (
                 <>
                   Cancel the invitation to{" "}
-                  <strong>{revokeTarget?.delegatedToOrgName || "this organization"}</strong>? They will no
+                  <strong>{revokeTarget?.delegatedToOrgName || "the invited organization"}</strong>? They will no
                   longer be able to accept this task.
                 </>
               ) : (

@@ -1009,6 +1009,15 @@ export async function listPrivacyScopedDelegations(
     } catch {
       // Graceful fallback if org name query fails
     }
+
+    // An invitation not yet accepted, to an organization that is not a partner yet (invited by
+    // email): who that organization is stays hidden from everyone but itself until it accepts.
+    for (const n of visible) {
+      if (n.status !== "pending" || n.delegatedToOrgId === context.callerOrgId) continue;
+      if (await isOrgInCollaboratorCircle(db, n.delegatedByOrgId, n.delegatedToOrgId)) continue;
+      n.delegatedToOrgId = "";
+      n.delegatedToOrgName = null;
+    }
   }
 
   return { ok: true, data: visible };
