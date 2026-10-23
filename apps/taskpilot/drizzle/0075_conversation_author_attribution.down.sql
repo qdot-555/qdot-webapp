@@ -1,4 +1,4 @@
--- Rollback for 0073: conversation author attribution.
+-- Rollback for 0075: conversation author attribution.
 -- WARNING: this permanently discards attribution. Messages whose authors have since left their
 -- organization (or belong to several) fall back to the inferred rules and become hidden from
 -- everyone but their author again. Export first if the data may be needed:

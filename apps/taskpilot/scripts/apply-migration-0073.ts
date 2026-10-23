@@ -1,5 +1,5 @@
 /**
- * Apply drizzle/0071_legacy_collaboration_convergence.sql and run idempotent legacy collaboration backfill.
+ * Apply drizzle/0073_legacy_collaboration_convergence.sql and run idempotent legacy collaboration backfill.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -16,13 +16,13 @@ async function main() {
 
   // 1. Apply SQL comments and deprecation metadata (skip in dry-run mode to ensure zero database modifications)
   if (!isDryRun) {
-    const sqlPath = resolve(__dirname, "../drizzle/0071_legacy_collaboration_convergence.sql");
+    const sqlPath = resolve(__dirname, "../drizzle/0073_legacy_collaboration_convergence.sql");
     const body = readFileSync(sqlPath, "utf8");
     const sql = postgres(url, { max: 1, ssl: { rejectUnauthorized: false } });
 
     try {
       await sql.unsafe(body);
-      console.log("Applied 0071_legacy_collaboration_convergence.sql successfully.");
+      console.log("Applied 0073_legacy_collaboration_convergence.sql successfully.");
     } finally {
       await sql.end({ timeout: 5 });
     }

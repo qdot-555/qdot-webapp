@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { approveLink, openTestDb, seedBoard, seedOrgs } from "./race-db";
 
-// Recorded conversation authorship (migration 0073) on real PostgreSQL, through the real routes.
-// Runs only once 0073 has been applied to the race database; otherwise the whole file is
+// Recorded conversation authorship (migration 0075) on real PostgreSQL, through the real routes.
+// Runs only once 0075 has been applied to the race database; otherwise the whole file is
 // skipped (the app treats every message as legacy until then).
 //
 // Tree: A (owner) → B → D, A → C. The author's seat is recorded when the message is written, so
@@ -58,7 +58,7 @@ async function readers(messageId: string) {
 const attributionOf = async (id: string) =>
   (await db.raw`select author_org_id, author_seat, author_delegation_id from task_conversation_messages where id = ${id}`)[0];
 
-describe.skipIf(!migrated)("recorded authorship (requires migration 0073 on the race database)", () => {
+describe.skipIf(!migrated)("recorded authorship (requires migration 0075 on the race database)", () => {
   beforeAll(async () => {
     orgs = await seedOrgs(db.raw, ["A", "B", "C", "D"]);
     for (const [s, t] of [["A", "B"], ["B", "D"], ["A", "C"], ["C", "B"]]) await approveLink(db.raw, orgs[s].orgId, orgs[t].orgId);

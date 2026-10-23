@@ -1,4 +1,4 @@
--- 0070_task_delegations.sql
+-- 0072_task_delegations.sql
 -- Phase 1: Database & Delegation Foundation for Org-to-Org Task Delegation Tree
 
 CREATE TABLE IF NOT EXISTS "task_delegations" (

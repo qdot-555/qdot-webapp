@@ -1,6 +1,6 @@
 /**
  * DRY RUN ONLY — reports how legacy conversation messages would be attributed by a backfill of
- * migration 0073. It never writes:
+ * migration 0075. It never writes:
  *   - it runs inside a READ ONLY transaction (PostgreSQL rejects any write in it);
  *   - it reads no message bodies and prints only counts, reasons and task ids.
  *

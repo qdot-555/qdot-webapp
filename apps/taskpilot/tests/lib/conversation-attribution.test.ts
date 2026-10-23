@@ -12,7 +12,7 @@ import {
 } from "@/lib/conversation/audience-policy";
 import { seatsForMessage, type SeatBook } from "@/lib/conversation/audience";
 
-// Recorded authorship (migration 0073). Tree on task T: A (owner) → B (edge AB) → D (edge BD),
+// Recorded authorship (migration 0075). Tree on task T: A (owner) → B (edge AB) → D (edge BD),
 // A → C (edge AC). Later: AB revoked and B re-delegated by C (edge CB2).
 const V: Record<string, ViewerSeat> = {
   staffA: { kind: "owner", userId: "staffA", orgId: "A" },

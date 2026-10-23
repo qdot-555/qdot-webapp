@@ -1,4 +1,4 @@
--- Migration 0073: conversation author attribution.
+-- Migration 0075: conversation author attribution.
 -- Records, on each message, the position its author wrote from: the organization they acted
 -- for, the kind of seat, and (for a collaborator organization) the delegation edge. Set by the
 -- server when the message is written (lib/conversation/attribution.ts), never from the client.
@@ -13,7 +13,7 @@
 -- * No index: visibility is evaluated per task in the application; the existing
 --   (task_id, created_at, id) index serves every query.
 --
--- Rollback (loses information): see 0073_conversation_author_attribution.down.sql.
+-- Rollback (loses information): see 0075_conversation_author_attribution.down.sql.
 
 ALTER TABLE "task_conversation_messages" ADD COLUMN IF NOT EXISTS "author_org_id" uuid;
 ALTER TABLE "task_conversation_messages" ADD COLUMN IF NOT EXISTS "author_seat" text;

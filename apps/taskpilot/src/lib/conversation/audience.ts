@@ -170,7 +170,7 @@ export async function loadAuthorSeats(
 
 /**
  * Everything needed to place the authors of some tasks' messages: the seat recorded on each
- * attributed message (migration 0073), and for legacy messages the inferred, dated seats.
+ * attributed message (migration 0075), and for legacy messages the inferred, dated seats.
  */
 export type SeatBook = {
   ownerOrgByTask: Map<string, string>;

@@ -210,7 +210,7 @@ export function authorSeatFromViewer(viewer: ViewerSeat): AuthorSeat {
 }
 
 /**
- * The position stored on a message when it was written (migration 0073). All null on legacy
+ * The position stored on a message when it was written (migration 0075). All null on legacy
  * messages, which are judged by the inferred seats instead.
  */
 export type StoredAttribution = {

@@ -1,6 +1,6 @@
 /**
  * Classification of legacy conversation messages (no recorded attribution) for a possible
- * backfill of migration 0073. Pure: no I/O, no imports, so the dry-run script can use it as is.
+ * backfill of migration 0075. Pure: no I/O, no imports, so the dry-run script can use it as is.
  *
  * Evidence rules — attribute only when exactly one position is supported by strong evidence:
  * 1. Candidate organizations: the task's owner organization, and the recipient organization of

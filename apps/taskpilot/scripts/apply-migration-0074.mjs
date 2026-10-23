@@ -5,7 +5,7 @@ dotenv.config({ path: ".env.local" });
 const sql = postgres(process.env.DATABASE_URL, { max: 1, ssl: "require" });
 
 async function main() {
-  console.log("=== APPLYING PHASE 5H MIGRATION 0072 ===");
+  console.log("=== APPLYING PHASE 5H MIGRATION 0074 ===");
 
   // 1. Verify pre-check
   const [tableExists] = await sql`
@@ -85,11 +85,11 @@ async function main() {
   if (assigneesCount.count !== 82) throw new Error(`Task assignees count changed: ${assigneesCount.count} !== 82`);
   if (archivedClonesCount.count !== 2) throw new Error(`Archived clones count changed: ${archivedClonesCount.count} !== 2`);
 
-  console.log("All invariants PASSED! Migration 0072 applied cleanly.");
+  console.log("All invariants PASSED! Migration 0074 applied cleanly.");
   await sql.end();
 }
 
 main().catch((err) => {
-  console.error("Migration 0072 failed:", err);
+  console.error("Migration 0074 failed:", err);
   process.exit(1);
 });

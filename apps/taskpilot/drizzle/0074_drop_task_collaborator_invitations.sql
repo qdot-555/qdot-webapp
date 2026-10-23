@@ -1,4 +1,4 @@
--- Phase 5H Migration 0072: Drop obsolete task_collaborator_invitations table
+-- Phase 5H Migration 0074: Drop obsolete task_collaborator_invitations table
 -- Gate 3 passed: row count = 0, no FK dependencies, no active application references.
 
 BEGIN;

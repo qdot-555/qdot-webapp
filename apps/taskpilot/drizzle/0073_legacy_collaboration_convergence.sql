@@ -1,4 +1,4 @@
--- Migration 0071: Legacy Collaboration Architecture Convergence
+-- Migration 0073: Legacy Collaboration Architecture Convergence
 -- Phase 5: Mark legacy collaboration structures as deprecated.
 -- CANONICAL MODEL: task_delegations is the sole authoritative mechanism for org-to-org delegation.
 -- IMPORTANT: Non-destructive migration. Do not drop legacy tables or columns in this phase.

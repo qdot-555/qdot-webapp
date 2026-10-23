@@ -9,8 +9,8 @@ import { _resetRateLimitForTests } from "@/lib/auth/rate-limit";
 //   accept (of the task, or of the request in settings) approves both; declining or cancelling
 //   the last task waiting on the request withdraws the request too. Until then the invited org
 //   sees nothing, and the inviter sees the org on the task as "Invitation pending".
-// * No organization yet (migration 0074): the invitation remembers the task, which is delegated
-//   and accepted once the invitee has an organization. Skipped until 0074 is applied here.
+// * No organization yet (migration 0076): the invitation remembers the task, which is delegated
+//   and accepted once the invitee has an organization. Skipped until 0076 is applied here.
 
 const h = vi.hoisted(() => ({ user: null as null | { id: string; email: string } }));
 vi.mock("@/lib/auth", async (orig) => ({ ...(await orig<Record<string, unknown>>()), getServerUser: async () => h.user }));
@@ -255,7 +255,7 @@ describe("what still needs an approved partnership", () => {
 });
 
 describe("inviting an email with no organization yet", () => {
-  it.skipIf(migrated)("before migration 0074: a plain partnership invitation (the task does not travel)", async () => {
+  it.skipIf(migrated)("before migration 0076: a plain partnership invitation (the task does not travel)", async () => {
     resetTaskInvitationCapability();
     const t = await board.newTask("No org, unmigrated");
     const sent = await inviteByEmail("adminA", o.A.orgId, `new-${crypto.randomUUID().slice(0, 8)}@example.test`, t);
@@ -265,7 +265,7 @@ describe("inviting an email with no organization yet", () => {
     expect((await listOnTask("adminA", t)).body.pendingInvitations).toEqual([]);
   });
 
-  describe.skipIf(!migrated)("after migration 0074", () => {
+  describe.skipIf(!migrated)("after migration 0076", () => {
     async function acceptInvitation(userId: string, email: string, token: string) {
       h.user = { id: userId, email };
       const { POST } = await import("@/app/api/invitations/[token]/accept/route");

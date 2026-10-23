@@ -5,7 +5,7 @@ import { taskDelegations } from "@/db/schema";
 import { acceptTaskDelegation, createTaskDelegation, type LifecycleDb } from "@/lib/tasks/delegation-service";
 
 /**
- * The task a collaborator invitation travels with (migration 0074).
+ * The task a collaborator invitation travels with (migration 0076).
  *
  * When an organization invites, from a task, an email that has no organization yet, the
  * invitation remembers the task; once the invitee's organization exists and the partnership is

@@ -1,4 +1,4 @@
--- 0069_contractor_roster.sql
+-- 0071_contractor_roster.sql
 CREATE TABLE IF NOT EXISTS "contractor_roster" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   "contractor_user_id" uuid NOT NULL REFERENCES "profiles"("user_id") ON DELETE CASCADE,

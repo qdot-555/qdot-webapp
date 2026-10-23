@@ -4,7 +4,7 @@ import type { DbExecutor } from "@/lib/clone/db-executor";
 import type { StoredAttribution } from "./audience-policy";
 
 /**
- * Author attribution columns of task_conversation_messages (migration 0073).
+ * Author attribution columns of task_conversation_messages (migration 0075).
  *
  * They are a separate view of the table, deliberately not part of `@/db/schema`: Drizzle names
  * every schema column in an INSERT, so declaring them on `taskConversationMessages` would break
