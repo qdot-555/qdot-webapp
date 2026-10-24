@@ -76,6 +76,7 @@ export function EditorLinesTable({
                     <input
                       className={fieldClass}
                       value={l.name}
+                      aria-label={`Item ${i + 1} name`}
                       placeholder="Item name"
                       maxLength={200}
                       onChange={(e) => onUpdate(l.key, { name: e.target.value })}
@@ -83,6 +84,7 @@ export function EditorLinesTable({
                     <input
                       className={`${fieldClass} mt-1 h-8 text-xs`}
                       value={l.description}
+                      aria-label={`Item ${i + 1} description`}
                       placeholder="Description (optional)"
                       maxLength={1000}
                       onChange={(e) => onUpdate(l.key, { description: e.target.value })}

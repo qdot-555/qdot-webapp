@@ -36,6 +36,20 @@ async function launch(): Promise<Browser> {
   return puppeteer.launch({ executablePath, headless: true });
 }
 
+/**
+ * An https URL on a named host: not localhost, an IP address or an internal
+ * name, so a saved logo URL cannot reach the server's own network.
+ */
+export function isPublicHttps(url: URL): boolean {
+  if (url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  if (!host.includes(".") || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    return false;
+  }
+  // IPv4 literals, and IPv6 ones, which URL keeps in brackets.
+  return !/^\d+(\.\d+){3}$/.test(host) && !host.startsWith("[");
+}
+
 export interface PdfRequest {
   /** The print page's path and query, from the app's root. */
   path: string;
@@ -45,20 +59,55 @@ export interface PdfRequest {
   workspaceId: string;
 }
 
+/** Chrome is heavy, so a server makes this many PDFs at once and queues the rest. */
+const MAX_RENDERS = 2;
+let running = 0;
+const waiting: Array<() => void> = [];
+
+async function slot(): Promise<() => void> {
+  if (running >= MAX_RENDERS) await new Promise<void>((resolve) => waiting.push(resolve));
+  running += 1;
+  return () => {
+    running -= 1;
+    waiting.shift()?.();
+  };
+}
+
 export async function renderPdf({ path, cookies, workspaceId }: PdfRequest): Promise<Uint8Array> {
   // The configured app URL, never the request's Host header: the browser
   // carries the caller's session, so it only ever opens this app.
   const base = new URL(getAppBaseUrl());
-  const browser = await launch();
+  const release = await slot();
+  let browser: Browser;
+  try {
+    browser = await launch();
+  } catch (e) {
+    release();
+    throw e;
+  }
   try {
     const page = await browser.newPage();
     await browser.setCookie(
       ...cookies.map((c) => ({ name: c.name, value: c.value, domain: base.hostname, path: "/", secure: base.protocol === "https:" }))
     );
     const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
-    await page.setExtraHTTPHeaders({
+    const ownHeaders: Record<string, string> = {
       [WORKSPACE_HEADER_NAME]: workspaceId,
       ...(bypass ? { "x-vercel-protection-bypass": bypass } : {}),
+    };
+    // The page shows a logo from whatever URL the org saved, so the workspace
+    // and the bypass secret go only to the app itself, and nothing else is
+    // fetched from inside the server's network.
+    await page.setRequestInterception(true);
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.origin === base.origin) {
+        void request.continue({ headers: { ...request.headers(), ...ownHeaders } });
+      } else if (url.protocol === "data:" || url.protocol === "blob:" || isPublicHttps(url)) {
+        void request.continue();
+      } else {
+        void request.abort("blockedbyclient");
+      }
     });
 
     const response = await page.goto(new URL(path, base).toString(), { waitUntil: "load", timeout: 30_000 });
@@ -67,6 +116,6 @@ export async function renderPdf({ path, cookies, workspaceId }: PdfRequest): Pro
     await page.evaluate(() => document.fonts.ready);
     return await page.pdf({ preferCSSPageSize: true, printBackground: true });
   } finally {
-    await browser.close();
+    await browser.close().finally(release);
   }
 }

@@ -158,13 +158,19 @@ export function newCustomFieldId(label: string): string {
   return `cf_${slug}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function sameDay(v: string): boolean {
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
 /** Why a value does not fit its field, or null when it does. Empty is always allowed here. */
 export function valueProblem(def: Pick<CustomFieldDefinition, "type" | "options">, value: string): string | null {
   const v = value.trim();
   if (!v) return null;
   if (v.length > MAX_CUSTOM_VALUE_LENGTH) return `at most ${MAX_CUSTOM_VALUE_LENGTH} characters.`;
   if (def.type === "number" && !/^-?\d+(\.\d+)?$/.test(v)) return "enter a number.";
-  if (def.type === "date" && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(`${v}T00:00:00Z`)))) {
+  // Read back through a Date, which rolls "2026-02-30" over to March rather than refusing it.
+  if (def.type === "date" && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || !sameDay(v))) {
     return "enter a date.";
   }
   if (def.type === "dropdown" && !def.options.includes(v)) return "pick one of the choices.";
@@ -203,11 +209,11 @@ export function snapshotCustomFields(
   options: { issuing: boolean; kept?: CustomFieldValue[]; where?: string }
 ): CustomFieldValue[] {
   const kept = new Map((options.kept ?? []).map((k) => [k.id, k]));
+  const where = options.where ? ` on ${options.where}` : "";
   const out: CustomFieldValue[] = [];
   for (const def of defs) {
-    if (!def.enabled || def.placement !== placement) continue;
+    if (kept.has(def.id) || !def.enabled || def.placement !== placement) continue;
     const value = (values[def.id] ?? "").trim();
-    const where = options.where ? ` on ${options.where}` : "";
     if (!value) {
       if (options.issuing && def.requiredBeforeIssue) {
         throw new CustomFieldError(`Fill in ${def.label}${where} before issuing.`);
@@ -216,20 +222,24 @@ export function snapshotCustomFields(
     }
     const problem = valueProblem(def, value);
     if (problem) throw new CustomFieldError(`${def.label}${where}: ${problem}`);
-    const old = kept.get(def.id);
-    out.push({
-      id: def.id,
-      label: old?.label ?? def.label,
-      type: old?.type ?? def.type,
-      value,
-      print: def.printOnInvoice,
-    });
+    out.push({ id: def.id, label: def.label, type: def.type, value, print: def.printOnInvoice });
   }
-  // A field deleted from settings since: the value stays, as it was.
+  // A field the document already carries stays as it was issued: its label,
+  // type and print setting, whether the definition has since been switched
+  // off, moved, changed or deleted. Only the value can be edited, and a
+  // dropdown's value is not held to choices removed since.
   for (const old of options.kept ?? []) {
-    if (!defs.some((d) => d.id === old.id) && values[old.id]?.trim()) {
-      out.push({ ...old, value: values[old.id].trim() });
+    const value = (values[old.id] ?? "").trim();
+    if (!value) {
+      const def = defs.find((d) => d.id === old.id);
+      if (options.issuing && def?.enabled && def.placement === placement && def.requiredBeforeIssue) {
+        throw new CustomFieldError(`Fill in ${old.label}${where} before issuing.`);
+      }
+      continue;
     }
+    const problem = old.type === "dropdown" ? null : valueProblem({ type: old.type, options: [] }, value);
+    if (problem) throw new CustomFieldError(`${old.label}${where}: ${problem}`);
+    out.push({ ...old, value });
   }
   return out;
 }

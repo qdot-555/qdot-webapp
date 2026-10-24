@@ -199,6 +199,7 @@ export function useSaveDocument(type: BillingDocType, id?: string) {
 
 export function useDocumentAction(id: string) {
   const invalidate = useInvalidateBilling();
+  const queryClient = useQueryClient();
   return useAppMutation({
     mutationFn: (action: "cancel" | "decline" | "reopen" | "issue" | "discard") =>
       apiClient.post<{ status: string; number?: string }>(
@@ -206,7 +207,11 @@ export function useDocumentAction(id: string) {
         { action },
         "Could not update the document"
       ),
-    onSuccess: () => invalidate(),
+    onSuccess: (_res, action) => {
+      invalidate();
+      // A discarded draft may have been a shop order's invoice; the order shows it.
+      if (action === "discard") void queryClient.invalidateQueries({ queryKey: ["marketplace", "order"] });
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 }

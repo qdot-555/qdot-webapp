@@ -262,7 +262,16 @@ export async function createDocument(
     if (basis && !draft) {
       // Locked so a cancel or another note on the invoice waits for this one.
       const locked = await noteBasis(tx, ctx, basis.invoice.id, true);
-      if (docType === "credit_note") await checkCreditCap(tx, locked.invoice, prepared.values.total, null);
+      // The note was built from a copy read before the lock; both copies come
+      // back in milliseconds, so this compares like with like.
+      if (locked.invoice.updatedAt.getTime() !== basis.invoice.updatedAt.getTime()) {
+        throw new BillingInputError(
+          `${basis.invoice.number} was changed while this note was being saved. Check it and try again.`
+        );
+      }
+      if (docType === "credit_note") {
+        await checkCreditCap(tx, locked.invoice, { docType, total: prepared.values.total }, null);
+      }
     }
 
     // A draft takes no number, so abandoning one leaves no gap in the series.
@@ -466,8 +475,8 @@ async function saveDocument(
         );
       }
     }
-    if (basis && docType === "credit_note" && !(wasDraft && input.draft)) {
-      await checkCreditCap(tx, basis.invoice, prepared.values.total, id);
+    if (basis && !(wasDraft && input.draft)) {
+      await checkCreditCap(tx, basis.invoice, { docType, total: prepared.values.total }, id);
     }
 
     const { gstRegistrationId: _reg, supplyType: _supply, ...issuedValues } = prepared.values;
@@ -506,6 +515,8 @@ async function saveDocument(
       if (basis) await refreshNetAdjustment(tx, basis.invoice.id);
       return number;
     }
+    // Before the renumber returns: the note's total may have changed in the same save.
+    if (basis && !wasDraft) await refreshNetAdjustment(tx, basis.invoice.id);
     if (renumbers && input.customNumber) {
       // The old number stays used, so the gap it leaves is visible rather than
       // handed out again.
@@ -517,7 +528,6 @@ async function saveDocument(
       await tx.update(billingDocuments).set({ number, sequence }).where(eq(billingDocuments.id, id));
       return number;
     }
-    if (basis && !wasDraft) await refreshNetAdjustment(tx, basis.invoice.id);
     return doc.number;
   });
 }

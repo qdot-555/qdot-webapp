@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/data/store";
-import { billingDocuments } from "@/db/schema";
+import { billingDocuments, marketplaceOrders } from "@/db/schema";
 import {
   billingError,
   BillingInputError,
@@ -63,6 +63,11 @@ export async function POST(req: NextRequest, context: RouteContext) {
         )
         .returning({ id: billingDocuments.id });
       if (removed.length === 0) return billingError("Only a draft can be discarded.", 409);
+      // A draft opened from a shop order: the order can start a new one.
+      await db
+        .update(marketplaceOrders)
+        .set({ billingDocumentId: null, updatedAt: new Date() })
+        .where(and(eq(marketplaceOrders.orgId, ctx.orgId), eq(marketplaceOrders.billingDocumentId, id)));
       return NextResponse.json({ ok: true, status: "discarded" });
     }
 

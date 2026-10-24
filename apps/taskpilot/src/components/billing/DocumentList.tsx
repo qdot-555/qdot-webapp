@@ -179,11 +179,13 @@ export function DocumentList({ type }: { type: BillingDocType }) {
           <Button variant="outline" asChild>
             <Link href="/billing/settings">Document settings</Link>
           </Button>
-          <Button asChild>
-            <Link href={`${base}/new`}>
-              <Plus className="mr-1.5 h-4 w-4" /> Create {label.toLowerCase()}
-            </Link>
-          </Button>
+          {canEdit && (
+            <Button asChild>
+              <Link href={`${base}/new`}>
+                <Plus className="mr-1.5 h-4 w-4" /> Create {label.toLowerCase()}
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -312,7 +314,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                       <Button
                         variant="ghost"
                         size="icon"
-                        aria-label={`View ${d.number}`}
+                        aria-label={`View ${draft ? "draft" : d.number}`}
                         title="View"
                         onClick={() => setPreviewId(d.id)}
                       >
@@ -322,7 +324,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                         <Button
                           variant="ghost"
                           size="icon"
-                          aria-label={`Send ${d.number}`}
+                          aria-label={`Send ${draft ? "draft" : d.number}`}
                           title="Send by email or WhatsApp"
                           onClick={() => setPreviewId(d.id)}
                         >
