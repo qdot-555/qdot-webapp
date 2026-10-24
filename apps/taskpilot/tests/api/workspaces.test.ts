@@ -124,5 +124,103 @@ describe("Workspace API Validation", () => {
       expect(isOwner("admin")).toBe(false);
     });
   });
+
+  describe("Collaborator Upstream Delegated Workspace Filtering", () => {
+    function filterWorkspacesForUser({
+      personalWorkspaces,
+      orgWorkspaces,
+      inviterRoleMap,
+    }: {
+      personalWorkspaces: Array<{ id: string; type: "personal" }>;
+      orgWorkspaces: Array<{
+        id: string;
+        orgId: string;
+        role: string;
+        invitedByUserId?: string | null;
+      }>;
+      inviterRoleMap: Map<string, string>;
+    }) {
+      const collabWithInviter = orgWorkspaces.filter(
+        (w) => w.role === "collaborator" && w.invitedByUserId
+      );
+
+      const upstreamDelegatedOrgIds = new Set<string>();
+      for (const w of collabWithInviter) {
+        const inviterRole = inviterRoleMap.get(`${w.orgId}:${w.invitedByUserId}`);
+        if (inviterRole === "collaborator") {
+          upstreamDelegatedOrgIds.add(w.orgId);
+        }
+      }
+
+      const hasOtherWorkspaces =
+        personalWorkspaces.length > 0 ||
+        orgWorkspaces.some((w) => !upstreamDelegatedOrgIds.has(w.orgId));
+
+      return hasOtherWorkspaces
+        ? orgWorkspaces.filter((w) => !upstreamDelegatedOrgIds.has(w.orgId))
+        : orgWorkspaces;
+    }
+
+    it("filters out upstream client org when contractor delegated the task and collaborator has contractor's home workspace", () => {
+      const personalWorkspaces: Array<{ id: string; type: "personal" }> = [];
+      const orgWorkspaces = [
+        { id: "ws-codex", orgId: "org-codex", role: "collaborator", invitedByUserId: "user-codex" },
+        { id: "ws-apple", orgId: "org-apple", role: "collaborator", invitedByUserId: "user-codex" },
+      ];
+      // In Codex Org, user-codex is owner. In Apple Org, user-codex is collaborator.
+      const inviterRoleMap = new Map<string, string>([
+        ["org-codex:user-codex", "owner"],
+        ["org-apple:user-codex", "collaborator"],
+      ]);
+
+      const visible = filterWorkspacesForUser({ personalWorkspaces, orgWorkspaces, inviterRoleMap });
+      expect(visible).toHaveLength(1);
+      expect(visible[0].id).toBe("ws-codex");
+    });
+
+    it("retains client org if inviter was owner or admin (direct collaborator)", () => {
+      const personalWorkspaces: Array<{ id: string; type: "personal" }> = [];
+      const orgWorkspaces = [
+        { id: "ws-apple", orgId: "org-apple", role: "collaborator", invitedByUserId: "user-apple-owner" },
+      ];
+      const inviterRoleMap = new Map<string, string>([
+        ["org-apple:user-apple-owner", "owner"],
+      ]);
+
+      const visible = filterWorkspacesForUser({ personalWorkspaces, orgWorkspaces, inviterRoleMap });
+      expect(visible).toHaveLength(1);
+      expect(visible[0].id).toBe("ws-apple");
+    });
+
+    it("does not filter out workspace if it is the only workspace available to user", () => {
+      const personalWorkspaces: Array<{ id: string; type: "personal" }> = [];
+      const orgWorkspaces = [
+        { id: "ws-apple", orgId: "org-apple", role: "collaborator", invitedByUserId: "user-codex" },
+      ];
+      const inviterRoleMap = new Map<string, string>([
+        ["org-apple:user-codex", "collaborator"],
+      ]);
+
+      const visible = filterWorkspacesForUser({ personalWorkspaces, orgWorkspaces, inviterRoleMap });
+      expect(visible).toHaveLength(1);
+      expect(visible[0].id).toBe("ws-apple");
+    });
+
+    it("correctly resolves activeWorkspaceId fallback when active workspace is upstream delegated", () => {
+      const visibleWorkspaces = [{ id: "ws-codex", type: "organization" as const }];
+      const activeWorkspaceId = "ws-apple"; // currently points to filtered upstream org
+
+      let currentActiveWorkspaceId = activeWorkspaceId;
+      if (
+        (!currentActiveWorkspaceId ||
+          !visibleWorkspaces.some((w) => w.id === currentActiveWorkspaceId)) &&
+        visibleWorkspaces.length > 0
+      ) {
+        currentActiveWorkspaceId = visibleWorkspaces[0].id;
+      }
+
+      expect(currentActiveWorkspaceId).toBe("ws-codex");
+    });
+  });
 });
 

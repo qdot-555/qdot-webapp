@@ -9,14 +9,14 @@ import {
   invitationBranches,
   branchMemberships,
   branches,
-  taskCollaboratorInvitations,
-  taskCollaborators,
-  taskAssignees,
-  tasks,
+  contractorRoster,
+  orgDelegationLinks,
 } from "@/db/schema";
-import { eq, and, or, inArray } from "drizzle-orm";
+import { eq, and, or, inArray, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
-import { syncCrossOrgTaskDelegation } from "@/lib/tasks/cross-org-delegation";
+import { approvePartnerLink } from "@/lib/tasks/delegation-service";
+import { completeTaskInvitation } from "@/lib/invitations/task-invitation";
+import { setWorkspaceCookie } from "@/lib/workspace-middleware";
 import {
   validateTokenFormat,
   canAcceptInvitation,
@@ -55,7 +55,7 @@ export async function POST(
   try {
     // Get user's email from profile or auth session
     const userProfile = await db
-      .select({ email: profiles.email })
+      .select({ email: profiles.email, displayName: profiles.displayName })
       .from(profiles)
       .where(eq(profiles.userId, user.id))
       .limit(1);
@@ -122,6 +122,132 @@ export async function POST(
       );
     }
 
+    // Handle B2B Collaborator invitations (Organization to Organization link)
+    if (inv.role === "collaborator") {
+      const userOrgs = await db
+        .select({
+          orgId: memberships.orgId,
+          role: memberships.role,
+          workspaceId: memberships.workspaceId,
+        })
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.userId, user.id),
+            eq(memberships.status, "active")
+          )
+        );
+
+      const preferredOrg =
+        userOrgs.find((o) => o.role === "owner") ||
+        userOrgs.find((o) => o.role === "admin") ||
+        userOrgs[0];
+
+      if (preferredOrg && preferredOrg.orgId !== inv.orgId) {
+        const recipientOrgId = preferredOrg.orgId;
+        const [existingLink] = await db
+          .select({ id: orgDelegationLinks.id, status: orgDelegationLinks.status, sourceOrgId: orgDelegationLinks.sourceOrgId })
+          .from(orgDelegationLinks)
+          .where(
+            or(
+              and(
+                eq(orgDelegationLinks.sourceOrgId, inv.orgId),
+                eq(orgDelegationLinks.targetOrgId, recipientOrgId)
+              ),
+              and(
+                eq(orgDelegationLinks.sourceOrgId, recipientOrgId),
+                eq(orgDelegationLinks.targetOrgId, inv.orgId)
+              )
+            )
+          )
+          .limit(1);
+
+        // A pending request from the inviter: approving it through the service also accepts the
+        // tasks sent with it. Otherwise (or when the invitee may not approve), as before.
+        const approvedViaService =
+          existingLink?.status === "pending" && existingLink.sourceOrgId === inv.orgId
+            ? (await approvePartnerLink(db, { linkId: existingLink.id, actorUserId: user.id })).ok
+            : false;
+        if (approvedViaService) {
+          // Approved, with its tasks.
+        } else if (existingLink) {
+          await db
+            .update(orgDelegationLinks)
+            .set({
+              status: "approved",
+              approvedByUserId: user.id,
+              approvedAt: new Date(),
+            })
+            .where(eq(orgDelegationLinks.id, existingLink.id));
+        } else {
+          await db.insert(orgDelegationLinks).values({
+            sourceOrgId: inv.orgId,
+            targetOrgId: recipientOrgId,
+            status: "approved",
+            requestedByUserId: inv.invitedByUserId,
+            approvedByUserId: user.id,
+            approvedAt: new Date(),
+          });
+        }
+
+        // Invited from a task: delegate it to the invitee's organization and accept it.
+        await completeTaskInvitation(db, {
+          invitationId: inv.id,
+          inviterOrgId: inv.orgId,
+          inviterUserId: inv.invitedByUserId,
+          recipientOrgId,
+          recipientUserId: user.id,
+        }).catch((err) => console.error("[invitations/accept] task hand-over failed:", err));
+      }
+
+      await db
+        .update(invitations)
+        .set({
+          status: "accepted",
+          acceptedByUserId: user.id,
+          acceptedAt: new Date(),
+          archivedAt: new Date(),
+        })
+        .where(eq(invitations.id, inv.id));
+
+      const [invOrgWs] = await db
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(
+          and(
+            eq(workspaces.orgId, inv.orgId),
+            eq(workspaces.type, "organization")
+          )
+        )
+        .limit(1);
+
+      const targetWorkspaceId = invOrgWs?.id ?? null;
+      if (targetWorkspaceId) {
+        await db
+          .update(profiles)
+          .set({
+            activeWorkspaceId: targetWorkspaceId,
+            updatedAt: new Date(),
+          })
+          .where(eq(profiles.userId, user.id));
+        await setWorkspaceCookie(targetWorkspaceId);
+      }
+
+      const [invOrg] = await db
+        .select({ id: organizations.id, name: organizations.name })
+        .from(organizations)
+        .where(eq(organizations.id, inv.orgId))
+        .limit(1);
+
+      return NextResponse.json({
+        ok: true,
+        message: `Successfully connected with ${invOrg?.name || "partner organization"} as collaborator`,
+        redirectUrl: "/board",
+        workspaceId: targetWorkspaceId,
+        isCollaboratorLink: true,
+      });
+    }
+
     // Check if user is already a member
     const existingMembership = await db
       .select({ id: memberships.id, workspaceId: memberships.workspaceId })
@@ -136,105 +262,53 @@ export async function POST(
       .limit(1);
 
     if (existingMembership[0]) {
-      // Find pending task invitations for this user
-      const pendingTaskRows = await db
-        .select({
-          id: taskCollaboratorInvitations.id,
-          taskId: taskCollaboratorInvitations.taskId,
-          invitedByUserId: taskCollaboratorInvitations.invitedByUserId,
-          taskOrgId: tasks.orgId,
-          boardId: tasks.boardId,
-          workspaceId: tasks.workspaceId,
+      // Maintain contractor roster linking inviter -> user:
+      if (inv.invitedByUserId) {
+        await db
+          .insert(contractorRoster)
+          .values({
+            contractorUserId: inv.invitedByUserId,
+            collaboratorUserId: user.id,
+            email: userEmail,
+            displayName: userProfile[0]?.displayName || userEmail.split("@")[0],
+          })
+          .onConflictDoUpdate({
+            target: [contractorRoster.contractorUserId, contractorRoster.email],
+            set: {
+              collaboratorUserId: user.id,
+              displayName: userProfile[0]?.displayName || userEmail.split("@")[0],
+              updatedAt: new Date(),
+            },
+          });
+      }
+
+      let redirectUrl = `/dashboard`;
+      let targetWorkspaceId = existingMembership[0].workspaceId;
+      const targetOrgId = inv.orgId;
+
+      // Mark invitation as accepted
+      await db
+        .update(invitations)
+        .set({
+          status: "accepted",
+          acceptedByUserId: user.id,
+          acceptedAt: new Date(),
         })
-        .from(taskCollaboratorInvitations)
-        .innerJoin(tasks, eq(tasks.id, taskCollaboratorInvitations.taskId))
-        .where(
-          and(
-            eq(taskCollaboratorInvitations.email, userEmail),
-            or(
-              eq(tasks.orgId, inv.orgId),
-              inv.invitedByUserId
-                ? eq(taskCollaboratorInvitations.invitedByUserId, inv.invitedByUserId)
-                : eq(tasks.orgId, inv.orgId)
-            )
-          )
-        );
+        .where(eq(invitations.id, inv.id));
 
-      let redirectUrl: string | null = null;
-      let targetWorkspaceId: string | null = existingMembership[0].workspaceId;
-      let targetOrgId = inv.orgId;
+      if (!redirectUrl) {
+        redirectUrl = `/dashboard`;
+      }
 
-      if (pendingTaskRows.length > 0) {
-        for (const p of pendingTaskRows) {
-          await db
-            .insert(taskCollaborators)
-            .values({
-              taskId: p.taskId,
-              userId: user.id,
-            })
-            .onConflictDoNothing({ target: [taskCollaborators.taskId, taskCollaborators.userId] });
-
-          if (p.taskOrgId && p.taskOrgId !== inv.orgId) {
-            const [existingUpstreamMem] = await db
-              .select({ id: memberships.id })
-              .from(memberships)
-              .where(
-                and(
-                  eq(memberships.orgId, p.taskOrgId),
-                  eq(memberships.userId, user.id),
-                  eq(memberships.status, "active")
-                )
-              )
-              .limit(1);
-
-            if (!existingUpstreamMem) {
-              const [upstreamWs] = await db
-                .select({ id: workspaces.id })
-                .from(workspaces)
-                .where(and(eq(workspaces.orgId, p.taskOrgId), eq(workspaces.type, "organization")))
-                .limit(1);
-
-              await db.insert(memberships).values({
-                orgId: p.taskOrgId,
-                userId: user.id,
-                workspaceId: upstreamWs?.id,
-                role: "collaborator",
-                status: "active",
-                invitedByUserId: inv.invitedByUserId,
-              });
-            }
-          }
-
-          try {
-            await syncCrossOrgTaskDelegation(db, {
-              sourceTaskId: p.taskId,
-              sourceOrgId: p.taskOrgId ?? inv.orgId,
-              collaboratorUserIds: [user.id],
-              delegatorUserId: p.invitedByUserId ?? inv.invitedByUserId ?? user.id,
-            });
-          } catch (e) {
-            console.error("Cross-org delegation sync failed:", e);
-          }
-        }
-
-        const pIds = pendingTaskRows.map((p) => p.id);
-        await db.delete(taskCollaboratorInvitations).where(inArray(taskCollaboratorInvitations.id, pIds));
-
-        const firstTask = pendingTaskRows[0];
-        if (firstTask.boardId) {
-          redirectUrl = `/board/${firstTask.boardId}?task=${firstTask.taskId}`;
-        }
-        if (firstTask.taskOrgId) {
-          targetOrgId = firstTask.taskOrgId;
-          const [tWs] = await db
-            .select({ id: workspaces.id })
-            .from(workspaces)
-            .where(and(eq(workspaces.orgId, targetOrgId), eq(workspaces.type, "organization")))
-            .limit(1);
-          if (tWs?.id) {
-            targetWorkspaceId = tWs.id;
-          }
-        }
+      if (targetWorkspaceId) {
+        await db
+          .update(profiles)
+          .set({
+            activeWorkspaceId: targetWorkspaceId,
+            updatedAt: new Date(),
+          })
+          .where(eq(profiles.userId, user.id));
+        await setWorkspaceCookie(targetWorkspaceId);
       }
 
       const org = await db
@@ -248,26 +322,22 @@ export async function POST(
         .where(eq(organizations.id, targetOrgId))
         .limit(1);
 
-      return NextResponse.json(
-        {
-          ok: false,
-          error: "You are already a member of this organization",
-          code: "already_member",
-          redirectUrl,
-          membership: {
-            organization: org[0]
-              ? {
-                  id: org[0].id,
-                  name: org[0].name,
-                  slug: org[0].slug,
-                  orgIdentifier: org[0].orgIdentifier,
-                }
-              : null,
-            workspaceId: targetWorkspaceId ?? null,
-          },
+      return NextResponse.json({
+        ok: true,
+        message: "Successfully joined organization",
+        redirectUrl,
+        membership: {
+          organization: org[0]
+            ? {
+                id: org[0].id,
+                name: org[0].name,
+                slug: org[0].slug,
+                orgIdentifier: org[0].orgIdentifier,
+              }
+            : null,
+          workspaceId: targetWorkspaceId ?? null,
         },
-        { status: 409 }
-      );
+      });
     }
 
     // Get organization workspace
@@ -294,35 +364,9 @@ export async function POST(
       .innerJoin(branches, eq(branches.id, invitationBranches.branchId))
       .where(eq(invitationBranches.invitationId, inv.id));
 
-    // Find pending task invitations created for this user by inviter or in this organization
-    const orgPendingTaskInvites = await db
-      .select({
-        id: taskCollaboratorInvitations.id,
-        taskId: taskCollaboratorInvitations.taskId,
-        invitedByUserId: taskCollaboratorInvitations.invitedByUserId,
-        taskOrgId: tasks.orgId,
-        boardId: tasks.boardId,
-        workspaceId: tasks.workspaceId,
-      })
-      .from(taskCollaboratorInvitations)
-      .innerJoin(tasks, eq(tasks.id, taskCollaboratorInvitations.taskId))
-      .where(
-        and(
-          eq(taskCollaboratorInvitations.email, userEmail),
-          or(
-            eq(tasks.orgId, inv.orgId),
-            inv.invitedByUserId
-              ? eq(taskCollaboratorInvitations.invitedByUserId, inv.invitedByUserId)
-              : eq(tasks.orgId, inv.orgId)
-          )
-        )
-      );
-
-    const pendingInviteIds = orgPendingTaskInvites.map((p) => p.id);
-
-    // Run membership creation and task link updates in transaction
+    // Run membership creation and roster updates in transaction
     const newMembership = await db.transaction(async (tx) => {
-      // 1. Create membership in inviter's organization
+      // 1. Create membership in invitation's organization
       const [createdMembership] = await tx
         .insert(memberships)
         .values({
@@ -360,123 +404,36 @@ export async function POST(
         })
         .where(eq(invitations.id, inv.id));
 
-      // 4. Auto-assign collaborator to pending tasks
-      for (const p of orgPendingTaskInvites) {
+      // 4. Link contractor_roster entries to this user
+      await tx
+        .update(contractorRoster)
+        .set({
+          collaboratorUserId: user.id,
+          updatedAt: new Date(),
+        })
+        .where(eq(contractorRoster.email, userEmail));
+
+      if (inv.invitedByUserId) {
         await tx
-          .insert(taskCollaborators)
+          .insert(contractorRoster)
           .values({
-            taskId: p.taskId,
-            userId: user.id,
+            contractorUserId: inv.invitedByUserId,
+            collaboratorUserId: user.id,
+            email: userEmail,
+            displayName: userProfile[0]?.displayName || userEmail.split("@")[0],
           })
-          .onConflictDoNothing({ target: [taskCollaborators.taskId, taskCollaborators.userId] });
-
-        // If task is in an upstream org (e.g. client workspace), ensure task-gated collaborator membership exists
-        if (p.taskOrgId && p.taskOrgId !== inv.orgId) {
-          const [existingUpstreamMem] = await tx
-            .select({ id: memberships.id })
-            .from(memberships)
-            .where(
-              and(
-                eq(memberships.orgId, p.taskOrgId),
-                eq(memberships.userId, user.id),
-                eq(memberships.status, "active")
-              )
-            )
-            .limit(1);
-
-          if (!existingUpstreamMem) {
-            const [upstreamWs] = await tx
-              .select({ id: workspaces.id })
-              .from(workspaces)
-              .where(and(eq(workspaces.orgId, p.taskOrgId), eq(workspaces.type, "organization")))
-              .limit(1);
-
-            await tx.insert(memberships).values({
-              orgId: p.taskOrgId,
-              userId: user.id,
-              workspaceId: upstreamWs?.id,
-              role: "collaborator",
-              status: "active",
-              invitedByUserId: inv.invitedByUserId,
-            });
-          }
-        }
-      }
-
-      // 5. Delete consumed task invitations
-      if (pendingInviteIds.length > 0) {
-        await tx
-          .delete(taskCollaboratorInvitations)
-          .where(inArray(taskCollaboratorInvitations.id, pendingInviteIds));
+          .onConflictDoUpdate({
+            target: [contractorRoster.contractorUserId, contractorRoster.email],
+            set: {
+              collaboratorUserId: user.id,
+              displayName: userProfile[0]?.displayName || userEmail.split("@")[0],
+              updatedAt: new Date(),
+            },
+          });
       }
 
       return createdMembership;
     });
-
-    // 6. Ensure collaborator membership exists in inviter's home org(s) circle
-    if (inv.invitedByUserId) {
-      try {
-        const inviterHomeOrgs = await db
-          .select({ orgId: memberships.orgId })
-          .from(memberships)
-          .where(
-            and(
-              eq(memberships.userId, inv.invitedByUserId),
-              eq(memberships.status, "active"),
-              inArray(memberships.role, ["owner", "admin"])
-            )
-          );
-
-        for (const homeOrg of inviterHomeOrgs) {
-          if (homeOrg.orgId && homeOrg.orgId !== inv.orgId) {
-            const [existingHomeMem] = await db
-              .select({ id: memberships.id })
-              .from(memberships)
-              .where(
-                and(
-                  eq(memberships.orgId, homeOrg.orgId),
-                  eq(memberships.userId, user.id),
-                  eq(memberships.status, "active")
-                )
-              )
-              .limit(1);
-
-            if (!existingHomeMem) {
-              const [homeWs] = await db
-                .select({ id: workspaces.id })
-                .from(workspaces)
-                .where(and(eq(workspaces.orgId, homeOrg.orgId), eq(workspaces.type, "organization")))
-                .limit(1);
-
-              await db.insert(memberships).values({
-                orgId: homeOrg.orgId,
-                userId: user.id,
-                workspaceId: homeWs?.id,
-                role: "collaborator",
-                status: "active",
-                invitedByUserId: inv.invitedByUserId,
-              });
-            }
-          }
-        }
-      } catch (homeOrgErr) {
-        console.error("Failed to link accepted collaborator to inviter home org:", homeOrgErr);
-      }
-    }
-
-    // 7. Trigger cross-org task delegation sync for each accepted task
-    for (const p of orgPendingTaskInvites) {
-      try {
-        await syncCrossOrgTaskDelegation(db, {
-          sourceTaskId: p.taskId,
-          sourceOrgId: p.taskOrgId ?? inv.orgId,
-          collaboratorUserIds: [user.id],
-          delegatorUserId: p.invitedByUserId ?? inv.invitedByUserId ?? user.id,
-        });
-      } catch (syncErr) {
-        console.error("Cross-org delegation sync on invite accept failed:", syncErr);
-      }
-    }
 
     const assignedBranches = invBranchAssignments.map((ba) => ({
       id: ba.branchId,
@@ -485,26 +442,19 @@ export async function POST(
       isPrimary: ba.isPrimary,
     }));
 
-    let redirectUrl: string | null = null;
-    let targetWorkspaceId: string | null = orgWorkspace[0]?.id ?? null;
-    let targetOrgId = inv.orgId;
+    const redirectUrl = `/dashboard`;
+    const targetWorkspaceId = orgWorkspace[0]?.id ?? null;
+    const targetOrgId = inv.orgId;
 
-    if (orgPendingTaskInvites.length > 0) {
-      const firstTask = orgPendingTaskInvites[0];
-      if (firstTask.boardId) {
-        redirectUrl = `/board/${firstTask.boardId}?task=${firstTask.taskId}`;
-      }
-      if (firstTask.taskOrgId) {
-        targetOrgId = firstTask.taskOrgId;
-        const [targetWs] = await db
-          .select({ id: workspaces.id })
-          .from(workspaces)
-          .where(and(eq(workspaces.orgId, targetOrgId), eq(workspaces.type, "organization")))
-          .limit(1);
-        if (targetWs?.id) {
-          targetWorkspaceId = targetWs.id;
-        }
-      }
+    if (targetWorkspaceId) {
+      await db
+        .update(profiles)
+        .set({
+          activeWorkspaceId: targetWorkspaceId,
+          updatedAt: new Date(),
+        })
+        .where(eq(profiles.userId, user.id));
+      await setWorkspaceCookie(targetWorkspaceId);
     }
 
     // Get organization details for response

@@ -24,11 +24,6 @@ import {
   syncTaskAssignees,
   validateTaskAssigneeIds,
 } from "@/lib/tasks/assignees";
-import {
-  syncTaskCollaborators,
-  validateTaskCollaboratorIds,
-} from "@/lib/tasks/collaborators";
-import { syncCrossOrgTaskDelegation } from "@/lib/tasks/cross-org-delegation";
 import { TASK_ASSIGNEES } from "@/config/task-assignees";
 import { logAuditEvent } from "@/lib/audit/log";
 
@@ -64,7 +59,7 @@ const CreateBody = z.object({
     .max(TASK_ASSIGNEES.maxPerTask)
     .optional()
     .default([]),
-  collaboratorUserIds: z.array(z.string().min(1).max(255)).max(1, "A task can have at most 1 collaborator").optional().default([]),
+  collaboratorUserIds: z.array(z.string().min(1).max(255)).max(1, "A task can have at most 1 collaborator").optional(),
   customerIds: z.array(z.string().uuid()).max(50).optional().default([]),
   dueDate: z.string().optional().nullable(),
   originalEstimateMinutes: estimateMinutesSchema.optional().nullable(),
@@ -81,6 +76,22 @@ export async function POST(req: NextRequest) {
     }
 
     const json = await req.json();
+    if (
+      json &&
+      typeof json === "object" &&
+      "collaboratorUserIds" in json &&
+      (json as { collaboratorUserIds?: unknown }).collaboratorUserIds !== undefined
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Task collaborators are deprecated. Task collaboration is now organization-based; please use task_delegations.",
+        },
+        { status: 400 }
+      );
+    }
+
     const parsed = CreateBody.parse(json);
     const {
       boardId,
@@ -91,7 +102,6 @@ export async function POST(req: NextRequest) {
       description,
       priority,
       assigneeUserIds,
-      collaboratorUserIds,
       customerIds,
       dueDate,
       originalEstimateMinutes,
@@ -229,22 +239,6 @@ export async function POST(req: NextRequest) {
       await syncTaskAssignees(db, task.id, uniqueAssigneeIds);
     }
 
-    if (task && collaboratorUserIds.length > 0) {
-      await syncTaskCollaborators(db, task.id, collaboratorUserIds);
-      if (effectiveOrgId) {
-        try {
-          await syncCrossOrgTaskDelegation(db, {
-            sourceTaskId: task.id,
-            sourceOrgId: effectiveOrgId,
-            collaboratorUserIds,
-            delegatorUserId: user.id,
-          });
-        } catch (delegationErr) {
-          console.error("[Tasks] Cross-org delegation sync failed:", delegationErr);
-        }
-      }
-    }
-
     if (hasRecurrence && recurrenceType === "minute" && task) {
       const [{ c: colCount }] = await db
         .select({ c: count() })
@@ -290,9 +284,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const allAssignedUserIds = Array.from(
-      new Set([...uniqueAssigneeIds, ...collaboratorUserIds])
-    ).filter((uid) => uid !== user.id);
+    const allAssignedUserIds = uniqueAssigneeIds.filter((uid) => uid !== user.id);
 
     const notifRows: {
       recipientUserId: string;

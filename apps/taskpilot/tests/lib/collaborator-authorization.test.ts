@@ -5,8 +5,7 @@ import {
   type OrgMembershipRole,
 } from "@/lib/auth/roles";
 import { canWriteInWorkspace } from "@/lib/auth";
-import { escapeHtml } from "@/lib/email";
-import { validateTaskCollaboratorIds, canInviteToTask } from "@/lib/tasks/collaborators";
+import { validateTaskCollaboratorIds } from "@/lib/tasks/collaborators";
 
 describe("Collaborator Authorization & Role Matrix Tests", () => {
   describe("canManageCollaborators", () => {
@@ -87,7 +86,7 @@ describe("Collaborator Authorization & Role Matrix Tests", () => {
     });
   });
 
-  describe("canManageOrgCollaborators & canInviteToTask Permission Matrix", () => {
+  describe("canManageOrgCollaborators Permission Matrix", () => {
     it("canManageOrgCollaborators allows only owner and admin", () => {
       expect(canManageCollaborators("owner")).toBe(true);
       expect(canManageCollaborators("admin")).toBe(true);
@@ -95,44 +94,13 @@ describe("Collaborator Authorization & Role Matrix Tests", () => {
       expect(canManageCollaborators("collaborator")).toBe(false);
       expect(canManageCollaborators("viewer")).toBe(false);
     });
+  });
 
-    it("canInviteToTask allows owner and admin unconditionally", async () => {
+  describe("validateTaskCollaboratorIds (Pending & Email Handling)", () => {
+    it("rejects raw emails and requires inviting new collaborators first", async () => {
       const mockDb = {} as any;
-      expect(await canInviteToTask(mockDb, { taskId: "task-1", userId: "u1", role: "owner" })).toBe(true);
-      expect(await canInviteToTask(mockDb, { taskId: "task-1", userId: "u1", role: "admin" })).toBe(true);
-    });
-
-    it("canInviteToTask strictly rejects viewer", async () => {
-      const mockDb = {} as any;
-      expect(await canInviteToTask(mockDb, { taskId: "task-1", userId: "u1", role: "viewer" })).toBe(false);
-    });
-
-    it("canInviteToTask allows member or collaborator only if they are on the task", async () => {
-      const mockDbTrue = {
-        select: () => ({
-          from: () => ({
-            where: () => ({
-              limit: () => Promise.resolve([{ userId: "u1" }]),
-            }),
-          }),
-        }),
-      } as any;
-
-      const mockDbFalse = {
-        select: () => ({
-          from: () => ({
-            where: () => ({
-              limit: () => Promise.resolve([]),
-            }),
-          }),
-        }),
-      } as any;
-
-      expect(await canInviteToTask(mockDbTrue, { taskId: "task-1", userId: "u1", role: "member" })).toBe(true);
-      expect(await canInviteToTask(mockDbFalse, { taskId: "task-1", userId: "u1", role: "member" })).toBe(false);
-
-      expect(await canInviteToTask(mockDbTrue, { taskId: "task-1", userId: "u1", role: "collaborator" })).toBe(true);
-      expect(await canInviteToTask(mockDbFalse, { taskId: "task-1", userId: "u1", role: "collaborator" })).toBe(false);
+      const err = await validateTaskCollaboratorIds(mockDb, ["newperson@example.com"], "org-1");
+      expect(err).toBe("Invite new collaborators by email first");
     });
   });
 

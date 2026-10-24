@@ -54,6 +54,8 @@ export async function GET(req: NextRequest) {
       workspaceId: ctx.activeWorkspace.id,
       workspaceType: ctx.activeWorkspace.type,
       orgId: ctx.activeWorkspace.orgId,
+      userId: ctx.id,
+      role: ctx.activeWorkspace.role,
     };
 
     const results = await runGlobalSearch(

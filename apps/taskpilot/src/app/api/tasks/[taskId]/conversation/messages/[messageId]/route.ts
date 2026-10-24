@@ -12,12 +12,12 @@ import {
   getTaskAccessContext,
   listConversationMessages,
 } from "@/lib/conversation/server";
+import { clearMentionsForSource, notifyNewMentions, syncMentions, type ResolvedMention } from "@/lib/mentions/server";
 import {
-  clearMentionsForSource,
-  notifyNewMentions,
-  resolveAndValidateMentions,
-  syncMentions,
-} from "@/lib/mentions/server";
+  loadMentionCandidates,
+  resolveConversationAudience,
+  resolveMentionsAgainstCandidates,
+} from "@/lib/conversation/audience";
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 import { deleteExplorerEntriesForAttachment } from "@/lib/files/index-writer";
@@ -53,6 +53,11 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
+    const audience = access.task.orgId ? await resolveConversationAudience(db, taskId, user.id) : undefined;
+    if (audience === null) {
+      return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
+    }
+
     const author = await assertMessageAuthor(messageId, user.id);
     if (!author || author.taskId !== taskId) {
       return NextResponse.json({ ok: false, error: "Message not found" }, { status: 404 });
@@ -68,14 +73,24 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const body = prepared.html;
 
     const orgId = access.task.orgId;
-    const resolvedMentions = orgId
-      ? await resolveAndValidateMentions(body, {
-          orgId,
-          workspaceId: access.task.workspaceId ?? null,
-          createdByUserId: user.id,
-          taskId,
-        })
-      : [];
+    // Mentions are checked against the message's own audience, from the author's seat now.
+    let resolvedMentions: ResolvedMention[] = [];
+    if (orgId && audience) {
+      const [stored] = await db
+        .select({ targetAudience: taskConversationMessages.targetAudience, targetUserId: taskConversationMessages.targetUserId })
+        .from(taskConversationMessages)
+        .where(eq(taskConversationMessages.id, messageId))
+        .limit(1);
+      const candidates = await loadMentionCandidates(db, taskId, audience.viewer, {
+        kind: "conversation",
+        audience: stored?.targetUserId ? "direct" : stored?.targetAudience,
+      });
+      const checked = resolveMentionsAgainstCandidates(body, candidates);
+      if (!checked.ok) {
+        return NextResponse.json({ ok: false, error: checked.error }, { status: 400 });
+      }
+      resolvedMentions = checked.resolved;
+    }
 
     const newMentionKeys = await db.transaction(async (tx) => {
       await insertConversationHistory(tx, {
@@ -120,7 +135,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       });
     }
 
-    const listed = await listConversationMessages(taskId, {});
+    const listed = await listConversationMessages(taskId, { audience });
     return NextResponse.json({ ok: true, messages: listed.messages });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
@@ -143,9 +158,30 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
+    const audience = access.task.orgId ? await resolveConversationAudience(db, taskId, user.id) : undefined;
+    if (audience === null) {
+      return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
+    }
+
     const deletable = await assertCanDeleteMessage(messageId, user.id, access);
     if (!deletable || deletable.taskId !== taskId) {
       return NextResponse.json({ ok: false, error: "Message not found" }, { status: 404 });
+    }
+    // A manager may delete only messages they can read; a hidden one stays "not found".
+    if (audience) {
+      const [row] = await db
+        .select({
+          authorUserId: taskConversationMessages.authorUserId,
+          targetAudience: taskConversationMessages.targetAudience,
+          targetUserId: taskConversationMessages.targetUserId,
+          createdAt: taskConversationMessages.createdAt,
+        })
+        .from(taskConversationMessages)
+        .where(eq(taskConversationMessages.id, messageId))
+        .limit(1);
+      if (!row || !audience.isVisible(row)) {
+        return NextResponse.json({ ok: false, error: "Message not found" }, { status: 404 });
+      }
     }
 
     const atts = await db
@@ -178,7 +214,7 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
       }
     }
 
-    const listed = await listConversationMessages(taskId, {});
+    const listed = await listConversationMessages(taskId, { audience });
     return NextResponse.json({ ok: true, messages: listed.messages });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });

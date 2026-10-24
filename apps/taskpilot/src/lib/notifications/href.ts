@@ -9,6 +9,11 @@ export type NotificationHrefInput = {
   meta?: Record<string, unknown> | null;
   /** When known at insert time; defaults to member for staff URLs. */
   recipientKind?: NotificationRecipientKind;
+  /**
+   * For a task on a board: "board" when the recipient is a member of the board's workspace,
+   * "collaborator" when it reaches the task through a delegation (its projection of the board).
+   */
+  audience?: "board" | "collaborator";
 };
 
 function asString(value: unknown): string | undefined {
@@ -66,7 +71,9 @@ export function resolveNotificationHref(input: NotificationHrefInput): string {
     const base =
       recipientKind === "customer"
         ? `/portal/board/${boardId}`
-        : `/board/${boardId}`;
+        : input.audience === "collaborator"
+          ? `/collaborations/board/${boardId}`
+          : `/board/${boardId}`;
 
     if (!taskId) return base;
 

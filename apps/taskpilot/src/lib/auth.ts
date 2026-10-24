@@ -2,7 +2,7 @@ import { createSupabaseServer } from "./supabase/server";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { db } from "@/data/store";
-import { profiles, workspaces, memberships, organizations, tasks, taskCollaborators } from "@/db/schema";
+import { profiles, workspaces, memberships, organizations, taskDelegations, orgDelegationLinks } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import {
   canAccessFileExplorer,
@@ -97,22 +97,7 @@ export async function getOrgMembership(userId: string, orgId: string): Promise<O
   const row = rows[0];
   if (!row) return null;
 
-  // Collaborators only have org access if they have at least 1 assigned task in this org
-  if (row.role === "collaborator") {
-    const [assignedTask] = await db
-      .select({ id: taskCollaborators.id })
-      .from(taskCollaborators)
-      .innerJoin(tasks, eq(tasks.id, taskCollaborators.taskId))
-      .where(
-        and(
-          eq(tasks.orgId, orgId),
-          eq(taskCollaborators.userId, userId)
-        )
-      )
-      .limit(1);
 
-    if (!assignedTask) return null;
-  }
 
   return {
     orgId: row.orgId,
@@ -334,25 +319,6 @@ export async function getWorkspaceWithRole(
     .limit(1);
 
   if (orgWorkspace[0]) {
-    // Collaborators only have workspace access if they have at least 1 assigned task in this org
-    if (orgWorkspace[0].role === "collaborator" && orgWorkspace[0].orgId) {
-      const [assignedTask] = await db
-        .select({ id: taskCollaborators.id })
-        .from(taskCollaborators)
-        .innerJoin(tasks, eq(tasks.id, taskCollaborators.taskId))
-        .where(
-          and(
-            eq(tasks.orgId, orgWorkspace[0].orgId),
-            eq(taskCollaborators.userId, userId)
-          )
-        )
-        .limit(1);
-
-      if (!assignedTask) {
-        return null;
-      }
-    }
-
     return {
       workspaceId: orgWorkspace[0].workspaceId,
       workspaceType: "organization",

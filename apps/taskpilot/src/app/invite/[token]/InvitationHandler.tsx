@@ -313,12 +313,12 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
       setStatus("already_member");
       setSuccessOrg({
         name: organization?.name || "the organization",
-        workspaceId: viewer?.workspaceId,
+        workspaceId: invitation?.workspaceId ?? viewer?.workspaceId,
         orgIdentifier: viewer?.orgIdentifier ?? organization?.orgIdentifier,
         redirectUrl: taskRedirectUrl,
       });
     }
-  }, [alreadyMember, status, organization?.name, organization?.orgIdentifier, viewer?.workspaceId, viewer?.orgIdentifier, taskRedirectUrl]);
+  }, [alreadyMember, status, organization?.name, organization?.orgIdentifier, viewer?.workspaceId, viewer?.orgIdentifier, taskRedirectUrl, invitation?.workspaceId]);
 
   const storeInviteContext = () => {
     sessionStorage.setItem(INVITATION_CONTEXT_KEY, token);
@@ -335,13 +335,20 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
     orgIdentifier?: string | null;
     redirectUrl?: string | null;
   }) => {
-    const workspaceId = opts?.workspaceId ?? successOrg?.workspaceId ?? viewer?.workspaceId;
+    const workspaceId =
+      opts?.workspaceId ??
+      successOrg?.workspaceId ??
+      invitation?.workspaceId ??
+      viewer?.workspaceId;
     const orgIdentifier =
       opts?.orgIdentifier ??
       successOrg?.orgIdentifier ??
       viewer?.orgIdentifier ??
       organization?.orgIdentifier;
-    const redirectUrl = opts?.redirectUrl ?? successOrg?.redirectUrl ?? taskRedirectUrl;
+    const redirectUrl =
+      opts?.redirectUrl ??
+      successOrg?.redirectUrl ??
+      taskRedirectUrl;
 
     if (workspaceId) {
       try {
@@ -352,15 +359,48 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
     }
 
     if (redirectUrl) {
-      router.push(redirectUrl);
+      window.location.href = redirectUrl;
       return;
     }
 
     if (orgIdentifier) {
-      router.push(`/org/${orgIdentifier}`);
+      window.location.href = `/org/${orgIdentifier}`;
       return;
     }
-    router.push("/dashboard");
+    window.location.href = "/dashboard";
+  };
+
+  const handleOpenAlreadyMember = async () => {
+    const targetWs =
+      invitation?.workspaceId ??
+      successOrg?.workspaceId ??
+      viewer?.workspaceId;
+    const targetUrl = taskRedirectUrl ?? successOrg?.redirectUrl;
+    const targetOrgId =
+      viewer?.orgIdentifier ?? organization?.orgIdentifier;
+
+    if (token && inviteStatus === "pending") {
+      try {
+        const result = await acceptInvitation.mutateAsync(token);
+        await openOrganization({
+          workspaceId:
+            result.workspaceId ||
+            result.membership?.workspaceId ||
+            targetWs,
+          redirectUrl: result.redirectUrl || targetUrl,
+          orgIdentifier:
+            result.membership?.organization?.orgIdentifier || targetOrgId,
+        });
+        return;
+      } catch {
+        // Fall back to opening directly if accept was already completed
+      }
+    }
+    await openOrganization({
+      workspaceId: targetWs,
+      redirectUrl: targetUrl,
+      orgIdentifier: targetOrgId,
+    });
   };
 
   const handleAccept = async () => {
@@ -541,7 +581,13 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
           </>
         }
       >
-        <Button size="lg" className="w-full" onClick={() => openOrganization()}>
+        <Button
+          size="lg"
+          className="w-full"
+          onClick={handleOpenAlreadyMember}
+          loading={acceptInvitation.isPending}
+          loadingText="Opening…"
+        >
           {successOrg.redirectUrl ? `Open Task in ${successOrg.name}` : `Open ${successOrg.name}`}
           <ArrowRight className="ml-2 h-4 w-4" />
         </Button>
@@ -612,11 +658,27 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
             </>
           }
         >
-          <Button asChild>
-            <Link href={isAuthenticated ? "/dashboard" : "/login"}>
-              {isAuthenticated ? "Go to dashboard" : "Go to login"}
-            </Link>
-          </Button>
+          {isAuthenticated && taskRedirectUrl ? (
+            <Button
+              size="lg"
+              className="w-full"
+              onClick={() =>
+                openOrganization({
+                  workspaceId: invitation?.workspaceId,
+                  redirectUrl: taskRedirectUrl,
+                })
+              }
+            >
+              {taskTitle ? `Open Task: ${taskTitle}` : "Open Task"}
+              <ArrowRight className="ml-2 h-4 w-4" />
+            </Button>
+          ) : (
+            <Button asChild>
+              <Link href={isAuthenticated ? "/dashboard" : "/login"}>
+                {isAuthenticated ? "Go to dashboard" : "Go to login"}
+              </Link>
+            </Button>
+          )}
         </TerminalState>
       );
     }

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, lt, or } from "drizzle-orm";
 import { db } from "@/data/store";
 import {
   profiles,
@@ -16,11 +16,8 @@ import {
   encodeConversationCursor,
 } from "./cursor";
 
-import {
-  isConversationMessageVisible,
-  visibleAuthorsByAudience,
-  type ConversationViewerContext,
-} from "./boundaries";
+import type { ConversationAudienceContext } from "./audience";
+import { buildMentionMasker } from "./neighbors";
 
 export type ConversationAttachmentDto = {
   id: string;
@@ -168,35 +165,6 @@ export async function getMessageById(
   return toMessageDto(row, atts.get(row.id) ?? []);
 }
 
-function audienceVisibilityCondition(ctx: ConversationViewerContext): SQL {
-  const m = taskConversationMessages;
-  const byAudience = visibleAuthorsByAudience(ctx);
-  const audienceClauses = (Object.keys(byAudience) as Array<keyof typeof byAudience>)
-    .filter((a) => byAudience[a].length > 0)
-    .map((a) =>
-      and(
-        a === "all" ? or(isNull(m.targetAudience), eq(m.targetAudience, "all")) : eq(m.targetAudience, a),
-        inArray(m.authorUserId, byAudience[a])
-      )!
-    );
-
-  return or(
-    eq(m.authorUserId, ctx.callerUserId), // my own messages
-    eq(m.targetUserId, ctx.callerUserId), // addressed to me
-    // @mentioned (untargeted messages only).
-    and(
-      isNull(m.targetUserId),
-      sql`exists (
-        select 1 from mentions mn
-        where mn.source_type = 'conversation_message'
-          and mn.source_id = ${m.id}
-          and mn.mentioned_user_id = ${ctx.callerUserId}::uuid
-      )`
-    ),
-    audienceClauses.length > 0 ? and(isNull(m.targetUserId), or(...audienceClauses)) : undefined
-  )!;
-}
-
 export async function listConversationMessages(
   taskId: string,
   query: {
@@ -205,7 +173,8 @@ export async function listConversationMessages(
     after?: string | null;
     updatedSince?: string | null;
     allowedAuthorUserIds?: Set<string> | string[] | null;
-    viewerContext?: ConversationViewerContext | null;
+    /** The viewer's audience policy: only messages it allows are returned (and counted for paging). */
+    audience?: ConversationAudienceContext | null;
   }
 ): Promise<ConversationListResult> {
   const limit = clampConversationLimit(query.limit);
@@ -214,8 +183,11 @@ export async function listConversationMessages(
 
   const conditions = [eq(taskConversationMessages.taskId, taskId)];
 
-  if (query.viewerContext) {
-    conditions.push(audienceVisibilityCondition(query.viewerContext));
+  if (query.audience === null) {
+    return { messages: [], hasMoreBefore: false, hasMoreAfter: false, nextBefore: null, nextAfter: null };
+  }
+  if (query.audience) {
+    // filtered below, page by page
   } else if (query.allowedAuthorUserIds !== undefined && query.allowedAuthorUserIds !== null) {
     const authorIds = Array.from(query.allowedAuthorUserIds);
     if (authorIds.length === 0) {
@@ -265,29 +237,66 @@ export async function listConversationMessages(
   const fetchLimit = limit + 1;
   const newestFirst = !after && (Boolean(before) || (!before && !query.updatedSince));
 
-  const rows = await db
-    .select({
-      id: taskConversationMessages.id,
-      taskId: taskConversationMessages.taskId,
-      authorUserId: taskConversationMessages.authorUserId,
-      body: taskConversationMessages.body,
-      targetAudience: taskConversationMessages.targetAudience,
-      targetUserId: taskConversationMessages.targetUserId,
-      createdAt: taskConversationMessages.createdAt,
-      updatedAt: taskConversationMessages.updatedAt,
-      authorDisplayName: profiles.displayName,
-      authorAvatarUrl: profiles.avatarUrl,
-    })
-    .from(taskConversationMessages)
-    .leftJoin(profiles, eq(profiles.userId, taskConversationMessages.authorUserId))
-    .where(and(...conditions))
-    .orderBy(
-      newestFirst
-        ? desc(taskConversationMessages.createdAt)
-        : asc(taskConversationMessages.createdAt),
-      newestFirst ? desc(taskConversationMessages.id) : asc(taskConversationMessages.id)
-    )
-    .limit(fetchLimit);
+  const select = {
+    id: taskConversationMessages.id,
+    taskId: taskConversationMessages.taskId,
+    authorUserId: taskConversationMessages.authorUserId,
+    body: taskConversationMessages.body,
+    targetAudience: taskConversationMessages.targetAudience,
+    targetUserId: taskConversationMessages.targetUserId,
+    createdAt: taskConversationMessages.createdAt,
+    updatedAt: taskConversationMessages.updatedAt,
+    authorDisplayName: profiles.displayName,
+    authorAvatarUrl: profiles.avatarUrl,
+  };
+  const order = [
+    newestFirst ? desc(taskConversationMessages.createdAt) : asc(taskConversationMessages.createdAt),
+    newestFirst ? desc(taskConversationMessages.id) : asc(taskConversationMessages.id),
+  ];
+
+  type Row = Awaited<ReturnType<typeof fetchBatch>>[number];
+  function fetchBatch(extra: ReturnType<typeof and> | undefined, size: number) {
+    return db
+      .select(select)
+      .from(taskConversationMessages)
+      .leftJoin(profiles, eq(profiles.userId, taskConversationMessages.authorUserId))
+      .where(and(...conditions, extra))
+      .orderBy(...order)
+      .limit(size);
+  }
+
+  let rows: Row[];
+  if (!query.audience) {
+    rows = await fetchBatch(undefined, fetchLimit);
+  } else {
+    // Visibility depends on each message's author seat at the time, so filter in order,
+    // batch by batch, until a full page (plus one, for hasMore) is found.
+    const visible = query.audience.isVisible;
+    rows = [];
+    const batchSize = Math.max(fetchLimit * 2, 100);
+    let cursor: { createdAt: Date; id: string } | null = null;
+    for (;;) {
+      const keyset: ReturnType<typeof and> | undefined = cursor
+        ? newestFirst
+          ? or(
+              lt(taskConversationMessages.createdAt, cursor.createdAt),
+              and(eq(taskConversationMessages.createdAt, cursor.createdAt), lt(taskConversationMessages.id, cursor.id))
+            )
+          : or(
+              gt(taskConversationMessages.createdAt, cursor.createdAt),
+              and(eq(taskConversationMessages.createdAt, cursor.createdAt), gt(taskConversationMessages.id, cursor.id))
+            )
+        : undefined;
+      const batch = await fetchBatch(keyset, batchSize);
+      for (const r of batch) {
+        if (visible(r)) rows.push(r);
+        if (rows.length >= fetchLimit) break;
+      }
+      if (rows.length >= fetchLimit || batch.length < batchSize) break;
+      const last = batch[batch.length - 1];
+      cursor = { createdAt: last.createdAt, id: last.id };
+    }
+  }
 
   const extra = rows.length > limit;
   const page = extra ? rows.slice(0, limit) : rows;
@@ -297,7 +306,12 @@ export async function listConversationMessages(
     taskId,
     chronological.map((r) => r.id)
   );
-  const messages = chronological.map((r) => toMessageDto(r, attMap.get(r.id) ?? []));
+  // Mentioned people the reader may not know (other branches, further up or down the chain,
+  // customers for collaborators) are shown as a neutral chip.
+  const mask = query.audience
+    ? await buildMentionMasker(db, taskId, query.audience.viewer, chronological.map((r) => r.body))
+    : (b: string) => b;
+  const messages = chronological.map((r) => toMessageDto({ ...r, body: mask(r.body) }, attMap.get(r.id) ?? []));
 
   const first = messages[0];
   const last = messages[messages.length - 1];

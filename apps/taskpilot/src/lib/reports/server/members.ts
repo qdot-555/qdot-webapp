@@ -1,5 +1,6 @@
 import { db } from "@/data/store";
 import { sql } from "drizzle-orm";
+import { ownOrgAssigneeSql } from "@/lib/tasks/own-assignee-sql";
 import { resolveReportRange } from "@/lib/reports/utils";
 import type { MembersReportData, ReportCommonFilters } from "@/lib/reports/types";
 
@@ -25,7 +26,7 @@ export async function fetchMembersReport(params: {
         COUNT(DISTINCT t.id) FILTER (WHERE t.completed_at IS NULL)::int AS open_tasks_assigned,
         COUNT(DISTINCT t.id) FILTER (WHERE t.completed_at IS NOT NULL)::int AS completed_tasks_assigned
       FROM task_assignees ta
-      INNER JOIN tasks t ON t.id = ta.task_id
+      INNER JOIN tasks t ON t.id = ta.task_id AND ${ownOrgAssigneeSql}
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces ws ON ws.id = b.workspace_id
       WHERE ws.org_id = ${orgId}::uuid

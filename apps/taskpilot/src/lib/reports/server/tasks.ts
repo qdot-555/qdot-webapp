@@ -1,8 +1,10 @@
 import { db } from "@/data/store";
 import { sql } from "drizzle-orm";
+import { ownOrgAssigneeSql } from "@/lib/tasks/own-assignee-sql";
 import { formatBucketLabel, intervalSqlForGranularity, resolveReportRange } from "@/lib/reports/utils";
 import type { ReportCommonFilters, TasksReportData } from "@/lib/reports/types";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
+import { isOwnOrgAssignee } from "@/lib/tasks/own-assignee-sql";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 
 type Ctx = { orgId: string; filters: ReportCommonFilters & { status: "open" | "completed" | "all" }; now: Date };
@@ -25,7 +27,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
         : sql``;
 
   const assigneeExistsFilter = filters.assigneeUserId
-    ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)`
+    ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ${ownOrgAssigneeSql} AND ta.user_id = ${filters.assigneeUserId}::uuid)`
     : sql``;
 
   const rows = await db.execute<{
@@ -37,7 +39,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
       COUNT(*) FILTER (WHERE t.completed_at IS NOT NULL)::int AS total_completed,
       COUNT(*) FILTER (WHERE t.completed_at IS NULL AND t.due_date IS NOT NULL AND t.due_date < ${range.startOfTodayUtc.toISOString()}::timestamptz)::int AS overdue,
       COUNT(*) FILTER (WHERE t.completed_at IS NULL AND t.due_date IS NOT NULL AND t.due_date >= ${range.startOfTodayUtc.toISOString()}::timestamptz AND t.due_date < ${range.windowEndUtc.toISOString()}::timestamptz)::int AS due_7,
-      COUNT(*) FILTER (WHERE t.completed_at IS NULL AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id))::int AS unassigned_open,
+      COUNT(*) FILTER (WHERE t.completed_at IS NULL AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ${ownOrgAssigneeSql}))::int AS unassigned_open,
       COUNT(*) FILTER (WHERE t.created_at >= ${rangeStartIso}::timestamptz AND t.created_at <= ${rangeEndIso}::timestamptz)::int AS created_in_range,
       COUNT(*) FILTER (WHERE t.completed_at IS NOT NULL AND t.completed_at >= ${rangeStartIso}::timestamptz AND t.completed_at <= ${rangeEndIso}::timestamptz)::int AS completed_in_range,
       COUNT(*) FILTER (WHERE t.completed_at IS NULL AND t.priority = 'low')::int AS p_low,
@@ -205,7 +207,8 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
         completedCount: Number(r.completed_count ?? 0),
       })),
       tasks: rawTasks.map((r) => {
-        const assignees = assigneesByTaskId.get(r.id) ?? [];
+        // Only the organization's own assignees; a collaborator org's staff stay private to it.
+        const assignees = (assigneesByTaskId.get(r.id) ?? []).filter((a) => isOwnOrgAssignee(a, orgId));
         const customersList = customersByTaskId.get(r.id) ?? [];
         return {
           id: r.id,

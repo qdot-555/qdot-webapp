@@ -89,7 +89,11 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
     }
   }, [pathname, mode]);
 
+  // One unread request at a time: a slow server must not pile up overlapping polls.
+  const unreadInFlight = useRef(false);
   const refreshUnread = useCallback(async () => {
+    if (unreadInFlight.current) return;
+    unreadInFlight.current = true;
     try {
       const qs = new URLSearchParams();
       if (mode === "portal") qs.set("portal", "1");
@@ -102,6 +106,8 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
       setUnread((prev) => (prev === next ? prev : next));
     } catch {
       /* ignore */
+    } finally {
+      unreadInFlight.current = false;
     }
   }, [mode, effectiveOrgId]);
 
@@ -156,10 +162,18 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
 
   useEffect(() => {
     void refreshUnread();
+    // Paused while the tab is hidden; caught up as soon as it is visible again.
     const t = window.setInterval(() => {
-      if (!openRef.current) void refreshUnread();
+      if (!openRef.current && document.visibilityState === "visible") void refreshUnread();
     }, UNREAD_POLL_MS);
-    return () => window.clearInterval(t);
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && !openRef.current) void refreshUnread();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refreshUnread]);
 
   const loadMembers = useCallback(

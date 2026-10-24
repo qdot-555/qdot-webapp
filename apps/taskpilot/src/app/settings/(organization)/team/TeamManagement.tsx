@@ -94,7 +94,7 @@ const TEAM_TABS = ["members", "invitations", "collaborators", "settings"] as con
 const TAB_HINTS: Record<(typeof TEAM_TABS)[number], string> = {
   members: "View roles, search and filter members, and manage branch assignments.",
   invitations: "Invite new people by email or share your organization switch link.",
-  collaborators: "View and remove collaborators who have been assigned to tasks.",
+  collaborators: "Manage organizations your organization is authorized to collaborate with and delegate tasks to.",
   settings: "Update organization details, sharing links, and danger-zone actions.",
 };
 
@@ -140,22 +140,23 @@ export default function TeamManagement() {
 
   const { data: membersData } = useOrganizationMembers(orgId);
   const { data: invitationsData } = useOrganizationInvitations(orgId);
-  const { data: collaboratorsData } = useQuery({
-    queryKey: ["collaborators", orgId],
+  const { data: linksData } = useQuery({
+    queryKey: ["org-delegation-links", orgId],
     queryFn: async () => {
       if (!orgId) return [];
-      const res = await fetch(`/api/organizations/${orgId}/collaborators`);
+      const res = await fetch(`/api/organizations/${orgId}/delegation-links`);
       const data = await res.json();
-      return data.collaborators ?? [];
+      return data.links ?? [];
     },
     enabled: Boolean(orgId),
   });
 
   const allMembers: Array<{ role: string; userId: string }> = membersData?.members ?? [];
   const memberCount = allMembers.filter((m) => m.role !== "collaborator").length;
-  const collaboratorCount = collaboratorsData
-    ? collaboratorsData.length
-    : allMembers.filter((m) => m.role === "collaborator").length;
+  const approvedCollaboratorLinks = (linksData ?? []).filter(
+    (l: { status: string }) => l.status === "approved"
+  );
+  const collaboratorCount = approvedCollaboratorLinks.length;
   const currentUserOrgRole: string | null = membersData?.currentUserRole ?? null;
   const pendingInviteCount =
     invitationsData?.invitations?.filter(

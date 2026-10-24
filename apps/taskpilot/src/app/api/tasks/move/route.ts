@@ -6,10 +6,10 @@ import { eq, inArray } from "drizzle-orm";
 import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { isCollaboratorRole } from "@/lib/auth/roles";
 import { isTransitionAllowed } from "@/lib/workflow";
-import { formatDbError, moveTaskToColumn } from "@/lib/tasks/move";
+import { formatDbError, moveTaskToColumn, TaskAccessChangedError } from "@/lib/tasks/move";
 import { getTaskAccessContext } from "@/lib/worklog/server";
+import { editableTaskFields, getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { logAuditEvent } from "@/lib/audit/log";
-import { propagateTaskChangesAcrossLineage } from "@/lib/tasks/cross-org-delegation";
 
 const Body = z.object({
   boardId: z.string().uuid(),
@@ -36,6 +36,19 @@ export async function POST(req: NextRequest) {
     if (!canWriteInWorkspace(role) && !isCollaboratorRole(role)) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
+    // Moving changes the shared status: the caller must be allowed to change it (S4 field policy).
+    let authorize: ((tx: Parameters<typeof getTaskRelationshipContext>[0]) => Promise<boolean>) | undefined;
+    if (access.task.orgId) {
+      const relCtx = await getTaskRelationshipContext(db, taskId, user.id);
+      if (!editableTaskFields(relCtx).has("columnId")) {
+        return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+      }
+      // Same check again inside the move, under the task's delegation lock.
+      authorize = async (tx) => {
+        const locked = await getTaskRelationshipContext(tx, taskId, user.id);
+        return editableTaskFields(locked).has("columnId") && locked?.delegationId === relCtx?.delegationId;
+      };
+    }
 
     const current = await db
       .select({ columnId: tasks.columnId })
@@ -58,7 +71,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await moveTaskToColumn({ boardId, taskId, toColumnId, newIndex });
+    await moveTaskToColumn({ boardId, taskId, toColumnId, newIndex, authorize });
 
     logAuditEvent({
       orgId: access.task.orgId ?? null,
@@ -70,29 +83,11 @@ export async function POST(req: NextRequest) {
       meta: { boardId, fromColumnId, toColumnId, newIndex },
     }).catch(() => {});
 
-    if (fromColumnId !== toColumnId) {
-      const kindRows = await db
-        .select({ id: columns.id, columnKind: columns.columnKind })
-        .from(columns)
-        .where(inArray(columns.id, [fromColumnId, toColumnId]));
-      const kindMap = new Map(kindRows.map((r) => [r.id, r.columnKind]));
-      const fromKind = kindMap.get(fromColumnId);
-      const toKind = kindMap.get(toColumnId);
-
-      try {
-        await propagateTaskChangesAcrossLineage(db, {
-          sourceTaskId: taskId,
-          updateData: {},
-          isCompleted: toKind === "done",
-          isUncompleted: fromKind === "done" && toKind !== "done",
-        });
-      } catch (lineageErr) {
-        console.error("[Move] Cross-org lineage propagation failed:", lineageErr);
-      }
-    }
-
     return NextResponse.json({ ok: true });
   } catch (e) {
+    if (e instanceof TaskAccessChangedError) {
+      return NextResponse.json({ ok: false, error: e.message }, { status: 409 });
+    }
     return NextResponse.json({ ok: false, error: formatDbError(e) }, { status: 400 });
   }
 }

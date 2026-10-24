@@ -1,6 +1,7 @@
 import { db } from "@/data/store";
 import { boards, columns, memberships, profiles, workloadCapacityProfiles, workspaces } from "@/db/schema";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { ownOrgAssigneeSql } from "@/lib/tasks/own-assignee-sql";
 import type { WorkspaceContext } from "@/lib/auth";
 import { canViewAllTasks } from "@/lib/auth/roles";
 import { getUtcWorkloadBounds } from "@/lib/workload/bucketing";
@@ -349,7 +350,7 @@ export async function fetchWorkloadForWorkspace(params: {
 
   const boardFilter = boardId ? sql`AND b.id = ${boardId}::uuid` : sql``;
   const assigneeExistsFilter = assigneeUserId
-    ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${assigneeUserId}::uuid)`
+    ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ${ownOrgAssigneeSql} AND ta.user_id = ${assigneeUserId}::uuid)`
     : sql``;
   const assigneeJoinFilter = assigneeUserId ? sql`AND ta.user_id = ${assigneeUserId}::uuid` : sql``;
   const priorityFilter = priority ? sql`AND t.priority = ${priority}` : sql``;
@@ -384,7 +385,7 @@ export async function fetchWorkloadForWorkspace(params: {
       COUNT(*) FILTER (WHERE t.completed_at IS NULL AND t.priority = 'urgent')::int AS p_urgent
     FROM tasks t
     INNER JOIN boards b ON b.id = t.board_id
-    INNER JOIN task_assignees ta ON ta.task_id = t.id
+    INNER JOIN task_assignees ta ON ta.task_id = t.id AND ${ownOrgAssigneeSql}
     WHERE b.workspace_id = ${workspace.workspaceId}::uuid
       ${boardFilter}
       ${assigneeJoinFilter}
@@ -401,7 +402,7 @@ export async function fetchWorkloadForWorkspace(params: {
       FROM tasks t
       INNER JOIN boards b ON b.id = t.board_id
       WHERE b.workspace_id = ${workspace.workspaceId}::uuid
-        AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ${ownOrgAssigneeSql})
         ${boardFilter}
         ${priorityFilter}
         ${completionScopeFilter}
@@ -492,7 +493,7 @@ export async function fetchWorkloadForWorkspace(params: {
       FROM tasks t
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN columns c ON c.id = t.column_id
-      INNER JOIN task_assignees ta ON ta.task_id = t.id
+      INNER JOIN task_assignees ta ON ta.task_id = t.id AND ${ownOrgAssigneeSql}
       LEFT JOIN profiles p ON p.user_id = ta.user_id
       WHERE b.workspace_id = ${workspace.workspaceId}::uuid
         ${boardFilter}
@@ -930,8 +931,8 @@ export async function fetchWorkloadDrilldown(params: {
   const boardFilter = filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``;
   const assigneeFilter =
     assigneeUserId === null
-      ? sql`AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id)`
-      : sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${assigneeUserId}::uuid)`;
+      ? sql`AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ${ownOrgAssigneeSql})`
+      : sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ${ownOrgAssigneeSql} AND ta.user_id = ${assigneeUserId}::uuid)`;
   const priorityFilter = filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``;
   const includeCompletedFilter = filters.includeCompleted ? sql`` : sql`AND t.completed_at IS NULL`;
 
@@ -999,14 +1000,9 @@ export async function fetchWorkloadDrilldown(params: {
   if (assigneeUserId === null) {
     assignee = { userId: null, displayName: "Unassigned", avatarUrl: null };
   } else {
-    const [prof] = await db
-      .select({
-        displayName: profiles.displayName,
-        avatarUrl: profiles.avatarUrl,
-      })
-      .from(profiles)
-      .where(eq(profiles.userId, assigneeUserId))
-      .limit(1);
+    // Named only when they are a member of this workspace: an arbitrary id (another
+    // organization's staff, a collaborator org's assignee) must not reveal a profile.
+    const prof = (await listWorkspaceMembers(workspace)).find((m) => m.userId === assigneeUserId);
     assignee = {
       userId: assigneeUserId,
       displayName: prof?.displayName ?? null,

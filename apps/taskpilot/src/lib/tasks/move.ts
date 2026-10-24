@@ -2,6 +2,8 @@ import { db } from "@/data/store";
 import { columns, tasks } from "@/db/schema";
 import { completedAtForTransition } from "@/lib/tasks/completion";
 import { lockBoardIdsInOrder } from "@/lib/tasks/relocate-policy";
+import { isTransitionAllowed } from "@/lib/workflow";
+import { lockTaskDelegations } from "@/lib/tasks/delegation-service";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -44,6 +46,39 @@ export async function applyPositions(tx: Tx, orderedIds: string[]) {
   `);
 }
 
+/** A status change that is not valid for the task's board as it is now (under the board lock). */
+export class TaskStatusChangeError extends Error {}
+
+/** The caller's access to the task changed or ended while the move was in flight. */
+export class TaskAccessChangedError extends Error {
+  constructor() {
+    super("Your access to this task changed; reload it and try again");
+  }
+}
+
+/**
+ * Under the board lock: the target must be a column of this board, and the move from the
+ * task's current column (re-read under the lock) must be allowed by the board's workflow.
+ */
+export async function assertStatusChangeAllowed(
+  tx: Tx,
+  boardId: string,
+  fromColumnId: string,
+  toColumnId: string
+): Promise<void> {
+  const [target] = await tx
+    .select({ boardId: columns.boardId })
+    .from(columns)
+    .where(eq(columns.id, toColumnId))
+    .limit(1);
+  if (!target || target.boardId !== boardId) {
+    throw new TaskStatusChangeError("Column does not belong to this board");
+  }
+  if (fromColumnId !== toColumnId && !(await isTransitionAllowed(boardId, fromColumnId, toColumnId))) {
+    throw new TaskStatusChangeError("Workflow does not allow moving tasks from this column to the target column");
+  }
+}
+
 export async function lockBoard(tx: Tx, boardId: string) {
   // Serialize position updates per board to avoid deadlocks from concurrent reindexes.
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${boardId}::text))`);
@@ -64,8 +99,13 @@ export async function moveTaskToColumn(params: {
   taskId: string;
   toColumnId: string;
   newIndex: number;
+  /**
+   * Re-checked under the task's delegation lock (after the board lock), so a move cannot commit
+   * after a revocation of the caller's delegation has committed. Omit for tasks without an org.
+   */
+  authorize?: (tx: Tx) => Promise<boolean>;
 }): Promise<void> {
-  const { boardId, taskId, toColumnId, newIndex } = params;
+  const { boardId, taskId, toColumnId, newIndex, authorize } = params;
   const maxAttempts = 3;
   let lastError: unknown;
 
@@ -73,6 +113,10 @@ export async function moveTaskToColumn(params: {
     try {
       await db.transaction(async (tx) => {
         await lockBoard(tx, boardId);
+        if (authorize) {
+          await lockTaskDelegations(tx as never, taskId);
+          if (!(await authorize(tx))) throw new TaskAccessChangedError();
+        }
 
         const [current] = await tx
           .select({
@@ -92,6 +136,7 @@ export async function moveTaskToColumn(params: {
         }
 
         const fromColumnId = current.columnId;
+        await assertStatusChangeAllowed(tx, boardId, fromColumnId, toColumnId);
 
         if (fromColumnId === toColumnId) {
           const siblings = await tx

@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { TASK_ASSIGNEES } from "@/config/task-assignees";
 import { memberships, profiles, taskAssignees, workspaces } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
@@ -8,6 +8,8 @@ export type TaskAssigneeLite = {
   displayName: string | null;
   avatarUrl: string | null;
   isUpstreamLocked?: boolean;
+  delegationId?: string | null;
+  sourceOrgId?: string | null;
 };
 
 export type AssigneeDiff = {
@@ -155,6 +157,8 @@ export async function loadTaskAssigneesByTaskIds(
       displayName: profiles.displayName,
       avatarUrl: profiles.avatarUrl,
       isUpstreamLocked: taskAssignees.isUpstreamLocked,
+      delegationId: taskAssignees.delegationId,
+      sourceOrgId: taskAssignees.sourceOrgId,
     })
     .from(taskAssignees)
     .leftJoin(profiles, eq(profiles.userId, taskAssignees.userId))
@@ -167,6 +171,8 @@ export async function loadTaskAssigneesByTaskIds(
       displayName: row.displayName,
       avatarUrl: row.avatarUrl,
       isUpstreamLocked: row.isUpstreamLocked,
+      delegationId: row.delegationId,
+      sourceOrgId: row.sourceOrgId,
     });
     map.set(row.taskId, list);
   }
@@ -200,6 +206,40 @@ export async function copyTaskAssignees(
 }
 
 /** Load raw assignee user ids for a single task (no profile join). */
+/**
+ * SQL form of the owner scope below, for queries over many tasks: rows with no delegation
+ * edge, made by the task's own organization (or untagged). Delegate orgs' rows never match.
+ */
+export function ownerScopedAssigneeCondition(): SQL {
+  return sql`(${taskAssignees.delegationId} is null and (${taskAssignees.sourceOrgId} is null
+    or ${taskAssignees.sourceOrgId} = (select owner_t.org_id from tasks owner_t where owner_t.id = ${taskAssignees.taskId})))`;
+}
+
+/**
+ * Assignees the task's own organization made (rows without a delegation edge, from the
+ * owner org or untagged). Use this when copying assignees to a new task: a delegate's
+ * team belongs to that delegation, not to the task.
+ */
+export async function loadOwnerScopedAssigneeUserIds(
+  db: DbExecutor,
+  taskId: string,
+  ownerOrgId: string | null
+): Promise<string[]> {
+  const rows = await db
+    .select({ userId: taskAssignees.userId })
+    .from(taskAssignees)
+    .where(
+      and(
+        eq(taskAssignees.taskId, taskId),
+        isNull(taskAssignees.delegationId),
+        ownerOrgId
+          ? or(isNull(taskAssignees.sourceOrgId), eq(taskAssignees.sourceOrgId, ownerOrgId))
+          : isNull(taskAssignees.sourceOrgId)
+      )
+    );
+  return rows.map((r) => r.userId);
+}
+
 export async function loadAssigneeUserIdsForTask(
   db: DbExecutor,
   taskId: string

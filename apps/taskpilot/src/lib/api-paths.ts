@@ -126,8 +126,9 @@ export const API = {
     if (params.limit != null) sp.set("limit", String(params.limit));
     return `/api/search?${sp.toString()}`;
   },
-  MENTION_SEARCH: (params: { taskId: string; q?: string; types?: string; limit?: number }) => {
+  MENTION_SEARCH: (params: { taskId: string; q?: string; types?: string; limit?: number; audience?: string | null }) => {
     const sp = new URLSearchParams({ taskId: params.taskId });
+    if (params.audience) sp.set("audience", params.audience);
     if (params.q) sp.set("q", params.q);
     if (params.types) sp.set("types", params.types);
     if (params.limit != null) sp.set("limit", String(params.limit));

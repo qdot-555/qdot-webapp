@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { ownerScopedAssigneeCondition } from "@/lib/tasks/assignees";
 import {
   boards,
   columns,
@@ -150,7 +151,8 @@ export async function cloneBoard(
       const assigneeLinks = await tx
         .select({ taskId: taskAssignees.taskId, userId: taskAssignees.userId })
         .from(taskAssignees)
-        .where(inArray(taskAssignees.taskId, oldTaskIds));
+        // Only the owner org's own assignees: a delegate org's people belong to its delegation.
+        .where(and(inArray(taskAssignees.taskId, oldTaskIds), ownerScopedAssigneeCondition()));
 
       await copyTaskAssignees(tx, {
         taskMap,

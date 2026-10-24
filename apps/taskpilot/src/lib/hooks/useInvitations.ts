@@ -44,6 +44,7 @@ export interface Invitation {
   taskTitle?: string | null;
   taskOrgName?: string | null;
   redirectUrl?: string | null;
+  workspaceId?: string | null;
   organization?: InvitationOrganization | null;
   branches?: BranchAssignment[];
 }
