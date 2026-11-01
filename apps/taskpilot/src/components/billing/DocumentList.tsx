@@ -28,9 +28,11 @@ import {
 } from "@/lib/billing/types";
 import { DocumentPreviewDialog } from "./DocumentPreviewDialog";
 import { RecordPaymentDialog } from "./RecordPaymentDialog";
+import { EditDateDialog } from "./EditDateDialog";
 import { StatusBadge } from "./StatusBadge";
 import { formatDate } from "./format";
-import { useBillingDocuments, useBillingSettings, type DocumentCounts } from "./hooks";
+import { toast } from "sonner";
+import { useBillingDocuments, useBillingSettings, useDuplicateDocument, type DocumentCounts } from "./hooks";
 
 type Tab = { value: string; label: string; count: keyof DocumentCounts };
 
@@ -119,6 +121,8 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   const [pageWanted, setPage] = useState(0);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [paying, setPaying] = useState<BillingDocumentSummary | null>(null);
+  const [editingDateDoc, setEditingDateDoc] = useState<BillingDocumentSummary | null>(null);
+  const duplicate = useDuplicateDocument();
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
@@ -344,6 +348,30 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                               <Link href={`${base}/${d.id}/edit`}>Edit</Link>
                             </DropdownMenuItem>
                           )}
+                          {canEdit && (type === "invoice" || type === "quotation") && (
+                            <DropdownMenuItem
+                              disabled={duplicate.isPending}
+                              onClick={() =>
+                                duplicate.mutate(d.id, {
+                                  onSuccess: (res) => {
+                                    toast.success(
+                                      res.number
+                                        ? `${label} duplicated as ${res.number}`
+                                        : `${label} duplicated`
+                                    );
+                                    router.push(`${base}/${res.id}`);
+                                  },
+                                })
+                              }
+                            >
+                              Duplicate
+                            </DropdownMenuItem>
+                          )}
+                          {canEdit && d.status !== "cancelled" && (
+                            <DropdownMenuItem onClick={() => setEditingDateDoc(d)}>
+                              Edit date
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuItem asChild>
                             <Link href={`${base}/${d.id}?print=1`}>Print / PDF</Link>
                           </DropdownMenuItem>
@@ -432,6 +460,13 @@ export function DocumentList({ type }: { type: BillingDocType }) {
           doc={paying}
           open
           onOpenChange={(o) => !o && setPaying(null)}
+        />
+      )}
+      {editingDateDoc && (
+        <EditDateDialog
+          doc={editingDateDoc}
+          open={!!editingDateDoc}
+          onOpenChange={(o) => !o && setEditingDateDoc(null)}
         />
       )}
     </div>

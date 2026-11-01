@@ -239,6 +239,37 @@ export function useConvertQuotation(id: string) {
   });
 }
 
+export function useDuplicateDocument() {
+  const invalidate = useInvalidateBilling();
+  return useAppMutation({
+    mutationFn: (id: string) =>
+      apiClient.post<{ ok: boolean; id: string; number?: string }>(
+        API.BILLING_DOCUMENT_DUPLICATE(id),
+        undefined,
+        "Could not duplicate"
+      ),
+    onSuccess: () => invalidate(),
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+export function useUpdateDocumentDate(id: string) {
+  const invalidate = useInvalidateBilling();
+  return useAppMutation({
+    mutationFn: (input: { issueDate: string; dueDate?: string | null }) =>
+      apiClient.patch<{ ok: boolean; id: string; issueDate: string; dueDate: string | null }>(
+        API.BILLING_DOCUMENT_DATE(id),
+        input,
+        "Could not update document date"
+      ),
+    onSuccess: () => {
+      invalidate();
+      toast.success("Document date updated");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
 export function useRecordPayment(documentId: string) {
   const invalidate = useInvalidateBilling();
   return useAppMutation({

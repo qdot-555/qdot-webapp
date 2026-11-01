@@ -102,6 +102,9 @@ export function DocumentEditor({
   const issuedDoc = !!existing && !isDraftDoc;
   // Renumbering an issued document is for owners and admins only.
   const numberLocked = issuedDoc && !data?.canManage;
+  const fyYear = issuedDoc && existing.fy ? parseInt(existing.fy.slice(0, 4), 10) : null;
+  const fyMin = fyYear ? `${fyYear}-04-01` : undefined;
+  const fyMax = fyYear ? `${fyYear + 1}-03-31` : undefined;
 
   const [registrationId, setRegistrationId] = useState(existing?.gstRegistrationId ?? note?.gstRegistrationId ?? "");
   const registration = data?.registrations.find((r) => (r.id ?? "") === registrationId) ?? null;
@@ -474,12 +477,30 @@ export function DocumentEditor({
           </div>
           <label className="block text-sm font-medium">
             {label} date
-            <Input type="date" className="mt-1" value={issueDate} onChange={(e) => changeIssueDate(e.target.value)} />
+            <Input
+              type="date"
+              className="mt-1"
+              value={issueDate}
+              min={fyMin}
+              max={fyMax}
+              onChange={(e) => changeIssueDate(e.target.value)}
+            />
+            {issuedDoc && (
+              <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">
+                Must be within FY {existing.fy}
+              </span>
+            )}
           </label>
           {!note && (
             <label className="block text-sm font-medium">
               {type === "invoice" ? "Due date" : "Valid till"}
-              <Input type="date" className="mt-1" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              <Input
+                type="date"
+                className="mt-1"
+                value={dueDate}
+                min={issueDate || undefined}
+                onChange={(e) => setDueDate(e.target.value)}
+              />
             </label>
           )}
           {type !== "quotation" && (
