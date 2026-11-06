@@ -1,7 +1,10 @@
 "use client";
 
-import { GST_STATES, gstStateLabel } from "@/lib/billing/gst-states";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { gstStateOptions } from "@/lib/billing/gst-states";
 import { chargesNoTax, isExport, type SupplyType } from "@/lib/billing/supply";
+
+const STATE_OPTIONS = gstStateOptions();
 
 const fieldClass =
   "h-9 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
@@ -37,19 +40,15 @@ export function PlaceOfSupplyField({
   return (
     <label className="col-span-2 block text-sm font-medium">
       Place of supply
-      <select
+      <SearchableSelect
         className={`${fieldClass} mt-1`}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onValueChange={onChange}
         disabled={issued || note || isExport(supplyType)}
-      >
-        <option value="">Select a state</option>
-        {GST_STATES.map((s) => (
-          <option key={s.code} value={s.code}>
-            {gstStateLabel(s.code)}
-          </option>
-        ))}
-      </select>
+        options={STATE_OPTIONS}
+        placeholder="Select a state"
+        searchPlaceholder="Type a state or GST code…"
+      />
       <span className="mt-1 block text-xs font-normal text-muted-foreground">
         {hintFor({ issued, note, label, supplyType, placeOfSupply: value, interstate })}
       </span>

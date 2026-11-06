@@ -248,8 +248,9 @@ export async function createDocument(
             eq(billingDocuments.docType, "quotation"),
             eq(billingDocuments.status, "open"),
             // A row never edited has Postgres's now(), in microseconds; the
-            // copy read came back in milliseconds.
-            sql`date_trunc('milliseconds', ${billingDocuments.updatedAt}) = ${source.readAt}`
+            // copy read came back in milliseconds. The driver takes the time
+            // as text in a raw comparison, not as a Date.
+            sql`date_trunc('milliseconds', ${billingDocuments.updatedAt}) = ${source.readAt.toISOString()}::timestamptz`
           )
         )
         .returning({ id: billingDocuments.id });

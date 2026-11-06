@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, Eye, IndianRupee, MoreHorizontal, Plus, Sear
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -227,19 +228,17 @@ export function DocumentList({ type }: { type: BillingDocType }) {
             aria-label="Search"
           />
         </div>
-        <select
+        <SearchableSelect
           aria-label="Financial year"
-          className="h-9 rounded-md border bg-background px-2 text-sm"
+          className="w-36"
           value={fy}
-          onChange={(e) => setFilter("fy", e.target.value)}
-        >
-          {fyOptions().map((k) => (
-            <option key={k} value={k}>
-              FY {k.slice(2)}
-            </option>
-          ))}
-          <option value="">All years</option>
-        </select>
+          onValueChange={(v) => setFilter("fy", v)}
+          options={[
+            ...fyOptions().map((k) => ({ value: k, label: `FY ${k.slice(2)}`, keywords: [k] })),
+            { value: "", label: "All years" },
+          ]}
+          searchPlaceholder="Year…"
+        />
       </div>
 
       {error ? (

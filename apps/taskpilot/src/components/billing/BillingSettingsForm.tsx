@@ -9,14 +9,22 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FOREIGN_COUNTRY, GST_STATES, gstStateLabel } from "@/lib/billing/gst-states";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { gstStateLabel, gstStateOptions } from "@/lib/billing/gst-states";
 import { billingSettingsInputSchema, type BillingSettings } from "@/lib/billing/settings";
-import { SignatureField } from "./SignatureField";
+import { LogoField, SignatureField } from "./SignatureField";
 import { useBillingSettings, useSaveBillingSettings } from "./hooks";
 import { CustomFieldsTab } from "./settings/CustomFieldsTab";
 import { NumberingTab } from "./settings/NumberingTab";
 import { TemplatesTab } from "./settings/TemplatesTab";
 import { SettingsSection, selectClass } from "./settings/controls";
+import { IfscInput } from "./settings/IfscInput";
+
+// "Foreign Country" is a place of supply for exports, never the seller's state.
+const SELLER_STATE_OPTIONS = [
+  { value: "", label: "From company GSTIN" },
+  ...gstStateOptions({ withForeign: false }),
+];
 
 const TABS = [
   { value: "templates", label: "Templates" },
@@ -187,7 +195,7 @@ export function BillingSettingsForm() {
             title="Your business on invoices"
             description={
               <>
-                Name, address, GSTIN and logo come from the{" "}
+                Name, address and GSTIN come from the{" "}
                 <Link href="/settings/organization" className="text-primary underline">
                   organization profile
                 </Link>
@@ -219,23 +227,30 @@ export function BillingSettingsForm() {
             <SettingsSection title="GST state">
               <label className="block max-w-sm text-sm font-medium">
                 Your GST state
-                <select className={selectClass} value={form.stateCode} onChange={(e) => set("stateCode", e.target.value)}>
-                  <option value="">From company GSTIN</option>
-                  {/* "Foreign Country" is a place of supply for exports, never the seller's state. */}
-                  {GST_STATES.filter((s) => s.code !== FOREIGN_COUNTRY).map((s) => (
-                    <option key={s.code} value={s.code}>
-                      {s.code} · {s.name}
-                    </option>
-                  ))}
-                </select>
+                <SearchableSelect
+                  className={selectClass}
+                  value={form.stateCode}
+                  onValueChange={(v) => set("stateCode", v)}
+                  options={SELLER_STATE_OPTIONS}
+                  disabled={readOnly}
+                  searchPlaceholder="Type a state or GST code…"
+                />
               </label>
             </SettingsSection>
 
             <SettingsSection title="Bank and UPI details" description="Printed on invoices so customers know where to pay.">
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm font-medium">
-                  Account name
-                  <Input className="mt-1" value={form.bank.accountName} onChange={(e) => setBank("accountName", e.target.value)} />
+                  Account holder name
+                  <Input
+                    className="mt-1"
+                    placeholder="e.g. Acme Traders Pvt Ltd"
+                    value={form.bank.accountName}
+                    onChange={(e) => setBank("accountName", e.target.value)}
+                  />
+                  <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                    Exactly as on your passbook or cheque. Customers enter it as the beneficiary name.
+                  </span>
                 </label>
                 <label className="block text-sm font-medium">
                   Account number
@@ -243,7 +258,14 @@ export function BillingSettingsForm() {
                 </label>
                 <label className="block text-sm font-medium">
                   IFSC
-                  <Input className="mt-1" value={form.bank.ifsc} onChange={(e) => setBank("ifsc", e.target.value.toUpperCase())} />
+                  <IfscInput
+                    value={form.bank.ifsc}
+                    onChange={(v) => setBank("ifsc", v)}
+                    disabled={readOnly}
+                    onFound={(b) =>
+                      setForm((f) => (f ? { ...f, bank: { ...f.bank, bankName: b.bank, branch: b.branch } } : f))
+                    }
+                  />
                 </label>
                 <label className="block text-sm font-medium">
                   Bank name
@@ -258,6 +280,24 @@ export function BillingSettingsForm() {
                   <Input className="mt-1" value={form.bank.upiId} onChange={(e) => setBank("upiId", e.target.value.trim())} />
                 </label>
               </div>
+            </SettingsSection>
+
+            <SettingsSection
+              title="Logo"
+              description={
+                <>
+                  Printed at the top of every invoice, quotation and note. Use a PNG with a transparent background for the
+                  best result; it is shrunk to fit. Without one, the logo URL from the organization profile is used
+                  {!data.settings.logoUrl && seller.logoUrl ? " (shown faded below)" : ""}.
+                </>
+              }
+            >
+              <LogoField
+                value={form.logoUrl}
+                onChange={(v) => set("logoUrl", v)}
+                disabled={readOnly}
+                fallback={data.settings.logoUrl ? null : seller.logoUrl}
+              />
             </SettingsSection>
 
             <SettingsSection
@@ -276,7 +316,8 @@ export function BillingSettingsForm() {
       </Tabs>
 
       {!readOnly && (
-        <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-3 border-t bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-3 border-t bg-background/95 py-3 pl-4 pr-20 backdrop-blur sm:-mx-6 sm:pl-6 sm:pr-24">
+        {/* Right padding keeps Save clear of the chat and assistant bubbles. */}
           {formError ? (
             <p className="mr-auto text-sm text-destructive">{formError}</p>
           ) : (

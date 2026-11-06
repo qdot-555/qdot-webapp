@@ -17,6 +17,9 @@ export const TAX_RATE_VALUES: string[] = TAX_RATE_GROUPS.flatMap((g) =>
   g.rates.map((r) => String(r))
 );
 
+/** Each rate once, as picker options: "18%". */
+export const TAX_RATE_OPTIONS = [...new Set(TAX_RATE_VALUES)].map((r) => ({ value: r, label: `${r}%` }));
+
 /** e.g. `18` → "9% CGST & 9% SGST, 18% IGST". */
 export function taxBreakdown(rate: number) {
   const half = rate / 2;

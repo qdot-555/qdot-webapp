@@ -1,6 +1,7 @@
 "use client";
 
 import { MAX_CUSTOM_VALUE_LENGTH, type CustomFieldDefinition } from "@/lib/billing/custom-fields";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { cn } from "@/lib/utils";
 
 const fieldClass =
@@ -30,14 +31,13 @@ function FieldInput({
   const cls = cn(fieldClass, "mt-1", compact && "h-8 text-xs");
   if (def.type === "dropdown") {
     return (
-      <select className={cls} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">—</option>
-        {def.options.map((o) => (
-          <option key={o} value={o}>
-            {o}
-          </option>
-        ))}
-      </select>
+      <SearchableSelect
+        className={cls}
+        value={value}
+        onValueChange={onChange}
+        aria-label={def.label}
+        options={[{ value: "", label: "—" }, ...def.options.map((o) => ({ value: o, label: o }))]}
+      />
     );
   }
   return (

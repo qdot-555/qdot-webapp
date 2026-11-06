@@ -425,7 +425,7 @@ export function buildSheetModel(
   const bankRows: MetaRow[] = bankDetails
     ? ([
         ["Bank", bankDetails.bankName],
-        ["Account name", bankDetails.accountName],
+        ["Account holder name", bankDetails.accountName],
         ["Account #", bankDetails.accountNumber],
         ["IFSC", bankDetails.ifsc],
         ["Branch", bankDetails.branch],

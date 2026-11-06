@@ -5,7 +5,8 @@ import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatCurrency } from "@/lib/format-currency";
-import { TAX_RATE_VALUES } from "@/lib/tax-rates";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { TAX_RATE_OPTIONS } from "@/lib/tax-rates";
 import type { LineAmounts } from "@/lib/billing/calc";
 import type { CustomFieldDefinition } from "@/lib/billing/custom-fields";
 import type { EditorLine } from "../editor-lines";
@@ -158,18 +159,14 @@ export function EditorLinesTable({
                   </td>
                   {taxed && (
                     <td className="px-2 py-2">
-                      <select
+                      <SearchableSelect
                         className={fieldClass}
                         value={l.taxRate}
                         aria-label={`GST rate, line ${i + 1}`}
-                        onChange={(e) => onUpdate(l.key, { taxRate: e.target.value })}
-                      >
-                        {TAX_RATE_VALUES.map((r) => (
-                          <option key={r} value={r}>
-                            {r}%
-                          </option>
-                        ))}
-                      </select>
+                        onValueChange={(taxRate) => onUpdate(l.key, { taxRate })}
+                        options={TAX_RATE_OPTIONS}
+                        searchPlaceholder="Rate…"
+                      />
                     </td>
                   )}
                   <td className="px-2 py-2 pt-4 text-right tabular-nums">
