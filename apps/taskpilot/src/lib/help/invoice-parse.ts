@@ -24,6 +24,8 @@ export interface InvoiceLineRequest {
   priceIncludesTax?: boolean;
   taxRate?: string;
   discountPercent?: string;
+  /** "discount 50" in rupees. Bills hold percentages, so the plan asks about it. */
+  discountAmount?: string;
   unit?: string;
   hsn?: string;
   /**
@@ -49,6 +51,8 @@ export interface CreateInvoiceRequest {
   pricesIncludeTax?: boolean;
   /** "5% discount" said on its own, for the whole bill. A line's own discount wins. */
   defaultDiscountPercent?: string;
+  /** "discount 200" said on its own, in rupees. Asked about, as for a line. */
+  discountAmount?: string;
   /** Days until due (invoice) or valid till (quotation). */
   dueDays?: number;
   reference?: string;
@@ -90,15 +94,22 @@ const RATE_INCLUSIVE =
   /\b(?:incl(?:usive)?\.?|including|inclusive\s+of)\s*(?:of\s+)?(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:gst|tax|igst)\b/i;
 const RATE_EXCLUSIVE =
   /(?:\b(?:excl(?:usive)?\.?|excluding|plus)|\+)\s*(?:of\s+)?(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:gst|tax|igst)\b/i;
+/** A discount as a percent. Without the %, "discount 50" is more likely ₹50 than half off. */
 const DISCOUNT =
-  /\b(\d{1,3}(?:\.\d{1,2})?)\s*%\s*(?:off|discount|disc\.?)|\b(?:discount|disc\.?)\s*(?:of\s*)?@?\s*(\d{1,3}(?:\.\d{1,2})?)\s*%?/i;
+  /\b(\d{1,3}(?:\.\d{1,2})?)\s*%\s*(?:off|discount|disc\.?)|\b(?:discount|disc\.?)\s*(?:of\s*)?@?\s*(\d{1,3}(?:\.\d{1,2})?)\s*%/i;
+/**
+ * A discount in rupees: "discount 50", "less ₹200", "₹100 off". A bill only
+ * holds percentages, so this is kept to be asked about, never guessed.
+ */
+const DISCOUNT_AMOUNT =
+  /\b(?:discount|less)\s*(?:of\s*)?(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)\b(?!\s*%)|(?:₹|\brs\.?|\binr)\s*(\d+(?:\.\d{1,2})?)\s*(?:off|discount)\b|\b(\d+(?:\.\d{1,2})?)\s*(?:rs|rupees)\s*(?:off|discount)\b/i;
 const TAX =
   /\b(?:gst|tax|igst)\s*(?:@|at|of|:)?\s*(\d{1,2}(?:\.\d{1,2})?)\s*%?|(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:gst|tax|igst)?/i;
 const HSN = /\b(?:hsn|sac)(?:\s*code)?\s*[:#-]?\s*([0-9]{4,8})\b/i;
 
 /** Units people count things in. The unit is kept when it is said. */
 const UNITS =
-  "nos?|numbers?|pcs?|pieces?|units?|qty|kgs?|kilos?|grams?|gms?|g|tons?|tonnes?|bags?|boxes?|box|packets?|pkts?|cartons?|bottles?|litres?|liters?|ltrs?|l|metres?|meters?|mtrs?|m|ft|feet|sq\\.?\\s*ft|sqft|hours?|hrs?|days?|months?|sets?|pairs?|dozens?|rolls?|sheets?|bundles?";
+  "nos?|numbers?|pcs?|pieces?|units?|qty|kgs?|kilos?|grams?|gms?|g|tons?|tonnes?|bags?|boxes?|box|packets?|pkts?|cartons?|bottles?|litres?|liters?|ltrs?|l|metres?|meters?|mtrs?|m|ft|feet|sq\\.?\\s*ft|sqft|hours?|hrs?|days?|months?|years?|yrs?|sets?|pairs?|dozens?|rolls?|sheets?|bundles?";
 
 /** "₹450", "Rs. 450", "@ 450", "at 450", "rate 450", "450/-", "450 each". */
 const PRICE = [
@@ -116,6 +127,10 @@ const PRICE = [
 const QTY_LEADING = new RegExp(`^(\\d+(?:\\.\\d{1,3})?)\\s*(?:(x|×|\\*)\\s*|(${UNITS})\\b\\s*(?:of\\s+)?)?(?=[a-z(])`, "i");
 const QTY_MARKED = /(?:\b(?:x|qty|quantity)|×|\*)\s*:?\s*(\d+(?:\.\d{1,3})?)\b/i;
 const QTY_UNIT = new RegExp(`\\b(\\d+(?:\\.\\d{1,3})?)\\s*(${UNITS})\\b`, "i");
+/** "10 x 450", "10*450": a quantity times a rate, as written on a bill. */
+const QTY_TIMES_PRICE = /(?:^|\s)(\d+(?:\.\d{1,3})?)\s*(?:x|×|\*)\s*(\d+(?:\.\d{1,2})?)(?=\s*(?:each|only|\/-)?\s*$)/i;
+/** Two numbers ending a line, as a pasted table has them: "Cement\t10\t450". */
+const QTY_THEN_PRICE = /\s(\d+(?:\.\d{1,3})?)\s+(\d+(?:\.\d{1,2})?)\s*$/;
 
 /** Unit words as the catalogue spells them. */
 function unitWord(raw: string | undefined): string | undefined {
@@ -129,7 +144,7 @@ function unitWord(raw: string | undefined): string | undefined {
     bottle: "btl", bottles: "btl", litre: "ltr", litres: "ltr", liter: "ltr", liters: "ltr", ltr: "ltr", ltrs: "ltr",
     l: "ltr", metre: "m", metres: "m", meter: "m", meters: "m", mtr: "m", mtrs: "m", m: "m", ft: "ft", feet: "ft",
     "sq.ft": "sqft", sqft: "sqft", hour: "hr", hours: "hr", hr: "hr", hrs: "hr", day: "day", days: "day",
-    month: "month", months: "month", set: "set", sets: "set", pair: "pair", pairs: "pair", dozen: "dozen",
+    month: "month", months: "month", year: "year", years: "year", yr: "year", yrs: "year", set: "set", sets: "set", pair: "pair", pairs: "pair", dozen: "dozen",
     dozens: "dozen", roll: "roll", rolls: "roll", sheet: "sheet", sheets: "sheet", bundle: "bundle", bundles: "bundle",
   };
   return map[u] ?? map[u.replace(/\.$/, "")];
@@ -182,6 +197,12 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
   if (discount) {
     line.discountPercent = num(discount[1] ?? discount[2]);
     rest = cut(rest, discount);
+  } else {
+    const amount = DISCOUNT_AMOUNT.exec(rest);
+    if (amount) {
+      line.discountAmount = num(amount[1] ?? amount[2] ?? amount[3]);
+      rest = cut(rest, amount);
+    }
   }
   for (const [pattern, includes] of [[RATE_INCLUSIVE, true], [RATE_EXCLUSIVE, false]] as const) {
     const said = pattern.exec(rest);
@@ -207,7 +228,13 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
     line.priceIncludesTax = false;
     rest = cut(rest, exclusive);
   }
-  for (const pattern of PRICE) {
+  const times = QTY_TIMES_PRICE.exec(rest);
+  if (times) {
+    line.quantity = times[1];
+    line.price = times[2];
+    rest = cut(rest, times);
+  }
+  for (const pattern of line.price ? [] : PRICE) {
     const price = pattern.exec(rest);
     if (price) {
       line.price = price[1];
@@ -217,35 +244,43 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
   }
 
   rest = rest.trim();
-  const leading = QTY_LEADING.exec(rest);
+  // A quantity read with its price ("10 x 450") needs no other.
+  const leading = line.quantity ? null : QTY_LEADING.exec(rest);
+  const marked = line.quantity || leading ? null : QTY_MARKED.exec(rest);
+  const counted = line.quantity || leading || marked ? null : QTY_UNIT.exec(rest);
   if (leading) {
     line.quantity = leading[1];
     const unit = unitWord(leading[3]);
     if (unit) line.unit = unit;
     rest = rest.slice(leading[0].length);
-  } else {
-    const marked = QTY_MARKED.exec(rest);
-    if (marked) {
-      line.quantity = marked[1];
-      rest = cut(rest, marked);
-    } else {
-      const counted = QTY_UNIT.exec(rest);
-      if (counted) {
-        line.quantity = counted[1];
-        const unit = unitWord(counted[2]);
-        if (unit) line.unit = unit;
-        rest = cut(rest, counted);
-      }
-    }
+  } else if (marked) {
+    line.quantity = marked[1];
+    rest = cut(rest, marked);
+  } else if (counted) {
+    line.quantity = counted[1];
+    const unit = unitWord(counted[2]);
+    if (unit) line.unit = unit;
+    rest = cut(rest, counted);
   }
 
-  // Whatever number is still standing has nothing to say what it is.
-  const loose = /(?:^|\s)(\d+(?:\.\d{1,3})?)(?=\s|$)/.exec(rest);
+  // Two numbers at the end, with nothing to say what they are, read as a
+  // quantity then a price: the order of a pasted table's columns.
+  const pair = line.quantity || line.price ? null : QTY_THEN_PRICE.exec(` ${rest}`);
+  if (pair) {
+    line.quantity = pair[1];
+    line.price = pair[2];
+    rest = ` ${rest}`.slice(0, pair.index);
+  }
+
+  // Whatever number is still standing at either end has nothing to say what it
+  // is. One between words is part of the name: "Cement OPC 53 grade".
+  const loose = /^\s*(\d+(?:\.\d{1,3})?)(?=\s|$)|\s(\d+(?:\.\d{1,3})?)\s*$/.exec(rest);
   if (loose) {
+    const value = loose[1] ?? loose[2];
     rest = cut(rest, loose);
-    if (!line.quantity && line.price) line.quantity = loose[1];
-    else if (line.quantity && !line.price) line.price = loose[1];
-    else if (!line.quantity && !line.price) line.loose = loose[1];
+    if (!line.quantity && line.price) line.quantity = value;
+    else if (line.quantity && !line.price) line.price = value;
+    else if (!line.quantity && !line.price) line.loose = value;
   }
 
   const name = tidy(
@@ -275,10 +310,25 @@ function billWide(piece: string, request: CreateInvoiceRequest): boolean {
   }
   // "5% discount" on its own: for the whole bill, as a line's own would be cut
   // from the line and leave nothing to name an item.
+  const wholeBill = (match: RegExpExecArray) =>
+    tidy(cut(text, match).replace(/\b(?:on|for|to|all|every|each|the|whole|bill|total|items?|lines?)\b/gi, " ")) === "";
   const discount = DISCOUNT.exec(text);
-  if (discount && tidy(cut(text, discount).replace(/\b(?:on|for|to|all|every|each|the|whole|bill|total|items?|lines?)\b/gi, " ")) === "") {
+  if (discount && wholeBill(discount)) {
     request.defaultDiscountPercent = num(discount[1] ?? discount[2]);
     return true;
+  }
+  const amount = discount ? null : DISCOUNT_AMOUNT.exec(text);
+  if (amount && wholeBill(amount)) {
+    request.discountAmount = num(amount[1] ?? amount[2] ?? amount[3]);
+    return true;
+  }
+  // "incl GST", "gst included", "+ GST" with no rate: which way the prices go.
+  for (const [pattern, includes] of [[INCLUSIVE, true], [EXCLUSIVE, false]] as const) {
+    const way = pattern.exec(text);
+    if (way && wholeBill(way)) {
+      request.pricesIncludeTax = includes;
+      return true;
+    }
   }
   let rest = text;
   let said = false;
@@ -322,6 +372,9 @@ function splitCustomer(text: string): { customer: string; rest: string } {
   const lead = /^(?:for|to|of|customer|client|party|buyer)\s*[:-]?\s+/i.exec(text);
   if (!lead) return { customer: "", rest: text };
   const after = text.slice(lead[0].length);
+  // "Bill for 10 cement at 450": an item where the name would be, so no customer.
+  const firstPiece = after.split(HARD_BREAK)[0];
+  if (/^\d/.test(after) && ITEM_SIGNAL.test(firstPiece)) return { customer: "", rest: after };
   const hard = HARD_BREAK.exec(after);
   const head = hard ? after.slice(0, hard.index) : after;
   const starts = [...head.matchAll(NUMBER_START)].map((m) => m.index ?? 0);
@@ -352,6 +405,30 @@ const ITEM_AFTER =
 
 /** Not a customer: "this", "my last order". */
 const OWN_THING = /^(?:this|that|it|these|those|my|our)\b/i;
+
+/** How a bill is sent: "to Ravi on WhatsApp". Read from the whole message, as "email" is cut out as a label. */
+const CHANNEL = /\b(?:on|via|through|over|by)\s+(?:whatsapp|e-?mail|mail|sms|text|message|link)\b/i;
+
+/**
+ * "10% discount on cement": a detail for a line already given, not a new line.
+ * Only a piece with no quantity or price of its own, naming a line after "on"
+ * or "for".
+ */
+function detailFor(line: InvoiceLineRequest, lines: InvoiceLineRequest[]): InvoiceLineRequest | null {
+  if (line.quantity || line.price || line.loose) return null;
+  const named = /^(?:on|for|to)\s+(?:the\s+)?(.+)$/i.exec(line.name);
+  if (!named) return null;
+  const wanted = named[1].toLowerCase();
+  return lines.find((l) => l.name.toLowerCase() === wanted || l.name.toLowerCase().includes(wanted)) ?? null;
+}
+
+/** The details a qualifying piece carries, without its name. */
+function detailsOf(line: InvoiceLineRequest): Partial<InvoiceLineRequest> {
+  const { discountPercent, discountAmount, taxRate, priceIncludesTax, hsn } = line;
+  return Object.fromEntries(
+    Object.entries({ discountPercent, discountAmount, taxRate, priceIncludesTax, hsn }).filter(([, v]) => v !== undefined)
+  );
+}
 
 /**
  * Turns a message into a request for an invoice or a quotation, or null when it
@@ -415,14 +492,18 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   for (const piece of pieces) {
     if (billWide(piece, request)) continue;
     const line = parseLine(piece);
-    if (line) request.lines.push(line);
+    if (!line) continue;
+    const target = detailFor(line, request.lines);
+    if (target) Object.assign(target, detailsOf(line));
+    else request.lines.push(line);
   }
 
   // "invoice for X" alone, or without a verb and without items, is not enough to act on.
   if (!request.customer && request.lines.length === 0) return null;
   // "Send invoice for my last order", "send the bill for this": the paperwork
   // of a shop order, which the order answer gives, not a bill to raise.
-  if (request.lines.length === 0 && OWN_THING.test(request.customer)) return null;
+  // "Send invoice to Ravi on WhatsApp" asks how to share one.
+  if (request.lines.length === 0 && (OWN_THING.test(request.customer) || CHANNEL.test(original))) return null;
   if (!hadVerb && request.lines.length === 0) return null;
   // With no customer, the words after the noun have to read as an item — a
   // quantity, a price or a rate. "Invoice from shop order", "send invoice on

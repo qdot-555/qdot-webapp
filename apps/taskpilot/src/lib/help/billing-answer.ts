@@ -39,15 +39,21 @@ const DOC_NUMBER = /(?<![A-Z0-9-])([A-Z0-9][A-Z0-9-]{0,4})\/(\d{2}-\d{2})\/(\d{1
 /** "How do I …" is a question for the help index. */
 const HOW_TO = /^(how(?! much| many)|where (?:do|can|is the)|why|can i|do i|should i)\b/i;
 
+/** Words that mean money coming in from sales, not a sales team or a sales call. */
+const SALES_WORD =
+  "\\bsales?\\b(?!\\s+(?:team|teams|person|persons|people|staff|reps?|executives?|manager|managers|department|dept|board|pipeline|calls?|meetings?|targets?))|\\bsold\\b|\\bsell\\b|\\brevenue\\b|\\bturnover\\b|\\binvoiced\\b|\\bbilled\\b|\\bbilling\\b";
+
 const FOCUS: Array<[SummaryFocus, RegExp]> = [
   ["overdue", /\boverdue\b|\bpast due\b|\blate (?:payments?|invoices?|bills?)\b|\bpaying late\b/],
-  ["collect", /\bto collect\b|\boutstanding\b|\bpending (?:amount|payments?|collection)\b|\breceivables?\b|\b(?:owed|owe|due) (?:to us|to me)\b|\bbalance due\b|\bunpaid amount\b|\b(?:money|amount|payments?) (?:is |are )?(?:pending|due)\b|\bpending (?:money|dues)\b|\bhow much (?:is |are )?(?:still )?(?:pending|due|unpaid|outstanding)\b/],
+  // "Outstanding" alone could be issues or tasks; it needs money around it.
+  ["collect", /\bto collect\b|\boutstanding (?:amount|balance|payments?|dues|money|invoices?|bills?)\b|\b(?:total|amount) outstanding\b|^(?:show |what(?: is|'s) )?(?:the |my |our )?outstanding[?.!]*$|\bpending (?:amount|payments?|collection)\b|\breceivables?\b|\b(?:owed|owe|due) (?:to us|to me)\b|\bbalance due\b|\bunpaid amount\b|\b(?:money|amount|payments?) (?:is |are )?(?:pending|due)\b|\bpending (?:money|dues)\b|\bhow much (?:is |are )?(?:still )?(?:pending|due|unpaid|outstanding)\b/],
   ["tax", /\bgst (?:billed|collected|amount|liability)\b|\btax (?:billed|collected)\b|\bhow much gst\b/],
   // Money words around it: "I haven't received my invite" is not about payments.
-  ["received", /\b(?:payments?|money|amount|cash) (?:received|collected|in)\b|\breceived (?:payments?|money|amount|so far|till now|this (?:month|year)|in total)\b|\btotal (?:received|collected)\b|\bhow much (?:did|have|has) (?:we |i |you )?(?:received?|got)\b|\bcollected\b|\bcollections?\b/],
-  ["month", /\bthis month\b|\bmonth'?s? sales\b|\bmonthly sales\b/],
+  ["received", /\b(?:payments?|money|amount|cash) (?:received|collected|in)\b|\breceived (?:payments?|money|amount|so far|till now|this (?:month|year)|in total)\b|\btotal (?:received|collected)\b|\bhow much (?:did|have|has) (?:we |i |you )?(?:received?|got|collected)\b|\b(?:payment|cash|money|total|today'?s|monthly|this month'?s) collections?\b|\bcollections? (?:this|so far|till now|today|received)\b/],
+  // "This month" only counts with a sales word: "my meetings this month" is not billing.
+  ["month", new RegExp(`^(?=.*\\bthis month\\b)(?=.*(?:${SALES_WORD}))|\\bmonth'?s? sales\\b|\\bmonthly sales\\b`)],
   ["quotations", /\bopen quot|\bquotations? (?:open|pending)\b|\bpending quot/],
-  ["sales", /\bsales?\b(?!\s+(?:team|teams|person|persons|people|staff|reps?|executives?|manager|managers|department|dept|board|pipeline|calls?|meetings?|targets?))|\bsold\b|\brevenue\b|\bturnover\b|\binvoiced\b|\bbilled\b|\bhow many invoices\b|\bbilling (?:this|for the) year\b/],
+  ["sales", new RegExp(`${SALES_WORD.replace("|\\bbilling\\b", "")}|\\bhow many invoices\\b|\\bbilling (?:this|for the) year\\b`)],
   ["all", /\bbilling (?:summary|figures|dashboard|report|status)\b|\bdashboard (?:figures|summary|numbers)\b|\bsummary of (?:billing|invoices|sales)\b/],
 ];
 
@@ -92,13 +98,24 @@ export function billingQuestion(message: string): BillingQuestion | null {
   // "Show my overdue tasks", "which cards are late": the boards, not the books.
   if (WORK_TALK.test(lower) && !BILLING_WORD.test(lower)) return null;
 
-  // "How much does Ravi Traders owe?", "balance of Ravi Traders", "dues from Ravi".
+  // "How much does Ravi Traders owe?", "balance of Ravi Traders", "dues from Ravi",
+  // "how much is pending from Ravi Traders".
   const owes =
     /(?:how much (?:does|do|did|is)\s+)(.+?)\s+(?:owe|owes|pending|due|have to pay)\b/i.exec(text) ??
-    /\b(?:balance|outstanding|dues|pending amount|unpaid invoices?)\s+(?:of|for|from)\s+(.+?)[?.!]*$/i.exec(text);
+    /\b(?:balance|outstanding|dues|pending amount|unpaid invoices?)\s+(?:of|for|from)\s+(.+?)[?.!]*$/i.exec(text) ??
+    /\b(?:pending|due|outstanding|unpaid|to (?:collect|receive))\s+(?:amount\s+)?(?:from|with)\s+(.+?)[?.!]*$/i.exec(text);
   if (owes) {
-    const name = owes[1].replace(/^(?:the\s+)?(?:customer|client|party)\s+/i, "").trim();
-    if (name && !NOT_A_NAME.test(name) && !/^(?:customers?|clients?|people|everyone|they|we|i|us|me|my customers?)$/i.test(name)) {
+    const name = owes[1]
+      .replace(/^(?:the\s+)?(?:customer|client|party)\s+/i, "")
+      // "… from Ravi Traders this month": the period is not part of the name.
+      .replace(/\s+(?:this|last) (?:month|year|week)$|\s+(?:so far|till now|till date|as of today|today)$/i, "")
+      .trim();
+    if (
+      name &&
+      !/^\d/.test(name) &&
+      !NOT_A_NAME.test(name) &&
+      !/^(?:customers?|clients?|people|everyone|they|we|i|us|me|my customers?)$/i.test(name)
+    ) {
       return { kind: "customer", name };
     }
   }

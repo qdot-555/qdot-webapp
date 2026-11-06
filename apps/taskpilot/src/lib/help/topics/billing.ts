@@ -70,7 +70,7 @@ export const billingTopics: HelpTopic[] = [
       "Figures for the current financial year (April to March): Sales this year with this month's sales, Received this year with the GST billed, To collect (what customers still owe, across all years) and Overdue. Below them are overdue invoices and open quotations, and Recent invoices. You can also ask me \"how much is to collect?\" or \"what are my sales this year?\".",
     href: "/billing",
     linkLabel: "Open the Billing dashboard",
-    keywords: ["dashboard", "sales", "to collect", "overdue", "received", "summary", "figures", "report", "this year", "this month"],
+    keywords: ["dashboard", "sales", "to collect", "overdue", "received", "summary", "figures", "report"],
   },
   {
     id: "billing-create-invoice",

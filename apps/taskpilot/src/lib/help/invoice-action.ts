@@ -98,6 +98,7 @@ interface ItemRow {
 }
 
 const LABEL = { invoice: "invoice", quotation: "quotation" } as const;
+const A_LABEL = { invoice: "an invoice", quotation: "a quotation" } as const;
 const LIST = { invoice: "/billing/invoices", quotation: "/billing/quotations" } as const;
 const NEW = { invoice: "/billing/invoices/new", quotation: "/billing/quotations/new" } as const;
 
@@ -208,6 +209,13 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
       ...newPage,
     };
   }
+  const flat = request.discountAmount ?? request.lines.find((l) => l.discountAmount)?.discountAmount;
+  if (flat) {
+    return {
+      problem: `A discount goes on ${A_LABEL[request.docType]} as a percent, so ₹${flat} off cannot be added as it is. Say it like "5% discount" for the whole bill, or "cement 10% off" for one item.`,
+      ...newPage,
+    };
+  }
 
   const [settingsRes, customersRes, itemsRes] = await Promise.all([
     fetchJson<SettingsResponse>("/api/billing/settings"),
@@ -227,7 +235,7 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   }
   if (!s.canEdit) {
     return {
-      problem: `Viewers cannot create a ${what}. Ask a member or an admin of your organization.`,
+      problem: `Viewers cannot create ${A_LABEL[request.docType]}. Ask a member or an admin of your organization.`,
       href: "/billing",
       linkLabel: "Open Billing",
     };
@@ -296,6 +304,7 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   const notInCatalogue: string[] = [];
   const withoutHsn: string[] = [];
   const guessedTax: string[] = [];
+  const keptRate: string[] = [];
   for (const asked of request.lines) {
     const found = matchItem(items, asked.name);
     if (Array.isArray(found) && found.length > 1) {
@@ -315,6 +324,9 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
       if (!line.hsn) withoutHsn.push(line.name);
     }
     if (registered && !asked.taxRate && !request.defaultTaxRate && !item) guessedTax.push(line.name);
+    if (registered && item && !asked.taxRate && request.defaultTaxRate && line.taxRate !== request.defaultTaxRate) {
+      keptRate.push(`${line.name} (${line.taxRate}%)`);
+    }
     lines.push(registered ? line : { ...line, taxRate: "0" });
   }
 
@@ -364,6 +376,9 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   const warnings = [
     notInCatalogue.length ? catalogueNote(notInCatalogue, withoutHsn) : "",
     guessedTax.length ? `No GST rate was given for ${guessedTax.join(", ")}, so it is 0%. Say "18% GST" to change it.` : "",
+    keptRate.length
+      ? `${keptRate.join(", ")} kept the GST rate from your catalogue rather than ${request.defaultTaxRate}%. Give the rate on that item's line to change it.`
+      : "",
   ].filter(Boolean);
 
   return {
@@ -405,8 +420,16 @@ export function planLine(
   let price = asked.price;
   if (asked.loose) {
     // "Cement bag 10": a quantity when the catalogue has the price, else the price.
-    if (!price && !qty && item?.sellingPrice) qty = asked.loose;
-    else if (!price) price = asked.loose;
+    if (!price && !qty && item?.sellingPrice) {
+      // Below the catalogue price it reads as a count. At or above it, it could be
+      // either, and 1500 × ₹1,000 is too costly a guess: ask instead.
+      if (Number(asked.loose) >= Number(item.sellingPrice)) {
+        return {
+          problem: `Is ${asked.loose} the quantity or the price of ${item.name}? Say "${asked.loose} ${item.name}" for the quantity, or "${item.name} at ${asked.loose}" for the price.`,
+        };
+      }
+      qty = asked.loose;
+    } else if (!price) price = asked.loose;
     else if (!qty) qty = asked.loose;
   }
   const fromCatalogue = !price && !!item?.sellingPrice;
@@ -421,7 +444,9 @@ export function planLine(
   const q = quantity(qty ?? "1");
   if (!q) return { problem: `${qty} is not a quantity I can use for ${asked.name}.` };
 
-  const taxRate = asked.taxRate ?? request.defaultTaxRate ?? (item ? String(Number(item.taxRate)) : "0");
+  // A catalogue item keeps its own rate unless its line says one; a rate for the
+  // whole bill fills in the lines the catalogue does not know.
+  const taxRate = asked.taxRate ?? (item ? String(Number(item.taxRate)) : request.defaultTaxRate) ?? "0";
   if (!TAX_RATE_VALUES.includes(taxRate)) {
     return {
       problem: `${taxRate}% is not one of the GST rates this app offers (${TAX_RATE_VALUES.join("%, ")}%). Say one of those.`,
@@ -437,8 +462,10 @@ export function planLine(
     unit: asked.unit ?? item?.unit ?? null,
     quantity: q,
     unitPrice,
+    // "All prices include GST" is about the prices typed; a catalogue price keeps
+    // its own setting.
     priceIncludesTax:
-      asked.priceIncludesTax ?? request.pricesIncludeTax ?? (fromCatalogue ? !!item?.priceIncludesTax : false),
+      asked.priceIncludesTax ?? (fromCatalogue ? !!item?.priceIncludesTax : (request.pricesIncludeTax ?? false)),
     discountPercent: discount,
     taxRate,
     cessRate: "0",
