@@ -141,7 +141,11 @@ export function matchCustomer(
   if (name) {
     tests.push((c) => lower(c.companyName) === name || lower(c.customerName) === name);
     tests.push((c) => singular(lower(c.companyName)) === singular(name) || singular(lower(c.customerName)) === singular(name));
-    tests.push((c) => lower(c.companyName).includes(name) || lower(c.customerName).includes(name));
+    // A phone or GSTIN that found no one is a new customer, not "Ravi" inside
+    // "Ravi Kumar Enterprises": only the whole name may still match.
+    if (!wanted.phone && !wanted.gstin) {
+      tests.push((c) => lower(c.companyName).includes(name) || lower(c.customerName).includes(name));
+    }
   }
   return pick(live, tests);
 }
@@ -176,8 +180,12 @@ export function matchItem(items: ItemRow[], wanted: string): ItemRow | ItemRow[]
  * is part of a catalogue item's name. When the name with that number finds an
  * item whose own name holds the number, the number is the name's, and the one
  * left over is read as a count or a price against the catalogue.
+ *
+ * A price marked as one ("12 steel rod at 750") is never moved: the 12 is the
+ * count, even with "Steel rod 12 mm" in the catalogue.
  */
 export function withNumberedName(asked: InvoiceLineRequest, items: ItemRow[]): InvoiceLineRequest {
+  if (asked.price && !asked.priceGuessed) return asked;
   for (const [field, other] of [["price", "quantity"], ["quantity", "price"]] as const) {
     const n = asked[field];
     if (!n) continue;
@@ -187,6 +195,7 @@ export function withNumberedName(asked: InvoiceLineRequest, items: ItemRow[]): I
     const next: InvoiceLineRequest = { ...asked, name: found.name };
     delete next[field];
     delete next[other];
+    delete next.priceGuessed;
     if (left) next.loose = left;
     return next;
   }
@@ -327,6 +336,7 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   const withoutHsn: string[] = [];
   const guessedTax: string[] = [];
   const keptRate: string[] = [];
+  const readAs: string[] = [];
   for (const said of request.lines) {
     const asked = withNumberedName(said, items);
     const found = matchItem(items, asked.name);
@@ -345,6 +355,9 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
     if (!item) {
       notInCatalogue.push(line.name);
       if (!line.hsn) withoutHsn.push(line.name);
+    } else if (words(asked.name).some((w) => !words(item.name).includes(w))) {
+      // "cement less" found Cement: say so, as the extra words may have meant something.
+      readAs.push(`"${asked.name}" as ${item.name}`);
     }
     if (registered && !asked.taxRate && !request.defaultTaxRate && !item) guessedTax.push(line.name);
     if (registered && item && !asked.taxRate && request.defaultTaxRate && line.taxRate !== request.defaultTaxRate) {
@@ -397,6 +410,7 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   if (request.reference) rows.push({ label: "Reference", value: request.reference });
 
   const warnings = [
+    readAs.length ? `I read ${readAs.join(", ")} from your catalogue; check the line if the other words meant something.` : "",
     notInCatalogue.length ? catalogueNote(notInCatalogue, withoutHsn) : "",
     guessedTax.length ? `No GST rate was given for ${guessedTax.join(", ")}, so it is 0%. Say "18% GST" to change it.` : "",
     keptRate.length
@@ -444,9 +458,10 @@ export function planLine(
   if (asked.loose) {
     // "Cement bag 10": a quantity when the catalogue has the price, else the price.
     if (!price && !qty && item?.sellingPrice) {
-      // Below the catalogue price it reads as a count. At or above it, it could be
-      // either, and 1500 × ₹1,000 is too costly a guess: ask instead.
-      if (Number(asked.loose) >= Number(item.sellingPrice)) {
+      // Well below the catalogue price it reads as a count. Near or above it, it
+      // could be either ("12 steel rod 750" with the rod at ₹800), and 750 ×
+      // ₹800 is too costly a guess: ask instead.
+      if (Number(asked.loose) * 2 >= Number(item.sellingPrice)) {
         return {
           problem: `Is ${asked.loose} the quantity or the price of ${item.name}? Say "${asked.loose} ${item.name}" for the quantity, or "${item.name} at ${asked.loose}" for the price.`,
         };

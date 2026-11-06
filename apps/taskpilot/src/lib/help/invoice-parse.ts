@@ -33,6 +33,11 @@ export interface InvoiceLineRequest {
    * between quantity and price once it knows whether the catalogue has a price.
    */
   loose?: string;
+  /**
+   * The price was read from where it stood ("Cement 10 450"), not from "at", "@",
+   * "₹" or "x". Only such a price may turn out to be part of an item's name.
+   */
+  priceGuessed?: boolean;
 }
 
 export interface CreateInvoiceRequest {
@@ -79,7 +84,10 @@ const EMAIL = /[^\s<>()[\]{},;:"']+@[^\s<>()[\]{},;:"']+\.[a-z]{2,}/i;
 const PHONE = /(?:\+?91[\s-]?)?\b[6-9][0-9]{9}\b/;
 
 /** Words that mark a detail of the bill rather than an item. */
-const DUE_DAYS = /\b(?:due|valid(?:\s+for|\s+till)?|payable)\s+(?:in\s+)?(\d{1,3})\s*days?\b/i;
+const DUE_DAYS =
+  /\b(?:due|valid(?:\s+for|\s+till)?|payable|payment\s+(?:in|within|after)|credit(?:\s+(?:of|period))?)\s+(?:in\s+|within\s+)?(\d{1,3})\s*days?\b|\b(\d{1,3})\s*days?\s+credit\b(?:\s+period)?|\bnet\s*(\d{1,3})\b/i;
+/** The days a DUE_DAYS match gives. */
+const dueDaysOf = (m: RegExpExecArray) => Number(m[1] ?? m[2] ?? m[3]);
 const REFERENCE =
   /\b(?:ref(?:erence)?|po|p\.o\.|purchase\s+order)(?:\s*(?:no\.?|number|#))?[\s:#-]+([A-Za-z0-9][A-Za-z0-9/-]{0,40})/i;
 const INCLUSIVE = /\b(?:incl(?:usive)?\.?|including|with)\s*(?:of\s+)?(?:gst|tax)\b|\b(?:gst|tax)\s+(?:inclusive|included|incl\.?)\b|\binclusive\b/i;
@@ -94,9 +102,15 @@ const RATE_INCLUSIVE =
   /\b(?:incl(?:usive)?\.?|including|inclusive\s+of)\s*(?:of\s+)?(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:gst|tax|igst)\b/i;
 const RATE_EXCLUSIVE =
   /(?:\b(?:excl(?:usive)?\.?|excluding|plus)|\+)\s*(?:of\s+)?(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:gst|tax|igst)\b/i;
+/**
+ * "tax 18% included", "18% gst extra": the rate first, then which way. Read
+ * before TAX, which would take the rate and leave "included" in the name.
+ */
+const RATE_THEN_WAY =
+  /\b(?:(?:gst|tax|igst)\s*(?:@|at|of|:)?\s*(\d{1,2}(?:\.\d{1,2})?)\s*%?|(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:gst|tax|igst))\s*(?:(inclusive|included|incl\.?)|extra|exclusive|excluded|excl\.?)(?![a-z])/i;
 /** A discount as a percent. Without the %, "discount 50" is more likely ₹50 than half off. */
 const DISCOUNT =
-  /\b(\d{1,3}(?:\.\d{1,2})?)\s*%\s*(?:off|discount|disc\.?)|\b(?:discount|disc\.?)\s*(?:of\s*)?@?\s*(\d{1,3}(?:\.\d{1,2})?)\s*%/i;
+  /\b(\d{1,3}(?:\.\d{1,2})?)\s*%\s*(?:off|discount|disc\.?)|\b(?:discount|disc\.?|less)\s*(?:of\s*)?@?\s*(\d{1,3}(?:\.\d{1,2})?)\s*%/i;
 /**
  * A discount in rupees: "discount 50", "less ₹200", "₹100 off". A bill only
  * holds percentages, so this is kept to be asked about, never guessed.
@@ -121,6 +135,8 @@ const PRICE = [
   ),
   /\b(\d+(?:\.\d{1,2})?)\s*\/-/,
   /\b(\d+(?:\.\d{1,2})?)\s*(?:each|per\s+[a-z]+|\/\s*(?:pc|piece|unit|kg|bag|box|hour|hr|day|month|nos?))\b/i,
+  // "450 rupees", "450 rs": the money word after the number.
+  /\b(\d+(?:\.\d{1,2})?)\s*(?:rupees|rs|inr)\b\.?(?!\s*(?:off|discount)\b)/i,
 ] as const;
 
 /** "10 x Cement", "x 10", "qty 10", "10 nos", "10 bags". */
@@ -208,7 +224,13 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
       rest = cut(rest, amount);
     }
   }
-  for (const [pattern, includes] of [[RATE_INCLUSIVE, true], [RATE_EXCLUSIVE, false]] as const) {
+  const rateWay = RATE_THEN_WAY.exec(rest);
+  if (rateWay) {
+    line.taxRate = num(rateWay[1] ?? rateWay[2]);
+    line.priceIncludesTax = !!rateWay[3];
+    rest = cut(rest, rateWay);
+  }
+  for (const [pattern, includes] of line.taxRate ? [] : ([[RATE_INCLUSIVE, true], [RATE_EXCLUSIVE, false]] as const)) {
     const said = pattern.exec(rest);
     if (said) {
       line.taxRate = num(said[1]);
@@ -277,12 +299,14 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
   if (pair) {
     line.quantity = pair[1];
     line.price = pair[2];
+    line.priceGuessed = true;
     rest = ` ${rest}`.slice(0, pair.index);
   }
   // With the count already given, "cement 450 18" is a price then a GST rate.
   const priceRate = line.quantity && !line.price && !line.taxRate ? QTY_THEN_PRICE.exec(` ${rest}`) : null;
   if (priceRate && GST_RATES.has(num(priceRate[2]))) {
     line.price = priceRate[1];
+    line.priceGuessed = true;
     line.taxRate = num(priceRate[2]);
     rest = ` ${rest}`.slice(0, priceRate.index);
   }
@@ -290,34 +314,52 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
   // Whatever number is still standing at either end has nothing to say what it
   // is. One between words is part of the name: "Cement OPC 53 grade".
   const loose = /^\s*(\d+(?:\.\d{1,3})?)(?=\s|$)|\s(\d+(?:\.\d{1,3})?)\s*$/.exec(rest);
-  if (loose) {
+  // With both already read, it stays in the name: "2 iPhone 15 at 70000".
+  if (loose && !(line.quantity && line.price)) {
     const value = loose[1] ?? loose[2];
     rest = cut(rest, loose);
     if (!line.quantity && line.price) line.quantity = value;
-    else if (line.quantity && !line.price) line.price = value;
-    else if (!line.quantity && !line.price) line.loose = value;
+    else if (line.quantity && !line.price) {
+      line.price = value;
+      line.priceGuessed = true;
+    } else line.loose = value;
   }
 
   const name = tidy(
     rest
       .replace(/^\s*(?:of|for|item|product|service)\s+/i, " ")
-      .replace(/\s+(?:each|only|rs|rupees|per|for|with|and|plus)\s*$/i, " ")
+      .replace(/(?:\s+(?:each|only|rs|rupees|per|for|with|and|plus))+\s*$/i, " ")
   );
   if (!name || !/[a-z]/i.test(name)) return null;
   line.name = name;
   return line;
 }
 
+/**
+ * "Due in 15 days", "10 days credit", "PO 4521": terms of the whole bill, taken
+ * out wherever they are said, even beside an item ("10 cement at 450 due in 15
+ * days"). A reference beside an item needs a digit, so a word is not taken.
+ */
+function billTerms(piece: string, request: CreateInvoiceRequest): string {
+  let text = piece;
+  const due = DUE_DAYS.exec(text);
+  if (due) {
+    request.dueDays = dueDaysOf(due);
+    text = cut(text, due);
+  }
+  const ref = REFERENCE.exec(text);
+  if (ref && /\d/.test(ref[1]) && tidy(cut(text, ref))) {
+    request.reference = ref[1];
+    text = cut(text, ref);
+  }
+  return text.trim();
+}
+
 /** A piece of text that only sets something for the whole bill. */
 function billWide(piece: string, request: CreateInvoiceRequest): boolean {
   const text = piece.trim();
   if (!text) return true;
-  // "18% GST", "GST 18% on all", "all prices include GST", "due in 30 days".
-  const due = DUE_DAYS.exec(text);
-  if (due) {
-    request.dueDays = Number(due[1]);
-    return tidy(cut(text, due)) === "";
-  }
+  // "18% GST", "GST 18% on all", "all prices include GST".
   const ref = REFERENCE.exec(text);
   if (ref && tidy(cut(text, ref)).split(" ").length <= 1) {
     request.reference = ref[1];
@@ -392,6 +434,10 @@ function splitCustomer(text: string): { customer: string; rest: string } {
   // and "1 Ton Logistics" are names.
   const firstPiece = after.split(HARD_BREAK)[0];
   if (/^\d/.test(after) && PRICE_SIGNAL.test(firstPiece)) return { customer: "", rest: after };
+  // "for 3 months rent": a count, a unit, then a word in lower case. A name is
+  // written in capitals: "1 Ton Logistics", "7 Days Mart".
+  const counted = /^\d+(?:\.\d+)?\s*(\S+)\s+(?:of\s+)?[a-z]/.exec(firstPiece);
+  if (counted && unitWord(counted[1])) return { customer: "", rest: after };
   const hard = HARD_BREAK.exec(after);
   const head = hard ? after.slice(0, hard.index) : after;
   const starts = [...head.matchAll(NUMBER_START)].map((m) => m.index ?? 0);
@@ -433,6 +479,9 @@ const ITEM_SIGNAL = new RegExp(
 /** Words after a grouped number that start the next item, not finish a price. */
 const ITEM_AFTER =
   /^\s+(?:x\s*)?(?!(?:each|per|only|for|to|rupees|rs|inr|incl|including|inclusive|plus|excl|excluding|exclusive|gst|tax|igst|with|discount|disc|off|and|due|valid|payable|hsn|sac|ref|po)\b)[a-z]/i;
+
+/** Board words: an estimate on a task is not a quotation. */
+const WORK_WORDS = /\b(?:tasks?|cards?|boards?|story\s+points?|sprints?|tickets?|projects?|stor(?:y|ies)|epics?)\b/i;
 
 /** Not a customer: "this", "my last order". */
 const OWN_THING = /^(?:this|that|it|these|those|my|our)\b/i;
@@ -498,6 +547,13 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
     ITEM_AFTER.test(whole.slice(at + n.length)) ? n : n.replace(/,/g, "")
   );
 
+  // "50k", "1.5 lakh", "5 percent": said in words, read as the number.
+  text = text
+    .replace(/\b(\d+(?:\.\d+)?)\s*(k|thousand|lakhs?|lacs?)\b/gi, (_, n: string, scale: string) =>
+      String(Math.round(Number(n) * (/^k|^th/i.test(scale) ? 1_000 : 100_000) * 100) / 100)
+    )
+    .replace(/\b(\d+(?:\.\d+)?)\s*(?:percent|per\s+cent)\b/gi, "$1%");
+
   const request: CreateInvoiceRequest = { kind: "create-invoice", docType, customer: "", lines: [] };
 
   const gstin = GSTIN.exec(text);
@@ -534,7 +590,8 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
     )
     .filter(Boolean);
 
-  for (const piece of pieces) {
+  for (const said of pieces) {
+    const piece = billTerms(said, request);
     if (billWide(piece, request)) continue;
     const line = parseLine(piece);
     if (!line) continue;
@@ -550,6 +607,18 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   // "Send invoice to Ravi on WhatsApp" asks how to share one.
   if (request.lines.length === 0 && (OWN_THING.test(request.customer) || CHANNEL.test(original))) return null;
   if (!hadVerb && request.lines.length === 0) return null;
+  // "Send bill to Ravi", "send the bill to accounts by 5": sending one that
+  // exists, which help explains. "Draft a quote for the newsletter", "make a
+  // quote of the day post": a name in lower case after "the" is not a customer.
+  if (request.lines.length === 0 && (/^send\b/i.test(strip(original, POLITE)) || /^(?:the|a|an)\s/.test(request.customer))) {
+    return null;
+  }
+  const priced = request.lines.some((l) => l.price);
+  // "Estimate 3 days for the website", "invoice 23 is wrong", "bill 2 hours to
+  // Ravi project": with no verb and no customer, only a price makes it a bill.
+  if (!hadVerb && !request.customer && !priced) return null;
+  // "Add estimate 3 hours to the task", "estimate 5 story points": work, not a bill.
+  if (!priced && !request.customer && WORK_WORDS.test(original)) return null;
   // With no customer, the words after the noun have to read as an item — a
   // quantity, a price or a rate. "Invoice from shop order", "send invoice on
   // WhatsApp" and "bill from another GSTIN" are questions, not bills.

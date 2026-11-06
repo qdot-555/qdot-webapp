@@ -20,7 +20,7 @@ describe("parseInvoiceRequest", () => {
     expect(r?.customer).toBe("Sri Balaji Hardware");
     expect(r?.lines).toEqual([
       { name: "Cement bag", quantity: "10", price: "450" },
-      { name: "Steel rod", quantity: "2", unit: "nos", price: "1200", taxRate: "12" },
+      { name: "Steel rod", quantity: "2", unit: "nos", price: "1200", priceGuessed: true, taxRate: "12" },
       { name: "nails", quantity: "5", unit: "kg", price: "80", discountPercent: "5" },
     ]);
   });

@@ -63,7 +63,7 @@ export function isPublicWebUrl(url: URL): boolean {
  * metadata lives at 169.254.169.254), carrier-grade NAT, or reserved space.
  */
 export function isPrivateAddress(ip: string): boolean {
-  const v4 = /^(?:::ffff:)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/i.exec(ip);
+  const v4 = /^(?:::(?:ffff:)?)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/i.exec(ip);
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];
     return (
@@ -76,7 +76,12 @@ export function isPrivateAddress(ip: string): boolean {
     );
   }
   const v6 = ip.toLowerCase();
-  return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6);
+  // IPv4 carried inside IPv6 ("::ffff:7f00:1", NAT64 64:ff9b::, 6to4 2002::)
+  // could point anywhere, so none of it counts as public.
+  return (
+    v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) ||
+    v6.startsWith("::ffff:") || v6.startsWith("64:ff9b:") || v6.startsWith("2002:")
+  );
 }
 
 /**

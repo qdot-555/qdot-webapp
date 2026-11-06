@@ -50,7 +50,7 @@ const INVOICE_COUNT =
 const FOCUS: Array<[SummaryFocus, RegExp]> = [
   ["overdue", /\boverdue\b|\bpast due\b|\blate (?:payments?|invoices?|bills?)\b|\bpaying late\b/],
   // "Outstanding" alone could be issues or tasks; it needs money around it.
-  ["collect", /\bto collect\b|\boutstanding (?:amount|balance|payments?|dues|money|invoices?|bills?)\b|\b(?:total|amount) outstanding\b|^(?:show |what(?: is|'s) )?(?:the |my |our )?outstanding[?.!]*$|\bpending (?:amount|payments?|collection)\b|\breceivables?\b|\b(?:owed|owe|due) (?:to us|to me)\b|\bbalance due\b|\bunpaid amount\b|\b(?:money|amount|payments?) (?:is |are )?(?:pending|due)\b|\bpending (?:money|dues)\b|\bhow much (?:is |are )?(?:still )?(?:pending|due|unpaid|outstanding)\b/],
+  ["collect", /\bto collect\b|\boutstanding (?:amount|balance|payments?|dues|money|invoices?|bills?)\b|\b(?:total|amount) outstanding\b|^(?:show |what(?: is|'s) )?(?:the |my |our )?outstanding[?.!]*$|\bpending (?:amount|payments?|collection)\b|\breceivables?\b|\b(?:owed|owe|due) (?:to us|to me)\b|\bbalance due\b|\bunpaid amount\b|\b(?:money|amount|payments?) (?:is |are )?(?:pending|due)\b|\bpending (?:money|dues)\b|\bhow much (?:is |are )?(?:still )?(?:pending|due|unpaid|outstanding)\b|\b(?:invoices?|bills?) (?:are |is )?(?:still )?(?:pending|unpaid|outstanding)\b|\b(?:pending|unpaid) (?:invoices?|bills?)\b/],
   ["tax", /\bgst (?:billed|collected|amount|liability)\b|\btax (?:billed|collected)\b|\bhow much gst\b/],
   // Money words around it: "I haven't received my invite" is not about payments.
   ["received", /\b(?:payments?|money|amount|cash) (?:received|collected|in)\b|\breceived (?:payments?|money|amount|so far|till now|this (?:month|year)|in total)\b|\btotal (?:received|collected)\b|\bhow much (?:did|have|has) (?:we |i |you )?(?:received?|got|collect(?:ed)?)\b|\bcollected (?:this (?:month|year)|so far|till now|in total)\b|\b(?:payment|cash|money|total|today'?s|monthly|this month'?s) collections?\b|\bcollections? (?:this|so far|till now|today|received)\b/],
@@ -130,7 +130,7 @@ export function billingQuestion(message: string): BillingQuestion | null {
     }
   }
 
-  if (/\b(?:list|show|which|who)\b.*\b(?:overdue|unpaid|pending)\b.*\b(?:invoices?|bills?|customers?)\b|\bwho (?:has not paid|hasn't paid)\b|\bwho owes(?: (?:me|us))?(?: (?:money|anything|payments?|dues|the most|most))?[?.!\s]*$/i.test(lower)) {
+  if (/\b(?:list|show|which|who)\b.*\b(?:overdue|unpaid|pending)\b.*\b(?:invoices?|bills?|customers?)\b|\b(?:list|show|which)\b.*\b(?:invoices?|bills?)\b.*\b(?:overdue|unpaid|pending)\b|\bwho (?:has not|hasn't|have not|haven't) paid(?: (?:me|us|yet|their (?:invoices?|bills?)|the (?:invoices?|bills?)))?(?: yet)?[?.!\s]*$|\bwho owes(?: (?:me|us))?(?: (?:money|anything|payments?|dues|the most|most))?[?.!\s]*$/i.test(lower)) {
     return { kind: "unpaid", overdueOnly: /\boverdue\b|\blate\b/.test(lower) };
   }
 

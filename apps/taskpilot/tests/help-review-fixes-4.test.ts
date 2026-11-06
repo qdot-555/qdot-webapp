@@ -85,7 +85,7 @@ describe("numbers around an item's name", () => {
       { name: "Cement OPC 53 grade", quantity: "10", unit: "bag", price: "450" },
     ]);
     expect(parseInvoiceRequest("create invoice for Ravi, iPhone 15 1 nos 79900")?.lines).toEqual([
-      { name: "iPhone 15", quantity: "1", unit: "nos", price: "79900" },
+      { name: "iPhone 15", quantity: "1", unit: "nos", price: "79900", priceGuessed: true },
     ]);
   });
 
@@ -100,14 +100,14 @@ describe("numbers around an item's name", () => {
 
   it("reads two trailing numbers as quantity then price, as a pasted table has them", () => {
     expect(parseInvoiceRequest("create invoice for Ravi\nCement\t10\t450\nSand\t5\t1800")?.lines).toEqual([
-      { name: "Cement", quantity: "10", price: "450" },
-      { name: "Sand", quantity: "5", price: "1800" },
+      { name: "Cement", quantity: "10", price: "450", priceGuessed: true },
+      { name: "Sand", quantity: "5", price: "1800", priceGuessed: true },
     ]);
   });
 
   it("counts years", () => {
     expect(parseInvoiceRequest("create invoice for Ravi, Annual maintenance 1 year 12000")?.lines).toEqual([
-      { name: "Annual maintenance", quantity: "1", unit: "year", price: "12000" },
+      { name: "Annual maintenance", quantity: "1", unit: "year", price: "12000", priceGuessed: true },
     ]);
   });
 });

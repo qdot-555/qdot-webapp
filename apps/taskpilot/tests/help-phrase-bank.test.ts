@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { billingQuestion } from "@/lib/help/billing-answer";
-import { withNumberedName } from "@/lib/help/invoice-action";
+import { matchCustomer, planLine, withNumberedName } from "@/lib/help/invoice-action";
 import { parseInvoiceRequest } from "@/lib/help/invoice-parse";
 
 /**
@@ -21,8 +21,8 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["create invoice for Ravi Traders, cement 10 x 450", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","price":"450"}]}],
   ["create invoice for Ravi Traders, cement 450 x 10", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","price":"450"}]}],
   ["create invoice for Ravi Traders, 10 x 450 cement", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","price":"450"}]}],
-  ["create invoice for Ravi Traders, 10 cement 450 18", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","price":"450","taxRate":"18"}]}],
-  ["create invoice for Ravi Traders, Cement 10 450", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"Cement","quantity":"10","price":"450"}]}],
+  ["create invoice for Ravi Traders, 10 cement 450 18", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","price":"450","priceGuessed":true,"taxRate":"18"}]}],
+  ["create invoice for Ravi Traders, Cement 10 450", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"Cement","quantity":"10","price":"450","priceGuessed":true}]}],
   ["create invoice for Ravi Traders, 10 cement at 450 18% gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"18","price":"450","quantity":"10"}]}],
   ["create invoice for Ravi Traders, 10 cement at 450 incl gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","priceIncludesTax":true,"price":"450","quantity":"10"}]}],
   ["create invoice for Ravi Traders, 10 cement at 450 + gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","priceIncludesTax":false,"price":"450","quantity":"10"}]}],
@@ -38,9 +38,9 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["create invoice for 24x7 Stores, 10 cement at 450", {"docType":"invoice","customer":"24x7 Stores","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
   ["create invoice for Shop 24 Stores, 10 Cement at 450", {"docType":"invoice","customer":"Shop 24 Stores","lines":[{"name":"Cement","price":"450","quantity":"10"}]}],
   ["create invoice for Ravi Traders, 10 Cement OPC 53 grade at 450", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"Cement OPC 53 grade","price":"450","quantity":"10"}]}],
-  ["create invoice for Ravi Traders, iPhone 15 2", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"iPhone","quantity":"15","price":"2"}]}],
-  ["create invoice for Ravi Traders, 2 iPhone 15", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"iPhone","quantity":"2","price":"15"}]}],
-  ["create invoice for Ravi Traders, 2 iPhone 15 at 70000", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"iPhone","price":"70000","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, iPhone 15 2", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"iPhone","quantity":"15","price":"2","priceGuessed":true}]}],
+  ["create invoice for Ravi Traders, 2 iPhone 15", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"iPhone","quantity":"2","price":"15","priceGuessed":true}]}],
+  ["create invoice for Ravi Traders, 2 iPhone 15 at 70000", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"iPhone 15","price":"70000","quantity":"2"}]}],
   ["create invoice for Ravi Traders, Cement bag 10", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"Cement bag","loose":"10"}]}],
   ["create invoice for Ravi Traders, 10 kg rice at 60", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"rice","price":"60","quantity":"10","unit":"kg"}]}],
   ["create invoice for Ravi Traders, consulting 2 hrs at 1500", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"consulting","price":"1500","quantity":"2","unit":"hr"}]}],
@@ -76,6 +76,23 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["invoice 10 cement at 450", {"docType":"invoice","customer":"","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
   ["create invoice for Ravi Traders, 10 cement at 450 and then share it", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
   ["create invoice for Ravi Traders, items: 10 cement at 450", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 less 5%", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","discountPercent":"5","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 with 5 percent discount", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","discountPercent":"5","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, consulting at 50k", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"consulting","price":"50000"}]}],
+  ["create invoice for Ravi Traders, consulting at 1.5 lakh", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"consulting","price":"150000"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 tax 18% included", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"18","priceIncludesTax":true,"price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 18% gst extra", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"18","priceIncludesTax":false,"price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 plus 18 percent gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"18","priceIncludesTax":false,"price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 25 bags cement 450 rupees", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"25","unit":"bag"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 rs each", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450, 10 days credit", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}],"dueDays":10}],
+  ["create invoice for Ravi Traders, 10 cement at 450, payment in 30 days", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}],"dueDays":30}],
+  ["create invoice for Ravi Traders, 10 cement at 450, net 30", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}],"dueDays":30}],
+  ["create invoice for Ravi Traders, 10 cement at 450 due in 15 days", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}],"dueDays":15}],
+  ["create invoice for Ravi Traders, 10 cement at 450 po 4521", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}],"reference":"4521"}],
+  ["create invoice for Ravi Traders, 12 steel rod at 750", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"steel rod","price":"750","quantity":"12"}]}],
+  ["create invoice for Ravi Traders, steel rod 12 x 750", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"steel rod","quantity":"12","price":"750"}]}],
+  ["new bill for 3 months rent", {"docType":"invoice","customer":"","lines":[{"name":"rent","quantity":"3","unit":"month"}]}],
 ];
 
 const SAME_BILL = { docType: "invoice", customer: "Ravi Traders", lines: [{ name: "cement", price: "450", quantity: "10" }] };
@@ -187,6 +204,16 @@ const NOT_BILLING = [
   "my leave balance",
   "how many leaves are pending",
   "thank you so much",
+  "estimate 3 days for the website",
+  "add estimate 3 hours to the task",
+  "estimate 5 story points for the login task",
+  "bill 2 hours to Ravi project",
+  "invoice 23 is wrong",
+  "draft a quote for the newsletter",
+  "make a quote of the day post",
+  "send bill to Ravi",
+  "please send the bill to accounts by 5",
+  "who has not paid the gym fees",
 ];
 
 /** Questions about billing figures, and what each one asks for. */
@@ -207,6 +234,10 @@ const FIGURES: [string, unknown][] = [
   ["who owes me", {"kind":"unpaid","overdueOnly":false}],
   ["who owes us money", {"kind":"unpaid","overdueOnly":false}],
   ["who has not paid", {"kind":"unpaid","overdueOnly":false}],
+  ["how many invoices are pending", {"kind":"summary","focus":"collect"}],
+  ["which invoices are pending", {"kind":"unpaid","overdueOnly":false}],
+  ["who has not paid", {"kind":"unpaid","overdueOnly":false}],
+  ["who hasn't paid yet", {"kind":"unpaid","overdueOnly":false}],
 ];
 
 describe("phrase bank: bills", () => {
@@ -243,7 +274,21 @@ describe("phrase bank: numbers that are part of a catalogue name", () => {
   const items = [
     { id: "p1", type: "product", name: "iPhone 15", hsn: null, unit: "pcs", taxRate: "18", sellingPrice: "70000", priceIncludesTax: true },
     { id: "p2", type: "product", name: "Cement", hsn: "2523", unit: "bag", taxRate: "5", sellingPrice: "400", priceIncludesTax: false },
+    { id: "p3", type: "product", name: "Steel rod 12 mm", hsn: null, unit: "pcs", taxRate: "18", sellingPrice: "800", priceIncludesTax: false },
+    { id: "p4", type: "product", name: "Pipe 4 inch", hsn: null, unit: "pcs", taxRate: "18", sellingPrice: "500", priceIncludesTax: false },
   ];
+
+  it("never moves a price that was marked as one", () => {
+    for (const q of ["12 steel rod at 750", "steel rod 12 x 750", "4 pipe at 300"]) {
+      const line = parseInvoiceRequest(`create invoice for Ravi Traders, ${q}`)!.lines[0];
+      expect(withNumberedName(line, items), q).toEqual(line);
+    }
+  });
+
+  it("asks when a bare number left over is near the catalogue price", () => {
+    const line = withNumberedName(parseInvoiceRequest("create invoice for Ravi Traders, 12 steel rod 750")!.lines[0], items);
+    expect(planLine(line, items[2], {})).toHaveProperty("problem");
+  });
 
   it("keeps the model number in the name and the other number as the count", () => {
     for (const phrase of ["create invoice for Ravi Traders, iPhone 15 2", "create invoice for Ravi Traders, 2 iPhone 15"]) {
@@ -257,5 +302,16 @@ describe("phrase bank: numbers that are part of a catalogue name", () => {
     expect(withNumberedName(line, items)).toEqual(line);
     const priced = parseInvoiceRequest("create invoice for Ravi Traders, 2 iPhone 15 at 70000")!.lines[0];
     expect(withNumberedName(priced, items)).toEqual(priced);
+  });
+});
+
+describe("phrase bank: customers", () => {
+  const ravi = { id: "k", customerName: "Ravi Kumar", companyName: "Ravi Kumar Enterprises", phoneNumber: "9000000000", email: "", gstin: "29ABCDE1234F1Z5", removedAt: null, isActive: true };
+
+  it("does not pick a customer by part of the name when the phone or GSTIN found no one", () => {
+    expect(matchCustomer([ravi] as never[], { name: "Ravi", phone: "9876543210" })).toEqual([]);
+    expect(matchCustomer([ravi] as never[], { name: "Ravi", gstin: "27ABCDE1234F1Z5" })).toEqual([]);
+    expect(matchCustomer([ravi] as never[], { name: "Ravi" })).toMatchObject({ id: "k" });
+    expect(matchCustomer([ravi] as never[], { name: "Ravi Kumar Enterprises", phone: "9876543210" })).toMatchObject({ id: "k" });
   });
 });
