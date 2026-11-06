@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Calendar, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,14 +54,17 @@ export function EditDateDialog({
 
   const update = useUpdateDocumentDate(doc.id);
 
-  // Sync state whenever dialog re-opens or doc changes
-  useEffect(() => {
+  // Fill the form each time the dialog opens or the document's dates change.
+  // Done while rendering, so the dialog never paints the previous values.
+  const [shownFor, setShownFor] = useState({ open, issueDate: doc.issueDate, dueDate: doc.dueDate });
+  if (shownFor.open !== open || shownFor.issueDate !== doc.issueDate || shownFor.dueDate !== doc.dueDate) {
+    setShownFor({ open, issueDate: doc.issueDate, dueDate: doc.dueDate });
     if (open) {
       setIssueDate(doc.issueDate);
       setDueDate(doc.dueDate ?? "");
       setError(null);
     }
-  }, [open, doc.issueDate, doc.dueDate]);
+  }
 
   const isDraft = doc.status === "draft";
   const bounds = !isDraft ? fyBounds(doc.fy) : null;
