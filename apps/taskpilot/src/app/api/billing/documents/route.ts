@@ -104,6 +104,16 @@ export async function GET(req: NextRequest) {
       .orderBy(desc(billingDocuments.issueDate), desc(billingDocuments.sequence))
       .limit(500);
 
+    // The whole filtered set, not just the 500 rows sent: what the assistant
+    // reports as owed must not stop at the page.
+    const [matched] = await db
+      .select({
+        count: sql<number>`COUNT(*)`,
+        due: sql<string>`COALESCE(SUM(GREATEST(${payable} - ${billingDocuments.amountPaid}, 0)), 0)`,
+      })
+      .from(billingDocuments)
+      .where(and(...conditions));
+
     const d = billingDocuments;
     const [counts] = await db
       .select({
@@ -138,6 +148,7 @@ export async function GET(req: NextRequest) {
       ok: true,
       documents: rows.map((r) => ({ ...toSummary(r), lastPaymentMode: lastMode.get(r.id) ?? null })),
       counts: Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, Number(v)])),
+      matched: { count: Number(matched?.count ?? 0), due: Number(matched?.due ?? 0).toFixed(2) },
     });
   } catch (e) {
     return billingFailure(e, "load documents");

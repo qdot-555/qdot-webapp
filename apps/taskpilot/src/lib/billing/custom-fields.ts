@@ -237,7 +237,8 @@ export function snapshotCustomFields(
       }
       continue;
     }
-    const problem = old.type === "dropdown" ? null : valueProblem({ type: old.type, options: [] }, value);
+    // Checked as text, so its length is still held to the limit.
+    const problem = valueProblem({ type: old.type === "dropdown" ? "text" : old.type, options: [] }, value);
     if (problem) throw new CustomFieldError(`${old.label}${where}: ${problem}`);
     out.push({ ...old, value });
   }

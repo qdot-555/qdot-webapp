@@ -13,8 +13,8 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
+import { useHydrated } from "@/lib/use-hydrated";
 import {
   Archive,
   ArrowLeft,
@@ -334,8 +334,6 @@ function confirmCopy(
  * While live, history comes from REST once and updates from the socket.
  */
 const SOCKET_FALLBACK_POLL_MS = 30_000;
-
-const subscribeNoop = () => () => {};
 
 function bumpThreadPreview(
   list: InboxThread[],
@@ -1077,7 +1075,7 @@ export default function ChatHubPanel({
   }, [open, activeId, compose, confirm]);
 
   // Restore the saved view mode once on the client (localStorage; not during SSR/hydration).
-  const isClient = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const isClient = useHydrated();
   const [viewModeRestored, setViewModeRestored] = useState(false);
   if (isClient && !viewModeRestored) {
     setViewModeRestored(true);

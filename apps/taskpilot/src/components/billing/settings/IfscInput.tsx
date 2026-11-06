@@ -104,14 +104,14 @@ export function IfscInput({
       <div className="relative mt-1">
         <Input
           value={value}
-          maxLength={11}
           placeholder="e.g. SBIN0000813"
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
           aria-invalid={shown.kind === "error"}
           onChange={(e) => {
-            const next = e.target.value.replace(/\s/g, "").toUpperCase();
+            // Cut to 11 only after spaces go, so a pasted "SBIN 0000 813" keeps its end.
+            const next = e.target.value.replace(/\s/g, "").toUpperCase().slice(0, 11);
             typedHere.current = next;
             onChange(next);
           }}

@@ -13,8 +13,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
+import { useHydrated } from "@/lib/use-hydrated";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { isOrgChatEnabled } from "@/lib/chat/feature-flag";
 import { useAssistantChromeHidden } from "@/lib/assistant/use-chrome-hidden";
@@ -38,8 +38,6 @@ interface MemberOption {
 }
 
 const UNREAD_POLL_MS = 30_000;
-
-const subscribeNoop = () => () => {};
 
 export default function FloatingChatHost(props: FloatingChatHostProps) {
   if (!isOrgChatEnabled()) return null;
@@ -79,7 +77,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
   /** Staff needs an org workspace; portal always has context. */
   const hasOrgContext = mode === "portal" || !!effectiveOrgId;
   /** False during SSR/hydration — matches the old post-mount effects. */
-  const isClient = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const isClient = useHydrated();
 
   // Close on navigation; open when ?chat= points at a thread.
   const urlThreadId = isClient ? initialThreadId : null;

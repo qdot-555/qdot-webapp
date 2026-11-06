@@ -105,9 +105,17 @@ function lower(value: string | null | undefined): string {
   return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-/** "Cement bags" and "cement bag" are the same thing on a bill. */
+/**
+ * "Cement bags" and "cement bag" are the same thing on a bill. "-es" is
+ * dropped whole only after s, x, z, ch and sh ("boxes", "brushes"), so
+ * "tiles" stays "tile"; "glass" and "brass" keep their s.
+ */
 function singular(value: string): string {
-  return value.replace(/(?<=[a-z]{3})(?:es|s)\b/g, "");
+  return value.replace(/\b([a-z]{3,}?)(es|s)\b/g, (word, stem: string, end: string) => {
+    if (/(?:ss|us|is)$/.test(word)) return word;
+    if (end === "es") return /(?:[sxz]|ch|sh)$/.test(stem) ? stem : `${stem}e`;
+    return stem;
+  });
 }
 
 /** One match wins; two are a question for the person, not a guess. */
@@ -225,9 +233,13 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
     };
   }
   const customers = customersRes.data?.customers;
-  const items = itemsRes.data?.items ?? [];
+  const items = itemsRes.data?.items;
   if (!customers) {
     return { problem: "I could not read your customers just now. Try again in a moment.", ...newPage };
+  }
+  // Without the catalogue every line would look new; better to ask again.
+  if (!items) {
+    return { problem: "I could not read your catalogue just now. Try again in a moment.", ...newPage };
   }
 
   // The customer: found, or new with enough details to add, or a question back.
@@ -448,6 +460,7 @@ export async function runInvoice(plan: CreateInvoicePlan): Promise<ActionResult>
   const what = LABEL[plan.docType];
   try {
     let customerId = plan.customerId;
+    let added = false;
     if (!customerId && plan.newCustomer) {
       const created = await fetch("/api/customers", {
         method: "POST",
@@ -467,6 +480,9 @@ export async function runInvoice(plan: CreateInvoicePlan): Promise<ActionResult>
       if (!customerId) {
         return { ok: false, message: `The customer was added but I could not read it back, so no ${what} was saved.` };
       }
+      // From here on the customer exists: a second go uses it rather than adding it again.
+      added = true;
+      plan.customerId = customerId;
     }
 
     const response = await fetch(`/api/billing/documents?type=${plan.docType}`, {
@@ -477,7 +493,9 @@ export async function runInvoice(plan: CreateInvoicePlan): Promise<ActionResult>
     if (!response.ok) {
       return {
         ok: false,
-        message: `The ${what} was not saved: ${await errorOf(response, `Could not save the ${what}`)}`,
+        message: `The ${what} was not saved: ${await errorOf(response, `Could not save the ${what}`)}${
+          added ? ` ${plan.customerName} was added as a customer, so asking again uses them.` : ""
+        }`,
         href: NEW[plan.docType],
         linkLabel: `Create the ${what} in Billing`,
       };

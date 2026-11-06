@@ -22,6 +22,7 @@ const KINDS = {
     ] as Attempt[],
     // Paper photographed in daylight is rarely pure white.
     whiten: true,
+    maxLength: MAX_DATA_URL,
     box: "h-24 w-64",
     empty: "No signature",
     alt: "Signature",
@@ -37,6 +38,8 @@ const KINDS = {
       { w: 320, h: 320, type: "image/jpeg" },
       { w: 240, h: 240, type: "image/jpeg" },
     ] as Attempt[],
+    // Every issued document keeps its own copy, so the logo gets a tighter budget.
+    maxLength: 80_000,
     whiten: false,
     box: "h-28 w-28",
     empty: "No logo",
@@ -97,7 +100,7 @@ function toDataUrl(file: File, kind: Kind): Promise<string> {
       try {
         for (const a of spec.attempts) {
           const dataUrl = draw(img, a, spec.whiten);
-          if (dataUrl.length <= MAX_DATA_URL) return resolve(dataUrl);
+          if (dataUrl.length <= spec.maxLength) return resolve(dataUrl);
         }
         reject(new Error(spec.tooDetailed));
       } catch (e) {

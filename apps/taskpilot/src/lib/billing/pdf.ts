@@ -8,7 +8,11 @@ import { existsSync } from "node:fs";
 import puppeteer, { type Browser } from "puppeteer-core";
 import { getAppBaseUrl } from "@/lib/invitation-tokens";
 import { WORKSPACE_HEADER_NAME } from "@/lib/workspace-middleware";
+import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
+import type { LookupFunction } from "node:net";
+import http from "node:http";
+import https from "node:https";
 
 /** Chrome or Edge on a developer's machine; CHROME_EXECUTABLE_PATH names another. */
 const LOCAL_BROWSERS = [
@@ -39,7 +43,7 @@ async function launch(): Promise<Browser> {
 
 /**
  * An http or https URL on a named host: not localhost, an IP address or an
- * internal name. The first check on a saved logo URL; `resolvesPublic` then
+ * internal name. The first check on a saved logo URL; `publicAddress` then
  * checks where the name really points.
  *
  * http is allowed because the page shows such a logo on screen, and the
@@ -76,19 +80,63 @@ export function isPrivateAddress(ip: string): boolean {
 }
 
 /**
- * Whether every address a name resolves to is a public one. A public-looking
- * name can point anywhere — "169.254.169.254.nip.io" is the metadata service —
- * so the name alone is not enough. Unresolvable counts as not public.
+ * An address the name resolves to, when every one of them is public. A
+ * public-looking name can point anywhere — "169.254.169.254.nip.io" is the
+ * metadata service — so the name alone is not enough. Unresolvable counts as
+ * not public.
  */
-async function resolvesPublic(hostname: string, seen: Map<string, Promise<boolean>>): Promise<boolean> {
+async function publicAddress(hostname: string, seen: Map<string, Promise<LookupAddress | null>>): Promise<LookupAddress | null> {
   let answer = seen.get(hostname);
   if (!answer) {
     answer = lookup(hostname, { all: true })
-      .then((addresses) => addresses.length > 0 && addresses.every((a) => !isPrivateAddress(a.address)))
-      .catch(() => false);
+      .then((addresses) =>
+        addresses.length > 0 && addresses.every((a) => !isPrivateAddress(a.address)) ? addresses[0] : null
+      )
+      .catch(() => null);
     seen.set(hostname, answer);
   }
   return answer;
+}
+
+/** A logo is small; anything bigger is not one. */
+const MAX_IMAGE_BYTES = 2_000_000;
+
+/**
+ * Fetches a public image here rather than letting Chrome do it, connecting only
+ * to the address that was checked. Chrome would look the name up again, and a
+ * name can answer with a public address for the check and a private one a
+ * moment later. Redirects are not followed: they could point anywhere.
+ */
+export function fetchPinned(url: URL, address: LookupAddress): Promise<{ status: number; contentType: string; body: Buffer } | null> {
+  const pinned: LookupFunction = (_host, options, callback) => {
+    if (options.all) callback(null, [address]);
+    else callback(null, address.address, address.family);
+  };
+  return new Promise((resolve) => {
+    const get = url.protocol === "https:" ? https.get : http.get;
+    const req = get(url, { lookup: pinned, timeout: 10_000 }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status < 200 || status >= 300) {
+        res.resume();
+        return resolve(null);
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > MAX_IMAGE_BYTES) {
+          req.destroy();
+          resolve(null);
+        } else chunks.push(chunk);
+      });
+      res.on("end", () =>
+        resolve({ status, contentType: res.headers["content-type"] ?? "application/octet-stream", body: Buffer.concat(chunks) })
+      );
+      res.on("error", () => resolve(null));
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve(null));
+  });
 }
 
 export interface PdfRequest {
@@ -149,19 +197,25 @@ export async function renderPdf({ path, cookies, workspaceId }: PdfRequest): Pro
     // and the bypass secret go only to the app itself, and nothing else is
     // fetched from inside the server's network.
     await page.setRequestInterception(true);
-    const lookups = new Map<string, Promise<boolean>>();
+    const lookups = new Map<string, Promise<LookupAddress | null>>();
     page.on("request", (request) => {
       void (async () => {
         const url = new URL(request.url());
         if (url.origin === base.origin) {
           await request.continue({ headers: { ...request.headers(), ...ownHeaders } });
-        } else if (url.protocol === "data:" || url.protocol === "blob:") {
-          await request.continue();
-        } else if (isPublicWebUrl(url) && (await resolvesPublic(url.hostname.replace(/\.+$/, ""), lookups))) {
-          await request.continue();
-        } else {
-          await request.abort("blockedbyclient");
+          return;
         }
+        if (url.protocol === "data:" || url.protocol === "blob:") {
+          await request.continue();
+          return;
+        }
+        const address =
+          request.method() === "GET" && isPublicWebUrl(url)
+            ? await publicAddress(url.hostname.replace(/\.+$/, ""), lookups)
+            : null;
+        const fetched = address ? await fetchPinned(url, address) : null;
+        if (fetched) await request.respond(fetched);
+        else await request.abort("blockedbyclient");
       })().catch(() => {
         // The page closed while the name was being looked up: nothing to answer.
       });

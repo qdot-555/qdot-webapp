@@ -5,8 +5,8 @@ import {
   useEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
+import { useHydrated } from "@/lib/use-hydrated";
 import { MessageCircle } from "lucide-react";
 import {
   Tooltip,
@@ -25,8 +25,6 @@ import {
 
 const DRAG_THRESHOLD = 6;
 
-const subscribeNoop = () => () => {};
-
 interface ChatFabProps {
   open: boolean;
   onOpen: () => void;
@@ -43,7 +41,7 @@ export default function ChatFab({
   unread = 0,
 }: ChatFabProps) {
   /** False during SSR/hydration; window/sessionStorage are read after that. */
-  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const mounted = useHydrated();
   const [pos, setPos] = useState<FabPosition>({ x: 0, y: 0 });
   const [posRestored, setPosRestored] = useState(false);
   const dragging = useRef(false);

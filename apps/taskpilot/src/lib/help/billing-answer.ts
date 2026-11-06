@@ -136,6 +136,8 @@ interface ListResponse {
   error?: string;
   documents?: BillingDocumentSummary[];
   counts?: Record<string, number>;
+  /** Count and balance due over every match, past the rows the list sends. */
+  matched?: { count: number; due: string };
 }
 
 /** The body, whatever the status: billing routes explain a failure in `error`. */
@@ -269,8 +271,10 @@ function owedRows(docs: BillingDocumentSummary[]) {
   }));
 }
 
-function sumDue(docs: BillingDocumentSummary[]): number {
-  return docs.reduce((acc, d) => acc + Number(balanceDue(d)), 0);
+/** How many match and what they owe: the server's figures, else the rows'. */
+function owed(data: ListResponse, docs: BillingDocumentSummary[]): { count: number; due: number } {
+  if (data.matched) return { count: data.matched.count, due: Number(data.matched.due) };
+  return { count: docs.length, due: docs.reduce((acc, d) => acc + Number(balanceDue(d)), 0) };
 }
 
 async function unpaidAnswer(overdueOnly: boolean): Promise<DataAnswer> {
@@ -288,11 +292,12 @@ async function unpaidAnswer(overdueOnly: boolean): Promise<DataAnswer> {
       linkLabel: "Open Invoices",
     };
   }
+  const total = owed(data, docs);
   return {
-    title: `${docs.length} ${word} invoice${docs.length === 1 ? "" : "s"} · ${formatCurrency(sumDue(docs))} due`,
+    title: `${total.count} ${word} invoice${total.count === 1 ? "" : "s"} · ${formatCurrency(total.due)} due`,
     rows: owedRows(docs),
     note: `Largest balance first, from every financial year.${
-      docs.length > LISTED ? ` Showing ${LISTED} of ${docs.length}; the rest are in the list.` : ""
+      total.count > LISTED ? ` Showing ${LISTED} of ${total.count}; the rest are in the list.` : ""
     }`,
     href: `/billing/invoices?status=${status}&fy=`,
     linkLabel: `Open ${word} invoices`,
@@ -315,10 +320,11 @@ async function customerAnswer(name: string): Promise<DataAnswer> {
       linkLabel: "Open Invoices",
     };
   }
+  const total = owed(data, docs);
   return {
-    title: `${customers.length === 1 ? customers[0] : `"${name}"`} owes ${formatCurrency(sumDue(docs))}`,
+    title: `${customers.length === 1 ? customers[0] : `"${name}"`} owes ${formatCurrency(total.due)}`,
     rows: owedRows(docs),
-    note: `${docs.length} unpaid invoice${docs.length === 1 ? "" : "s"}, from every financial year.${
+    note: `${total.count} unpaid invoice${total.count === 1 ? "" : "s"}, from every financial year.${
       customers.length > 1 ? ` The name matched more than one customer: ${customers.join(", ")}.` : ""
     }`,
     href: "/billing/invoices",
