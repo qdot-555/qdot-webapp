@@ -129,6 +129,10 @@ const QTY_MARKED = /(?:\b(?:x|qty|quantity)|×|\*)\s*:?\s*(\d+(?:\.\d{1,3})?)\b/
 const QTY_UNIT = new RegExp(`\\b(\\d+(?:\\.\\d{1,3})?)\\s*(${UNITS})\\b`, "i");
 /** "10 x 450", "10*450": a quantity times a rate, as written on a bill. */
 const QTY_TIMES_PRICE = /(?:^|\s)(\d+(?:\.\d{1,3})?)\s*(?:x|×|\*)\s*(\d+(?:\.\d{1,2})?)(?=\s*(?:each|only|\/-)?\s*$)/i;
+/** "10 x 450 cement": the same, before the name. */
+const QTY_TIMES_PRICE_FIRST = /^\s*(\d+(?:\.\d{1,3})?)\s*(?:x|×|\*)\s*(\d+(?:\.\d{1,2})?)\s+(?=[a-z])/i;
+/** GST rates a bare trailing number can be read as. */
+const GST_RATES = new Set(["0.25", "3", "5", "12", "18", "28", "40"]);
 /** Two numbers ending a line, as a pasted table has them: "Cement\t10\t450". */
 const QTY_THEN_PRICE = /\s(\d+(?:\.\d{1,3})?)\s+(\d+(?:\.\d{1,2})?)\s*$/;
 
@@ -228,10 +232,14 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
     line.priceIncludesTax = false;
     rest = cut(rest, exclusive);
   }
-  const times = QTY_TIMES_PRICE.exec(rest);
+  // "10 x 450" and "450 x 10" are both written; the smaller is the count. The
+  // total is the same either way, and the plan checks it against the catalogue.
+  const times = QTY_TIMES_PRICE.exec(rest) ?? QTY_TIMES_PRICE_FIRST.exec(rest);
   if (times) {
-    line.quantity = times[1];
-    line.price = times[2];
+    const [a, b] = [times[1], times[2]];
+    const aIsCount = Number(a) <= Number(b);
+    line.quantity = aIsCount ? a : b;
+    line.price = aIsCount ? b : a;
     rest = cut(rest, times);
   }
   for (const pattern of line.price ? [] : PRICE) {
@@ -271,6 +279,13 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
     line.price = pair[2];
     rest = ` ${rest}`.slice(0, pair.index);
   }
+  // With the count already given, "cement 450 18" is a price then a GST rate.
+  const priceRate = line.quantity && !line.price && !line.taxRate ? QTY_THEN_PRICE.exec(` ${rest}`) : null;
+  if (priceRate && GST_RATES.has(num(priceRate[2]))) {
+    line.price = priceRate[1];
+    line.taxRate = num(priceRate[2]);
+    rest = ` ${rest}`.slice(0, priceRate.index);
+  }
 
   // Whatever number is still standing at either end has nothing to say what it
   // is. One between words is part of the name: "Cement OPC 53 grade".
@@ -286,7 +301,7 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
   const name = tidy(
     rest
       .replace(/^\s*(?:of|for|item|product|service)\s+/i, " ")
-      .replace(/\s+(?:each|only|rs|rupees|per|for)\s*$/i, " ")
+      .replace(/\s+(?:each|only|rs|rupees|per|for|with|and|plus)\s*$/i, " ")
   );
   if (!name || !/[a-z]/i.test(name)) return null;
   line.name = name;
@@ -369,12 +384,14 @@ function billWide(piece: string, request: CreateInvoiceRequest): boolean {
  * Stores, 10 Cement at 450" keeps "Shop 24 Stores" whole.
  */
 function splitCustomer(text: string): { customer: string; rest: string } {
-  const lead = /^(?:for|to|of|customer|client|party|buyer)\s*[:-]?\s+/i.exec(text);
+  const lead = CUSTOMER_LEAD.exec(text);
   if (!lead) return { customer: "", rest: text };
   const after = text.slice(lead[0].length);
   // "Bill for 10 cement at 450": an item where the name would be, so no customer.
+  // A price is needed, not just a count and a unit: "3M India", "7 Days Mart"
+  // and "1 Ton Logistics" are names.
   const firstPiece = after.split(HARD_BREAK)[0];
-  if (/^\d/.test(after) && ITEM_SIGNAL.test(firstPiece)) return { customer: "", rest: after };
+  if (/^\d/.test(after) && PRICE_SIGNAL.test(firstPiece)) return { customer: "", rest: after };
   const hard = HARD_BREAK.exec(after);
   const head = hard ? after.slice(0, hard.index) : after;
   const starts = [...head.matchAll(NUMBER_START)].map((m) => m.index ?? 0);
@@ -389,10 +406,24 @@ function splitCustomer(text: string): { customer: string; rest: string } {
   return { customer: tidy(head), rest: after.slice(hard.index) };
 }
 
+const CUSTOMER_LEAD = /^(?:for|to|of|customer|client|party|buyer)\s*[:-]?\s+/i;
+
+/**
+ * "Bill Ravi Traders 10 cement at 450", "invoice ravi traders for 10 cement":
+ * a name straight after the noun, with no "for". Only taken when it is
+ * capitalised or ends at "for <number>", so "bill cement 10 at 450" stays an item.
+ */
+function bareCustomer(text: string): string {
+  if (!/^[a-z]/i.test(text) || CUSTOMER_LEAD.test(text) || OWN_THING.test(text) || !PRICE_SIGNAL.test(text)) return text;
+  return /^[A-Z]/.test(text) || /^[a-z][^\d,:;\n]*\sfor\s+\d/i.test(text) ? `for ${text}` : text;
+}
+
 /** A break that always ends the customer's name. */
 const HARD_BREAK = /\s*(?:[:\n;,]|\s-\s|\bwith\b|\bitems?\b|\bfor\s+(?=\d))/i;
 /** Where a number followed by a word could start the first item. */
 const NUMBER_START = /(?<=\S)\s+(?=\d+(?:\.\d+)?(?:\s*(?:x|×|\*))?\s+[a-z])/gi;
+/** A price in the words, which only an item has: "at 450", "@ 450", "₹450", "10 x 450". "24x7" is a name. */
+const PRICE_SIGNAL = /@|\bat\s+\d|₹|\brs\.?\s*\d|\brate\b|\bprice\b|\/-|\b(?!24\s*x\s*7\b)\d+\s*(?:x|×|\*)\s*\d/i;
 /** What makes the words after a number an item rather than part of a name. */
 const ITEM_SIGNAL = new RegExp(
   `^\\s*\\d+(?:\\.\\d+)?\\s*(?:x\\b|×|\\*|(?:${UNITS})\\b)|@|\\bat\\s+\\d|₹|\\brs\\.?\\s*\\d|\\brate\\b|\\bprice\\b|%|\\bgst\\b|\\/-`,
@@ -419,7 +450,11 @@ function detailFor(line: InvoiceLineRequest, lines: InvoiceLineRequest[]): Invoi
   const named = /^(?:on|for|to)\s+(?:the\s+)?(.+)$/i.exec(line.name);
   if (!named) return null;
   const wanted = named[1].toLowerCase();
-  return lines.find((l) => l.name.toLowerCase() === wanted || l.name.toLowerCase().includes(wanted)) ?? null;
+  // The exact name first: "on cement" means cement, not white cement.
+  const exact = lines.find((l) => l.name.toLowerCase() === wanted);
+  if (exact) return exact;
+  const partial = lines.filter((l) => l.name.toLowerCase().includes(wanted));
+  return partial.length === 1 ? partial[0] : null;
 }
 
 /** The details a qualifying piece carries, without its name. */
@@ -451,6 +486,9 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   const word = noun[1].toLowerCase();
   const docType: BillDocType = /quot|estimate/.test(word) ? "quotation" : "invoice";
   text = text.slice(noun[0].length);
+  // "… and send it on WhatsApp": sending comes after the bill is made, so it is
+  // left out rather than read into the last item's name.
+  text = text.replace(/[\s,]*\b(?:and|&)\s+(?:then\s+)?(?:send|e-?mail|mail|share|whatsapp)\b.*$/im, "");
 
   // Thousands separators would split one price into two pieces. Only a whole
   // grouped number counts ("12,500", "1,00,000"); "450,10 bags" is two items
@@ -480,13 +518,20 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   // Labels left behind by those details: "phone", "email:", "gstin -".
   text = text.replace(/\b(?:phone|mobile|mob|ph|email|e-mail|mail|gstin|gst\s*no\.?|gst\s*number)\s*[:#-]?\s*(?=[,;\n]|$|\s)/gi, " ");
 
-  const { customer, rest } = splitCustomer(text.trim());
+  const { customer, rest } = splitCustomer(bareCustomer(text.trim()));
   request.customer = customer;
 
   // "+" joins two items, except in "+ GST" / "+ 18% GST", which belongs to the line.
   const pieces = rest
     .split(/\n|;|,|\s+\+\s+(?!(?:\d{1,2}(?:\.\d{1,2})?\s*%\s*)?(?:gst|tax|igst)\b)|\band\s+(?=\d)/i)
-    .map((piece) => piece.replace(/^[\s:]+/, "").replace(/^(?:\d+[.)]\s+|[-•*]\s*)/, "").trim())
+    .map((piece) =>
+      piece
+        .replace(/^[\s:]+/, "")
+        .replace(/^(?:\d+[.)]\s+|[-•*]\s*)/, "")
+        // "for X with 10 cement", "invoice X for 10 cement": the joining word, not the item.
+        .replace(/^(?:with\s+|items?\s*[:-]?\s*|for\s+(?=\d))/i, "")
+        .trim()
+    )
     .filter(Boolean);
 
   for (const piece of pieces) {

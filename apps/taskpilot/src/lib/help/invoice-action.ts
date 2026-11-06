@@ -171,6 +171,28 @@ export function matchItem(items: ItemRow[], wanted: string): ItemRow | ItemRow[]
   ]);
 }
 
+/**
+ * "2 iPhone 15", "iPhone 15 2": the reader takes 15 as a price or a count, but it
+ * is part of a catalogue item's name. When the name with that number finds an
+ * item whose own name holds the number, the number is the name's, and the one
+ * left over is read as a count or a price against the catalogue.
+ */
+export function withNumberedName(asked: InvoiceLineRequest, items: ItemRow[]): InvoiceLineRequest {
+  for (const [field, other] of [["price", "quantity"], ["quantity", "price"]] as const) {
+    const n = asked[field];
+    if (!n) continue;
+    const found = matchItem(items, `${asked.name} ${n}`);
+    if (Array.isArray(found) || !words(found.name).includes(n)) continue;
+    const left = asked[other];
+    const next: InvoiceLineRequest = { ...asked, name: found.name };
+    delete next[field];
+    delete next[other];
+    if (left) next.loose = left;
+    return next;
+  }
+  return asked;
+}
+
 function customerLabel(c: CustomerRow): string {
   return c.companyName || c.customerName;
 }
@@ -305,7 +327,8 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   const withoutHsn: string[] = [];
   const guessedTax: string[] = [];
   const keptRate: string[] = [];
-  for (const asked of request.lines) {
+  for (const said of request.lines) {
+    const asked = withNumberedName(said, items);
     const found = matchItem(items, asked.name);
     if (Array.isArray(found) && found.length > 1) {
       return {
