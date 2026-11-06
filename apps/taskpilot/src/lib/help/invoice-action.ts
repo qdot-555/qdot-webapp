@@ -458,10 +458,13 @@ export function planLine(
   if (asked.loose) {
     // "Cement bag 10": a quantity when the catalogue has the price, else the price.
     if (!price && !qty && item?.sellingPrice) {
-      // Well below the catalogue price it reads as a count. Near or above it, it
-      // could be either ("12 steel rod 750" with the rod at ₹800), and 750 ×
-      // ₹800 is too costly a guess: ask instead.
-      if (Number(asked.loose) * 2 >= Number(item.sellingPrice)) {
+      // Below the catalogue price it reads as a count. At or above it, or a large
+      // number near it ("12 steel rod 750" with the rod at ₹800), it could be
+      // either, and 750 × ₹800 is too costly a guess: ask instead. "pens 5" with
+      // pens at ₹8 is a count.
+      const n = Number(asked.loose);
+      const listed = Number(item.sellingPrice);
+      if (n >= listed || (n >= 100 && n * 2 >= listed)) {
         return {
           problem: `Is ${asked.loose} the quantity or the price of ${item.name}? Say "${asked.loose} ${item.name}" for the quantity, or "${item.name} at ${asked.loose}" for the price.`,
         };

@@ -85,9 +85,14 @@ const PHONE = /(?:\+?91[\s-]?)?\b[6-9][0-9]{9}\b/;
 
 /** Words that mark a detail of the bill rather than an item. */
 const DUE_DAYS =
-  /\b(?:due|valid(?:\s+for|\s+till)?|payable|payment\s+(?:in|within|after)|credit(?:\s+(?:of|period))?)\s+(?:in\s+|within\s+)?(\d{1,3})\s*days?\b|\b(\d{1,3})\s*days?\s+credit\b(?:\s+period)?|\bnet\s*(\d{1,3})\b/i;
+  /\b(?:due|valid(?:\s+for|\s+till)?|payable|payment\s+(?:in|within|after)|credit(?:\s+(?:of|period))?)\s+(?:in\s+|within\s+)?(\d{1,3})\s*days?\b|\b(\d{1,3})\s*days?\s+credit\b(?:\s+period)?/i;
 /** The days a DUE_DAYS match gives. */
-const dueDaysOf = (m: RegExpExecArray) => Number(m[1] ?? m[2] ?? m[3]);
+const dueDaysOf = (m: RegExpExecArray) => Number(m[1] ?? m[2]);
+/**
+ * "net 30" ending a piece. Only a term when it is the whole piece or comes
+ * after a price: "mosquito net 2 at 350" is an item.
+ */
+const NET_TERMS = /(^|\s)net\s*(\d{1,3})\s*(?:days?)?\s*$/i;
 const REFERENCE =
   /\b(?:ref(?:erence)?|po|p\.o\.|purchase\s+order)(?:\s*(?:no\.?|number|#))?[\s:#-]+([A-Za-z0-9][A-Za-z0-9/-]{0,40})/i;
 const INCLUSIVE = /\b(?:incl(?:usive)?\.?|including|with)\s*(?:of\s+)?(?:gst|tax)\b|\b(?:gst|tax)\s+(?:inclusive|included|incl\.?)\b|\binclusive\b/i;
@@ -147,6 +152,11 @@ const QTY_UNIT = new RegExp(`\\b(\\d+(?:\\.\\d{1,3})?)\\s*(${UNITS})\\b`, "i");
 const QTY_TIMES_PRICE = /(?:^|\s)(\d+(?:\.\d{1,3})?)\s*(?:x|×|\*)\s*(\d+(?:\.\d{1,2})?)(?=\s*(?:each|only|\/-)?\s*$)/i;
 /** "10 x 450 cement": the same, before the name. */
 const QTY_TIMES_PRICE_FIRST = /^\s*(\d+(?:\.\d{1,3})?)\s*(?:x|×|\*)\s*(\d+(?:\.\d{1,2})?)\s+(?=[a-z])/i;
+/** "at 50k", "₹1.5 lakh": "k" written on the number; lakh and thousand as words. */
+const SCALED_PRICE =
+  /((?:@|\bat\b|\brate\b|\bprice\b|\bfor\b|₹|\brs\.?|\binr\b)\s*:?\s*)(\d+(?:\.\d+)?)(k\b|\s*(?:thousand|lakhs?|lacs?)\b)/gi;
+/** "@ 450 18": a number after a marked price, at the end of the line. */
+const RATE_AFTER_PRICE = /(?:@|\bat\b|₹|\brs\.?|\brate\b|\bprice\b)\s*:?\s*\d+(?:\.\d{1,2})?(?:\s*\/-)?\s+(\d{1,2}(?:\.\d{1,2})?)(\s*)$/i;
 /** GST rates a bare trailing number can be read as. */
 const GST_RATES = new Set(["0.25", "3", "5", "12", "18", "28", "40"]);
 /** Two numbers ending a line, as a pasted table has them: "Cement\t10\t450". */
@@ -205,8 +215,20 @@ function num(value: string): string {
  * name is left, or when the piece only held details for the whole bill.
  */
 export function parseLine(raw: string): InvoiceLineRequest | null {
-  let rest = ` ${raw} `;
+  // "at 50k", "₹1.5 lakh": a price in words, read as the number. Only after a
+  // price marker, so "22k gold ring" and "4k monitor" keep their names.
+  let rest = ` ${raw} `.replace(SCALED_PRICE, (_, mark: string, n: string, scale: string) =>
+    `${mark}${Math.round(Number(n) * (/^k|^th/i.test(scale) ? 1_000 : 100_000) * 100) / 100}`
+  );
   const line: InvoiceLineRequest = { name: "" };
+
+  // "@ 450 18": a GST rate straight after the price. A number left at the end
+  // otherwise stays in the name ("2 iPhone 15 at 70000").
+  const rateAfter = RATE_AFTER_PRICE.exec(rest);
+  if (rateAfter && GST_RATES.has(num(rateAfter[1]))) {
+    line.taxRate = num(rateAfter[1]);
+    rest = rest.slice(0, rateAfter.index + rateAfter[0].length - rateAfter[1].length - rateAfter[2].length) + " ";
+  }
 
   const hsn = HSN.exec(rest);
   if (hsn) {
@@ -347,6 +369,14 @@ function billTerms(piece: string, request: CreateInvoiceRequest): string {
     request.dueDays = dueDaysOf(due);
     text = cut(text, due);
   }
+  const net = NET_TERMS.exec(text);
+  if (net) {
+    const before = text.slice(0, net.index);
+    if (!tidy(before) || PRICE_SIGNAL.test(before)) {
+      request.dueDays = Number(net[2]);
+      text = before;
+    }
+  }
   const ref = REFERENCE.exec(text);
   if (ref && /\d/.test(ref[1]) && tidy(cut(text, ref))) {
     request.reference = ref[1];
@@ -480,6 +510,9 @@ const ITEM_SIGNAL = new RegExp(
 const ITEM_AFTER =
   /^\s+(?:x\s*)?(?!(?:each|per|only|for|to|rupees|rs|inr|incl|including|inclusive|plus|excl|excluding|exclusive|gst|tax|igst|with|discount|disc|off|and|due|valid|payable|hsn|sac|ref|po)\b)[a-z]/i;
 
+/** Units of time, as unitWord spells them: "3 days" for a website is work, not goods. */
+const TIME_UNITS = new Set(["hr", "day", "month", "year"]);
+
 /** Board words: an estimate on a task is not a quotation. */
 const WORK_WORDS = /\b(?:tasks?|cards?|boards?|story\s+points?|sprints?|tickets?|projects?|stor(?:y|ies)|epics?)\b/i;
 
@@ -547,12 +580,8 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
     ITEM_AFTER.test(whole.slice(at + n.length)) ? n : n.replace(/,/g, "")
   );
 
-  // "50k", "1.5 lakh", "5 percent": said in words, read as the number.
-  text = text
-    .replace(/\b(\d+(?:\.\d+)?)\s*(k|thousand|lakhs?|lacs?)\b/gi, (_, n: string, scale: string) =>
-      String(Math.round(Number(n) * (/^k|^th/i.test(scale) ? 1_000 : 100_000) * 100) / 100)
-    )
-    .replace(/\b(\d+(?:\.\d+)?)\s*(?:percent|per\s+cent)\b/gi, "$1%");
+  // "5 percent" is "5%".
+  text = text.replace(/\b(\d+(?:\.\d+)?)\s*(?:percent|per\s+cent)\b/gi, "$1%");
 
   const request: CreateInvoiceRequest = { kind: "create-invoice", docType, customer: "", lines: [] };
 
@@ -615,8 +644,11 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   }
   const priced = request.lines.some((l) => l.price);
   // "Estimate 3 days for the website", "invoice 23 is wrong", "bill 2 hours to
-  // Ravi project": with no verb and no customer, only a price makes it a bill.
-  if (!hadVerb && !request.customer && !priced) return null;
+  // Ravi project": with no verb, no customer and no price, a count of time or a
+  // lone number is not a bill. "Bill 10 cement, 5 sand" and "quote 50 chairs" are.
+  const counted = (l: InvoiceLineRequest) =>
+    !!l.quantity && !TIME_UNITS.has(l.unit ?? "") && !/^(?:is|was|are|were|has|had|have|not|does|did|do|wrong|missing|still|got|shows?)\b/i.test(l.name);
+  if (!hadVerb && !request.customer && !priced && !request.lines.some(counted)) return null;
   // "Add estimate 3 hours to the task", "estimate 5 story points": work, not a bill.
   if (!priced && !request.customer && WORK_WORDS.test(original)) return null;
   // With no customer, the words after the noun have to read as an item — a

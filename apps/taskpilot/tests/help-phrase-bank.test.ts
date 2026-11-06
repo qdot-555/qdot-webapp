@@ -93,6 +93,23 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["create invoice for Ravi Traders, 12 steel rod at 750", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"steel rod","price":"750","quantity":"12"}]}],
   ["create invoice for Ravi Traders, steel rod 12 x 750", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"steel rod","quantity":"12","price":"750"}]}],
   ["new bill for 3 months rent", {"docType":"invoice","customer":"","lines":[{"name":"rent","quantity":"3","unit":"month"}]}],
+  ["create invoice for Ravi Jewellers, 2 22k gold ring at 60000", {"docType":"invoice","customer":"Ravi Jewellers","lines":[{"name":"22k gold ring","price":"60000","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, 2 4k monitor at 30000", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"4k monitor","price":"30000","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, 5 1k resistors at 2", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"1k resistors","price":"2","quantity":"5"}]}],
+  ["create invoice for Shop 24K Jewellers, 2 ring at 5000", {"docType":"invoice","customer":"Shop 24K Jewellers","lines":[{"name":"ring","price":"5000","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, 2 K shirts at 500", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"K shirts","price":"500","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, consulting at ₹1.5 lakh", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"consulting","price":"150000"}]}],
+  ["create invoice for Ravi Traders, consulting for 2 lakhs", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"consulting","price":"200000"}]}],
+  ["create invoice for Ravi Traders, mosquito net 2 at 350", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"mosquito net","price":"350","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, 3 net 50 at 120", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"net 50","price":"120","quantity":"3"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 net 30 days", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}],"dueDays":30}],
+  ["create invoice for Ravi Traders, 10 cement @ 450 18", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"18","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450/- 5", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"5","price":"450","quantity":"10"}]}],
+  ["bill 10 cement, 5 sand", {"docType":"invoice","customer":"","lines":[{"name":"cement","quantity":"10"},{"name":"sand","quantity":"5"}]}],
+  ["invoice 10 bags cement", {"docType":"invoice","customer":"","lines":[{"name":"cement","quantity":"10","unit":"bag"}]}],
+  ["bill 2 tyres", {"docType":"invoice","customer":"","lines":[{"name":"tyres","quantity":"2"}]}],
+  ["quote 50 chairs", {"docType":"quotation","customer":"","lines":[{"name":"chairs","quantity":"50"}]}],
+  ["new bill for 3 months rent at 5000", {"docType":"invoice","customer":"","lines":[{"name":"rent","price":"5000","quantity":"3","unit":"month"}]}],
 ];
 
 const SAME_BILL = { docType: "invoice", customer: "Ravi Traders", lines: [{ name: "cement", price: "450", quantity: "10" }] };
@@ -214,6 +231,12 @@ const NOT_BILLING = [
   "send bill to Ravi",
   "please send the bill to accounts by 5",
   "who has not paid the gym fees",
+  "my electricity bill is pending",
+  "my phone bill is still unpaid",
+  "pay my pending bills",
+  "my hospital bills are pending",
+  "total pending bills this month",
+  "invoice 5 was missing",
 ];
 
 /** Questions about billing figures, and what each one asks for. */
@@ -238,6 +261,8 @@ const FIGURES: [string, unknown][] = [
   ["which invoices are pending", {"kind":"unpaid","overdueOnly":false}],
   ["who has not paid", {"kind":"unpaid","overdueOnly":false}],
   ["who hasn't paid yet", {"kind":"unpaid","overdueOnly":false}],
+  ["show pending invoices", {"kind":"unpaid","overdueOnly":false}],
+  ["total unpaid invoices", {"kind":"summary","focus":"collect"}],
 ];
 
 describe("phrase bank: bills", () => {
@@ -283,6 +308,13 @@ describe("phrase bank: numbers that are part of a catalogue name", () => {
       const line = parseInvoiceRequest(`create invoice for Ravi Traders, ${q}`)!.lines[0];
       expect(withNumberedName(line, items), q).toEqual(line);
     }
+  });
+
+  it("keeps a small bare number a count on a cheap item", () => {
+    const pen = { id: "p5", type: "product", name: "Pen", hsn: null, unit: "pcs", taxRate: "18", sellingPrice: "8", priceIncludesTax: false };
+    expect(planLine({ name: "pens", loose: "5" }, pen, {})).toMatchObject({ quantity: "5", unitPrice: "8" });
+    const book = { ...pen, name: "Notebook", sellingPrice: "50" };
+    expect(planLine({ name: "notebooks", loose: "30" }, book, {})).toMatchObject({ quantity: "30", unitPrice: "50" });
   });
 
   it("asks when a bare number left over is near the catalogue price", () => {
