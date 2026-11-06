@@ -55,9 +55,9 @@ export function DocInOutClient() {
   const [deliveryMode, setDeliveryMode] = useState("courier");
   const [trackingNumber, setTrackingNumber] = useState("");
 
+  // Callers set `loading` first (it starts true, and the filter change below sets it).
   const loadRecords = async () => {
     try {
-      setLoading(true);
       const url = directionFilter === "all" ? "/api/doc-in-out" : `/api/doc-in-out?direction=${directionFilter}`;
       const res = await fetch(url);
       const data = await res.json();
@@ -71,7 +71,14 @@ export function DocInOutClient() {
     }
   };
 
+  const [loadingFilter, setLoadingFilter] = useState(directionFilter);
+  if (loadingFilter !== directionFilter) {
+    setLoadingFilter(directionFilter);
+    setLoading(true);
+  }
+
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: loadRecords only sets state after its fetch resolves
     loadRecords();
   }, [directionFilter]);
 
@@ -106,6 +113,7 @@ export function DocInOutClient() {
         setSender("");
         setRecipient("");
         setTrackingNumber("");
+        setLoading(true);
         loadRecords();
       } else {
         toast.error(data.error || "Failed to log entry");

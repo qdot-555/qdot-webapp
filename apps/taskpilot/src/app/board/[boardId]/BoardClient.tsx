@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -76,6 +76,7 @@ import {
   writeStoredCardDensity,
   type CardDensity,
 } from "@/lib/board-card-density";
+import { useHydrated } from "@/lib/use-hydrated";
 import { parseDurationInputToMinutes } from "@/lib/worklog/utils";
 import { evaluateColumnTransition } from "@/lib/workflow-rules";
 import {
@@ -279,14 +280,23 @@ export default function BoardClient({
 
   const columnIdsKey = cols.map((c) => c.id).join(",");
 
-  useLayoutEffect(() => {
+  // Stored sorts/density live in localStorage, so they are read once hydrated (the server
+  // renders the defaults) and again whenever the board or its column set changes.
+  const hydrated = useHydrated();
+  const storedSortsKey = hydrated ? `${boardId}|${columnIdsKey}` : null;
+  const [loadedSortsKey, setLoadedSortsKey] = useState<string | null>(null);
+  if (storedSortsKey !== null && loadedSortsKey !== storedSortsKey) {
+    setLoadedSortsKey(storedSortsKey);
     setColumnSortKinds(parseStoredColumnSorts(boardId, cols.map((c) => c.id)));
-  }, [boardId, columnIdsKey]);
+  }
 
-  useLayoutEffect(() => {
+  const storedDensityBoardId = hydrated ? boardId : null;
+  const [loadedDensityBoardId, setLoadedDensityBoardId] = useState<string | null>(null);
+  if (storedDensityBoardId !== null && loadedDensityBoardId !== storedDensityBoardId) {
+    setLoadedDensityBoardId(storedDensityBoardId);
     setCardDensity(parseStoredCardDensity(boardId));
     setCardDensityOverrides(new Set());
-  }, [boardId]);
+  }
 
   const isTaskExpanded = useCallback(
     (taskId: string) => isTaskCardExpanded(taskId, cardDensity, cardDensityOverrides),
@@ -312,14 +322,17 @@ export default function BoardClient({
   );
 
   // Sync items when server data changes (e.g. after router.refresh() from create/delete)
-  const taskIdsKey = tasks.map((t) => t.id).join(",");
-  useEffect(() => {
+  const [syncedTasks, setSyncedTasks] = useState(tasks);
+  if (syncedTasks !== tasks) {
+    setSyncedTasks(tasks);
     setItems(tasks);
-  }, [taskIdsKey, tasks]);
+  }
 
-  useEffect(() => {
+  const [syncedBoardName, setSyncedBoardName] = useState(boardName);
+  if (syncedBoardName !== boardName) {
+    setSyncedBoardName(boardName);
     setLocalBoardName(boardName);
-  }, [boardName]);
+  }
 
   const handleRenameBoard = useCallback(async () => {
     const name = renameBoardName.trim();
@@ -352,26 +365,38 @@ export default function BoardClient({
     if (!pendingScrollTaskId) return;
     if (!items.some((t) => t.id === pendingScrollTaskId)) return;
     const id = pendingScrollTaskId;
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       document.querySelector(`[data-task-id="${id}"]`)?.scrollIntoView({
         block: "nearest",
         behavior: "smooth",
       });
+      setPendingScrollTaskId(null);
     });
-    setPendingScrollTaskId(null);
+    return () => cancelAnimationFrame(frame);
   }, [items, pendingScrollTaskId]);
 
-  const columnsSyncKey = columns.map((c) => `${c.id}:${c.quickAddEnabled ?? ""}:${c.name}`).join(",");
-  useEffect(() => {
+  const [syncedColumns, setSyncedColumns] = useState(columns);
+  if (syncedColumns !== columns) {
+    setSyncedColumns(columns);
     setCols(columns);
-  }, [columnsSyncKey, columns]);
+  }
+
+  // Open board settings when the URL asks for it (initial state covers the first render)
+  const autoOpenSettingsKey =
+    autoOpenSettingsTab && !readOnly ? `${boardId}|${autoOpenSettingsTab}` : null;
+  const [prevAutoOpenSettingsKey, setPrevAutoOpenSettingsKey] = useState(autoOpenSettingsKey);
+  if (prevAutoOpenSettingsKey !== autoOpenSettingsKey) {
+    setPrevAutoOpenSettingsKey(autoOpenSettingsKey);
+    if (autoOpenSettingsTab && !readOnly) {
+      setBoardSettingsDefaultTab(autoOpenSettingsTab);
+      setBoardSettingsOpen(true);
+    }
+  }
 
   useEffect(() => {
     if (!autoOpenSettingsTab || readOnly) {
       return;
     }
-    setBoardSettingsDefaultTab(autoOpenSettingsTab);
-    setBoardSettingsOpen(true);
     if (boardSettingsUrlHandledRef.current) return;
     boardSettingsUrlHandledRef.current = true;
     router.replace(`/board/${boardId}`, { scroll: false });
@@ -1036,17 +1061,23 @@ export default function BoardClient({
   const taskTabFromUrl = taskSheetNavigation.tab;
   const [focusCommentsOnOpen, setFocusCommentsOnOpen] = useState(false);
 
+  const wantsCommentsFocus =
+    rawTaskTabFromUrl === "comments" || rawTaskTabFromUrl === "conversation";
+
   // Latch focus intent before normalizing ?tab=comments|conversation → overview.
+  const focusLatchKey = `${taskIdFromUrl ?? ""}|${rawTaskTabFromUrl ?? ""}`;
+  const [prevFocusLatchKey, setPrevFocusLatchKey] = useState<string | null>(null);
+  if (prevFocusLatchKey !== focusLatchKey) {
+    setPrevFocusLatchKey(focusLatchKey);
+    if (!taskIdFromUrl) setFocusCommentsOnOpen(false);
+    else if (wantsCommentsFocus) setFocusCommentsOnOpen(true);
+  }
+
   useEffect(() => {
-    if (!taskIdFromUrl) {
-      setFocusCommentsOnOpen(false);
-      return;
-    }
-    if (rawTaskTabFromUrl === "comments" || rawTaskTabFromUrl === "conversation") {
-      setFocusCommentsOnOpen(true);
+    if (taskIdFromUrl && wantsCommentsFocus) {
       setTaskQueryParam(taskIdFromUrl, "overview");
     }
-  }, [taskIdFromUrl, rawTaskTabFromUrl, setTaskQueryParam]);
+  }, [taskIdFromUrl, wantsCommentsFocus, setTaskQueryParam]);
 
   const handleCommentCountChange = useCallback((taskId: string, count: number) => {
     setItems((prev) =>
@@ -1086,6 +1117,7 @@ export default function BoardClient({
     const task = items.find((t) => t.id === taskIdFromUrl);
     if (task) {
       pendingTaskIdRef.current = null;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- deep-link sync with the router URL, gated on pendingTaskIdRef (written by handlers), so it cannot run during render
       setEditingTask((cur) => (cur?.id === task.id ? cur : task));
       return;
     }

@@ -23,8 +23,7 @@ export function useOrgChatPresence(opts: {
 
   useEffect(() => {
     if (!opts.enabled || !opts.orgId || !opts.userId || !isOrgChatEnabled()) {
-      setOnlineUserIds(new Set());
-      setReady(false);
+      // Previous run's cleanup already reset presence.
       return;
     }
 

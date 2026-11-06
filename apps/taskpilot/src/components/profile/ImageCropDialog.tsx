@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import Cropper, { type Area } from "react-easy-crop";
 import "react-easy-crop/react-easy-crop.css";
 import {
@@ -51,13 +51,16 @@ export function ImageCropDialog({
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
 
-  useEffect(() => {
+  // Reset the crop when the dialog opens or the image changes.
+  const [shownFor, setShownFor] = useState<{ open: boolean; imageSrc: string | null } | null>(null);
+  if (!shownFor || shownFor.open !== open || shownFor.imageSrc !== imageSrc) {
+    setShownFor({ open, imageSrc });
     if (open) {
       setCrop({ x: 0, y: 0 });
       setZoom(1);
       setCroppedAreaPixels(null);
     }
-  }, [open, imageSrc]);
+  }
 
   const onCropComplete = useCallback((_area: Area, areaPixels: Area) => {
     setCroppedAreaPixels(areaPixels);

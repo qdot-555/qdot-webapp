@@ -2,11 +2,11 @@
 
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useApplyAppTheme } from "@/components/theme/useApplyAppTheme";
 import { type AppTheme, isAppTheme } from "@/lib/theme";
+import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 
 const OPTIONS: { value: AppTheme; label: string; hint: string; icon: typeof Sun }[] = [
@@ -18,11 +18,7 @@ const OPTIONS: { value: AppTheme; label: string; hint: string; icon: typeof Sun 
 export function AppearanceSettings({ className }: { className?: string }) {
   const { theme } = useTheme();
   const applyTheme = useApplyAppTheme();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useHydrated();
 
   const value: AppTheme = mounted && isAppTheme(theme) ? theme : "system";
 

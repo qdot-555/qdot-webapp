@@ -5,7 +5,16 @@
  * (teammates) and Customer (portal-linked), bubble transcript.
  */
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   Archive,
   ArrowLeft,
@@ -326,6 +335,8 @@ function confirmCopy(
  */
 const SOCKET_FALLBACK_POLL_MS = 30_000;
 
+const subscribeNoop = () => () => {};
+
 function bumpThreadPreview(
   list: InboxThread[],
   threadId: string,
@@ -581,10 +592,12 @@ export default function ChatHubPanel({
   const inboxSignalTimer = useRef<number | null>(null);
   const threadSignalTimer = useRef<number | null>(null);
   const onUnreadChangeRef = useRef(onUnreadChange);
-  onUnreadChangeRef.current = onUnreadChange;
-  activeIdRef.current = activeId;
-  messagesRef.current = messages;
-  openRef.current = open;
+  useLayoutEffect(() => {
+    onUnreadChangeRef.current = onUnreadChange;
+    activeIdRef.current = activeId;
+    messagesRef.current = messages;
+    openRef.current = open;
+  });
   const inputId = useId();
   const searchId = useId();
   const peopleSearchId = useId();
@@ -834,8 +847,10 @@ export default function ChatHubPanel({
     }
   }, [currentUserId, inboxTab, markLocalThreadRead]);
 
-  loadInboxRef.current = loadInbox;
-  loadMessagesRef.current = loadMessages;
+  useLayoutEffect(() => {
+    loadInboxRef.current = loadInbox;
+    loadMessagesRef.current = loadMessages;
+  });
 
   const loadCustomers = useCallback(async (force = false) => {
     if (!orgId) return;
@@ -885,6 +900,7 @@ export default function ChatHubPanel({
   // Poll only if the socket is down (fallback), plus refresh on window focus.
   useEffect(() => {
     if (!open || noOrg) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- REST fetch on open; loadInbox flags loading before the request
     void loadInbox();
   }, [open, loadInbox, noOrg]);
 
@@ -909,6 +925,7 @@ export default function ChatHubPanel({
 
   useEffect(() => {
     if (!open || noOrg || filter === "all") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: loadKindInbox only sets state after its fetch resolves
     void loadKindInbox(filter, inboxTab);
   }, [open, noOrg, filter, inboxTab, loadKindInbox]);
 
@@ -918,6 +935,7 @@ export default function ChatHubPanel({
       void fetch(`/api/chat/threads/${initialThreadId}/read`, {
         method: "POST",
       }).catch(() => undefined);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- deep link: pairs with the mark-read POST above; draft comes from the drafts ref
       setCompose(null);
       setPeopleQuery("");
       setConfirm(null);
@@ -1058,20 +1076,34 @@ export default function ChatHubPanel({
     return () => root.removeEventListener("keydown", onTab);
   }, [open, activeId, compose, confirm]);
 
-  useEffect(() => {
+  // Restore the saved view mode once on the client (localStorage; not during SSR/hydration).
+  const isClient = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const [viewModeRestored, setViewModeRestored] = useState(false);
+  if (isClient && !viewModeRestored) {
+    setViewModeRestored(true);
     setViewMode(readChatViewMode());
+  }
+
+  useEffect(() => {
     return () => {
       if (modeTimer.current) window.clearTimeout(modeTimer.current);
     };
   }, []);
 
-  useEffect(() => {
+  const [prevMessagesLoading, setPrevMessagesLoading] = useState(messagesLoading);
+  if (prevMessagesLoading !== messagesLoading) {
+    setPrevMessagesLoading(messagesLoading);
     if (!messagesLoading) setSwitchingTitle(null);
-  }, [messagesLoading]);
+  }
 
-  useEffect(() => {
+  const [prevBannerKey, setPrevBannerKey] = useState({ modeLabel, switchingTitle });
+  if (
+    prevBannerKey.modeLabel !== modeLabel ||
+    prevBannerKey.switchingTitle !== switchingTitle
+  ) {
+    setPrevBannerKey({ modeLabel, switchingTitle });
     setBannerHidden(false);
-  }, [modeLabel, switchingTitle]);
+  }
 
   useEffect(() => {
     if (!open) return;

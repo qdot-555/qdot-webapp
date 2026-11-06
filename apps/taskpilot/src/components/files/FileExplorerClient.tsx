@@ -166,14 +166,23 @@ export function FileExplorerClient(props: {
     taskIdFilter || fileQ.trim().length >= 2 || provider !== "all"
   );
 
-  // Soft-nav prop sync (App Router may reuse this client instance)
-  useEffect(() => {
-    setSelectedCustomerId(props.initialCustomerId ?? null);
-  }, [props.initialCustomerId]);
-
-  useEffect(() => {
-    if (props.initialFyKey) setFyKey(props.initialFyKey);
-  }, [props.initialFyKey]);
+  // Soft-nav prop sync (App Router may reuse this client instance) — during render, not in effects.
+  const [syncedProps, setSyncedProps] = useState({
+    initialCustomerId: props.initialCustomerId,
+    initialFyKey: props.initialFyKey,
+  });
+  if (
+    syncedProps.initialCustomerId !== props.initialCustomerId ||
+    syncedProps.initialFyKey !== props.initialFyKey
+  ) {
+    setSyncedProps({ initialCustomerId: props.initialCustomerId, initialFyKey: props.initialFyKey });
+    if (syncedProps.initialCustomerId !== props.initialCustomerId) {
+      setSelectedCustomerId(props.initialCustomerId ?? null);
+    }
+    if (syncedProps.initialFyKey !== props.initialFyKey && props.initialFyKey) {
+      setFyKey(props.initialFyKey);
+    }
+  }
 
   const loadCustomers = useCallback(async () => {
     customersAbort.current?.abort();
@@ -253,7 +262,6 @@ export function FileExplorerClient(props: {
       fysAbort.current?.abort();
       const ac = new AbortController();
       fysAbort.current = ac;
-      setLoadingFys(true);
       try {
         const sp = new URLSearchParams();
         if (workspaceId) sp.set("workspaceId", workspaceId);
@@ -287,9 +295,27 @@ export function FileExplorerClient(props: {
     [props.orgId, props.initialFyKey, workspaceId]
   );
 
-  // Reset file pane only when the selected customer changes (not on every FY refetch).
-  const prevCustomerRef = useRef<string | null>(null);
-  useEffect(() => {
+  // Reset the pane during render whenever the FY load inputs change (mirrors the FY effect's deps);
+  // the file pane resets only when the selected customer changes (not on every FY refetch).
+  const [paneFor, setPaneFor] = useState<{
+    customerId: string | null;
+    orgId: string;
+    workspaceId: string | null;
+    initialFyKey: string | null | undefined;
+  } | null>(null);
+  if (
+    !paneFor ||
+    paneFor.customerId !== selectedCustomerId ||
+    paneFor.orgId !== props.orgId ||
+    paneFor.workspaceId !== workspaceId ||
+    paneFor.initialFyKey !== props.initialFyKey
+  ) {
+    setPaneFor({
+      customerId: selectedCustomerId,
+      orgId: props.orgId,
+      workspaceId,
+      initialFyKey: props.initialFyKey,
+    });
     if (!selectedCustomerId) {
       setFys([]);
       setFyKey(null);
@@ -297,17 +323,23 @@ export function FileExplorerClient(props: {
       setNextCursor(null);
       setHasLoadedFilesOnce(false);
       setLoadingFiles(false);
-      prevCustomerRef.current = null;
-      return;
+    } else {
+      if ((paneFor?.customerId ?? null) !== selectedCustomerId) {
+        setFiles([]);
+        setNextCursor(null);
+        setHasLoadedFilesOnce(false);
+        if (!props.initialFyKey) setFyKey(null);
+      }
+      setLoadingFys(true);
     }
-    if (prevCustomerRef.current !== selectedCustomerId) {
-      prevCustomerRef.current = selectedCustomerId;
-      setFiles([]);
-      setNextCursor(null);
-      setHasLoadedFilesOnce(false);
-      if (!props.initialFyKey) setFyKey(null);
-    }
-    void loadFys(selectedCustomerId);
+  }
+
+  useEffect(() => {
+    if (!selectedCustomerId) return;
+    // loadFys only sets state after its awaits (loading was set during render above).
+    void (async () => {
+      await loadFys(selectedCustomerId);
+    })();
   }, [selectedCustomerId, loadFys, props.initialFyKey]);
 
   const loadFiles = useCallback(
@@ -369,11 +401,11 @@ export function FileExplorerClient(props: {
     ]
   );
 
+  // No customer/FY means nothing to load: clear the busy flag during render.
+  if ((!selectedCustomerId || !fyKey) && loadingFiles) setLoadingFiles(false);
+
   useEffect(() => {
-    if (!selectedCustomerId || !fyKey) {
-      setLoadingFiles(false);
-      return;
-    }
+    if (!selectedCustomerId || !fyKey) return;
     const t = setTimeout(() => void loadFiles(), 200);
     return () => {
       clearTimeout(t);

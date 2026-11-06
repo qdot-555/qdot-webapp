@@ -17,10 +17,14 @@ export function useGlobalSearch(
 ) {
   const [debouncedQuery, setDebouncedQuery] = useState("");
 
+  // Too short to search: clear straight away rather than waiting on the debounce.
+  if (query.trim().length < MIN_SEARCH_QUERY_LENGTH && debouncedQuery !== "") {
+    setDebouncedQuery("");
+  }
+
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < MIN_SEARCH_QUERY_LENGTH) {
-      setDebouncedQuery("");
       return;
     }
 

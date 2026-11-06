@@ -132,8 +132,15 @@ export function TaskActivityTimeline({
   const descriptionSorted = useMemo(() => sortByCreatedAtDesc(description), [description]);
   const messagesSorted = useMemo(() => sortByCreatedAtDesc(messages), [messages]);
 
+  // Callers enter the loading state (fetchAll only clears it): handleToggle, or during render when
+  // refreshKey bumps on an expanded timeline for the same task (the refetch effect below).
+  const [loadKey, setLoadKey] = useState({ taskId, refreshKey });
+  if (loadKey.taskId !== taskId || loadKey.refreshKey !== refreshKey) {
+    setLoadKey({ taskId, refreshKey });
+    if (loadKey.taskId === taskId && expanded) setLoading(true);
+  }
+
   const fetchAll = useCallback(async () => {
-    setLoading(true);
     try {
       const [delRes, descRes, convRes] = await Promise.all([
         apiClient.get<{ ok: boolean; history?: DelegationEntry[] }>(
@@ -174,13 +181,20 @@ export function TaskActivityTimeline({
   useEffect(() => {
     if (prevRefreshKeyRef.current === refreshKey) return;
     prevRefreshKeyRef.current = refreshKey;
-    if (expanded) void fetchAll();
+    if (!expanded) return;
+    // fetchAll only sets state after its awaits (loading was set during render above).
+    void (async () => {
+      await fetchAll();
+    })();
   }, [refreshKey, expanded, fetchAll]);
 
   const handleToggle = () => {
     const next = !expanded;
     setExpanded(next);
-    if (next) void fetchAll();
+    if (next) {
+      setLoading(true);
+      void fetchAll();
+    }
   };
 
   return (

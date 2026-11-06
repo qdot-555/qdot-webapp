@@ -56,9 +56,15 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
     eligibleRecipients[0] ??
     null;
 
+  // Callers enter the loading state: during render when the task changes, or in the escalate handler.
+  const [historyFor, setHistoryFor] = useState(task.id);
+  if (historyFor !== task.id) {
+    setHistoryFor(task.id);
+    setLoadingHistory(true);
+  }
+
   const loadHistory = useCallback(async () => {
     try {
-      setLoadingHistory(true);
       const res = await fetch(API.TASK_ESCALATE(task.id));
       const data = await res.json();
       if (data.ok) {
@@ -92,7 +98,10 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
   }, [task.id]);
 
   useEffect(() => {
-    void loadHistory();
+    // loadHistory only sets state after its awaits (loading was set during render above).
+    void (async () => {
+      await loadHistory();
+    })();
   }, [loadHistory]);
 
   const handleEscalate = async () => {
@@ -130,6 +139,7 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
         `Escalation notice sent via email & in-app notification to ${data.escalation?.recipientName || activeRecipient.name || activeRecipient.email}`
       );
       setMessage("");
+      setLoadingHistory(true);
       await loadHistory();
       onEscalated?.();
     } catch (err) {

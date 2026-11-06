@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { MessageCircle } from "lucide-react";
 import {
   Tooltip,
@@ -19,6 +25,8 @@ import {
 
 const DRAG_THRESHOLD = 6;
 
+const subscribeNoop = () => () => {};
+
 interface ChatFabProps {
   open: boolean;
   onOpen: () => void;
@@ -34,14 +42,16 @@ export default function ChatFab({
   hidden,
   unread = 0,
 }: ChatFabProps) {
-  const [mounted, setMounted] = useState(false);
+  /** False during SSR/hydration; window/sessionStorage are read after that. */
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const [pos, setPos] = useState<FabPosition>({ x: 0, y: 0 });
+  const [posRestored, setPosRestored] = useState(false);
   const dragging = useRef(false);
   const moved = useRef(false);
   const origin = useRef({ x: 0, y: 0, px: 0, py: 0 });
 
-  useEffect(() => {
-    setMounted(true);
+  if (mounted && !posRestored) {
+    setPosRestored(true);
     const w = window.innerWidth;
     const h = window.innerHeight;
     const saved = readFabPosition();
@@ -50,7 +60,7 @@ export default function ChatFab({
         ? clampFabPosition(saved.x, saved.y, FAB_SIZE, w, h)
         : defaultFabPosition(w, h)
     );
-  }, []);
+  }
 
   useEffect(() => {
     function onResize() {

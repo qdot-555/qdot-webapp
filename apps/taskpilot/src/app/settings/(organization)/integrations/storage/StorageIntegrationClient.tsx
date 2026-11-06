@@ -90,8 +90,8 @@ export function StorageIntegrationClient() {
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [confirmName, setConfirmName] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // Fetches status; callers are responsible for having set `loading` first.
+  const fetchStatus = useCallback(async () => {
     try {
       const res = await fetch(API.INTEGRATIONS_STORAGE, { credentials: "include" });
       const json = (await res.json()) as StatusResponse;
@@ -103,23 +103,40 @@ export function StorageIntegrationClient() {
     }
   }, []);
 
+  const load = useCallback(async () => {
+    setLoading(true);
+    await fetchStatus();
+  }, [fetchStatus]);
+
+  // `loading` starts true, so the initial fetch needs no spinner toggle.
   useEffect(() => {
-    void load();
-  }, [load]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: fetchStatus only sets state after its fetch resolves
+    void fetchStatus();
+  }, [fetchStatus]);
+
+  // Returning from the Google OAuth redirect: show the spinner (and the folder
+  // step when asked) as soon as the params change, before the refetch below.
+  const [seenParams, setSeenParams] = useState<typeof searchParams | null>(null);
+  if (seenParams !== searchParams) {
+    setSeenParams(searchParams);
+    if (searchParams.get("connected") === "1") {
+      setLoading(true);
+      if (searchParams.get("step") === "folder") setShowFolderStep(true);
+    }
+  }
 
   useEffect(() => {
     const err = searchParams.get("error");
     const connected = searchParams.get("connected");
-    const step = searchParams.get("step");
     if (err) {
       toast.error(`Google connection failed: ${err.replace(/_/g, " ")}`);
     }
     if (connected === "1") {
       toast.success("Google Drive connected");
-      if (step === "folder") setShowFolderStep(true);
-      void load();
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: fetchStatus only sets state after its fetch resolves
+      void fetchStatus();
     }
-  }, [searchParams, load]);
+  }, [searchParams, fetchStatus]);
 
   async function startConnect(mode: "platform_oauth" | "byo_oauth_client") {
     if (busy) return;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { motion } from "framer-motion";
 import {
   Users,
@@ -266,13 +266,15 @@ function ManageTaskDialog({
   const initialTaskIds = (collaborator?.tasks ?? collaborator?.assignedTasks ?? []).map((t) => t.taskId);
 
   // Sync selected tasks when dialog opens or collaborator changes
-  useEffect(() => {
+  const [syncedFor, setSyncedFor] = useState<{ open: boolean; collaborator: Collaborator | null } | null>(null);
+  if (!syncedFor || syncedFor.open !== open || syncedFor.collaborator !== collaborator) {
+    setSyncedFor({ open, collaborator });
     if (open && collaborator) {
       const currentTasks = collaborator.tasks ?? collaborator.assignedTasks ?? [];
       setSelectedTaskIds(currentTasks.map((t) => t.taskId));
       setSearchQuery("");
     }
-  }, [open, collaborator]);
+  }
 
   const { data: orgTasks = [], isLoading: loadingTasks } = useQuery({
     queryKey: ["org-tasks", orgId],

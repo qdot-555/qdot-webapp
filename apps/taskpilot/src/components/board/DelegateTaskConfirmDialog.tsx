@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -56,12 +56,15 @@ export function DelegateTaskConfirmDialog({
       ? addedDisplayNames.join(", ")
       : null;
 
-  useEffect(() => {
+  // Reset the form during render when the dialog opens (or the task changes while open).
+  const [shownFor, setShownFor] = useState({ open, taskId });
+  if (shownFor.open !== open || shownFor.taskId !== taskId) {
+    setShownFor({ open, taskId });
     if (open) {
       setReason("");
       setFiles([]);
     }
-  }, [open, taskId]);
+  }
 
   function removeFile(i: number) {
     setFiles((prev) => prev.filter((_, idx) => idx !== i));

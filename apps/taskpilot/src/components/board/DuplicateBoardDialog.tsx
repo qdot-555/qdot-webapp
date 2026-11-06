@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -44,12 +44,15 @@ export function DuplicateBoardDialog({
   const [includeTasks, setIncludeTasks] = useState(true);
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
+  // Reset the form during render when the dialog opens (or the board is renamed while open).
+  const [shownFor, setShownFor] = useState({ open, boardName });
+  if (shownFor.open !== open || shownFor.boardName !== boardName) {
+    setShownFor({ open, boardName });
     if (open) {
       setBoardCopyName(defaultBoardCopyName(boardName));
       setIncludeTasks(true);
     }
-  }, [open, boardName]);
+  }
 
   const isLargeInclude =
     includeTasks &&

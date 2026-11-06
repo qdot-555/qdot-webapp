@@ -172,7 +172,7 @@ function SignupPageContent() {
       setValue("country", DEFAULT_COUNTRY);
       setLocationOpen(true);
     },
-    [setValue]
+    [setValue, setLocationOpen]
   );
 
   const handlePinLookupError = useCallback(() => {
@@ -193,7 +193,7 @@ function SignupPageContent() {
       el?.focus();
       el?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
-  }, [firstErrorField]);
+  }, [firstErrorField, setLocationOpen]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
