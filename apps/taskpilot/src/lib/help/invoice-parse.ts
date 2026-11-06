@@ -47,6 +47,8 @@ export interface CreateInvoiceRequest {
   defaultTaxRate?: string;
   /** "all prices include GST", said once for the whole bill. */
   pricesIncludeTax?: boolean;
+  /** "5% discount" said on its own, for the whole bill. A line's own discount wins. */
+  defaultDiscountPercent?: string;
   /** Days until due (invoice) or valid till (quotation). */
   dueDays?: number;
   reference?: string;
@@ -77,7 +79,17 @@ const DUE_DAYS = /\b(?:due|valid(?:\s+for|\s+till)?|payable)\s+(?:in\s+)?(\d{1,3
 const REFERENCE =
   /\b(?:ref(?:erence)?|po|p\.o\.|purchase\s+order)(?:\s*(?:no\.?|number|#))?[\s:#-]+([A-Za-z0-9][A-Za-z0-9/-]{0,40})/i;
 const INCLUSIVE = /\b(?:incl(?:usive)?\.?|including|with)\s*(?:of\s+)?(?:gst|tax)\b|\b(?:gst|tax)\s+(?:inclusive|included|incl\.?)\b|\binclusive\b/i;
-const EXCLUSIVE = /\b(?:excl(?:usive)?\.?|excluding|plus|\+)\s*(?:of\s+)?(?:gst|tax)\b|\b(?:gst|tax)\s+extra\b/i;
+// "+" has no word boundary before it, so it sits outside the \b group.
+const EXCLUSIVE = /(?:\b(?:excl(?:usive)?\.?|excluding|plus)|\+)\s*(?:of\s+)?(?:gst|tax)\b|\b(?:gst|tax)\s+extra\b/i;
+/**
+ * A rate said together with which way it goes: "incl. 18% GST", "+ 5% GST".
+ * Read before TAX, which would otherwise take the rate and leave "incl" behind
+ * as part of the item's name. "With 18% GST" says nothing about which way.
+ */
+const RATE_INCLUSIVE =
+  /\b(?:incl(?:usive)?\.?|including|inclusive\s+of)\s*(?:of\s+)?(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:gst|tax|igst)\b/i;
+const RATE_EXCLUSIVE =
+  /(?:\b(?:excl(?:usive)?\.?|excluding|plus)|\+)\s*(?:of\s+)?(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:gst|tax|igst)\b/i;
 const DISCOUNT =
   /\b(\d{1,3}(?:\.\d{1,2})?)\s*%\s*(?:off|discount|disc\.?)|\b(?:discount|disc\.?)\s*(?:of\s*)?@?\s*(\d{1,3}(?:\.\d{1,2})?)\s*%?/i;
 const TAX =
@@ -91,7 +103,11 @@ const UNITS =
 /** "₹450", "Rs. 450", "@ 450", "at 450", "rate 450", "450/-", "450 each". */
 const PRICE = [
   /(?:(?:@|\bat\b|\brate\b|\bprice\b|\bfor\b)\s*:?\s*)?(?:₹|\brs\.?|\binr)\s*(\d+(?:\.\d{1,2})?)(?:\s*\/-)?(?:\s*(?:each|per\s+[a-z]+|\/\s*[a-z]+))?/i,
-  /(?:@|\bat\b|\brate\b|\bprice\b|\bpriced\s+at\b|\bcosts?\b|\bfor\b)\s*:?\s*(\d+(?:\.\d{1,2})?)(?:\s*\/-)?(?:\s*(?:each|per\s+[a-z]+|\/\s*[a-z]+))?/i,
+  // "for 3 months" is a quantity, not a price of 3.
+  new RegExp(
+    `(?:@|\\bat\\b|\\brate\\b|\\bprice\\b|\\bpriced\\s+at\\b|\\bcosts?\\b|\\bfor\\b(?!\\s*\\d+(?:\\.\\d+)?\\s*(?:${UNITS})\\b))\\s*:?\\s*(\\d+(?:\\.\\d{1,2})?)(?:\\s*\\/-)?(?:\\s*(?:each|per\\s+[a-z]+|\\/\\s*[a-z]+))?`,
+    "i"
+  ),
   /\b(\d+(?:\.\d{1,2})?)\s*\/-/,
   /\b(\d+(?:\.\d{1,2})?)\s*(?:each|per\s+[a-z]+|\/\s*(?:pc|piece|unit|kg|bag|box|hour|hr|day|month|nos?))\b/i,
 ] as const;
@@ -167,7 +183,16 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
     line.discountPercent = num(discount[1] ?? discount[2]);
     rest = cut(rest, discount);
   }
-  const tax = TAX.exec(rest);
+  for (const [pattern, includes] of [[RATE_INCLUSIVE, true], [RATE_EXCLUSIVE, false]] as const) {
+    const said = pattern.exec(rest);
+    if (said) {
+      line.taxRate = num(said[1]);
+      line.priceIncludesTax = includes;
+      rest = cut(rest, said);
+      break;
+    }
+  }
+  const tax = line.taxRate ? null : TAX.exec(rest);
   if (tax) {
     line.taxRate = num(tax[1] ?? tax[2]);
     rest = cut(rest, tax);
@@ -226,7 +251,7 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
   const name = tidy(
     rest
       .replace(/^\s*(?:of|for|item|product|service)\s+/i, " ")
-      .replace(/\s+(?:each|only|rs|rupees|per)\s*$/i, " ")
+      .replace(/\s+(?:each|only|rs|rupees|per|for)\s*$/i, " ")
   );
   if (!name || !/[a-z]/i.test(name)) return null;
   line.name = name;
@@ -248,16 +273,26 @@ function billWide(piece: string, request: CreateInvoiceRequest): boolean {
     request.reference = ref[1];
     return true;
   }
+  // "5% discount" on its own: for the whole bill, as a line's own would be cut
+  // from the line and leave nothing to name an item.
+  const discount = DISCOUNT.exec(text);
+  if (discount && tidy(cut(text, discount).replace(/\b(?:on|for|to|all|every|each|the|whole|bill|total|items?|lines?)\b/gi, " ")) === "") {
+    request.defaultDiscountPercent = num(discount[1] ?? discount[2]);
+    return true;
+  }
   let rest = text;
   let said = false;
   const tax = TAX.exec(rest);
   if (tax) {
     rest = cut(rest, tax);
     const leftover = tidy(rest.replace(/\b(?:on|for|to|all|every|each|the|items?|lines?|products?)\b/gi, " "));
-    if (leftover === "" || /^(?:applicable|extra|included|inclusive|exclusive)$/i.test(leftover)) {
+    if (
+      leftover === "" ||
+      /^(?:applicable|extra|included|inclusive|exclusive|incl\.?|including|inclusive of|excl\.?|excluding|plus|\+)$/i.test(leftover)
+    ) {
       request.defaultTaxRate = num(tax[1] ?? tax[2]);
-      if (/inclusive|included/i.test(leftover)) request.pricesIncludeTax = true;
-      if (/extra|exclusive/i.test(leftover)) request.pricesIncludeTax = false;
+      if (/^incl|included|including/i.test(leftover)) request.pricesIncludeTax = true;
+      if (/extra|^excl|excluding|plus|\+/i.test(leftover)) request.pricesIncludeTax = false;
       said = true;
       rest = "";
     }
@@ -311,6 +346,13 @@ const ITEM_SIGNAL = new RegExp(
   "i"
 );
 
+/** Words after a grouped number that start the next item, not finish a price. */
+const ITEM_AFTER =
+  /^\s+(?:x\s*)?(?!(?:each|per|only|for|to|rupees|rs|inr|incl|including|inclusive|plus|excl|excluding|exclusive|gst|tax|igst|with|discount|disc|off|and|due|valid|payable|hsn|sac|ref|po)\b)[a-z]/i;
+
+/** Not a customer: "this", "my last order". */
+const OWN_THING = /^(?:this|that|it|these|those|my|our)\b/i;
+
 /**
  * Turns a message into a request for an invoice or a quotation, or null when it
  * is not one. Null is common and safe: the message carries on to the other
@@ -335,8 +377,11 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
 
   // Thousands separators would split one price into two pieces. Only a whole
   // grouped number counts ("12,500", "1,00,000"); "450,10 bags" is two items
-  // with the space left out.
-  text = text.replace(/\b\d{1,3}(?:,\d{2,3})*,\d{3}\b/g, (n) => n.replace(/,/g, ""));
+  // with the space left out. So is "450,100 bricks": a grouped number followed
+  // by a word that starts an item, rather than one that finishes a price.
+  text = text.replace(/\b\d{1,3}(?:,\d{2,3})*,\d{3}\b/g, (n, at: number, whole: string) =>
+    ITEM_AFTER.test(whole.slice(at + n.length)) ? n : n.replace(/,/g, "")
+  );
 
   const request: CreateInvoiceRequest = { kind: "create-invoice", docType, customer: "", lines: [] };
 
@@ -361,8 +406,9 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   const { customer, rest } = splitCustomer(text.trim());
   request.customer = customer;
 
+  // "+" joins two items, except in "+ GST" / "+ 18% GST", which belongs to the line.
   const pieces = rest
-    .split(/\n|;|,|\s+\+\s+|\band\s+(?=\d)/i)
+    .split(/\n|;|,|\s+\+\s+(?!(?:\d{1,2}(?:\.\d{1,2})?\s*%\s*)?(?:gst|tax|igst)\b)|\band\s+(?=\d)/i)
     .map((piece) => piece.replace(/^[\s:]+/, "").replace(/^(?:\d+[.)]\s+|[-•*]\s*)/, "").trim())
     .filter(Boolean);
 
@@ -374,6 +420,9 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
 
   // "invoice for X" alone, or without a verb and without items, is not enough to act on.
   if (!request.customer && request.lines.length === 0) return null;
+  // "Send invoice for my last order", "send the bill for this": the paperwork
+  // of a shop order, which the order answer gives, not a bill to raise.
+  if (request.lines.length === 0 && OWN_THING.test(request.customer)) return null;
   if (!hadVerb && request.lines.length === 0) return null;
   // With no customer, the words after the noun have to read as an item — a
   // quantity, a price or a rate. "Invoice from shop order", "send invoice on

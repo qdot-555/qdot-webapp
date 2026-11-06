@@ -399,7 +399,7 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
 export function planLine(
   asked: InvoiceLineRequest,
   item: ItemRow | null,
-  request: Pick<CreateInvoiceRequest, "defaultTaxRate" | "pricesIncludeTax">
+  request: Pick<CreateInvoiceRequest, "defaultTaxRate" | "pricesIncludeTax" | "defaultDiscountPercent">
 ): PlannedLine | PlanProblem {
   let qty = asked.quantity;
   let price = asked.price;
@@ -427,7 +427,7 @@ export function planLine(
       problem: `${taxRate}% is not one of the GST rates this app offers (${TAX_RATE_VALUES.join("%, ")}%). Say one of those.`,
     };
   }
-  const discount = asked.discountPercent ?? "0";
+  const discount = asked.discountPercent ?? request.defaultDiscountPercent ?? "0";
   if (Number(discount) > 100) return { problem: `A discount cannot be more than 100% (${asked.name}).` };
 
   return {

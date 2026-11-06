@@ -30,8 +30,11 @@ export type BillingQuestion =
 
 type SummaryFocus = "sales" | "month" | "received" | "collect" | "overdue" | "tax" | "quotations" | "all";
 
-/** A document number as Billing makes them: INV/26-27/0004, CN/26-27/0002. */
-const DOC_NUMBER = /\b([A-Z][A-Z0-9]{0,4})\/(\d{2}-\d{2})\/(\d{1,6})([A-Z0-9/-]*)\b/i;
+/**
+ * A document number as Billing makes them: INV/26-27/0004, CN/26-27/0002. The
+ * prefix is up to 5 letters, digits and dashes, as settings allow: GT-IN, 2A.
+ */
+const DOC_NUMBER = /(?<![A-Z0-9-])([A-Z0-9][A-Z0-9-]{0,4})\/(\d{2}-\d{2})\/(\d{1,6})([A-Z0-9/-]*)\b/i;
 
 /** "How do I …" is a question for the help index. */
 const HOW_TO = /^(how(?! much| many)|where (?:do|can|is the)|why|can i|do i|should i)\b/i;
