@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Ban, FileCheck2, FileMinus, FilePlus, History, IndianRupee, RotateCcw, Send, ShieldCheck, Trash2, Wallet, XCircle } from "lucide-react";
+import { ArrowLeft, Ban, Copy, FileCheck2, FileMinus, FilePlus, History, IndianRupee, Pencil, RotateCcw, Send, ShieldCheck, Trash2, Wallet, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ import { PrintableDocument, type CopyKind } from "./PrintableDocument";
 import { PrintPortal, printAs } from "./DocumentPrint";
 import { CopyChooser, ShareButtons, editHrefFor } from "./DocumentPreviewDialog";
 import { RecordPaymentDialog } from "./RecordPaymentDialog";
+import { EditDateDialog } from "./EditDateDialog";
 import { StatusBadge } from "./StatusBadge";
 import { formatDate } from "./format";
 import {
@@ -33,6 +34,7 @@ import {
   useConvertQuotation,
   useDeletePayment,
   useDocumentAction,
+  useDuplicateDocument,
 } from "./hooks";
 
 export function DocumentView({ id, type }: { id: string; type: BillingDocType }) {
@@ -42,7 +44,9 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
   const action = useDocumentAction(id);
   const convert = useConvertQuotation(id);
   const deletePayment = useDeletePayment();
+  const duplicate = useDuplicateDocument();
   const [payOpen, setPayOpen] = useState(false);
+  const [dateOpen, setDateOpen] = useState(false);
   const [copies, setCopies] = useState<CopyKind[]>(["original"]);
   const params = useSearchParams();
 
@@ -115,12 +119,24 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
             <h2 className="text-2xl font-bold tracking-tight">{draft ? `Draft ${typeLabel}` : doc.number}</h2>
             <StatusBadge doc={doc} />
           </div>
-          <p className="text-sm text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
             <span className="font-medium text-foreground">{doc.customer.name}</span>
             {doc.customer.phone ? ` (${doc.customer.phone})` : ""}
-            {" · "}Issued {formatDate(doc.issueDate)}
-            {doc.dueDate ? ` · Due ${formatDate(doc.dueDate)}` : ""}
-          </p>
+            <span>·</span>
+            <span>Issued {formatDate(doc.issueDate)}</span>
+            {doc.dueDate ? <span>· Due {formatDate(doc.dueDate)}</span> : null}
+            {canEdit && doc.status !== "cancelled" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => setDateOpen(true)}
+                title="Edit date"
+              >
+                <Pencil className="mr-1 h-3 w-3" /> Edit date
+              </Button>
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {isInvoice && !draft && (
@@ -133,6 +149,31 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
           {isInvoice && canEdit && doc.status === "active" && due > 0 && (
             <Button onClick={() => setPayOpen(true)}>
               <IndianRupee className="mr-1.5 h-4 w-4" /> Record payment
+            </Button>
+          )}
+          {canEdit && (
+            <Button
+              variant="outline"
+              disabled={duplicate.isPending}
+              onClick={() =>
+                duplicate.mutate(doc.id, {
+                  onSuccess: (res) => {
+                    toast.success(
+                      res.number
+                        ? `${DOC_TYPE_LABEL[type]} duplicated as ${res.number}`
+                        : `${DOC_TYPE_LABEL[type]} duplicated`
+                    );
+                    router.push(`${base}/${res.id}`);
+                  },
+                })
+              }
+            >
+              {duplicate.isPending ? (
+                <LoadingSpinner size="sm" className="mr-1.5" />
+              ) : (
+                <Copy className="mr-1.5 h-4 w-4" />
+              )}
+              Duplicate
             </Button>
           )}
           <ShareButtons doc={doc} copies={copies} editHref={editHrefFor(doc, canEdit)} size="default" />
@@ -288,6 +329,12 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
           onOpenChange={setPayOpen}
         />
       )}
+
+      <EditDateDialog
+        doc={doc}
+        open={dateOpen}
+        onOpenChange={setDateOpen}
+      />
     </div>
   );
 }

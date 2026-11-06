@@ -1,6 +1,6 @@
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/data/store";
-import { userPreferences } from "@/db/schema";
+import { boards, memberships, userPreferences } from "@/db/schema";
 import {
   shouldDeliverBrowserPush,
   type NotificationPreferences,
@@ -27,7 +27,7 @@ export type CreateNotificationsResult =
   | { ok: true }
   | { ok: false; error: unknown };
 
-function withHref(row: NotificationCreateInput): NotificationCreateInput {
+function withHref(row: NotificationCreateInput, audience?: "board" | "collaborator"): NotificationCreateInput {
   const meta = { ...(row.meta ?? {}) };
   if (typeof meta.href !== "string" || !meta.href) {
     meta.href = resolveNotificationHref({
@@ -36,9 +36,51 @@ function withHref(row: NotificationCreateInput): NotificationCreateInput {
       entityId: row.entityId,
       meta,
       recipientKind: row.recipientKind,
+      audience,
     });
   }
   return { ...row, meta };
+}
+
+/**
+ * Stores each notification's link for its own recipient. A task on a board links members of the
+ * board's workspace (or organization) to the board itself, and everyone else — collaborators who
+ * reach the task through a delegation — straight to their projection of that board. A link the
+ * sender set is kept. Access is still decided when the link is opened.
+ */
+export async function prepareNotificationHrefs(rows: NotificationCreateInput[]): Promise<NotificationCreateInput[]> {
+  const needsAudience = (r: NotificationCreateInput) =>
+    r.recipientKind !== "customer" &&
+    !(typeof r.meta?.href === "string" && r.meta.href) &&
+    typeof r.meta?.boardId === "string" &&
+    r.meta.boardId.length > 0;
+  const boardIds = [...new Set(rows.filter(needsAudience).map((r) => r.meta!.boardId as string))];
+  if (boardIds.length === 0) return rows.map((r) => withHref(r));
+
+  const boardRows = await db
+    .select({ id: boards.id, workspaceId: boards.workspaceId, orgId: boards.orgId })
+    .from(boards)
+    .where(inArray(boards.id, boardIds));
+  const boardById = new Map(boardRows.map((b) => [b.id, b]));
+  const recipients = [...new Set(rows.filter(needsAudience).map((r) => r.recipientUserId))];
+  const memberRows = recipients.length
+    ? await db
+        .select({ userId: memberships.userId, orgId: memberships.orgId, workspaceId: memberships.workspaceId })
+        .from(memberships)
+        .where(and(inArray(memberships.userId, recipients), eq(memberships.status, "active")))
+    : [];
+
+  return rows.map((r) => {
+    if (!needsAudience(r)) return withHref(r);
+    const b = boardById.get(r.meta!.boardId as string);
+    // Unknown board: keep the board link (access is decided when the link is opened).
+    if (!b) return withHref(r);
+    const member =
+      memberRows.some(
+        (m) => m.userId === r.recipientUserId && ((b.workspaceId && m.workspaceId === b.workspaceId) || (b.orgId && m.orgId === b.orgId))
+      );
+    return withHref(r, member ? "board" : "collaborator");
+  });
 }
 
 async function loadBrowserPushPrefsByUser(
@@ -113,7 +155,7 @@ export async function createNotifications(
 ): Promise<CreateNotificationsResult | void> {
   if (rows.length === 0) return;
 
-  const prepared = rows.map(withHref);
+  const prepared = await prepareNotificationHrefs(rows);
   const client = getNotificationClient();
   if (!client) {
     const message =

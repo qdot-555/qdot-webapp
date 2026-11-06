@@ -28,7 +28,7 @@ interface MultiAssigneePickerProps {
   members: Member[];
   /** User IDs that are locked (collaborators) — shown as read-only chips, excluded from dropdown. */
   lockedUserIds?: string[];
-  lockedMembers?: { userId: string; displayName: string; avatarUrl: string | null }[];
+  lockedMembers?: { userId: string; displayName: string; avatarUrl: string | null; sourceOrgName?: string | null }[];
   /** User IDs that are assigned by upstream contractor and cannot be removed. */
   upstreamLockedUserIds?: string[];
   placeholder?: string;
@@ -73,6 +73,18 @@ export function MultiAssigneePicker({
   );
   const atCap = nonLockedValue.length >= TASK_ASSIGNEES.maxPerTask;
 
+  // Group locked partner assignees by source organization name
+  const lockedByOrg = useMemo(() => {
+    const map = new Map<string, Array<{ userId: string; displayName: string; avatarUrl: string | null }>>();
+    for (const m of lockedMembers) {
+      const orgName = m.sourceOrgName || "Partner";
+      const list = map.get(orgName) || [];
+      list.push(m);
+      map.set(orgName, list);
+    }
+    return Array.from(map.entries());
+  }, [lockedMembers]);
+
   const filteredMembers = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return pickableMembers;
@@ -81,7 +93,6 @@ export function MultiAssigneePicker({
 
   const toggle = (userId: string) => {
     if (upstreamLockedSet.has(userId)) {
-      // Cannot toggle off upstream locked assignees
       return;
     }
     if (selectedSet.has(userId)) {
@@ -105,65 +116,82 @@ export function MultiAssigneePicker({
         : `${nonLockedValue.length} assignees`;
 
   return (
-    <div className={cn("space-y-2", className)}>
+    <div className={cn("space-y-2.5", className)}>
       {showChips && (selectedMembers.length > 0 || lockedMembers.length > 0) ? (
-        <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto overscroll-contain pr-0.5">
-          {/* Regular assignee chips */}
-          {selectedMembers.map((member) => {
-            const isUpstreamLocked = upstreamLockedSet.has(member.userId);
-            return (
-              <Badge
-                key={member.userId}
-                variant="secondary"
-                className={cn(
-                  "gap-1 font-normal",
-                  isUpstreamLocked ? "pr-1.5" : "pr-1"
-                )}
-                title={
-                  isUpstreamLocked
-                    ? "Assigned by upstream contractor (locked)"
-                    : undefined
-                }
-              >
-                <Avatar className="h-4 w-4">
-                  <AvatarImage src={member.avatarUrl ?? undefined} />
-                  <AvatarFallback className="text-[8px]">
-                    {member.displayName.slice(0, 2).toUpperCase()}
-                  </AvatarFallback>
-                </Avatar>
-                <span className="max-w-[10rem] truncate">{member.displayName}</span>
-                {isUpstreamLocked ? (
-                  <Lock className="h-3 w-3 opacity-60 ml-0.5" />
-                ) : !disabled ? (
-                  <button
-                    type="button"
-                    className="rounded-sm p-0.5 hover:bg-muted"
-                    aria-label={`Remove ${member.displayName}`}
-                    onClick={() => remove(member.userId)}
+        <div className="space-y-2">
+          {/* Locked partner assignees grouped by organization */}
+          {lockedByOrg.map(([orgName, orgMembers]) => (
+            <div key={orgName} className="space-y-1">
+              <span className="text-[11px] font-medium text-muted-foreground flex items-center gap-1">
+                <Lock className="h-3 w-3 opacity-60" />
+                From {orgName}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {orgMembers.map((member) => (
+                  <Badge
+                    key={member.userId}
+                    variant="secondary"
+                    className="gap-1.5 pl-2 pr-2 font-normal bg-muted/60 border border-border/70 text-xs"
+                    title={`Assigned by ${orgName} (locked)`}
                   >
-                    <X className="h-3 w-3" />
-                  </button>
-                ) : null}
-              </Badge>
-            );
-          })}
-          {/* Collaborator chips (locked — managed from COLLABORATE section only) */}
-          {lockedMembers.map((member) => (
-            <Badge
-              key={member.userId}
-              variant="secondary"
-              className="gap-1 pr-1.5 font-normal"
-              title="Managed from the COLLABORATE section"
-            >
-              <Avatar className="h-4 w-4">
-                <AvatarImage src={member.avatarUrl ?? undefined} />
-                <AvatarFallback className="text-[8px] bg-muted text-muted-foreground">
-                  {(member.displayName || "C").slice(0, 2).toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-              <span className="max-w-[10rem] truncate">{member.displayName || "Collaborator"}</span>
-            </Badge>
+                    <Avatar className="h-4 w-4">
+                      <AvatarImage src={member.avatarUrl ?? undefined} />
+                      <AvatarFallback className="text-[8px] bg-muted text-muted-foreground">
+                        {member.displayName.slice(0, 2).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="max-w-[10rem] truncate">{member.displayName}</span>
+                    <Lock className="h-3 w-3 opacity-60 ml-0.5" />
+                  </Badge>
+                ))}
+              </div>
+            </div>
           ))}
+
+          {/* Own team assignees */}
+          {selectedMembers.length > 0 && (
+            <div className="space-y-1">
+              {lockedByOrg.length > 0 && (
+                <span className="text-[11px] font-medium text-muted-foreground">My Team</span>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                {selectedMembers.map((member) => {
+                  const isUpstreamLocked = upstreamLockedSet.has(member.userId);
+                  return (
+                    <Badge
+                      key={member.userId}
+                      variant="secondary"
+                      className={cn(
+                        "gap-1.5 pl-2 font-normal text-xs",
+                        isUpstreamLocked ? "pr-2 bg-muted/60" : "pr-1"
+                      )}
+                      title={isUpstreamLocked ? "Assigned by upstream (locked)" : undefined}
+                    >
+                      <Avatar className="h-4 w-4">
+                        <AvatarImage src={member.avatarUrl ?? undefined} />
+                        <AvatarFallback className="text-[8px]">
+                          {member.displayName.slice(0, 2).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                      <span className="max-w-[10rem] truncate">{member.displayName}</span>
+                      {isUpstreamLocked ? (
+                        <Lock className="h-3 w-3 opacity-60 ml-0.5" />
+                      ) : !disabled ? (
+                        <button
+                          type="button"
+                          className="rounded-sm p-0.5 hover:bg-muted"
+                          aria-label={`Remove ${member.displayName}`}
+                          onClick={() => remove(member.userId)}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      ) : null}
+                    </Badge>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       ) : null}
 

@@ -12,7 +12,7 @@ import {
 } from "@/lib/recurrence";
 import { loadCustomersForNotify, syncTaskCustomers } from "@/lib/tasks/customers";
 import {
-  loadAssigneeUserIdsForTask,
+  loadOwnerScopedAssigneeUserIds,
   syncTaskAssignees,
 } from "@/lib/tasks/assignees";
 
@@ -98,7 +98,8 @@ export async function GET(req: NextRequest) {
       await syncTaskCustomers(db, inserted.id, templateCustomerIds);
     }
 
-    const templateAssigneeIds = await loadAssigneeUserIdsForTask(db, template.id);
+    // Only the owner org's own assignees carry over; delegate teams belong to the template's delegations.
+    const templateAssigneeIds = await loadOwnerScopedAssigneeUserIds(db, template.id, template.orgId ?? null);
     if (templateAssigneeIds.length > 0) {
       await syncTaskAssignees(db, inserted.id, templateAssigneeIds);
     }

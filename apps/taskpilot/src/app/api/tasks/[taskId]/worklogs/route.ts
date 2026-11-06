@@ -3,6 +3,9 @@ import { z } from "zod";
 import { db } from "@/data/store";
 import { taskWorklogs } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
+import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { isDelegateContext } from "@/lib/tasks/collaboration-display";
+import { historyEntryInScope, loadAssignmentHistoryScope } from "@/lib/tasks/assignment-history-scope";
 import {
   assertCanWrite,
   getTaskAccessContext,
@@ -39,6 +42,14 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     }
 
     const [summary, worklogs] = await Promise.all([getTaskTimeSummary(taskId), listTaskWorklogs(taskId)]);
+    // A collaborator org does not receive another org's time: only entries its own people wrote,
+    // and no time summary (which totals the owner org's effort).
+    const relCtx = access.task.orgId ? await getTaskRelationshipContext(db, taskId, user.id) : null;
+    if (isDelegateContext(relCtx)) {
+      const scope = await loadAssignmentHistoryScope(db, { taskId, taskOrgId: access.task.orgId, userId: user.id });
+      const own = worklogs.filter((w) => scope && historyEntryInScope(scope, w.authorUserId));
+      return NextResponse.json({ ok: true, summary: null, worklogs: own });
+    }
     return NextResponse.json({ ok: true, summary, worklogs });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });

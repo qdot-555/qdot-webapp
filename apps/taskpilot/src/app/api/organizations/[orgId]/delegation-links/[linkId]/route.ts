@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/data/store";
-import { memberships, orgDelegationLinks } from "@/db/schema";
+import { memberships, organizations, orgDelegationLinks, profiles } from "@/db/schema";
 import { getServerUser } from "@/lib/auth";
 import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/roles";
+import { createNotifications } from "@/lib/notifications/create";
+import { approvePartnerLink, revokePartnerLink } from "@/lib/tasks/delegation-service";
+import { logAuditEvent } from "@/lib/audit/log";
 
 type RouteContext = {
   params: Promise<{ orgId: string; linkId: string }>;
@@ -69,6 +72,24 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
   const { status } = parsed.data;
 
+  const [callerProfile] = await db
+    .select({ displayName: profiles.displayName, email: profiles.email })
+    .from(profiles)
+    .where(eq(profiles.userId, user.id))
+    .limit(1);
+
+  const [sourceOrg] = await db
+    .select({ id: organizations.id, name: organizations.name })
+    .from(organizations)
+    .where(eq(organizations.id, link.sourceOrgId))
+    .limit(1);
+
+  const [targetOrg] = await db
+    .select({ id: organizations.id, name: organizations.name })
+    .from(organizations)
+    .where(eq(organizations.id, link.targetOrgId))
+    .limit(1);
+
   if (status === "approved") {
     // Only the TARGET organization can approve a delegation link (consent)
     if (orgId !== link.targetOrgId) {
@@ -78,27 +99,85 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       );
     }
 
-    const [updated] = await db
-      .update(orgDelegationLinks)
-      .set({
-        status: "approved",
-        approvedByUserId: user.id,
-        approvedAt: new Date(),
-      })
-      .where(eq(orgDelegationLinks.id, linkId))
-      .returning();
+    // Approving also accepts the task delegations sent together with this request.
+    const approval = await approvePartnerLink(db, { linkId, actorUserId: user.id });
+    if (!approval.ok) {
+      return NextResponse.json(
+        { ok: false, error: approval.code === "NOT_AUTHORIZED" ? "Not authorized" : "Link not found" },
+        { status: approval.code === "NOT_AUTHORIZED" ? 403 : 404 }
+      );
+    }
+    const updated = approval.link;
 
-    return NextResponse.json({ ok: true, link: updated });
+    // Notify requester in source organization
+    const sourceAdmins = await db
+      .select({ userId: memberships.userId })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.orgId, link.sourceOrgId),
+          inArray(memberships.role, ["owner", "admin"]),
+          eq(memberships.status, "active")
+        )
+      );
+
+    const recipients = new Set<string>();
+    if (link.requestedByUserId) {
+      recipients.add(link.requestedByUserId);
+    }
+    for (const adm of sourceAdmins) {
+      recipients.add(adm.userId);
+    }
+
+    const targetOrgName = targetOrg?.name || "Partner organization";
+    const approverName = callerProfile?.displayName || callerProfile?.email || "An administrator";
+
+    const notifications = Array.from(recipients).map((recipientUserId) => ({
+      recipientUserId,
+      type: "delegation_link",
+      title: `${targetOrgName} accepted your collaboration invitation`,
+      body: `${approverName} from ${targetOrgName} accepted the organization collaborator connection.`,
+      entityType: "delegation_link",
+      entityId: linkId,
+      recipientKind: "member" as const,
+      meta: {
+        linkId,
+        sourceOrgId: link.sourceOrgId,
+        targetOrgId: link.targetOrgId,
+        href: "/settings/team?tab=collaborators",
+      },
+    }));
+
+    try {
+      await createNotifications(notifications);
+    } catch (notifErr) {
+      console.warn("Could not create approval notification:", notifErr);
+    }
+
+    return NextResponse.json({ ok: true, link: updated, acceptedDelegationCount: approval.acceptedDelegationIds.length });
   } else {
-    // Revocation: allowed by owner/admin in either source or target organization (orgId)
-    const [updated] = await db
-      .update(orgDelegationLinks)
-      .set({
-        status: "revoked",
-      })
-      .where(eq(orgDelegationLinks.id, linkId))
-      .returning();
+    // Revocation (or rejecting a pending request): owner/admin of either organization.
+    // Atomically revokes the delegations between the two organizations and their subtrees.
+    const result = await revokePartnerLink(db, { linkId, actorUserId: user.id });
+    if (!result.ok) {
+      return NextResponse.json({ ok: false, error: "Link not found" }, { status: 404 });
+    }
+    const updated = result.link;
 
-    return NextResponse.json({ ok: true, link: updated });
+    await logAuditEvent({
+      orgId,
+      actorUserId: user.id,
+      action: "org_delegation_link.revoked",
+      entityType: "org_delegation_link",
+      entityId: linkId,
+      meta: {
+        sourceOrgId: link.sourceOrgId,
+        targetOrgId: link.targetOrgId,
+        revokedDelegationIds: result.revokedDelegationIds,
+        taskIds: result.taskIds,
+      },
+    });
+
+    return NextResponse.json({ ok: true, link: updated, revokedDelegationCount: result.revokedDelegationIds.length });
   }
 }

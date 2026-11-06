@@ -1,20 +1,7 @@
-import { and, eq, inArray, or } from "drizzle-orm";
-import { memberships, profiles, taskCollaborators, taskCollaboratorInvitations, invitations } from "@/db/schema";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { memberships, profiles, taskCollaborators, invitations, tasks, contractorRoster } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
-import { canUserViewTask } from "@/lib/tasks/visibility";
 import type { OrgMembershipRole } from "@/lib/auth/roles";
-
-/** Task-scoped invite: owner/admin, or a member/collaborator who can open and write on this task. */
-export async function canInviteToTask(
-  db: DbExecutor,
-  args: { taskId: string; userId: string; role: OrgMembershipRole }
-): Promise<boolean> {
-  const { taskId, userId, role } = args;
-  if (role === "owner" || role === "admin") return true;
-  if (role === "viewer") return false;
-  // member / collaborator: must be an assignee or collaborator on this task
-  return canUserViewTask(db, { taskId, userId, role });
-}
 
 export type TaskCollaboratorLite = {
   userId: string;
@@ -24,6 +11,7 @@ export type TaskCollaboratorLite = {
   phoneNumber?: string | null;
   notes?: string | null;
   isPending?: boolean;
+  invitedByUserId?: string | null;
 };
 
 export async function validateTaskCollaboratorIds(
@@ -38,6 +26,10 @@ export async function validateTaskCollaboratorIds(
   const pendingEmailIds = uniqueIds.filter(
     (id) => id.startsWith("pending-") || id.includes("@")
   );
+  if (pendingEmailIds.length > 0) {
+    return "Invite new collaborators by email first";
+  }
+
   const potentialUuidIds = uniqueIds.filter(
     (id) => !id.startsWith("pending-") && !id.includes("@")
   );
@@ -59,19 +51,14 @@ export async function validateTaskCollaboratorIds(
       .where(
         and(
           inArray(invitations.id, remainingIds),
+          orgId ? eq(invitations.orgId, orgId) : sql`1=1`,
           eq(invitations.status, "pending")
         )
       );
     const validInvIds = new Set(pendingInvRows.map((i) => i.id));
 
-    const pendingTaskInvRows = await db
-      .select({ id: taskCollaboratorInvitations.id, email: taskCollaboratorInvitations.email })
-      .from(taskCollaboratorInvitations)
-      .where(inArray(taskCollaboratorInvitations.id, remainingIds));
-    const validTaskInvIds = new Set(pendingTaskInvRows.map((i) => i.id));
-
     const stillMissing = remainingIds.filter(
-      (id) => !validInvIds.has(id) && !validTaskInvIds.has(id)
+      (id) => !validInvIds.has(id)
     );
 
     if (stillMissing.length > 0) {
@@ -85,13 +72,45 @@ export async function validateTaskCollaboratorIds(
       .from(memberships)
       .where(
         and(
+          eq(memberships.orgId, orgId),
           inArray(memberships.userId, Array.from(validProfileUserIds)),
           eq(memberships.status, "active")
         )
       );
     const validMemberUserIds = new Set(memberRows.map((m) => m.userId));
     if (validMemberUserIds.size !== validProfileUserIds.size) {
-      return "One or more collaborators are not members of this organization";
+      const missingUserIds = Array.from(validProfileUserIds).filter(
+        (uid) => !validMemberUserIds.has(uid)
+      );
+      if (missingUserIds.length > 0) {
+        const rosterRows = await db
+          .select({
+            collaboratorUserId: contractorRoster.collaboratorUserId,
+            contractorUserId: contractorRoster.contractorUserId,
+          })
+          .from(contractorRoster)
+          .where(inArray(contractorRoster.collaboratorUserId, missingUserIds));
+
+        for (const r of rosterRows) {
+          if (r.collaboratorUserId) {
+            await db
+              .insert(memberships)
+              .values({
+                orgId,
+                userId: r.collaboratorUserId,
+                role: "collaborator",
+                status: "active",
+                invitedByUserId: r.contractorUserId,
+              })
+              .onConflictDoNothing();
+            validMemberUserIds.add(r.collaboratorUserId);
+          }
+        }
+      }
+
+      if (validMemberUserIds.size !== validProfileUserIds.size) {
+        return "One or more collaborators are not members of this organization";
+      }
     }
   }
 
@@ -99,199 +118,24 @@ export async function validateTaskCollaboratorIds(
 }
 
 /**
- * Replace all collaborator links for a task (delete missing + insert new).
- */
-export async function syncTaskCollaborators(
-  db: DbExecutor,
-  taskId: string,
-  userIds: string[],
-  notes?: string | null,
-  actorUserId?: string
-): Promise<void> {
-  const uniqueIds = [...new Set(userIds.filter(Boolean))];
-
-  const emailIds = uniqueIds
-    .filter((id) => id.startsWith("pending-") || id.includes("@"))
-    .map((id) => id.replace(/^pending-/, "").toLowerCase());
-
-  const potentialUuidIds = uniqueIds.filter(
-    (id) => !id.startsWith("pending-") && !id.includes("@")
-  );
-
-  const profileRows = potentialUuidIds.length > 0
-    ? await db
-        .select({ userId: profiles.userId, email: profiles.email })
-        .from(profiles)
-        .where(inArray(profiles.userId, potentialUuidIds))
-    : [];
-  const activeProfileUserIds = new Set(profileRows.map((p) => p.userId));
-  const activeProfileEmailByUserId = new Map(profileRows.map((p) => [p.userId, p.email]));
-
-  const pendingUserInvs = potentialUuidIds.length > 0
-    ? await db
-        .select({ id: invitations.id, email: invitations.email, invitedByUserId: invitations.invitedByUserId, status: invitations.status })
-        .from(invitations)
-        .where(inArray(invitations.id, potentialUuidIds))
-    : [];
-
-  const pendingTaskInvs = potentialUuidIds.length > 0
-    ? await db
-        .select({ id: taskCollaboratorInvitations.id, email: taskCollaboratorInvitations.email, invitedByUserId: taskCollaboratorInvitations.invitedByUserId })
-        .from(taskCollaboratorInvitations)
-        .where(inArray(taskCollaboratorInvitations.id, potentialUuidIds))
-    : [];
-
-  const activeIdsToInsert = potentialUuidIds.filter((id) => activeProfileUserIds.has(id));
-
-  // 1. Sync active taskCollaborators
-  await db.delete(taskCollaborators).where(eq(taskCollaborators.taskId, taskId));
-  await db.delete(taskCollaboratorInvitations).where(eq(taskCollaboratorInvitations.taskId, taskId));
-
-  if (activeIdsToInsert.length > 0) {
-    await db.insert(taskCollaborators).values(
-      activeIdsToInsert.map((userId) => ({
-        taskId,
-        userId,
-        notes: notes ?? null,
-      }))
-    );
-  }
-
-  // 2. Sync pending taskCollaboratorInvitations
-  const pendingEmailsToInsert = new Set<string>(emailIds);
-  for (const inv of pendingUserInvs) {
-    if (inv.email) pendingEmailsToInsert.add(inv.email.toLowerCase());
-  }
-  for (const tinv of pendingTaskInvs) {
-    if (tinv.email) pendingEmailsToInsert.add(tinv.email.toLowerCase());
-  }
-
-  if (activeIdsToInsert.length > 0) {
-    const activeEmails = activeIdsToInsert
-      .map((uid) => activeProfileEmailByUserId.get(uid))
-      .filter(Boolean) as string[];
-    if (activeEmails.length > 0) {
-      const activePendingInvs = await db
-        .select({ email: invitations.email })
-        .from(invitations)
-        .where(
-          and(
-            inArray(invitations.email, activeEmails),
-            eq(invitations.status, "pending")
-          )
-        );
-      for (const pi of activePendingInvs) {
-        pendingEmailsToInsert.add(pi.email.toLowerCase());
-      }
-    }
-  }
-
-  for (const email of pendingEmailsToInsert) {
-    await db
-      .insert(taskCollaboratorInvitations)
-      .values({
-        taskId,
-        email,
-        invitedByUserId: actorUserId ?? null,
-      })
-      .onConflictDoNothing();
-  }
-}
-
-/**
- * Load collaborator links for many tasks, grouped by task id (sorted by display name).
- */
-export async function loadTaskCollaboratorsByTaskIds(
-  db: DbExecutor,
-  taskIds: string[]
-): Promise<Map<string, TaskCollaboratorLite[]>> {
-  const map = new Map<string, TaskCollaboratorLite[]>();
-  if (taskIds.length === 0) return map;
-
-  const rows = await db
-    .select({
-      taskId: taskCollaborators.taskId,
-      userId: taskCollaborators.userId,
-      notes: taskCollaborators.notes,
-      displayName: profiles.displayName,
-      avatarUrl: profiles.avatarUrl,
-      email: profiles.email,
-      phoneNumber: profiles.phoneNumber,
-    })
-    .from(taskCollaborators)
-    .leftJoin(profiles, eq(profiles.userId, taskCollaborators.userId))
-    .where(inArray(taskCollaborators.taskId, taskIds));
-
-  for (const row of rows) {
-    const list = map.get(row.taskId) ?? [];
-    list.push({
-      userId: row.userId,
-      displayName: row.displayName,
-      avatarUrl: row.avatarUrl,
-      email: row.email,
-      phoneNumber: row.phoneNumber,
-      notes: row.notes,
-      isPending: false,
-    });
-    map.set(row.taskId, list);
-  }
-
-  // Also include pending task collaborator invitations (invited by email, pending acceptance)
-  const pendingRows = await db
-    .select({
-      taskId: taskCollaboratorInvitations.taskId,
-      email: taskCollaboratorInvitations.email,
-      userId: profiles.userId,
-      displayName: profiles.displayName,
-      avatarUrl: profiles.avatarUrl,
-      phoneNumber: profiles.phoneNumber,
-    })
-    .from(taskCollaboratorInvitations)
-    .leftJoin(profiles, eq(profiles.email, taskCollaboratorInvitations.email))
-    .where(inArray(taskCollaboratorInvitations.taskId, taskIds));
-
-  for (const row of pendingRows) {
-    const list = map.get(row.taskId) ?? [];
-    if (!list.some((c) => c.email?.toLowerCase() === row.email.toLowerCase())) {
-      list.push({
-        userId: row.userId || `pending-${row.email}`,
-        displayName: row.displayName || row.email.split("@")[0],
-        avatarUrl: row.avatarUrl ?? null,
-        email: row.email,
-        phoneNumber: row.phoneNumber ?? null,
-        notes: null,
-        isPending: true,
-      });
-      map.set(row.taskId, list);
-    }
-  }
-
-  for (const [, list] of map) {
-    list.sort((a, b) =>
-      (a.displayName ?? a.userId).localeCompare(b.displayName ?? b.userId)
-    );
-  }
-
-  return map;
-}
-
-/**
- * Load raw collaborator user ids for a single task (no profile join).
- */
-export async function loadCollaboratorUserIdsForTask(
-  db: DbExecutor,
-  taskId: string
-): Promise<string[]> {
-  const rows = await db
-    .select({ userId: taskCollaborators.userId })
-    .from(taskCollaborators)
-    .where(eq(taskCollaborators.taskId, taskId));
-  return rows.map((r) => r.userId);
-}
-
-/**
  * Computes the unified list of collaborator user IDs to persist on a task when a user updates collaborators,
  * ensuring multi-tier hierarchies are strictly preserved.
+ */
+function isDescendantOf(targetId: string, ancestorId: string, inviterMap: Map<string, string>): boolean {
+  let curr = inviterMap.get(targetId);
+  const seen = new Set<string>();
+  while (curr && !seen.has(curr)) {
+    if (curr === ancestorId) return true;
+    seen.add(curr);
+    curr = inviterMap.get(curr);
+  }
+  return false;
+}
+
+/**
+ * @deprecated (Phase 5 Legacy Migration)
+ * Computes merged collaborator user IDs for legacy individual-user hierarchy.
+ * SUPERSEDED by canonical `task_delegations` architecture.
  */
 export function computeMergedCollaboratorUserIds(params: {
   callerUserId: string;
@@ -307,40 +151,42 @@ export function computeMergedCollaboratorUserIds(params: {
     newCollaboratorUserIds,
     existingCollaboratorUserIds,
     inviterMap,
-    regularOrgMemberIds,
   } = params;
 
-  if (isCallerCollaborator) {
-    // Caller is a Collaborator (Tier 2/3):
-    // Preserves upstream collaborators (including caller themselves) and any collaborators not invited by caller.
-    const preservedCollabs = existingCollaboratorUserIds.filter((uid) => {
-      if (uid === callerUserId) return true;
-      const inviter = inviterMap.get(uid);
-      return inviter !== callerUserId;
-    });
+  // 1. Any collaborator who is NOT a descendant of callerUserId is preserved (e.g. upstream collaborators & caller)
+  const keptNonDescendants = existingCollaboratorUserIds.filter((uid) => {
+    if (uid === callerUserId) return true;
+    return !isDescendantOf(uid, callerUserId, inviterMap);
+  });
 
-    if (
-      existingCollaboratorUserIds.includes(callerUserId) &&
-      !preservedCollabs.includes(callerUserId)
-    ) {
-      preservedCollabs.push(callerUserId);
-    }
-
-    return [...new Set([...preservedCollabs, ...newCollaboratorUserIds])];
-  } else {
-    // Caller is an Org Member / Owner (Tier 1):
-    // Preserves downstream sub-collaborators whose inviter is still among the direct collaborators.
-    const directCollabUserIds = new Set(newCollaboratorUserIds);
-    const preservedSubCollabs = existingCollaboratorUserIds.filter((uid) => {
-      const inviter = inviterMap.get(uid);
-      if (inviter && !regularOrgMemberIds.has(inviter)) {
-        return directCollabUserIds.has(inviter);
-      }
-      return false;
-    });
-
-    return [...new Set([...newCollaboratorUserIds, ...preservedSubCollabs])];
+  if (
+    isCallerCollaborator &&
+    existingCollaboratorUserIds.includes(callerUserId) &&
+    !keptNonDescendants.includes(callerUserId)
+  ) {
+    keptNonDescendants.push(callerUserId);
   }
+
+  // 2. Direct choices made by caller
+  const directChoices = new Set(newCollaboratorUserIds);
+
+  // 3. For any descendant of callerUserId, preserve them only if their parent is kept
+  const keptDescendants = new Set<string>(directChoices);
+  let newlyKept = true;
+  while (newlyKept) {
+    newlyKept = false;
+    for (const uid of existingCollaboratorUserIds) {
+      if (!keptDescendants.has(uid) && isDescendantOf(uid, callerUserId, inviterMap)) {
+        const parent = inviterMap.get(uid);
+        if (parent && keptDescendants.has(parent)) {
+          keptDescendants.add(uid);
+          newlyKept = true;
+        }
+      }
+    }
+  }
+
+  return [...new Set([...keptNonDescendants, ...keptDescendants])];
 }
 
 /**
@@ -371,7 +217,7 @@ export function filterVisibleCollaboratorsForTier(params: {
     // Sub-collaborators (invited by other collaborators) are hidden.
     return collaborators.filter((c) => {
       if (c.userId === currentUserId) return false;
-      const inviter = inviterMap.get(c.userId);
+      const inviter = c.invitedByUserId ?? inviterMap.get(c.userId);
       if (inviter && !regularOrgMemberIds.has(inviter)) {
         return false;
       }
@@ -382,7 +228,7 @@ export function filterVisibleCollaboratorsForTier(params: {
     // Sees only collaborators they invited (excluding themselves and their delegator).
     return collaborators.filter((c) => {
       if (c.userId === currentUserId || c.userId === delegatorUserId) return false;
-      const inviter = inviterMap.get(c.userId);
+      const inviter = c.invitedByUserId ?? inviterMap.get(c.userId);
       return inviter === currentUserId;
     });
   } else {
@@ -390,7 +236,7 @@ export function filterVisibleCollaboratorsForTier(params: {
     // Sees collaborators invited by them.
     return collaborators.filter((c) => {
       if (c.userId === currentUserId) return false;
-      const inviter = inviterMap.get(c.userId);
+      const inviter = c.invitedByUserId ?? inviterMap.get(c.userId);
       return inviter === currentUserId;
     });
   }

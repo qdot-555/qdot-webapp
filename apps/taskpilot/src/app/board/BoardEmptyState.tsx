@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 
-export default function BoardEmptyState() {
+export default function BoardEmptyState({ isCollaborator = false }: { isCollaborator?: boolean } = {}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("My Board");
@@ -58,16 +58,22 @@ export default function BoardEmptyState() {
             />
           </svg>
         </div>
-        <h2 className="text-xl font-semibold tracking-tight">No boards yet</h2>
+        <h2 className="text-xl font-semibold tracking-tight">
+          {isCollaborator ? "No boards in this workspace yet" : "No boards yet"}
+        </h2>
         <p className="text-sm text-muted-foreground">
-          Create your first board to start organizing tasks with columns like To Do, In Progress, and Done.
+          {isCollaborator
+            ? "When an administrator creates a board and assigns tasks to you, they will appear here."
+            : "Create your first board to start organizing tasks with columns like To Do, In Progress, and Done."}
         </p>
-        <Button onClick={() => setOpen(true)} className="mt-2">
-          <svg className="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-          </svg>
-          Create Board
-        </Button>
+        {!isCollaborator ? (
+          <Button onClick={() => setOpen(true)} className="mt-2">
+            <svg className="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            Create Board
+          </Button>
+        ) : null}
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>

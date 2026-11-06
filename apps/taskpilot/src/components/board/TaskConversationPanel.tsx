@@ -312,12 +312,13 @@ export function TaskConversationPanel({
     onCountRef.current?.(count);
   }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetch(API.TASK_CONVERSATION_MESSAGES(taskId));
+      const res = await fetch(API.TASK_CONVERSATION_MESSAGES(taskId), { signal });
       const data = await res.json();
+      if (signal?.aborted) return;
       if (!res.ok || !data.ok) {
         setMessages([]);
         setLoadError(data.error ?? "Could not load conversation");
@@ -331,11 +332,13 @@ export function TaskConversationPanel({
       setHasMoreBefore(Boolean(data.hasMoreBefore));
       setNextBefore(data.nextBefore ?? null);
       reportCount(list.length);
-    } catch {
+    } catch (e) {
+      // The panel closed (or switched task) before the answer came: nothing to show.
+      if ((e as Error)?.name === "AbortError" || signal?.aborted) return;
       setMessages([]);
       setLoadError("Failed to load conversation");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [taskId, reportCount]);
 
@@ -345,8 +348,10 @@ export function TaskConversationPanel({
   }, [taskId]);
 
   useEffect(() => {
+    const request = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- REST fetch per task; load() flags loading before the request
-    void load();
+    void load(request.signal);
+    return () => request.abort();
   }, [load]);
 
   useEffect(() => {
@@ -370,7 +375,13 @@ export function TaskConversationPanel({
   }, [focusMessageId, messages]);
 
   const groups = useMemo(() => groupByDay(messages), [messages]);
-  const mentionSearch = useMemo(() => createTaskMentionSearch(taskId), [taskId]);
+  // Suggestions follow the audience: only people who will read the message are offered.
+  const mentionSearch = useMemo(() => createTaskMentionSearch(taskId, 6, selectedAudience), [taskId, selectedAudience]);
+  const editingAudience = messages.find((x) => x.id === editingId)?.targetAudience ?? "all";
+  const editMentionSearch = useMemo(
+    () => createTaskMentionSearch(taskId, 6, editingAudience),
+    [taskId, editingAudience]
+  );
 
   const loadOlder = async () => {
     if (!nextBefore || loadingOlder) return;
@@ -649,7 +660,7 @@ export function TaskConversationPanel({
                               <MessageBody
                                 value={editBody}
                                 onChange={setEditBody}
-                                search={mentionSearch}
+                                search={editMentionSearch}
                                 onSubmit={() => void saveEdit(m.id)}
                               />
                               <div className="flex gap-2">

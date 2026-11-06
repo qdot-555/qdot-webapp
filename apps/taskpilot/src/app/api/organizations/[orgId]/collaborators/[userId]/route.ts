@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { memberships, profiles, tasks, taskCollaborators, taskAssignees, taskCollaboratorInvitations, invitations, organizations } from "@/db/schema";
-import { eq, and, or, inArray } from "drizzle-orm";
+import { memberships, profiles, tasks, taskAssignees, invitations, organizations, contractorRoster } from "@/db/schema";
+import { eq, and, or, inArray, isNotNull, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { canManageCollaborators } from "@/lib/auth/roles";
-import { syncCrossOrgTaskDelegation } from "@/lib/tasks/cross-org-delegation";
 import { createNotifications } from "@/lib/notifications/create";
 import { z } from "zod";
 
@@ -55,13 +54,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     );
   }
 
-  // Verify the target user is a collaborator in this org or invited by the caller
+  // Verify the target user is a collaborator in this org
   const targetMembership = await db
     .select({ id: memberships.id })
     .from(memberships)
     .where(
       and(
-        or(eq(memberships.orgId, orgId), eq(memberships.invitedByUserId, user.id)),
+        eq(memberships.orgId, orgId),
         eq(memberships.userId, userId),
         eq(memberships.role, "collaborator"),
         eq(memberships.status, "active")
@@ -70,7 +69,25 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     .limit(1);
 
   if (!targetMembership[0]) {
-    return NextResponse.json({ ok: false, error: "Collaborator not found" }, { status: 404 });
+    // Check if target is in caller's contractor roster
+    const [rosterEntry] = await db
+      .select({ id: contractorRoster.id })
+      .from(contractorRoster)
+      .where(
+        and(
+          eq(contractorRoster.contractorUserId, user.id),
+          or(
+            eq(contractorRoster.collaboratorUserId, userId),
+            eq(contractorRoster.id, userId),
+            eq(contractorRoster.email, userId)
+          )
+        )
+      )
+      .limit(1);
+
+    if (!rosterEntry) {
+      return NextResponse.json({ ok: false, error: "Collaborator not found" }, { status: 404 });
+    }
   }
 
   const body = await req.json();
@@ -87,11 +104,24 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   if (displayName !== undefined) updateFields.displayName = displayName;
   if (phoneNumber !== undefined) updateFields.phoneNumber = phoneNumber ?? null;
 
-  if (Object.keys(updateFields).length === 0) {
-    return NextResponse.json({ ok: true, message: "Nothing to update" });
+  if (displayName) {
+    await db
+      .update(contractorRoster)
+      .set({ displayName, updatedAt: new Date() })
+      .where(
+        and(
+          eq(contractorRoster.contractorUserId, user.id),
+          or(
+            eq(contractorRoster.collaboratorUserId, userId),
+            eq(contractorRoster.id, userId)
+          )
+        )
+      );
   }
 
-  await db.update(profiles).set(updateFields).where(eq(profiles.userId, userId));
+  if (Object.keys(updateFields).length > 0) {
+    await db.update(profiles).set(updateFields).where(eq(profiles.userId, userId));
+  }
 
   return NextResponse.json({ ok: true });
 }
@@ -129,181 +159,395 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Organization not found or access denied" }, { status: 404 });
     }
 
-    // Find the target collaborator membership in this organization (orgId)
-    const targetMembershipsInOrg = await db
-      .select({ id: memberships.id, invitedByUserId: memberships.invitedByUserId, orgId: memberships.orgId })
+    // Find candidate memberships for the target collaborator
+    const candidateMemberships = await db
+      .select({
+        id: memberships.id,
+        userId: memberships.userId,
+        orgId: memberships.orgId,
+        invitedByUserId: memberships.invitedByUserId,
+      })
       .from(memberships)
       .where(
         and(
-          eq(memberships.orgId, orgId),
+          or(
+            eq(memberships.orgId, orgId),
+            eq(memberships.invitedByUserId, user.id)
+          ),
           eq(memberships.userId, userId),
-          eq(memberships.role, "collaborator")
+          eq(memberships.role, "collaborator"),
+          eq(memberships.status, "active")
         )
       );
 
-    // Also check if caller invited this user directly
-    const callerInvitedMemberships = await db
-      .select({ id: memberships.id, invitedByUserId: memberships.invitedByUserId, orgId: memberships.orgId })
-      .from(memberships)
-      .where(
-        and(
-          eq(memberships.userId, userId),
-          eq(memberships.invitedByUserId, user.id),
-          eq(memberships.role, "collaborator")
-        )
-      );
+    // Support deleting pending invitation or roster entry if no active membership exists
+    let pendingInviteTarget: { id: string; orgId: string; email: string; invitedByUserId: string | null } | null = null;
+    let rosterTarget: { id: string; email: string; collaboratorUserId: string | null } | null = null;
+    let targetMemberships: typeof candidateMemberships = [];
 
-    const isSelf = userId === user.id;
-    const isInviter = callerInvitedMemberships.length > 0;
-    const isAdmin = ["owner", "admin"].includes(callerMembership[0].role);
-
-    if (!isSelf && !isInviter && !isAdmin) {
-      return NextResponse.json(
-        { ok: false, error: "You do not have permission to remove this collaborator" },
-        { status: 403 }
-      );
-    }
-
-    // Identify sub-collaborators ONLY WITHIN THIS ORG (orgId)
-    const subCollabsInOrg = await db
-      .select({ userId: memberships.userId, id: memberships.id })
-      .from(memberships)
-      .where(
-        and(
-          eq(memberships.orgId, orgId),
-          eq(memberships.invitedByUserId, userId),
-          eq(memberships.role, "collaborator")
-        )
-      );
-
-    const userIdsToRemoveFromOrg = [userId, ...subCollabsInOrg.map((s) => s.userId)];
-    
-    // Only delete memberships belonging to THIS orgId, plus caller's invited memberships where caller is the inviter
-    const membershipIdsToDelete = new Set<string>();
-    for (const m of targetMembershipsInOrg) {
-      membershipIdsToDelete.add(m.id);
-    }
-    for (const m of subCollabsInOrg) {
-      membershipIdsToDelete.add(m.id);
-    }
-    if (isInviter) {
-      for (const m of callerInvitedMemberships) {
-        membershipIdsToDelete.add(m.id);
-      }
-    }
-
-    // Find affected tasks strictly within THIS org (orgId)
-    const orgTasks = await db
-      .select({ taskId: taskCollaborators.taskId, orgId: tasks.orgId })
-      .from(taskCollaborators)
-      .innerJoin(tasks, eq(tasks.id, taskCollaborators.taskId))
-      .where(
-        and(
-          eq(tasks.orgId, orgId),
-          inArray(taskCollaborators.userId, userIdsToRemoveFromOrg)
-        )
-      );
-
-    const orgTaskIds = Array.from(new Set(orgTasks.map((t) => t.taskId)));
-
-    // Also get affected tasks where target user was task assignee in orgId
-    const orgAssigneeTasks = await db
-      .select({ taskId: taskAssignees.taskId })
-      .from(taskAssignees)
-      .innerJoin(tasks, eq(tasks.id, taskAssignees.taskId))
-      .where(
-        and(
-          eq(tasks.orgId, orgId),
-          inArray(taskAssignees.userId, userIdsToRemoveFromOrg)
-        )
-      );
-    for (const t of orgAssigneeTasks) {
-      if (!orgTaskIds.includes(t.taskId)) {
-        orgTaskIds.push(t.taskId);
-      }
-    }
-
-    // Get emails of users being removed
-    const userProfiles = userIdsToRemoveFromOrg.length > 0
-      ? await db
-          .select({ email: profiles.email })
-          .from(profiles)
-          .where(inArray(profiles.userId, userIdsToRemoveFromOrg))
-      : [];
-    const emailsToRemove = userProfiles.map((p) => p.email.toLowerCase()).filter(Boolean);
-
-    await db.transaction(async (tx) => {
-      // 1. Remove from task assignments strictly within this org's tasks
-      if (orgTaskIds.length > 0) {
-        await tx.delete(taskCollaborators).where(
+    if (candidateMemberships.length === 0) {
+      const [inv] = await db
+        .select({
+          id: invitations.id,
+          orgId: invitations.orgId,
+          email: invitations.email,
+          invitedByUserId: invitations.invitedByUserId,
+        })
+        .from(invitations)
+        .where(
           and(
-            inArray(taskCollaborators.taskId, orgTaskIds),
-            inArray(taskCollaborators.userId, userIdsToRemoveFromOrg)
+            or(
+              eq(invitations.orgId, orgId),
+              eq(invitations.invitedByUserId, user.id)
+            ),
+            or(
+              eq(invitations.id, userId),
+              eq(invitations.email, userId)
+            ),
+            eq(invitations.status, "pending")
           )
+        )
+        .limit(1);
+
+      if (inv) {
+        const isInviterPending = inv.invitedByUserId === user.id;
+        const isOrgOwnerPending = callerMembership[0].role === "owner";
+        const isAdminPending = ["owner", "admin"].includes(callerMembership[0].role);
+
+        if (!isInviterPending && !isAdminPending && !isOrgOwnerPending) {
+          return NextResponse.json(
+            { ok: false, error: "You do not have permission to remove this collaborator" },
+            { status: 403 }
+          );
+        }
+        pendingInviteTarget = inv;
+      } else {
+        // Also support deleting directly from caller's personal contractor roster
+        const [roster] = await db
+          .select({
+            id: contractorRoster.id,
+            email: contractorRoster.email,
+            collaboratorUserId: contractorRoster.collaboratorUserId,
+          })
+          .from(contractorRoster)
+          .where(
+            and(
+              eq(contractorRoster.contractorUserId, user.id),
+              or(
+                eq(contractorRoster.collaboratorUserId, userId),
+                eq(contractorRoster.id, userId),
+                eq(contractorRoster.email, userId)
+              )
+            )
+          )
+          .limit(1);
+
+        if (!roster) {
+          return NextResponse.json({ ok: false, error: "Collaborator not found" }, { status: 404 });
+        }
+        rosterTarget = roster;
+      }
+    } else {
+      const isSelf = userId === user.id;
+      const isInviter = candidateMemberships.some((m) => m.invitedByUserId === user.id);
+      const isOrgOwner = callerMembership[0].role === "owner";
+      const isAdmin = ["owner", "admin"].includes(callerMembership[0].role);
+
+      if (!isSelf && !isInviter && !isAdmin) {
+        return NextResponse.json(
+          { ok: false, error: "You do not have permission to remove this collaborator" },
+          { status: 403 }
         );
-        await tx.delete(taskAssignees).where(
+      }
+
+      if (isInviter || isOrgOwner) {
+        targetMemberships = candidateMemberships;
+      } else {
+        targetMemberships = candidateMemberships.filter((m) => m.orgId === orgId);
+      }
+    }
+
+    const affectedOrgIds = Array.from(
+      new Set(
+        pendingInviteTarget
+          ? [pendingInviteTarget.orgId]
+          : rosterTarget
+          ? [orgId]
+          : targetMemberships.map((m) => m.orgId)
+      )
+    );
+
+    const userIdsToRemoveSet = new Set<string>(
+      pendingInviteTarget
+        ? []
+        : rosterTarget
+        ? (rosterTarget.collaboratorUserId ? [rosterTarget.collaboratorUserId] : [])
+        : targetMemberships.map((m) => m.userId)
+    );
+    const emailsToRemoveSet = new Set<string>(
+      pendingInviteTarget
+        ? [pendingInviteTarget.email.toLowerCase()]
+        : rosterTarget
+        ? (rosterTarget.email ? [rosterTarget.email.toLowerCase()] : [])
+        : []
+    );
+    const membershipIdsToDeleteSet = new Set<string>(
+      targetMemberships.map((m) => m.id)
+    );
+
+    if (userIdsToRemoveSet.size > 0) {
+      const targetProfiles = await db
+        .select({ email: profiles.email })
+        .from(profiles)
+        .where(inArray(profiles.userId, Array.from(userIdsToRemoveSet)));
+      for (const p of targetProfiles) {
+        if (p.email) emailsToRemoveSet.add(p.email.toLowerCase());
+      }
+    }
+
+    // Recursively discover all downstream sub-collaborators within affectedOrgIds
+    let newlyDiscovered = true;
+    while (newlyDiscovered) {
+      newlyDiscovered = false;
+      const currentUids = Array.from(userIdsToRemoveSet);
+
+      if (currentUids.length > 0) {
+        // 1. Direct sub-collaborator memberships in affectedOrgIds
+        const childMemberships = await db
+          .select({
+            id: memberships.id,
+            userId: memberships.userId,
+          })
+          .from(memberships)
+          .where(
+            and(
+              inArray(memberships.orgId, affectedOrgIds),
+              inArray(memberships.invitedByUserId, currentUids),
+              eq(memberships.role, "collaborator")
+            )
+          );
+
+        for (const cm of childMemberships) {
+          if (!userIdsToRemoveSet.has(cm.userId)) {
+            userIdsToRemoveSet.add(cm.userId);
+            newlyDiscovered = true;
+          }
+          membershipIdsToDeleteSet.add(cm.id);
+        }
+
+        // 2. Contractor roster sub-collaborators of currentUids
+        const rosterRows = await db
+          .select({
+            collaboratorUserId: contractorRoster.collaboratorUserId,
+            email: contractorRoster.email,
+          })
+          .from(contractorRoster)
+          .where(inArray(contractorRoster.contractorUserId, currentUids));
+
+        for (const rr of rosterRows) {
+          if (rr.email && !emailsToRemoveSet.has(rr.email.toLowerCase())) {
+            emailsToRemoveSet.add(rr.email.toLowerCase());
+            newlyDiscovered = true;
+          }
+          if (rr.collaboratorUserId && !userIdsToRemoveSet.has(rr.collaboratorUserId)) {
+            const rosterMemberships = await db
+              .select({ id: memberships.id })
+              .from(memberships)
+              .where(
+                and(
+                  inArray(memberships.orgId, affectedOrgIds),
+                  eq(memberships.userId, rr.collaboratorUserId),
+                  eq(memberships.role, "collaborator")
+                )
+              );
+            if (rosterMemberships.length > 0) {
+              userIdsToRemoveSet.add(rr.collaboratorUserId);
+              for (const rm of rosterMemberships) {
+                membershipIdsToDeleteSet.add(rm.id);
+              }
+              newlyDiscovered = true;
+            }
+          }
+        }
+
+        // 3. Pending/accepted invitations in affectedOrgIds invited by currentUids
+        const inviteRows = await db
+          .select({
+            acceptedByUserId: invitations.acceptedByUserId,
+            email: invitations.email,
+          })
+          .from(invitations)
+          .where(
+            and(
+              inArray(invitations.orgId, affectedOrgIds),
+              inArray(invitations.invitedByUserId, currentUids)
+            )
+          );
+
+        for (const ir of inviteRows) {
+          if (ir.email && !emailsToRemoveSet.has(ir.email.toLowerCase())) {
+            emailsToRemoveSet.add(ir.email.toLowerCase());
+            newlyDiscovered = true;
+          }
+          if (ir.acceptedByUserId && !userIdsToRemoveSet.has(ir.acceptedByUserId)) {
+            userIdsToRemoveSet.add(ir.acceptedByUserId);
+            const acceptedMemberships = await db
+              .select({ id: memberships.id })
+              .from(memberships)
+              .where(
+                and(
+                  inArray(memberships.orgId, affectedOrgIds),
+                  eq(memberships.userId, ir.acceptedByUserId),
+                  eq(memberships.role, "collaborator")
+                )
+              );
+            for (const am of acceptedMemberships) {
+              membershipIdsToDeleteSet.add(am.id);
+            }
+            newlyDiscovered = true;
+          }
+        }
+      }
+
+      // 4. Also check invitations matching any newly discovered emails in affectedOrgIds
+      if (emailsToRemoveSet.size > 0) {
+        const emailInviteRows = await db
+          .select({
+            acceptedByUserId: invitations.acceptedByUserId,
+          })
+          .from(invitations)
+          .where(
+            and(
+              inArray(invitations.orgId, affectedOrgIds),
+              inArray(invitations.email, Array.from(emailsToRemoveSet)),
+              isNotNull(invitations.acceptedByUserId)
+            )
+          );
+
+        for (const eir of emailInviteRows) {
+          if (eir.acceptedByUserId && !userIdsToRemoveSet.has(eir.acceptedByUserId)) {
+            userIdsToRemoveSet.add(eir.acceptedByUserId);
+            const acceptedMems = await db
+              .select({ id: memberships.id })
+              .from(memberships)
+              .where(
+                and(
+                  inArray(memberships.orgId, affectedOrgIds),
+                  eq(memberships.userId, eir.acceptedByUserId),
+                  eq(memberships.role, "collaborator")
+                )
+              );
+            for (const am of acceptedMems) {
+              membershipIdsToDeleteSet.add(am.id);
+            }
+            newlyDiscovered = true;
+          }
+        }
+      }
+    }
+
+    const userIdsToRemoveFromOrg = Array.from(userIdsToRemoveSet);
+    const emailsToRemove = Array.from(emailsToRemoveSet);
+    const membershipIdsToDelete = Array.from(membershipIdsToDeleteSet);
+
+    // Find affected tasks strictly within affectedOrgIds
+    let orgTaskIds: string[] = [];
+    if (userIdsToRemoveFromOrg.length > 0) {
+      const orgAssigneeTasks = await db
+        .select({ taskId: taskAssignees.taskId })
+        .from(taskAssignees)
+        .innerJoin(tasks, eq(tasks.id, taskAssignees.taskId))
+        .where(
           and(
-            inArray(taskAssignees.taskId, orgTaskIds),
+            inArray(tasks.orgId, affectedOrgIds),
             inArray(taskAssignees.userId, userIdsToRemoveFromOrg)
           )
         );
-        if (emailsToRemove.length > 0) {
-          await tx.delete(taskCollaboratorInvitations).where(
-            and(
-              inArray(taskCollaboratorInvitations.taskId, orgTaskIds),
-              or(
-                inArray(taskCollaboratorInvitations.invitedByUserId, userIdsToRemoveFromOrg),
-                inArray(taskCollaboratorInvitations.email, emailsToRemove)
-              )
-            )
-          );
-        }
-      }
 
-      // If inviter is deleting, also clear their invitations for this collaborator
-      if (isInviter) {
-        const inviteConditions = [eq(invitations.acceptedByUserId, userId)];
-        if (emailsToRemove.length > 0) {
-          inviteConditions.push(inArray(invitations.email, emailsToRemove));
-        }
-        await tx.delete(invitations).where(
+      orgTaskIds = Array.from(new Set(orgAssigneeTasks.map((t) => t.taskId)));
+    }
+
+    await db.transaction(async (tx) => {
+      // 1. Remove their task assignments made by these orgs: on their own tasks, and the
+      //    internal assignments they made on tasks delegated to them.
+      if (userIdsToRemoveFromOrg.length > 0) {
+        await tx.delete(taskAssignees).where(
           and(
-            eq(invitations.invitedByUserId, user.id),
-            or(...inviteConditions)
+            inArray(taskAssignees.userId, userIdsToRemoveFromOrg),
+            orgTaskIds.length > 0
+              ? or(inArray(taskAssignees.taskId, orgTaskIds), inArray(taskAssignees.sourceOrgId, affectedOrgIds))
+              : inArray(taskAssignees.sourceOrgId, affectedOrgIds)
           )
         );
       }
 
-      // 2. Remove memberships
-      if (membershipIdsToDelete.size > 0) {
+      // 2. Mark invitations for removed collaborators & their invited downstream sub-collaborators as revoked
+      const inviteConditions = [];
+      if (userIdsToRemoveFromOrg.length > 0) {
+        inviteConditions.push(inArray(invitations.acceptedByUserId, userIdsToRemoveFromOrg));
+        inviteConditions.push(inArray(invitations.invitedByUserId, userIdsToRemoveFromOrg));
+      }
+      if (emailsToRemove.length > 0) {
+        inviteConditions.push(inArray(invitations.email, emailsToRemove));
+      }
+      if (pendingInviteTarget) {
+        inviteConditions.push(eq(invitations.id, pendingInviteTarget.id));
+      }
+      if (inviteConditions.length > 0) {
+        await tx
+          .update(invitations)
+          .set({ status: "revoked" })
+          .where(
+            and(
+              inArray(invitations.orgId, affectedOrgIds),
+              or(...inviteConditions)
+            )
+          );
+      }
+
+      // 3. Remove memberships
+      if (membershipIdsToDelete.length > 0) {
         await tx
           .delete(memberships)
           .where(
-            inArray(memberships.id, Array.from(membershipIdsToDelete))
+            inArray(memberships.id, membershipIdsToDelete)
           );
+      }
+
+      // 4. Remove from caller's contractor roster directory if caller is inviter or org owner or target was in roster
+      const isInviterOrOwner =
+        Boolean(rosterTarget) ||
+        (pendingInviteTarget && pendingInviteTarget.invitedByUserId === user.id) ||
+        candidateMemberships.some((m) => m.invitedByUserId === user.id) ||
+        callerMembership[0].role === "owner";
+
+      if (isInviterOrOwner) {
+        const rosterConditions = [];
+        if (userId) rosterConditions.push(eq(contractorRoster.collaboratorUserId, userId));
+        if (rosterTarget) {
+          rosterConditions.push(eq(contractorRoster.id, rosterTarget.id));
+          if (rosterTarget.email) rosterConditions.push(eq(contractorRoster.email, rosterTarget.email));
+          if (rosterTarget.collaboratorUserId) {
+            rosterConditions.push(eq(contractorRoster.collaboratorUserId, rosterTarget.collaboratorUserId));
+          }
+        }
+        if (emailsToRemove.length > 0) {
+          rosterConditions.push(inArray(contractorRoster.email, emailsToRemove));
+        }
+        if (rosterConditions.length > 0) {
+          await tx
+            .delete(contractorRoster)
+            .where(
+              and(
+                eq(contractorRoster.contractorUserId, user.id),
+                or(...rosterConditions)
+              )
+            );
+        }
       }
     });
 
-    // 3. Sync cross-org delegation for affected tasks in orgId
-    for (const taskId of orgTaskIds) {
-      const remainingCollabs = await db
-        .select({ userId: taskCollaborators.userId })
-        .from(taskCollaborators)
-        .where(eq(taskCollaborators.taskId, taskId));
-
-      try {
-        await syncCrossOrgTaskDelegation(db, {
-          sourceTaskId: taskId,
-          sourceOrgId: orgId,
-          collaboratorUserIds: remainingCollabs.map((c) => c.userId),
-          delegatorUserId: user.id,
-        });
-      } catch (syncErr) {
-        console.error("Cross-org delegation sync failed after collaborator deletion:", syncErr);
-      }
-    }
-
-    // 4. Send notifications to removed collaborators
+    // 3. Send notifications to removed collaborators
     try {
       const [orgRow] = await db
         .select({ name: organizations.name })

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Check,
@@ -16,6 +16,7 @@ import {
   LayoutGrid,
   Link2,
   Mail,
+  Handshake,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -42,8 +43,11 @@ import {
 } from "@/lib/animations";
 import { useWorkspaces, useSwitchWorkspace, type Workspace } from "@/lib/hooks/useWorkspaces";
 import { usePendingInvitations } from "@/lib/hooks/useInvitations";
+import { useQuery } from "@tanstack/react-query";
+import type { CollaborationPartner } from "@/lib/tasks/collaboration-partners";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { mayBeCollaborationPage, resolveCollaborationContext } from "@/lib/tasks/collaboration-context";
 import CreateOrganizationDialog from "./CreateOrganizationDialog";
 import { toast } from "sonner";
 import { APP_ROUTES, orgSettingsHref } from "@/lib/app-routes";
@@ -349,6 +353,10 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const openTaskId = searchParams?.get("task") ?? null;
+  const onCollaborationPage = mayBeCollaborationPage(pathname);
   const { data, isLoading, error } = useWorkspaces();
   const { data: pendingInvitesData } = usePendingInvitations();
   const switchWorkspace = useSwitchWorkspace();
@@ -374,6 +382,39 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const orgWorkspaces = filteredWorkspaces.filter(
     (w) => w.type === "organization" && w.role !== "collaborator"
   );
+  // The active organization's collaboration partners (immediate neighbours, server-checked).
+  const showPartners = activeWorkspace?.type === "organization" && activeWorkspace.role !== "collaborator";
+  const { data: partnersData, isLoading: partnersLoading, refetch: refetchPartners } = useQuery({
+    queryKey: ["collaborationPartners", activeWorkspaceId],
+    queryFn: async (): Promise<{ partners: CollaborationPartner[] }> => {
+      const res = await fetch("/api/collaborations");
+      if (!res.ok) return { partners: [] };
+      return res.json();
+    },
+    enabled: (open || onCollaborationPage) && Boolean(showPartners),
+    staleTime: 1000 * 60,
+  });
+  // While a partner's screen, delegated board or delegated task is open, the dropdown names that
+  // partner (an immediate neighbour from the server-checked list; neutral when it is ambiguous).
+  const collaboration = useMemo(
+    () => resolveCollaborationContext(pathname, openTaskId, showPartners ? partnersData?.partners ?? [] : []),
+    [pathname, openTaskId, showPartners, partnersData]
+  );
+  const awayFromWorkspace = collaboration.kind !== "none";
+  // A task accepted since the list was cached is not in it yet: re-check once per page.
+  const recheckedFor = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${pathname}?${openTaskId ?? ""}`;
+    if (!onCollaborationPage || !partnersData || collaboration.kind === "partner" || recheckedFor.current === key) return;
+    recheckedFor.current = key;
+    void refetchPartners();
+  }, [onCollaborationPage, partnersData, collaboration.kind, pathname, openTaskId, refetchPartners]);
+  const partners = useMemo(() => {
+    const list = showPartners ? partnersData?.partners ?? [] : [];
+    const q = search.trim().toLowerCase();
+    return q ? list.filter((p) => p.name.toLowerCase().includes(q)) : list;
+  }, [showPartners, partnersData, search]);
+
   const collaborationWorkspaces = filteredWorkspaces.filter(
     (w) => w.type === "organization" && w.role === "collaborator"
   );
@@ -390,6 +431,8 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
   const handleSelect = async (workspace: Workspace) => {
     if (workspace.id === activeWorkspaceId || switchingId) {
       setOpen(false);
+      // Viewing a partner's work: choosing the own workspace goes back home (nothing to switch).
+      if (workspace.id === activeWorkspaceId && awayFromWorkspace) router.push("/dashboard");
       return;
     }
     setTargetSwitchId(workspace.id);
@@ -397,7 +440,9 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
       await switchWorkspace.mutateAsync(workspace.id);
       setOpen(false);
       startRefreshTransition(() => {
-        if (typeof window !== "undefined" && window.location.pathname.startsWith("/board/")) {
+        if (workspace.role === "collaborator") {
+          router.push("/board");
+        } else if (typeof window !== "undefined" && window.location.pathname.startsWith("/board/")) {
           router.push("/dashboard");
         } else {
           router.refresh();
@@ -445,8 +490,17 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
             className
           )}
         >
-          {isLoading ? (
+          {isLoading || (onCollaborationPage && showPartners && partnersLoading) ? (
             <Skeleton className="h-4 w-24" />
+          ) : collaboration.kind !== "none" ? (
+            <div className="flex items-center gap-2" data-testid="switcher-collaboration-context">
+              <div className="flex h-5 w-5 items-center justify-center rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                <Handshake className="h-3 w-3" />
+              </div>
+              <span className="max-w-[120px] truncate">
+                {collaboration.kind === "partner" ? collaboration.partner.name : "Collaboration"}
+              </span>
+            </div>
           ) : activeWorkspace ? (
             <div className="flex items-center gap-2">
               <div className={cn(
@@ -540,7 +594,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                           <WorkspaceItem
                             key={workspace.id}
                             workspace={workspace}
-                            isActive={workspace.id === activeWorkspaceId}
+                            isActive={workspace.id === activeWorkspaceId && !awayFromWorkspace}
                             onSelect={() => handleSelect(workspace)}
                             isSwitching={switchingId === workspace.id}
                             copiedId={copiedId}
@@ -559,13 +613,49 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                           <WorkspaceItem
                             key={workspace.id}
                             workspace={workspace}
-                            isActive={workspace.id === activeWorkspaceId}
+                            isActive={workspace.id === activeWorkspaceId && !awayFromWorkspace}
                             onSelect={() => handleSelect(workspace)}
                             onCopyLink={() => handleCopyDeepLink(workspace)}
                             onOpenSettings={() => handleOpenSettings(workspace)}
                             isSwitching={switchingId === workspace.id}
                             copiedId={copiedId}
                           />
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Collaborator organizations of the active organization */}
+                    {partners.length > 0 && (
+                      <div data-testid="switcher-collaborators">
+                        <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                          Collaborators
+                        </div>
+                        {partners.map((p) => (
+                          <Link
+                            key={p.id}
+                            href={`/collaborations/${p.id}`}
+                            onClick={() => setOpen(false)}
+                            aria-current={collaboration.kind === "partner" && collaboration.partner.id === p.id ? "page" : undefined}
+                            className={cn(
+                              "flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent focus:bg-accent focus:outline-none",
+                              collaboration.kind === "partner" && collaboration.partner.id === p.id && "bg-accent"
+                            )}
+                          >
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                              <Handshake className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <span className="block truncate font-medium">{p.name}</span>
+                              <span className="block text-xs text-muted-foreground">
+                                {p.relation === "upstream" ? "Delegates to us" : p.relation === "downstream" ? "We delegate to them" : "Both directions"}
+                                {" · "}
+                                {p.taskCount} shared task{p.taskCount === 1 ? "" : "s"}
+                              </span>
+                            </div>
+                            {collaboration.kind === "partner" && collaboration.partner.id === p.id ? (
+                              <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                            ) : null}
+                          </Link>
                         ))}
                       </div>
                     )}
@@ -580,7 +670,7 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                           <WorkspaceItem
                             key={workspace.id}
                             workspace={workspace}
-                            isActive={workspace.id === activeWorkspaceId}
+                            isActive={workspace.id === activeWorkspaceId && !awayFromWorkspace}
                             onSelect={() => handleSelect(workspace)}
                             isSwitching={switchingId === workspace.id}
                             copiedId={copiedId}

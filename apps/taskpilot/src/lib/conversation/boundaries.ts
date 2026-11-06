@@ -3,7 +3,7 @@ import {
   customers,
   invitations,
   memberships,
-  taskCollaborators,
+  taskAssignees,
   taskCustomers,
 } from "@/db/schema";
 import { isCollaboratorRole, type OrgMembershipRole } from "@/lib/auth/roles";
@@ -408,12 +408,12 @@ export async function resolveConversationBoundaryContext(
     }
   }
 
-  // 3. Find task collaborators
-  const taskCollabRows = await executor
-    .select({ userId: taskCollaborators.userId })
-    .from(taskCollaborators)
-    .where(eq(taskCollaborators.taskId, taskId));
-  const taskCollaboratorUserIds = taskCollabRows.map((r) => r.userId);
+  // 3. Find task assignees / participants
+  const taskAssigneeRows = await executor
+    .select({ userId: taskAssignees.userId })
+    .from(taskAssignees)
+    .where(eq(taskAssignees.taskId, taskId));
+  const taskCollaboratorUserIds = taskAssigneeRows.map((r) => r.userId);
 
   // 5. Determine if caller is sub-collaborator
   const callerInviterId = inviterMap.get(callerUserId);

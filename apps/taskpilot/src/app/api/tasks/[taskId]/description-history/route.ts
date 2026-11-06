@@ -5,6 +5,7 @@ import { taskDescriptionAttachment } from "@/db/schema";
 import { inArray, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/worklog/server";
+import { historyEntryInScope, loadAssignmentHistoryScope } from "@/lib/tasks/assignment-history-scope";
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -24,6 +25,13 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
     }
 
+    // The description is shared content: every authorized viewer keeps every entry. Who edited it
+    // is private to the editor's own organization (same scope as the assignment history).
+    const scope = await loadAssignmentHistoryScope(db, { taskId, taskOrgId: access.task.orgId, userId: user.id });
+    if (!scope) {
+      return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
+    }
+
     const rows = await db.execute(sql`
       SELECT
         h.id,
@@ -40,13 +48,17 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       ORDER BY h.created_at DESC
     `);
 
-    const history = rows.map((r: Record<string, unknown>) => ({
+    const history = rows.map((r: Record<string, unknown>) => {
+      const own = historyEntryInScope(scope, r.edited_by_user_id == null ? null : String(r.edited_by_user_id));
+      return {
       id: r.id,
       taskId: r.task_id,
-      editedByUserId: r.edited_by_user_id,
+      editedByUserId: own ? r.edited_by_user_id : null,
       createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
-      editorDisplayName: r.editor_display_name ?? null,
-      editorAvatarUrl: r.editor_avatar_url ?? null,
+      editorDisplayName: own ? r.editor_display_name ?? null : null,
+      editorAvatarUrl: own ? r.editor_avatar_url ?? null : null,
+      /** Edited by someone outside the viewer's organization (identity withheld). */
+      editorIsExternal: !own,
       previousText: r.previous_text != null ? String(r.previous_text) : null,
       nextText: r.next_text != null ? String(r.next_text) : null,
       attachments: [] as {
@@ -58,7 +70,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
         storageProvider?: string;
         externalUrl?: string | null;
       }[],
-    }));
+      };
+    });
 
     const historyIds = history.map((h) => h.id as string).filter(Boolean);
     if (historyIds.length > 0) {

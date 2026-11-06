@@ -3,14 +3,17 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import {
-  Users,
+  Building2,
   Trash2,
-  Mail,
-  ClipboardList,
-  ShieldCheck,
   AlertCircle,
-  UserPlus,
-  X,
+  CheckCircle2,
+  Plus,
+  ArrowUpRight,
+  ArrowDownLeft,
+  UserCheck,
+  Info,
+  Mail,
+  Send,
   Search,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,7 +22,6 @@ import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -32,52 +34,53 @@ import { staggerContainer, staggerItem } from "@/lib/animations";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { canManageCollaborators, OrgMembershipRole } from "@/lib/auth/roles";
 
 // ============================================================================
 // Types
 // ============================================================================
 
-interface CollaboratorTask {
-  taskId: string;
-  taskTitle: string;
-}
-
-interface Collaborator {
-  userId: string;
-  membershipId: string | null;
-  displayName: string;
-  email: string;
-  avatarUrl: string | null;
-  phoneNumber?: string | null;
-  isPending?: boolean;
-  tasks?: CollaboratorTask[];
-  assignedTasks?: CollaboratorTask[];
-}
-
-interface OrgTask {
+interface PartnerOrg {
   id: string;
-  title: string;
-  priority: string;
-  completedAt: string | null;
-  boardName: string;
-  columnName: string;
-  currentCollaborator: {
-    userId: string;
-    displayName: string;
-  } | null;
+  name: string;
+  organizationCode: string;
+  orgIdentifier: string;
+  logoUrl: string | null;
+}
+
+interface UserProfileLite {
+  userId: string;
+  displayName: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+}
+
+interface OrgDelegationLinkDTO {
+  id: string;
+  sourceOrgId: string;
+  targetOrgId: string;
+  status: "pending" | "approved" | "revoked";
+  direction: "outgoing" | "incoming";
+  partnerOrg: PartnerOrg;
+  requestedBy: UserProfileLite | null;
+  approvedBy: UserProfileLite | null;
+  approvedAt: string | null;
+  createdAt: string;
+  delegatedTasks?: Array<{ id: string; title: string; status: string }>;
+}
+
+interface PendingEmailInvitation {
+  id: string;
+  email: string;
+  role: string;
+  status: string;
+  invitationUrl?: string;
+  expiresAt?: string;
+  createdAt?: string;
 }
 
 interface CollaboratorsTabProps {
   orgId: string;
-  /** Role of the current logged-in user, to gate edit access */
   currentUserRole?: string | null;
 }
 
@@ -85,25 +88,24 @@ interface CollaboratorsTabProps {
 // Fetchers
 // ============================================================================
 
-async function fetchCollaborators(orgId: string): Promise<Collaborator[]> {
-  const res = await fetch(`/api/organizations/${orgId}/collaborators`);
+async function fetchDelegationData(orgId: string): Promise<{
+  links: OrgDelegationLinkDTO[];
+  pendingEmailInvitations: PendingEmailInvitation[];
+}> {
+  const res = await fetch(`/api/organizations/${orgId}/delegation-links`);
   const data = await res.json();
   if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load collaborators");
-  return data.collaborators ?? [];
-}
-
-async function fetchOrgTasks(orgId: string): Promise<OrgTask[]> {
-  const res = await fetch(`/api/organizations/${orgId}/tasks`);
-  const data = await res.json();
-  if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load tasks");
-  return data.tasks ?? [];
+  return {
+    links: data.links ?? [],
+    pendingEmailInvitations: data.pendingEmailInvitations ?? [],
+  };
 }
 
 // ============================================================================
-// Invite Collaborator Dialog
+// Invite Collaborator Dialog (Email Driven)
 // ============================================================================
 
-function InviteDialog({
+function InviteCollaboratorDialog({
   open,
   onOpenChange,
   orgId,
@@ -115,39 +117,33 @@ function InviteDialog({
   onSuccess: () => void;
 }) {
   const [email, setEmail] = useState("");
-  const [displayName, setDisplayName] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) {
       toast.error("Please enter a valid email address");
       return;
     }
+
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/organizations/${orgId}/collaborators`, {
+      const res = await fetch(`/api/organizations/${orgId}/delegation-links`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: cleanEmail,
-          displayName: displayName.trim() || undefined,
-        }),
+        body: JSON.stringify({ email: cleanEmail }),
       });
       const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to invite collaborator");
-      toast.success(
-        data.invited
-          ? `Invitation sent to ${cleanEmail}. They can accept via the link.`
-          : `${cleanEmail} added as a collaborator.`
-      );
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "Failed to send collaboration invitation");
+      }
+      toast.success(data.message || `Collaboration invitation sent to ${cleanEmail}`);
       setEmail("");
-      setDisplayName("");
       onOpenChange(false);
       onSuccess();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to invite collaborator");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to send invitation");
     } finally {
       setSubmitting(false);
     }
@@ -155,60 +151,38 @@ function InviteDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[440px]">
-        <form onSubmit={handleSubmit}>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg">
-              <ShieldCheck className="h-5 w-5 text-muted-foreground" />
-              Invite Collaborator
-            </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground pt-1">
-              Collaborators have access only to tasks they are assigned to. Sensitive customer
-              data remains private. You can assign them to tasks from within this screen.
-            </DialogDescription>
-          </DialogHeader>
+      <DialogContent className="sm:max-w-[460px]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+            <Mail className="h-5 w-5 text-primary" />
+            Add Collaborator
+          </DialogTitle>
+          <DialogDescription className="text-xs text-muted-foreground pt-1">
+            Enter the email address of the partner or team you want to collaborate with. They will receive an invitation to connect securely.
+          </DialogDescription>
+        </DialogHeader>
 
-          <div className="space-y-4 py-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="invite-collab-email" className="text-xs font-medium">
-                Email Address <span className="text-destructive">*</span>
-              </Label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="invite-collab-email"
-                  type="email"
-                  placeholder="collaborator@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="pl-9 text-sm"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="invite-collab-name" className="text-xs font-medium">
-                Name / Agency <span className="text-muted-foreground">(Optional)</span>
-              </Label>
-              <div className="relative">
-                <Users className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="invite-collab-name"
-                  type="text"
-                  placeholder="e.g. Acme Studio / John Doe"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="pl-9 text-sm"
-                />
-              </div>
-              <p className="text-[10px] text-muted-foreground">
-                Shown as their display name within the tasks they&apos;re assigned to.
-              </p>
-            </div>
+        <form onSubmit={handleSendInvite} className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="collaborator-email-input" className="text-xs font-medium">
+              Email address
+            </Label>
+            <Input
+              id="collaborator-email-input"
+              type="email"
+              placeholder="partner@company.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="text-sm"
+              autoFocus
+              required
+            />
+            <p className="text-[11px] text-muted-foreground">
+              If the recipient already has a Qdot account, they can accept from their organization settings. If they are new, they will receive a registration link.
+            </p>
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter className="pt-2 gap-2 sm:gap-0">
             <Button
               type="button"
               variant="outline"
@@ -220,16 +194,17 @@ function InviteDialog({
             <Button
               type="submit"
               disabled={submitting || !email.trim()}
+              className="gap-2"
             >
               {submitting ? (
                 <>
-                  <LoadingSpinner size="sm" className="mr-2" />
-                  Sending…
+                  <LoadingSpinner size="sm" />
+                  Sending...
                 </>
               ) : (
                 <>
-                  <UserPlus className="mr-2 h-4 w-4" />
-                  Send Invite
+                  <Send className="h-4 w-4" />
+                  Send Invitation
                 </>
               )}
             </Button>
@@ -241,334 +216,175 @@ function InviteDialog({
 }
 
 // ============================================================================
-// Manage Task Assignments Dialog (Multi-Select Modal)
+// Delegate Task to Partner Dialog
 // ============================================================================
 
-function ManageTaskDialog({
-  collaborator,
+function DelegateTaskToPartnerDialog({
   open,
   onOpenChange,
   orgId,
+  partnerLink,
   onSuccess,
-  canEdit,
 }: {
-  collaborator: Collaborator | null;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   orgId: string;
+  partnerLink: OrgDelegationLinkDTO | null;
   onSuccess: () => void;
-  canEdit: boolean;
 }) {
-  const [saving, setSaving] = useState(false);
-  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [taskSearch, setTaskSearch] = useState("");
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
-  const initialTaskIds = (collaborator?.tasks ?? collaborator?.assignedTasks ?? []).map((t) => t.taskId);
-
-  // Sync selected tasks when dialog opens or collaborator changes
-  const [syncedFor, setSyncedFor] = useState<{ open: boolean; collaborator: Collaborator | null } | null>(null);
-  if (!syncedFor || syncedFor.open !== open || syncedFor.collaborator !== collaborator) {
-    setSyncedFor({ open, collaborator });
-    if (open && collaborator) {
-      const currentTasks = collaborator.tasks ?? collaborator.assignedTasks ?? [];
-      setSelectedTaskIds(currentTasks.map((t) => t.taskId));
-      setSearchQuery("");
-    }
-  }
-
-  const { data: orgTasks = [], isLoading: loadingTasks } = useQuery({
+  const { data: orgTasks = [], isLoading: isLoadingTasks } = useQuery({
     queryKey: ["org-tasks", orgId],
-    queryFn: () => fetchOrgTasks(orgId),
+    queryFn: async () => {
+      const res = await fetch(`/api/organizations/${orgId}/tasks`);
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load tasks");
+      return (data.tasks || []) as Array<{
+        id: string;
+        title: string;
+        priority: string;
+        boardName?: string;
+        columnName?: string;
+      }>;
+    },
     enabled: open && Boolean(orgId),
     staleTime: 5_000,
   });
 
-  if (!collaborator) return null;
-
-  const initials = (collaborator.displayName || "C")
-    .split(" ")
-    .map((p) => p[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
-
   const filteredTasks = orgTasks.filter((t) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
+    const q = taskSearch.trim().toLowerCase();
+    if (!q) return true;
     return (
       t.title.toLowerCase().includes(q) ||
-      t.boardName.toLowerCase().includes(q) ||
-      t.columnName.toLowerCase().includes(q)
+      (t.boardName && t.boardName.toLowerCase().includes(q))
     );
   });
 
-  // Check if selection changed
-  const isChanged =
-    selectedTaskIds.length !== initialTaskIds.length ||
-    selectedTaskIds.some((id) => !initialTaskIds.includes(id));
-
-  const toggleTask = (taskId: string) => {
-    if (!canEdit || saving) return;
-    setSelectedTaskIds((prev) =>
-      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
-    );
-  };
-
-  const handleClearAll = () => {
-    if (!canEdit || saving) return;
-    setSelectedTaskIds([]);
-  };
-
-  const handleSave = async () => {
-    if (!canEdit || saving || !isChanged) return;
-    setSaving(true);
+  const handleDelegate = async () => {
+    if (!selectedTaskId || !partnerLink) return;
     try {
-      const res = await fetch(
-        `/api/organizations/${orgId}/collaborators/${collaborator.userId}/assign-task`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ taskIds: selectedTaskIds }),
-        }
-      );
+      setSubmitting(true);
+      const res = await fetch(`/api/tasks/${selectedTaskId}/delegations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetOrgId: partnerLink.partnerOrg.id,
+        }),
+      });
       const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update task assignments");
-      toast.success(
-        selectedTaskIds.length > 0
-          ? `Collaborator assigned to ${selectedTaskIds.length} task${
-              selectedTaskIds.length !== 1 ? "s" : ""
-            }`
-          : "Collaborator unassigned from all tasks"
-      );
-      onSuccess();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delegate task");
+      toast.success(`Delegation sent to ${partnerLink.partnerOrg.name}. It becomes active when they accept it.`);
       onOpenChange(false);
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Failed to update task assignments");
+      setSelectedTaskId(null);
+      setTaskSearch("");
+      onSuccess();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to delegate task");
     } finally {
-      setSaving(false);
+      setSubmitting(false);
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[560px] max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden">
-        <DialogHeader className="px-6 pt-6 pb-4 border-b border-border/60">
-          <DialogTitle className="flex items-center gap-2 text-lg">
-            <ClipboardList className="h-5 w-5 text-muted-foreground" />
-            Assign Tasks to Collaborator
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Building2 className="h-5 w-5 text-primary" />
+            Delegate Task to {partnerLink?.partnerOrg.name || "Partner"}
           </DialogTitle>
-          <DialogDescription className="text-xs">
-            Select one or more tasks to allocate to this collaborator.
+          <DialogDescription>
+            Select a task from your organization to collaborate on with {partnerLink?.partnerOrg.name}.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-          {/* Collaborator Profile Banner */}
-          <div className="flex items-center gap-3.5 p-3 rounded-xl border border-border/70 bg-muted/30">
-            <Avatar className="h-11 w-11 shrink-0">
-              {collaborator.avatarUrl ? (
-                <AvatarImage src={collaborator.avatarUrl} alt={collaborator.displayName} />
-              ) : null}
-              <AvatarFallback className="bg-muted text-muted-foreground text-sm font-semibold">
-                {initials}
-              </AvatarFallback>
-            </Avatar>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-sm truncate">{collaborator.displayName}</span>
-                {collaborator.isPending ? (
-                  <Badge
-                    variant="outline"
-                    className="text-[10px] px-1.5 py-0 text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10 font-normal"
-                  >
-                    Pending
-                  </Badge>
-                ) : (
-                  <Badge
-                    variant="secondary"
-                    className="text-[10px] px-1.5 py-0"
-                  >
-                    <ShieldCheck className="mr-1 h-3 w-3" />
-                    Collaborator
-                  </Badge>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground truncate mt-0.5">{collaborator.email}</p>
-            </div>
+        <div className="space-y-4 py-2">
+          <div className="relative">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search tasks..."
+              value={taskSearch}
+              onChange={(e) => setTaskSearch(e.target.value)}
+              className="pl-9 text-sm"
+            />
           </div>
 
-          {/* Currently Assigned Summary */}
-          {selectedTaskIds.length > 0 ? (
-            <div className="rounded-lg border border-border/70 bg-muted/30 p-3 flex items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                  Currently Assigned ({selectedTaskIds.length})
-                </p>
-                <p className="text-xs text-foreground mt-0.5 font-medium">
-                  {selectedTaskIds.length} task{selectedTaskIds.length !== 1 ? "s" : ""} selected
-                </p>
+          <div className="space-y-2">
+            <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Available Tasks
+            </Label>
+
+            {isLoadingTasks ? (
+              <div className="p-4 space-y-2">
+                <Skeleton className="h-10 w-full rounded-lg" />
+                <Skeleton className="h-10 w-full rounded-lg" />
               </div>
-              {canEdit ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={saving}
-                  onClick={handleClearAll}
-                  className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive shrink-0"
-                >
-                  <X className="h-3.5 w-3.5 mr-1" />
-                  Clear all
-                </Button>
-              ) : null}
-            </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-border/70 bg-muted/20 p-3 text-center">
-              <p className="text-xs text-muted-foreground">
-                Currently not assigned to any task. Check tasks below to assign.
-              </p>
-            </div>
-          )}
-
-          {/* Task Selection Section */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold text-foreground">
-                Select Tasks from Organization
-              </Label>
-              <span className="text-[11px] text-muted-foreground">
-                {filteredTasks.length} task{filteredTasks.length !== 1 ? "s" : ""}
-              </span>
-            </div>
-
-            {/* Search */}
-            <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                type="text"
-                placeholder="Search tasks by title or board..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-9 text-xs h-9"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              ) : null}
-            </div>
-
-            {/* Task list with checkboxes */}
-            <div className="border border-border/70 rounded-xl overflow-hidden max-h-60 overflow-y-auto divide-y divide-border/50 bg-card">
-              {loadingTasks ? (
-                <div className="p-4 space-y-2.5">
-                  <Skeleton className="h-12 w-full rounded-lg" />
-                  <Skeleton className="h-12 w-full rounded-lg" />
-                  <Skeleton className="h-12 w-full rounded-lg" />
-                </div>
-              ) : filteredTasks.length === 0 ? (
-                <div className="p-8 text-center text-xs text-muted-foreground">
-                  {searchQuery ? "No tasks match your search." : "No tasks found in this organization."}
-                </div>
-              ) : (
-                filteredTasks.map((t) => {
-                  const isSelected = selectedTaskIds.includes(t.id);
-                  const isOccupiedByOther =
-                    t.currentCollaborator && t.currentCollaborator.userId !== collaborator.userId;
-
+            ) : filteredTasks.length === 0 ? (
+              <div className="p-6 text-center text-xs text-muted-foreground border border-dashed rounded-lg">
+                {taskSearch ? "No matching tasks found." : "No tasks available to delegate."}
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {filteredTasks.map((t) => {
+                  const isSelected = selectedTaskId === t.id;
                   return (
                     <div
                       key={t.id}
-                      onClick={() => toggleTask(t.id)}
-                      className={`p-3 transition-colors cursor-pointer flex items-start gap-3 ${
+                      onClick={() => setSelectedTaskId(t.id)}
+                      className={`p-3 rounded-lg border transition-all flex items-center justify-between gap-3 cursor-pointer ${
                         isSelected
-                          ? "bg-accent/40 border-l-2 border-l-primary"
-                          : "hover:bg-muted/40"
-                      } ${!canEdit ? "cursor-not-allowed opacity-75" : ""}`}
+                          ? "border-primary bg-primary/5 ring-1 ring-primary"
+                          : "border-border/70 hover:bg-muted/40"
+                      }`}
                     >
-                      <div className="mt-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        <Checkbox
-                          checked={isSelected}
-                          onCheckedChange={() => toggleTask(t.id)}
-                          disabled={!canEdit || saving}
-                        />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-foreground truncate">{t.title}</p>
+                        <p className="text-[11px] text-muted-foreground truncate">
+                          {t.boardName ? `${t.boardName} • ` : ""}
+                          {t.columnName || "To Do"}
+                        </p>
                       </div>
-
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <p
-                            className={`text-xs font-medium truncate ${
-                              isSelected ? "text-foreground font-semibold" : "text-foreground"
-                            }`}
-                          >
-                            {t.title}
-                          </p>
-                          {t.priority ? (
-                            <Badge
-                              variant="outline"
-                              className={`text-[9px] px-1.5 py-0 capitalize shrink-0 ${
-                                t.priority === "urgent"
-                                  ? "text-red-600 border-red-500/30 bg-red-500/10"
-                                  : t.priority === "high"
-                                  ? "text-orange-600 border-orange-500/30 bg-orange-500/10"
-                                  : t.priority === "medium"
-                                  ? "text-blue-600 border-blue-500/30 bg-blue-500/10"
-                                  : "text-slate-600 border-slate-500/30 bg-slate-500/10"
-                              }`}
-                            >
-                              {t.priority}
-                            </Badge>
-                          ) : null}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                          <span className="truncate">
-                            {t.boardName} &bull; {t.columnName}
-                          </span>
-                          {isOccupiedByOther ? (
-                            <span className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded border border-border/60">
-                              Replaces {t.currentCollaborator?.displayName}
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
+                      <Badge variant="secondary" className="capitalize text-[10px] shrink-0">
+                        {t.priority || "medium"}
+                      </Badge>
                     </div>
                   );
-                })
-              )}
-            </div>
+                })}
+              </div>
+            )}
           </div>
         </div>
 
-        <DialogFooter className="px-6 py-4 border-t border-border/60 bg-muted/20 gap-2 sm:gap-0">
+        <DialogFooter>
           <Button
             type="button"
             variant="outline"
             onClick={() => onOpenChange(false)}
-            disabled={saving}
+            disabled={submitting}
           >
             Cancel
           </Button>
-          {canEdit ? (
-            <Button
-              type="button"
-              disabled={saving || !isChanged}
-              onClick={handleSave}
-            >
-              {saving ? (
-                <>
-                  <LoadingSpinner size="sm" className="mr-2" />
-                  Saving…
-                </>
-              ) : (
-                `Save Assignments (${selectedTaskIds.length})`
-              )}
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            onClick={handleDelegate}
+            disabled={!selectedTaskId || submitting}
+            className="gap-2"
+          >
+            {submitting ? (
+              <>
+                <LoadingSpinner className="h-4 w-4" />
+                Delegating...
+              </>
+            ) : (
+              <>
+                <Plus className="h-4 w-4" />
+                Delegate Task
+              </>
+            )}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -576,242 +392,89 @@ function ManageTaskDialog({
 }
 
 // ============================================================================
-// CollaboratorRow
-// ============================================================================
-
-function CollaboratorRow({
-  collaborator,
-  onManageTasks,
-  onRemove,
-}: {
-  collaborator: Collaborator;
-  onManageTasks: (c: Collaborator) => void;
-  onRemove: (c: Collaborator) => void;
-}) {
-  const initials = (collaborator.displayName || "C")
-    .split(" ")
-    .map((p) => p[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
-
-  const tasks = collaborator.tasks ?? collaborator.assignedTasks ?? [];
-  const taskCount = tasks.length;
-
-  return (
-    <motion.div
-      variants={staggerItem}
-      className="flex items-start gap-4 rounded-xl border border-border/60 bg-card p-4 transition-colors hover:bg-muted/30"
-    >
-      <Avatar className="h-10 w-10 shrink-0">
-        {collaborator.avatarUrl ? (
-          <AvatarImage src={collaborator.avatarUrl} alt={collaborator.displayName} />
-        ) : null}
-        <AvatarFallback className="bg-muted text-muted-foreground text-sm font-semibold">
-          {initials}
-        </AvatarFallback>
-      </Avatar>
-
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-sm truncate">{collaborator.displayName}</span>
-          {collaborator.isPending ? (
-            <Badge
-              variant="outline"
-              className="text-[10px] px-1.5 py-0 text-amber-600 dark:text-amber-400 border-amber-500/30 bg-amber-500/10 font-normal"
-            >
-              Pending
-            </Badge>
-          ) : (
-            <Badge
-              variant="secondary"
-              className="text-[10px] px-1.5 py-0"
-            >
-              <ShieldCheck className="mr-1 h-3 w-3" />
-              Collaborator
-            </Badge>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Mail className="h-3 w-3 shrink-0" />
-          <span className="truncate">{collaborator.email}</span>
-        </div>
-
-        {taskCount === 0 ? (
-          <p className="text-xs text-muted-foreground italic">Not assigned to any task</p>
-        ) : taskCount === 1 ? (
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ClipboardList className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">
-              Assigned:{" "}
-              <span className="font-medium text-foreground">
-                {tasks[0].taskTitle}
-              </span>
-            </span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ClipboardList className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">
-              Assigned to{" "}
-              <span className="font-medium text-foreground">{taskCount} tasks</span>
-              <span className="text-muted-foreground ml-1">
-                ({tasks.slice(0, 2).map((t) => t.taskTitle).join(", ")}
-                {taskCount > 2 ? `, +${taskCount - 2} more` : ""}
-              </span>
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Actions */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 text-xs gap-1.5 text-foreground"
-          onClick={() => onManageTasks(collaborator)}
-          title="Assign or change tasks"
-        >
-          <ClipboardList className="h-3.5 w-3.5 text-muted-foreground" />
-          <span>{taskCount > 0 ? "Manage Tasks" : "Assign Tasks"}</span>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-          onClick={() => onRemove(collaborator)}
-          title="Remove collaborator"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          <span className="sr-only">Remove {collaborator.displayName}</span>
-        </Button>
-      </div>
-    </motion.div>
-  );
-}
-
-// ============================================================================
-// CollaboratorsTab
+// Main Collaborators Tab
 // ============================================================================
 
 export default function CollaboratorsTab({ orgId, currentUserRole }: CollaboratorsTabProps) {
   const queryClient = useQueryClient();
-  const [removing, setRemoving] = useState(false);
-  const [toRemove, setToRemove] = useState<Collaborator | null>(null);
-  const [replacementUserId, setReplacementUserId] = useState<string>("none");
-  const [toManageTask, setToManageTask] = useState<Collaborator | null>(null);
-  const [showInvite, setShowInvite] = useState(false);
+  const [showInviteDialog, setShowInviteDialog] = useState(false);
+  const [delegatingPartnerLink, setDelegatingPartnerLink] = useState<OrgDelegationLinkDTO | null>(null);
+  const [disconnectingLink, setDisconnectingLink] = useState<OrgDelegationLinkDTO | null>(null);
+  const [submittingAction, setSubmittingAction] = useState(false);
 
-  // Only owner/admin/member with manage-collaborator rights can invite or edit
   const canEdit = currentUserRole
     ? canManageCollaborators(currentUserRole as OrgMembershipRole)
     : true;
 
-  const { data: collaborators, isLoading, error } = useQuery({
-    queryKey: ["collaborators", orgId],
-    queryFn: () => fetchCollaborators(orgId),
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["org-delegation-data", orgId],
+    queryFn: () => fetchDelegationData(orgId),
     enabled: Boolean(orgId),
   });
 
+  const links = data?.links ?? [];
+  const pendingEmailInvites = data?.pendingEmailInvitations ?? [];
+
   const invalidate = async () => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["org-delegation-data", orgId] }),
       queryClient.invalidateQueries({ queryKey: ["collaborators", orgId] }),
       queryClient.invalidateQueries({ queryKey: ["org-tasks", orgId] }),
-      queryClient.invalidateQueries({ queryKey: ["organization-members"] }),
-      queryClient.invalidateQueries({ queryKey: ["organizations"] }),
     ]);
   };
 
-  const handleRemoveConfirm = async () => {
-    if (!toRemove) return;
-    setRemoving(true);
+  const incomingPending = links.filter((l) => l.direction === "incoming" && l.status === "pending");
+  const outgoingPending = links.filter((l) => l.direction === "outgoing" && l.status === "pending");
+  const approvedLinks = links.filter((l) => l.status === "approved");
+
+  const handleAcceptIncoming = async (linkId: string) => {
+    setSubmittingAction(true);
     try {
-      const assignedTasks = toRemove.tasks ?? toRemove.assignedTasks ?? [];
-      const assignedTaskIds = assignedTasks.map((t) => t.taskId);
-
-      // 1. If user selected a replacement collaborator, transfer the assigned tasks
-      if (replacementUserId && replacementUserId !== "none" && assignedTaskIds.length > 0) {
-        const replacementCollab = collaborators?.find((c) => c.userId === replacementUserId);
-        const replacementExisting = (
-          replacementCollab?.tasks ?? replacementCollab?.assignedTasks ?? []
-        ).map((t) => t.taskId);
-        const mergedTaskIds = [...new Set([...replacementExisting, ...assignedTaskIds])];
-
-        const reassignRes = await fetch(
-          `/api/organizations/${orgId}/collaborators/${replacementUserId}/assign-task`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ taskIds: mergedTaskIds }),
-          }
-        );
-        const reassignData = await reassignRes.json().catch(() => ({}));
-        if (!reassignRes.ok || !reassignData.ok) {
-          throw new Error(reassignData.error || "Failed to reassign tasks to the replacement collaborator");
-        }
-      }
-
-      // 2. Remove / revoke the collaborator
-      if (toRemove.isPending) {
-        // Pending invitation: revoke directly
-        const res = await fetch(
-          `/api/organizations/${orgId}/invitations/${toRemove.userId}`,
-          { method: "DELETE" }
-        );
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || "Failed to cancel invitation");
-      } else {
-        // Active collaborator: call unified deletion endpoint
-        const res = await fetch(
-          `/api/organizations/${orgId}/collaborators/${toRemove.userId}`,
-          { method: "DELETE" }
-        );
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || "Failed to remove collaborator");
-      }
-
-      if (replacementUserId && replacementUserId !== "none" && assignedTaskIds.length > 0) {
-        const replacementName =
-          collaborators?.find((c) => c.userId === replacementUserId)?.displayName || "collaborator";
-        toast.success(
-          `${toRemove.displayName} removed. ${assignedTaskIds.length} task${
-            assignedTaskIds.length !== 1 ? "s" : ""
-          } reassigned to ${replacementName}.`
-        );
-      } else {
-        toast.success(`${toRemove.displayName} has been removed`);
-      }
-
+      const res = await fetch(`/api/organizations/${orgId}/delegation-links/${linkId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "approved" }),
+      });
+      const resData = await res.json();
+      if (!res.ok || !resData.ok) throw new Error(resData.error || "Failed to accept collaboration");
+      toast.success("Organization collaboration accepted");
       await invalidate();
-      setToRemove(null);
-      setReplacementUserId("none");
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : "Failed to remove collaborator");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to accept");
     } finally {
-      setRemoving(false);
+      setSubmittingAction(false);
     }
   };
 
-  const removeAssignedTasks = toRemove
-    ? toRemove.tasks ?? toRemove.assignedTasks ?? []
-    : [];
-  const otherCollaborators = (collaborators ?? []).filter(
-    (c) => c.userId !== toRemove?.userId
-  );
+  const handleDeclineOrRevoke = async (linkId: string) => {
+    setSubmittingAction(true);
+    try {
+      const res = await fetch(`/api/organizations/${orgId}/delegation-links/${linkId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "revoked" }),
+      });
+      const resData = await res.json();
+      if (!res.ok || !resData.ok) throw new Error(resData.error || "Failed to update collaborator");
+      toast.success("Collaborator relationship updated");
+      setDisconnectingLink(null);
+      await invalidate();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update");
+    } finally {
+      setSubmittingAction(false);
+    }
+  };
 
   if (isLoading) {
     return (
-      <div className="space-y-3">
+      <div className="space-y-4">
         {[1, 2, 3].map((i) => (
           <div key={i} className="flex items-center gap-4 rounded-xl border border-border/60 p-4">
-            <Skeleton className="h-10 w-10 rounded-full" />
+            <Skeleton className="h-10 w-10 rounded-md" />
             <div className="flex-1 space-y-2">
-              <Skeleton className="h-4 w-32" />
-              <Skeleton className="h-3 w-48" />
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="h-3 w-56" />
             </div>
           </div>
         ))}
@@ -823,211 +486,403 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
     return (
       <div className="flex items-center gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-6 text-destructive">
         <AlertCircle className="h-5 w-5 shrink-0" />
-        <p className="text-sm">Failed to load collaborators. Please refresh and try again.</p>
+        <p className="text-sm">Failed to load collaborator organizations. Please try again.</p>
       </div>
     );
   }
 
+  const hasAnyEntries =
+    approvedLinks.length > 0 ||
+    incomingPending.length > 0 ||
+    outgoingPending.length > 0 ||
+    pendingEmailInvites.length > 0;
+
   return (
-    <>
-      {/* Header row */}
-      <div className="flex items-center justify-between mb-4">
+    <div className="space-y-6">
+      {/* Information Banner */}
+      <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 flex items-start gap-3">
+        <Info className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+        <div className="text-xs text-muted-foreground space-y-1">
+          <p className="font-semibold text-foreground">
+            Organization-to-Organization Collaboration
+          </p>
+          <p>
+            Connect with partner organizations to collaborate on tasks. Adding a collaborator does not grant workspace membership or access to unrelated tasks.
+          </p>
+        </div>
+      </div>
+
+      {/* Header & Add Button */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <p className="text-sm text-muted-foreground">
-            {collaborators && collaborators.length > 0
-              ? `${collaborators.length} collaborator${collaborators.length !== 1 ? "s" : ""}`
+          <h3 className="text-base font-semibold">Collaborators</h3>
+          <p className="text-xs text-muted-foreground">
+            {approvedLinks.length > 0
+              ? `${approvedLinks.length} connected organization${approvedLinks.length !== 1 ? "s" : ""}`
               : "No collaborators yet"}
           </p>
         </div>
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => setShowInvite(true)}
-          className="gap-2"
-        >
-          <UserPlus className="h-4 w-4" />
-          Invite Collaborator
-        </Button>
-      </div>
-
-      {/* List */}
-      {!collaborators || collaborators.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-6 py-12 text-center">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
-            <Users className="h-6 w-6 text-muted-foreground" />
-          </div>
-          <h3 className="text-base font-semibold mb-1">No collaborators yet</h3>
-          <p className="text-sm text-muted-foreground max-w-sm mx-auto mb-4">
-            Invite a collaborator by email. They will have access only to tasks you assign
-            them to, and all sensitive customer data stays private.
-          </p>
+        {canEdit && (
           <Button
             type="button"
             size="sm"
-            onClick={() => setShowInvite(true)}
+            onClick={() => setShowInviteDialog(true)}
             className="gap-2"
           >
-            <UserPlus className="h-4 w-4" />
-            Invite Collaborator
+            <Plus className="h-4 w-4" />
+            Add Collaborator
           </Button>
+        )}
+      </div>
+
+      {/* 1. Incoming Collaboration Requests */}
+      {incomingPending.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <ArrowDownLeft className="h-4 w-4 text-amber-500" />
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+              Incoming Collaboration Requests ({incomingPending.length})
+            </h4>
+          </div>
+
+          <div className="space-y-2">
+            {incomingPending.map((link) => (
+              <div
+                key={link.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-amber-500/30 bg-amber-500/5 transition-all"
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <Avatar className="h-10 w-10 rounded-lg border border-border/70 shrink-0">
+                    {link.partnerOrg.logoUrl ? <AvatarImage src={link.partnerOrg.logoUrl} /> : null}
+                    <AvatarFallback className="rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 font-bold text-xs">
+                      {link.partnerOrg.name.slice(0, 2).toUpperCase()}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-sm text-foreground truncate">
+                        {link.partnerOrg.name}
+                      </span>
+                      <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-500/30 bg-amber-500/10">
+                        Incoming Request
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {link.requestedBy?.displayName || link.requestedBy?.email || "An administrator"} wants to establish a collaborator connection.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={submittingAction || !canEdit}
+                    onClick={() => handleDeclineOrRevoke(link.id)}
+                    className="text-xs"
+                  >
+                    Decline
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={submittingAction || !canEdit}
+                    onClick={() => handleAcceptIncoming(link.id)}
+                    className="text-xs bg-primary text-primary-foreground gap-1.5"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Accept Collaboration
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
-      ) : (
-        <motion.div
-          variants={staggerContainer}
-          initial="hidden"
-          animate="visible"
-          className="space-y-3"
-        >
-          {collaborators.map((c) => (
-            <CollaboratorRow
-              key={c.userId}
-              collaborator={c}
-              onManageTasks={setToManageTask}
-              onRemove={(collab) => {
-                setReplacementUserId("none");
-                setToRemove(collab);
-              }}
-            />
-          ))}
-        </motion.div>
       )}
 
-      {/* Invite Dialog */}
-      <InviteDialog
-        open={showInvite}
-        onOpenChange={setShowInvite}
+      {/* 2. Outgoing Pending Requests & Email Invites */}
+      {(outgoingPending.length > 0 || pendingEmailInvites.length > 0) && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <ArrowUpRight className="h-4 w-4 text-muted-foreground" />
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Outgoing Pending Invitations ({outgoingPending.length + pendingEmailInvites.length})
+            </h4>
+          </div>
+
+          <div className="space-y-2">
+            {outgoingPending.map((link) => (
+              <div
+                key={link.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-border/60 bg-muted/20"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <Avatar className="h-10 w-10 rounded-lg border border-border/70 shrink-0">
+                    {link.partnerOrg.logoUrl ? <AvatarImage src={link.partnerOrg.logoUrl} /> : null}
+                    <AvatarFallback className="rounded-lg bg-muted text-xs font-bold">
+                      {link.partnerOrg.name.slice(0, 2).toUpperCase()}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-sm text-foreground truncate">
+                        {link.partnerOrg.name}
+                      </span>
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        Awaiting Acceptance
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Sent by {link.requestedBy?.displayName || link.requestedBy?.email || "you"}
+                    </p>
+                  </div>
+                </div>
+
+                {canEdit && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={submittingAction}
+                    onClick={() => handleDeclineOrRevoke(link.id)}
+                    className="text-xs text-muted-foreground hover:text-destructive shrink-0"
+                  >
+                    Cancel Invitation
+                  </Button>
+                )}
+              </div>
+            ))}
+
+            {pendingEmailInvites.map((inv) => (
+              <div
+                key={inv.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-border/60 bg-muted/20"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                    <Mail className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-sm text-foreground truncate">
+                        {inv.email}
+                      </span>
+                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                        Email Invitation Sent
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Collaborator invitation link sent &bull; Pending registration / acceptance
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 3. Connected Collaborator Organizations */}
+      {!hasAnyEntries ? (
+        <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-6 py-12 text-center">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted">
+            <Building2 className="h-6 w-6 text-muted-foreground" />
+          </div>
+          <h3 className="text-base font-semibold mb-1">No collaborators yet</h3>
+          <p className="text-sm text-muted-foreground max-w-md mx-auto mb-4">
+            Connect partner organization workspaces to collaborate on tasks. Adding a collaborator does not grant access to your tasks until a task is explicitly delegated.
+          </p>
+          {canEdit && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowInviteDialog(true)}
+              className="gap-2"
+            >
+              <Plus className="h-4 w-4" />
+              Add Collaborator
+            </Button>
+          )}
+        </div>
+      ) : approvedLinks.length > 0 ? (
+        <div className="space-y-3">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Connected Organizations
+          </h4>
+
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            animate="visible"
+            className="space-y-3"
+          >
+            {approvedLinks.map((link) => {
+              const approverName =
+                link.approvedBy?.displayName || link.approvedBy?.email || "Authorized Representative";
+              const establishedDate = link.approvedAt
+                ? new Date(link.approvedAt).toLocaleDateString()
+                : new Date(link.createdAt).toLocaleDateString();
+
+              return (
+                <motion.div
+                  key={link.id}
+                  variants={staggerItem}
+                  className="rounded-xl border border-border/60 bg-card p-4 transition-all hover:bg-muted/30 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-4 min-w-0">
+                      <Avatar className="h-11 w-11 rounded-lg border border-border/70 shrink-0">
+                        {link.partnerOrg.logoUrl ? <AvatarImage src={link.partnerOrg.logoUrl} /> : null}
+                        <AvatarFallback className="rounded-lg bg-primary/10 text-primary font-bold text-sm">
+                          {link.partnerOrg.name.slice(0, 2).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-sm text-foreground truncate">
+                            {link.partnerOrg.name}
+                          </span>
+                          <Badge
+                            variant="secondary"
+                            className="text-[10px] bg-emerald-500/10 text-emerald-600 border-emerald-500/20 font-medium"
+                          >
+                            <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-600" />
+                            Connected
+                          </Badge>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-y-0.5 gap-x-3 text-xs text-muted-foreground">
+                          <span className="flex items-center gap-1">
+                            <UserCheck className="h-3 w-3 text-muted-foreground" />
+                            Relationship established by <span className="font-medium text-foreground">{approverName}</span>
+                          </span>
+                          <span>&bull;</span>
+                          <span>Connected {establishedDate}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {canEdit && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 text-xs gap-1.5"
+                          onClick={() => setDelegatingPartnerLink(link)}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Add Task
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 text-xs text-muted-foreground hover:text-destructive hover:border-destructive/40"
+                          onClick={() => setDisconnectingLink(link)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+                          Remove Collaborator
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Delegated Tasks List */}
+                  <div className="mt-3 pt-3 border-t border-border/40 space-y-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Tasks
+                    </span>
+                    {link.delegatedTasks && link.delegatedTasks.length > 0 ? (
+                      <ul className="space-y-1 pl-1">
+                        {link.delegatedTasks.map((t) => (
+                          <li key={t.id} className="text-xs flex items-center gap-2 text-foreground">
+                            <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
+                            <span className="font-medium truncate">{t.title}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-xs text-muted-foreground italic">No tasks delegated to this partner yet</p>
+                    )}
+                  </div>
+                </motion.div>
+              );
+            })}
+          </motion.div>
+        </div>
+      ) : null}
+
+      {/* Delegate Task to Partner Dialog */}
+      <DelegateTaskToPartnerDialog
+        open={!!delegatingPartnerLink}
+        onOpenChange={(open) => !open && setDelegatingPartnerLink(null)}
+        orgId={orgId}
+        partnerLink={delegatingPartnerLink}
+        onSuccess={invalidate}
+      />
+
+      {/* Invite Collaborator Dialog */}
+      <InviteCollaboratorDialog
+        open={showInviteDialog}
+        onOpenChange={setShowInviteDialog}
         orgId={orgId}
         onSuccess={invalidate}
       />
 
-      {/* Task Assignment Popup Dialog */}
-      <ManageTaskDialog
-        collaborator={toManageTask}
-        open={!!toManageTask}
-        onOpenChange={(open) => !open && setToManageTask(null)}
-        orgId={orgId}
-        canEdit={canEdit}
-        onSuccess={async () => {
-          await invalidate();
-          setToManageTask(null);
-        }}
-      />
-
-      {/* Remove Confirmation Dialog with optional task reassignment */}
+      {/* Disconnect / Remove Collaborator Dialog */}
       <Dialog
-        open={!!toRemove}
-        onOpenChange={(open) => {
-          if (!open) {
-            setToRemove(null);
-            setReplacementUserId("none");
-          }
-        }}
+        open={!!disconnectingLink}
+        onOpenChange={(open) => !open && setDisconnectingLink(null)}
       >
         <DialogContent className="sm:max-w-[460px]">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Trash2 className="h-5 w-5 text-destructive" />
-              Remove Collaborator
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <Trash2 className="h-5 w-5" />
+              Remove Collaborator Organization
             </DialogTitle>
-            <DialogDescription className="pt-1">
+            <DialogDescription className="pt-2">
               Are you sure you want to remove{" "}
-              <span className="font-semibold text-foreground">{toRemove?.displayName}</span>{" "}
-              as a collaborator?
+              <span className="font-semibold text-foreground">
+                {disconnectingLink?.partnerOrg.name}
+              </span>{" "}
+              as an authorized collaborator organization?
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-2">
-            {removeAssignedTasks.length > 0 ? (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2 text-xs">
-                <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400 font-semibold">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>
-                    Currently assigned to {removeAssignedTasks.length} task{removeAssignedTasks.length !== 1 ? "s" : ""}:
-                  </span>
-                </div>
-                <ul className="pl-6 list-disc space-y-0.5 text-muted-foreground">
-                  {removeAssignedTasks.slice(0, 3).map((t) => (
-                    <li key={t.taskId} className="truncate font-medium text-foreground">
-                      {t.taskTitle}
-                    </li>
-                  ))}
-                  {removeAssignedTasks.length > 3 ? (
-                    <li className="italic text-muted-foreground">
-                      +{removeAssignedTasks.length - 3} more task{removeAssignedTasks.length - 3 !== 1 ? "s" : ""}
-                    </li>
-                  ) : null}
-                </ul>
-              </div>
-            ) : null}
-
-            {/* Optional Reassign Selector */}
-            {removeAssignedTasks.length > 0 ? (
-              <div className="space-y-2 pt-1">
-                <Label htmlFor="reassign-collaborator-select" className="text-xs font-semibold text-foreground">
-                  Reassign tasks to another collaborator (Optional)
-                </Label>
-                <Select
-                  value={replacementUserId}
-                  onValueChange={setReplacementUserId}
-                  disabled={removing}
-                >
-                  <SelectTrigger id="reassign-collaborator-select" className="text-xs h-9">
-                    <SelectValue placeholder="Select a collaborator" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none" className="text-xs">
-                      None (Unassign tasks)
-                    </SelectItem>
-                    {otherCollaborators.map((c) => (
-                      <SelectItem key={c.userId} value={c.userId} className="text-xs">
-                        {c.displayName} {c.isPending ? "(Pending)" : ""}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-[11px] text-muted-foreground">
-                  {replacementUserId !== "none"
-                    ? `Tasks will be transferred to ${
-                        otherCollaborators.find((c) => c.userId === replacementUserId)?.displayName || "the selected collaborator"
-                      } upon removal.`
-                    : "Tasks will become unassigned from this collaborator."}
-                </p>
-              </div>
-            ) : null}
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-1 text-xs text-muted-foreground">
+            <p className="font-medium text-amber-800 dark:text-amber-300">Important:</p>
+            <p>
+              Removing this organization will revoke partner eligibility. You will no longer be able to delegate new tasks to each other until a new connection is established.
+            </p>
           </div>
 
           <DialogFooter className="gap-2 sm:gap-0">
             <Button
               type="button"
               variant="outline"
-              disabled={removing}
-              onClick={() => {
-                setToRemove(null);
-                setReplacementUserId("none");
-              }}
+              disabled={submittingAction}
+              onClick={() => setDisconnectingLink(null)}
             >
               Cancel
             </Button>
             <Button
               type="button"
               variant="destructive"
-              disabled={removing}
-              onClick={handleRemoveConfirm}
+              disabled={submittingAction}
+              onClick={() => disconnectingLink && handleDeclineOrRevoke(disconnectingLink.id)}
             >
-              {removing ? (
+              {submittingAction ? (
                 <>
                   <LoadingSpinner size="sm" className="mr-2" />
                   Removing…
                 </>
-              ) : replacementUserId !== "none" && removeAssignedTasks.length > 0 ? (
-                "Reassign & Remove"
               ) : (
-                "Remove collaborator"
+                "Remove Collaborator"
               )}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   );
 }

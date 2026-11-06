@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { memberships, profiles, taskCollaborators, taskAssignees, taskCollaboratorInvitations, tasks, invitations, organizations } from "@/db/schema";
-import { eq, and, or, inArray, sql, isNotNull } from "drizzle-orm";
+import { memberships, profiles, taskAssignees, tasks, invitations, organizations, workspaces, contractorRoster } from "@/db/schema";
+import { eq, and, or, inArray, sql, isNotNull, isNull, desc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/roles";
-import { canInviteToTask } from "@/lib/tasks/collaborators";
 import { canUserViewTask } from "@/lib/tasks/visibility";
 import {
   generateInvitationToken,
@@ -13,7 +12,6 @@ import {
   generateInvitationUrl,
 } from "@/lib/invitation-tokens";
 import { sendInvitationEmail } from "@/lib/email";
-import { syncCrossOrgTaskDelegation } from "@/lib/tasks/cross-org-delegation";
 import { createNotification } from "@/lib/notifications/create";
 import { z } from "zod";
 
@@ -84,8 +82,40 @@ export async function GET(
     let allCollabUserIds: string[] = [];
     let collabMembershipList: Array<{ userId: string; membershipId: string }> = [];
 
+    let regularMemberIds = new Set<string>([user.id]);
+
+    // 1. Fetch caller's personal contractor roster
+    const callerRosterRows = await db
+      .select({
+        id: contractorRoster.id,
+        collaboratorUserId: contractorRoster.collaboratorUserId,
+        email: contractorRoster.email,
+        displayName: contractorRoster.displayName,
+        createdAt: contractorRoster.createdAt,
+      })
+      .from(contractorRoster)
+      .where(eq(contractorRoster.contractorUserId, user.id));
+
+    // Resolve any roster rows that don't have collaboratorUserId yet, but have matching profiles
+    for (const r of callerRosterRows) {
+      if (!r.collaboratorUserId && r.email) {
+        const [prof] = await db
+          .select({ userId: profiles.userId })
+          .from(profiles)
+          .where(eq(profiles.email, r.email.toLowerCase()))
+          .limit(1);
+        if (prof) {
+          r.collaboratorUserId = prof.userId;
+          await db
+            .update(contractorRoster)
+            .set({ collaboratorUserId: prof.userId })
+            .where(eq(contractorRoster.id, r.id));
+        }
+      }
+    }
+
     if (callerRole === "collaborator") {
-      // Collaborator only sees collaborators they personally invited
+      // Collaborator sees collaborators they personally invited across their workspaces/tasks and in contractor_roster
       const invitedCollabMembers = await db
         .select({ userId: memberships.userId, membershipId: memberships.id })
         .from(memberships)
@@ -103,12 +133,20 @@ export async function GET(
           dedupedMap.set(m.userId, m);
         }
       }
+      for (const r of callerRosterRows) {
+        if (r.collaboratorUserId && !dedupedMap.has(r.collaboratorUserId)) {
+          dedupedMap.set(r.collaboratorUserId, {
+            userId: r.collaboratorUserId,
+            membershipId: "",
+          });
+        }
+      }
 
       collabMembershipList = Array.from(dedupedMap.values());
       allCollabUserIds = collabMembershipList.map((m) => m.userId);
     } else {
       // Owner/Admin/Member of the organization:
-      // See direct collaborators of this org plus any collaborators invited by members of this org
+      // See direct collaborators of this org plus any collaborators invited by caller or regular members of this org
       const orgRegularMembers = await db
         .select({ userId: memberships.userId })
         .from(memberships)
@@ -119,7 +157,7 @@ export async function GET(
             inArray(memberships.role, ["owner", "admin", "member"])
           )
         );
-      const regularMemberIds = new Set(orgRegularMembers.map((m) => m.userId));
+      regularMemberIds = new Set(orgRegularMembers.map((m) => m.userId));
       regularMemberIds.add(user.id);
 
       const directCollabMembers = await db
@@ -146,7 +184,13 @@ export async function GET(
         .from(memberships)
         .where(
           and(
-            inArray(memberships.invitedByUserId, Array.from(regularMemberIds)),
+            or(
+              eq(memberships.invitedByUserId, user.id),
+              and(
+                eq(memberships.orgId, orgId),
+                inArray(memberships.invitedByUserId, Array.from(regularMemberIds))
+              )
+            ),
             eq(memberships.role, "collaborator"),
             eq(memberships.status, "active")
           )
@@ -175,7 +219,10 @@ export async function GET(
         .from(invitations)
         .where(
           and(
-            eq(invitations.orgId, orgId),
+            or(
+              eq(invitations.orgId, orgId),
+              eq(invitations.invitedByUserId, user.id)
+            ),
             isNotNull(invitations.acceptedByUserId),
             isNotNull(invitations.invitedByUserId)
           )
@@ -194,40 +241,72 @@ export async function GET(
         }
         return true;
       });
-      collabMembershipList = filtered;
-      allCollabUserIds = filtered.map((m) => m.userId);
+
+      // Merge caller's personal contractor roster for owners/admins as well
+      const dedupedCollabMap = new Map<string, { userId: string; membershipId: string }>();
+      for (const m of filtered) {
+        dedupedCollabMap.set(m.userId, m);
+      }
+      for (const r of callerRosterRows) {
+        if (r.collaboratorUserId && !dedupedCollabMap.has(r.collaboratorUserId)) {
+          dedupedCollabMap.set(r.collaboratorUserId, {
+            userId: r.collaboratorUserId,
+            membershipId: "",
+          });
+        }
+      }
+
+      collabMembershipList = Array.from(dedupedCollabMap.values());
+      allCollabUserIds = collabMembershipList.map((m) => m.userId);
     }
 
     allCollabUserIds = allCollabUserIds.filter((uid) => uid !== user.id);
 
-    // Query pending collaborator invitations
-    const pendingInvs = await db
-      .select({
-        id: invitations.id,
-        email: invitations.email,
-        createdAt: invitations.createdAt,
-      })
-      .from(invitations)
-      .where(
-        and(
-          eq(invitations.role, "collaborator"),
-          eq(invitations.status, "pending"),
-          or(
-            eq(invitations.orgId, orgId),
+    // Query pending collaborator invitations scoped by caller
+    let pendingInvs: Array<{ id: string; email: string; createdAt: Date | null }> = [];
+    if (callerRole === "collaborator") {
+      pendingInvs = await db
+        .select({
+          id: invitations.id,
+          email: invitations.email,
+          createdAt: invitations.createdAt,
+        })
+        .from(invitations)
+        .where(
+          and(
+            eq(invitations.role, "collaborator"),
+            eq(invitations.status, "pending"),
             eq(invitations.invitedByUserId, user.id)
           )
-        )
-      );
+        );
+    } else {
+      pendingInvs = await db
+        .select({
+          id: invitations.id,
+          email: invitations.email,
+          createdAt: invitations.createdAt,
+        })
+        .from(invitations)
+        .where(
+          and(
+            eq(invitations.role, "collaborator"),
+            eq(invitations.status, "pending"),
+            or(
+              eq(invitations.invitedByUserId, user.id),
+              and(
+                eq(invitations.orgId, orgId),
+                or(
+                  sql`${invitations.invitedByUserId} IS NULL`,
+                  inArray(invitations.invitedByUserId, Array.from(regularMemberIds))
+                )
+              )
+            )
+          )
+        );
+    }
 
-    // Also find any pending task collaborator invitations created by user or in org
-    const taskInvRows = await db
-      .select({
-        id: taskCollaboratorInvitations.id,
-        email: taskCollaboratorInvitations.email,
-        createdAt: taskCollaboratorInvitations.createdAt,
-      })
-      .from(taskCollaboratorInvitations)
-      .where(eq(taskCollaboratorInvitations.invitedByUserId, user.id));
+    // Legacy task collaborator invitations are decommissioned in Phase 5H
+    const taskInvRows: Array<{ id: string; email: string; createdAt: Date | null }> = [];
 
     const combinedPendingInvsMap = new Map<string, { id: string; email: string; createdAt: Date | null }>();
     for (const inv of pendingInvs) {
@@ -242,6 +321,19 @@ export async function GET(
         });
       }
     }
+
+    for (const r of callerRosterRows) {
+      if (!r.collaboratorUserId && r.email) {
+        if (!combinedPendingInvsMap.has(r.email.toLowerCase())) {
+          combinedPendingInvsMap.set(r.email.toLowerCase(), {
+            id: r.id,
+            email: r.email,
+            createdAt: r.createdAt,
+          });
+        }
+      }
+    }
+
     const allPendingInvs = Array.from(combinedPendingInvsMap.values());
 
     // 3. Load profile data for all active collaborators
@@ -264,13 +356,13 @@ export async function GET(
       allCollabUserIds.length > 0
         ? await db
             .select({
-              userId: taskCollaborators.userId,
-              taskId: taskCollaborators.taskId,
+              userId: taskAssignees.userId,
+              taskId: taskAssignees.taskId,
               taskTitle: tasks.title,
             })
-            .from(taskCollaborators)
-            .innerJoin(tasks, eq(tasks.id, taskCollaborators.taskId))
-            .where(inArray(taskCollaborators.userId, allCollabUserIds))
+            .from(taskAssignees)
+            .innerJoin(tasks, eq(tasks.id, taskAssignees.taskId))
+            .where(inArray(taskAssignees.userId, allCollabUserIds))
         : [];
 
     // 5. Build membership id map for removal
@@ -288,14 +380,17 @@ export async function GET(
 
     const activeList = profileRows.map((p) => {
       const userTasks = tasksByUserId.get(p.userId) ?? [];
+      const rosterEntry = callerRosterRows.find(
+        (r) => r.collaboratorUserId === p.userId || (r.email && r.email.toLowerCase() === p.email?.toLowerCase())
+      );
       return {
         id: p.userId,
         userId: p.userId,
-        displayName: p.displayName || p.email.split("@")[0],
+        displayName: p.displayName || rosterEntry?.displayName || p.email.split("@")[0],
         email: p.email,
         avatarUrl: p.avatarUrl,
         phoneNumber: p.phoneNumber,
-        membershipId: membershipIdByUserId.get(p.userId) ?? null,
+        membershipId: membershipIdByUserId.get(p.userId) || null,
         assignedTasks: userTasks,
         tasks: userTasks,
       };
@@ -306,18 +401,7 @@ export async function GET(
       .map((inv) => inv.email.toLowerCase())
       .filter((e) => !activeEmails.has(e));
 
-    const pendingTaskRows =
-      pendingEmails.length > 0
-        ? await db
-            .select({
-              email: taskCollaboratorInvitations.email,
-              taskId: taskCollaboratorInvitations.taskId,
-              taskTitle: tasks.title,
-            })
-            .from(taskCollaboratorInvitations)
-            .innerJoin(tasks, eq(tasks.id, taskCollaboratorInvitations.taskId))
-            .where(inArray(taskCollaboratorInvitations.email, pendingEmails))
-        : [];
+    const pendingTaskRows: Array<{ email: string; taskId: string; taskTitle: string }> = [];
 
     const pendingTasksByEmail = new Map<string, { taskId: string; taskTitle: string }[]>();
     for (const row of pendingTaskRows) {
@@ -330,10 +414,14 @@ export async function GET(
       .filter((inv) => !activeEmails.has(inv.email.toLowerCase()))
       .map((inv) => {
         const invTasks = pendingTasksByEmail.get(inv.email.toLowerCase()) ?? [];
+        const rosterEntry = callerRosterRows.find(
+          (r) => r.id === inv.id || (r.email && r.email.toLowerCase() === inv.email.toLowerCase())
+        );
+        const nameBase = rosterEntry?.displayName || inv.email.split("@")[0];
         return {
           id: inv.id,
           userId: inv.id,
-          displayName: `${inv.email.split("@")[0]} (Pending)`,
+          displayName: `${nameBase} (Pending)`,
           email: inv.email,
           avatarUrl: null,
           phoneNumber: null,
@@ -397,6 +485,17 @@ export async function POST(
     return NextResponse.json({ ok: false, error: emailValidation.message }, { status: 400 });
   }
 
+  if (taskId) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "Task-scoped collaborator invitations are deprecated. Task collaboration is now organization-based; please use task_delegations.",
+      },
+      { status: 400 }
+    );
+  }
+
   try {
     // Check caller permission
     const callerMembership = await db
@@ -419,38 +518,39 @@ export async function POST(
     }
 
     const callerRole = callerMembership[0].role as OrgMembershipRole;
-    if (taskId) {
-      const allowed = await canInviteToTask(db, { taskId, userId: user.id, role: callerRole });
-      if (!allowed) {
-        return NextResponse.json(
-          { ok: false, error: "You do not have permission to invite collaborators to this task" },
-          { status: 403 }
-        );
-      }
-    } else if (!canManageOrgCollaborators(callerRole)) {
+
+    if (!canManageOrgCollaborators(callerRole)) {
       return NextResponse.json(
         { ok: false, error: "You do not have permission to invite collaborators" },
         { status: 403 }
       );
     }
 
-    // Determine inviter's home organization (their own circle)
     let inviterHomeOrgId = orgId;
     if (callerRole === "collaborator") {
-      const homeOrgs = await db
+      const [callerHomeMembership] = await db
         .select({ orgId: memberships.orgId })
         .from(memberships)
         .where(
           and(
             eq(memberships.userId, user.id),
-            eq(memberships.status, "active"),
-            inArray(memberships.role, ["owner", "admin"])
+            inArray(memberships.role, ["owner", "admin"]),
+            eq(memberships.status, "active")
           )
         )
+        .orderBy(desc(memberships.createdAt))
         .limit(1);
 
-      if (homeOrgs[0]?.orgId) {
-        inviterHomeOrgId = homeOrgs[0].orgId;
+      if (callerHomeMembership?.orgId) {
+        inviterHomeOrgId = callerHomeMembership.orgId;
+      } else {
+        return NextResponse.json(
+          { 
+            ok: false, 
+            error: "You must create your own organization (workspace) before you can invite collaborators." 
+          },
+          { status: 400 }
+        );
       }
     }
 
@@ -462,7 +562,12 @@ export async function POST(
       const [taskRow] = await db
         .select({ id: tasks.id, title: tasks.title, orgId: tasks.orgId })
         .from(tasks)
-        .where(eq(tasks.id, taskId))
+        .where(
+          and(
+            eq(tasks.id, taskId),
+            eq(tasks.orgId, orgId)
+          )
+        )
         .limit(1);
 
       if (!taskRow) {
@@ -495,6 +600,95 @@ export async function POST(
       .where(eq(profiles.email, email))
       .limit(1);
 
+    // Maintain permanent contractor roster directory for the caller
+    await db
+      .insert(contractorRoster)
+      .values({
+        contractorUserId: user.id,
+        collaboratorUserId: existingProfile?.userId ?? null,
+        email,
+        displayName: displayName || existingProfile?.displayName || email.split("@")[0],
+      })
+      .onConflictDoUpdate({
+        target: [contractorRoster.contractorUserId, contractorRoster.email],
+        set: {
+          collaboratorUserId: existingProfile?.userId ?? sql`contractor_roster.collaborator_user_id`,
+          displayName: displayName || existingProfile?.displayName || sql`contractor_roster.display_name`,
+          updatedAt: new Date(),
+        },
+      });
+
+    // If user already exists in profiles, immediately provision necessary memberships and assign to task
+    if (existingProfile) {
+      // 1. Ensure collaborator membership in inviter's home org
+      const [existingHomeMem] = await db
+        .select({ id: memberships.id })
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.orgId, inviterHomeOrgId),
+            eq(memberships.userId, existingProfile.userId),
+            eq(memberships.status, "active")
+          )
+        )
+        .limit(1);
+
+      if (!existingHomeMem) {
+        const [homeWs] = await db
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .where(and(eq(workspaces.orgId, inviterHomeOrgId), eq(workspaces.type, "organization")))
+          .limit(1);
+
+        await db
+          .insert(memberships)
+          .values({
+            orgId: inviterHomeOrgId,
+            workspaceId: homeWs?.id ?? null,
+            userId: existingProfile.userId,
+            role: "collaborator",
+            status: "active",
+            invitedByUserId: user.id,
+          })
+          .onConflictDoNothing();
+      }
+
+      // 2. Ensure collaborator membership in task org (if different from inviter's home org)
+      if (targetTaskId && orgId !== inviterHomeOrgId) {
+        const [existingTaskMem] = await db
+          .select({ id: memberships.id })
+          .from(memberships)
+          .where(
+            and(
+              eq(memberships.orgId, orgId),
+              eq(memberships.userId, existingProfile.userId),
+              eq(memberships.status, "active")
+            )
+          )
+          .limit(1);
+
+        if (!existingTaskMem) {
+          const [taskWs] = await db
+            .select({ id: workspaces.id })
+            .from(workspaces)
+            .where(and(eq(workspaces.orgId, orgId), eq(workspaces.type, "organization")))
+            .limit(1);
+
+          await db
+            .insert(memberships)
+            .values({
+              orgId,
+              workspaceId: taskWs?.id ?? null,
+              userId: existingProfile.userId,
+              role: "collaborator",
+              status: "active",
+              invitedByUserId: user.id,
+            })
+            .onConflictDoNothing();
+        }
+      }
+    }
+
     // Create invitation token and expiration
     const token = generateInvitationToken();
     const expiresAt = calculateExpirationDate(7);
@@ -523,16 +717,6 @@ export async function POST(
       })
       .returning();
 
-    if (targetTaskId) {
-      await db
-        .insert(taskCollaboratorInvitations)
-        .values({
-          taskId: targetTaskId,
-          email,
-          invitedByUserId: user.id,
-        })
-        .onConflictDoNothing();
-    }
 
     const invitationUrl = generateInvitationUrl(token);
 

@@ -1,5 +1,6 @@
 import { db } from "@/data/store";
 import { sql } from "drizzle-orm";
+import { ownOrgAssigneeSql } from "@/lib/tasks/own-assignee-sql";
 import { resolveReportRange } from "@/lib/reports/utils";
 import type { CustomersReportData, ReportCommonFilters } from "@/lib/reports/types";
 
@@ -28,7 +29,7 @@ export async function fetchCustomersReport(params: {
       WHERE ws.org_id = ${orgId}::uuid
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-        ${filters.assigneeUserId ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)` : sql``}
+        ${filters.assigneeUserId ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ${ownOrgAssigneeSql} AND ta.user_id = ${filters.assigneeUserId}::uuid)` : sql``}
         ${filters.customerId ? sql`AND tc.customer_id = ${filters.customerId}::uuid` : sql``}
         ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
         AND (t.created_at >= ${rangeStartIso}::timestamptz OR t.updated_at >= ${rangeStartIso}::timestamptz)
@@ -47,7 +48,7 @@ export async function fetchCustomersReport(params: {
       WHERE ws.org_id = ${orgId}::uuid
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
-        ${filters.assigneeUserId ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ${filters.assigneeUserId}::uuid)` : sql``}
+        ${filters.assigneeUserId ? sql`AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ${ownOrgAssigneeSql} AND ta.user_id = ${filters.assigneeUserId}::uuid)` : sql``}
         ${filters.customerId ? sql`AND tc.customer_id = ${filters.customerId}::uuid` : sql``}
         ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
         AND w.started_at >= ${rangeStartIso}::timestamptz

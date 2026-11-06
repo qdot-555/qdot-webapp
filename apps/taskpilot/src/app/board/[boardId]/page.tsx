@@ -6,15 +6,25 @@ import {
   validateWorkspaceAccess,
 } from "@/lib/auth";
 import { db } from "@/data/store";
-import { boards, columns, tasks, taskWorklogs, taskConversationMessages, memberships, profiles, organizations, invitations, taskEscalations } from "@/db/schema";
-import { eq, asc, desc, sql, and, or, inArray, isNotNull } from "drizzle-orm";
+import { countVisibleConversationMessages } from "@/lib/conversation/audience";
+import { boards, columns, tasks, taskWorklogs, memberships, profiles, organizations, invitations, taskEscalations, contractorRoster, taskDelegations, workspaces } from "@/db/schema";
+import { eq, asc, desc, sql, and, or, inArray, isNotNull, isNull } from "drizzle-orm";
 import BoardClient from "./BoardClient";
 import BoardAccessDenied from "@/components/access/BoardAccessDenied";
+import { WorkspaceSwitchRedirect } from "@/components/workspace/WorkspaceSwitchRedirect";
 import { normalizeTaskAddMode } from "@/lib/board-task-add-mode";
 import { loadTaskCustomersByTaskIds } from "@/lib/tasks/customers";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
-import { loadTaskCollaboratorsByTaskIds, canUserViewEscalation } from "@/lib/tasks/collaborators";
-import { restrictTasksWhere, taskAssigneeVisibilityCondition } from "@/lib/tasks/visibility";
+import {
+  canUserViewEscalation,
+  filterVisibleCollaboratorsForTier,
+  filterVisibleAssigneesForTier,
+} from "@/lib/tasks/collaborators";
+import { liveDelegationEdgeCondition, restrictTasksWhere, taskAssigneeVisibilityCondition } from "@/lib/tasks/visibility";
+import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
+import { buildScopedInviterMap } from "@/lib/tasks/hop-by-hop";
+import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { loadDelegatedBoardProjection } from "@/lib/tasks/delegated-board";
 
 function firstSearchParam(
   value: string | string[] | undefined
@@ -80,51 +90,48 @@ export default async function BoardPage(context: {
     );
   }
 
-  const boardWorkspace = await validateWorkspaceAccess(
+  // 1. Check direct workspace access for normal members
+  let isCollaboratorProjection = false;
+  let boardWorkspace = await validateWorkspaceAccess(
     ctx.id,
     boardRow.workspaceId
   );
 
+  // 2. If user is not a member of the board's workspace:
   if (!boardWorkspace) {
+    // A collaborator (not a member of the board's workspace) opens the board as its restricted
+    // projection: only the tasks delegated to its active organization, never the real board.
+    const projection = await loadDelegatedBoardProjection(db, {
+      userId: ctx.id,
+      callerOrgId: ctx.activeWorkspace.orgId,
+      boardId,
+    });
+    if (projection) {
+      redirect(`/collaborations/board/${boardId}${taskParam ? `?task=${encodeURIComponent(taskParam)}` : ""}`);
+    }
+
+    // No board name: someone outside the owner's workspace does not learn it from a URL.
     return (
       <BoardAccessDenied
         reason="no_access"
         resource={arrivedViaTaskLink ? "task" : "board"}
-        boardName={boardRow.name}
       />
     );
   }
 
-  if (boardWorkspace.role === "collaborator") {
-    const hasTasksOnBoard = await db
-      .select({ id: tasks.id })
-      .from(tasks)
-      .where(
-        and(
-          eq(tasks.boardId, boardId),
-          taskAssigneeVisibilityCondition(ctx.id)
-        )
-      )
-      .limit(1);
-
-    if (hasTasksOnBoard.length === 0) {
-      return (
-        <BoardAccessDenied
-          reason="no_access"
-          resource={arrivedViaTaskLink ? "task" : "board"}
-          boardName={boardRow.name}
-        />
-      );
-    }
+  if (boardWorkspace.role === "collaborator" && !isCollaboratorProjection) {
+    isCollaboratorProjection = true;
   }
 
-  // User has access but is in a different active workspace — switch then reload.
-  if (boardRow.workspaceId !== ctx.activeWorkspace.id) {
+  // Normal workspace switch check (bypassed for collaborator projections):
+  if (!isCollaboratorProjection && boardRow.workspaceId !== ctx.activeWorkspace.id) {
     const returnPath = taskParam
       ? `/board/${boardId}?task=${encodeURIComponent(taskParam)}`
       : `/board/${boardId}`;
-    redirect(
-      `/api/workspaces/${boardRow.workspaceId}/switch?redirect=${encodeURIComponent(returnPath)}`
+    return (
+      <WorkspaceSwitchRedirect
+        switchUrl={`/api/workspaces/${boardRow.workspaceId}/switch?redirect=${encodeURIComponent(returnPath)}`}
+      />
     );
   }
 
@@ -141,10 +148,14 @@ export default async function BoardPage(context: {
     .orderBy(asc(columns.position));
 
   const restrictedToAssigned = !canViewAllTasks(boardWorkspace.role);
+  // For all users viewing a board, only show tasks natively created in this workspace,
+  // preventing delegated/mirrored legacy clone copies from surfacing on the active board.
+  const baseBoardFilter = and(eq(tasks.boardId, boardId), excludeArchivedClonesCondition());
+
   const taskVisibilityWhere = restrictTasksWhere({
     role: boardWorkspace.role,
     userId: ctx.id,
-    base: eq(tasks.boardId, boardId),
+    base: baseBoardFilter,
   });
 
   const taskRows = await db
@@ -164,28 +175,29 @@ export default async function BoardPage(context: {
       recurrenceType: tasks.recurrenceType,
       recurrenceConfig: tasks.recurrenceConfig,
       recurrenceTemplateId: tasks.recurrenceTemplateId,
-      delegatedFromTaskId: tasks.delegatedFromTaskId,
-      delegatedFromOrgId: tasks.delegatedFromOrgId,
     })
     .from(tasks)
     .where(taskVisibilityWhere)
     .orderBy(asc(tasks.position));
 
-  const activeOrgId = boardRow.orgId ?? ctx.activeWorkspace.orgId ?? null;
+  const activeOrgId = isCollaboratorProjection
+    ? ctx.activeWorkspace.orgId
+    : boardRow.orgId ?? ctx.activeWorkspace.orgId ?? null;
 
   const taskIds = taskRows.map((t) => t.id);
+
+  const collaboratorsByTaskId = new Map();
 
   const [
     customersByTaskId,
     assigneesByTaskId,
-    collaboratorsByTaskId,
     rawEscalationRows,
     worklogRows,
     conversationRows,
+    activeDelegationRows,
   ] = await Promise.all([
     loadTaskCustomersByTaskIds(db, taskIds),
     loadTaskAssigneesByTaskIds(db, taskIds),
-    loadTaskCollaboratorsByTaskIds(db, taskIds),
     taskIds.length > 0
       ? db
           .select({
@@ -220,24 +232,58 @@ export default async function BoardPage(context: {
           .from(taskWorklogs)
           .where(inArray(taskWorklogs.taskId, taskIds))
           .groupBy(taskWorklogs.taskId),
+    // Counted as this viewer may read them (audience and delegation boundaries).
+    countVisibleConversationMessages(db, { userId: ctx.id, taskIds }),
     taskIds.length === 0
       ? Promise.resolve([])
       : db
           .select({
-            taskId: taskConversationMessages.taskId,
-            conversationMessageCount: sql<number>`count(${taskConversationMessages.id})::int`.as(
-              "conversation_message_count"
-            ),
+            taskId: taskDelegations.taskId,
+            delegatedByOrgId: taskDelegations.delegatedByOrgId,
+            delegatedToOrgId: taskDelegations.delegatedToOrgId,
           })
-          .from(taskConversationMessages)
-          .where(inArray(taskConversationMessages.taskId, taskIds))
-          .groupBy(taskConversationMessages.taskId),
+          .from(taskDelegations)
+          .where(
+            and(
+              inArray(taskDelegations.taskId, taskIds),
+              eq(taskDelegations.status, "active"),
+              liveDelegationEdgeCondition(taskDelegations.id),
+              activeOrgId
+                ? or(
+                    eq(taskDelegations.delegatedByOrgId, activeOrgId),
+                    eq(taskDelegations.delegatedToOrgId, activeOrgId)
+                  )
+                : sql`1=1`
+            )
+          ),
   ]);
 
-  const worklogsByTaskId = new Map(worklogRows.map((w) => [w.taskId, w]));
-  const conversationCountByTaskId = new Map(
-    conversationRows.map((c) => [c.taskId, Number(c.conversationMessageCount ?? 0)])
+  const partnerOrgIds = Array.from(
+    new Set(
+      activeDelegationRows
+        .map((d) => (d.delegatedByOrgId === activeOrgId ? d.delegatedToOrgId : d.delegatedByOrgId))
+        .filter(Boolean) as string[]
+    )
   );
+
+  const partnerOrgRows =
+    partnerOrgIds.length > 0
+      ? await db
+          .select({ id: organizations.id, name: organizations.name })
+          .from(organizations)
+          .where(inArray(organizations.id, partnerOrgIds))
+      : [];
+
+  const partnerOrgNameMap = new Map(partnerOrgRows.map((o) => [o.id, o.name]));
+
+  const activeDelegationsByTaskId = new Map<string, typeof activeDelegationRows>();
+  for (const d of activeDelegationRows) {
+    const list = activeDelegationsByTaskId.get(d.taskId) ?? [];
+    list.push(d);
+    activeDelegationsByTaskId.set(d.taskId, list);
+  }
+  const worklogsByTaskId = new Map(worklogRows.map((w) => [w.taskId, w]));
+  const conversationCountByTaskId = conversationRows;
 
   let delegatorInfo: {
     userId: string;
@@ -396,33 +442,7 @@ export default async function BoardPage(context: {
       .map((m) => m.userId)
   );
 
-  const collaboratorInvitedByMap = new Map<string, string>();
-  for (const m of orgMembershipRows) {
-    if (m.invitedByUserId) {
-      collaboratorInvitedByMap.set(m.userId, m.invitedByUserId);
-    }
-  }
-
-  if (activeOrgId) {
-    const orgInvitations = await db
-      .select({
-        acceptedByUserId: invitations.acceptedByUserId,
-        invitedByUserId: invitations.invitedByUserId,
-      })
-      .from(invitations)
-      .where(
-        and(
-          eq(invitations.orgId, activeOrgId),
-          isNotNull(invitations.acceptedByUserId),
-          isNotNull(invitations.invitedByUserId)
-        )
-      );
-    for (const inv of orgInvitations) {
-      if (inv.acceptedByUserId && inv.invitedByUserId && !collaboratorInvitedByMap.has(inv.acceptedByUserId)) {
-        collaboratorInvitedByMap.set(inv.acceptedByUserId, inv.invitedByUserId);
-      }
-    }
-  }
+  const collaboratorInvitedByMap = await buildScopedInviterMap(db, activeOrgId ? [activeOrgId] : [], [ctx.id]);
 
   const isCollaborator = boardWorkspace.role === "collaborator";
 
@@ -468,65 +488,18 @@ export default async function BoardPage(context: {
     const escalationCount = isEscalated ? taskEscs.filter((e) => e.recipientUserId === ctx.id).length : 0;
     
     // Determine visible collaborators based on role / tier:
-    let collaborators: typeof rawCollaborators;
-    if (!isCollaborator) {
-      // Main owner / org member (Tier 1): ONLY sees direct collaborators (invited by regular org members or direct org members).
-      // Sub-collaborators (e.g. ajay invited by 3rd party) are HIDDEN.
-      collaborators = rawCollaborators.filter((c) => {
-        if (c.userId === ctx.id) return false;
-        const inviter = collaboratorInvitedByMap.get(c.userId);
-        if (inviter && !regularOrgMemberIds.has(inviter)) {
-          return false;
-        }
-        return true;
-      });
-    } else if (isSubCollaborator && delegatorInfo) {
-      // Sub-collaborator (Tier 3+): sees only collaborators they invited (excluding themselves and inviter).
-      collaborators = rawCollaborators.filter((c) => {
-        if (c.userId === ctx.id || c.userId === delegatorInfo.userId) return false;
-        const inviter = collaboratorInvitedByMap.get(c.userId);
-        return inviter === ctx.id;
-      });
-    } else {
-      // Direct collaborator (Tier 2, e.g. 3rd party): sees collaborators invited by them.
-      collaborators = rawCollaborators.filter((c) => {
-        if (c.userId === ctx.id) return false;
-        const inviter = collaboratorInvitedByMap.get(c.userId);
-        return inviter === ctx.id;
-      });
-    }
+    const collaborators = filterVisibleCollaboratorsForTier({
+      collaborators: rawCollaborators,
+      currentUserId: ctx.id,
+      isCollaboratorRole: isCollaborator,
+      isSubCollaborator,
+      delegatorUserId: delegatorInfo?.userId,
+      inviterMap: collaboratorInvitedByMap,
+      regularOrgMemberIds,
+    });
 
-    let filteredAssignees: typeof baseAssignees;
-    if (!isCollaborator) {
-      // Main owner / org member: only see direct org members as assignees.
-      // Collaborators should NEVER be shown in assignees to the main owner.
-      filteredAssignees = baseAssignees.filter((a) => regularOrgMemberIds.has(a.userId));
-    } else {
-      // Collaborator viewing the task:
-      // The collaborator themselves is assigned to work on this task.
-      const selfCollab = rawCollaborators.find((c) => c.userId === ctx.id);
-      const hasSelf = baseAssignees.some((a) => a.userId === ctx.id);
-      const withSelf = selfCollab && !hasSelf
-        ? [
-            ...baseAssignees,
-            {
-              userId: selfCollab.userId,
-              displayName: selfCollab.displayName,
-              avatarUrl: selfCollab.avatarUrl ?? null,
-              isUpstreamLocked: true,
-            },
-          ]
-        : baseAssignees;
-
-      if (isSubCollaborator && delegatorInfo) {
-        // Sub-collaborator (Tier 3+): sees only themselves and direct delegator in assignees.
-        filteredAssignees = withSelf.filter(
-          (a) => a.userId === ctx.id || a.userId === delegatorInfo.userId
-        );
-      } else {
-        filteredAssignees = withSelf;
-      }
-    }
+    // Assignees: ONLY genuine members of the current workspace/org. Collaborators are NEVER assignees.
+    const filteredAssignees = baseAssignees.filter((a) => regularOrgMemberIds.has(a.userId));
 
     // For any collaborator (Contractor 2, Contractor 3, ...), their customer is ALWAYS Contractor N-1 (delegatorCustomerList).
     // They never see the upstream creator's actual client customers.
@@ -535,6 +508,24 @@ export default async function BoardPage(context: {
       : (customersByTaskId.get(t.id) ?? []);
 
     const wl = worklogsByTaskId.get(t.id);
+
+    const taskDelegationsForCaller = activeDelegationsByTaskId.get(t.id) ?? [];
+    let delegationLabel: string | null = null;
+    if (taskDelegationsForCaller.length > 0) {
+      const incoming = taskDelegationsForCaller.find((d) => d.delegatedToOrgId === activeOrgId);
+      const outgoing = taskDelegationsForCaller.filter((d) => d.delegatedByOrgId === activeOrgId);
+      if (incoming) {
+        const partnerName = partnerOrgNameMap.get(incoming.delegatedByOrgId);
+        delegationLabel = partnerName ? `Delegated by ${partnerName}` : "Delegated";
+      } else if (outgoing.length === 1) {
+        const partnerName = partnerOrgNameMap.get(outgoing[0].delegatedToOrgId);
+        delegationLabel = partnerName ? `Delegated to ${partnerName}` : "Delegated";
+      } else if (outgoing.length > 1) {
+        delegationLabel = `Delegated to ${outgoing.length} partners`;
+      } else {
+        delegationLabel = "Delegated";
+      }
+    }
 
     return {
       id: t.id,
@@ -562,9 +553,10 @@ export default async function BoardPage(context: {
       recurrenceType: t.recurrenceType ?? null,
       recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
       recurrenceTemplateId: t.recurrenceTemplateId ?? null,
-      delegatedFromTaskId: t.delegatedFromTaskId ?? null,
-      delegatedFromOrgId: t.delegatedFromOrgId ?? null,
-      isDelegated: Boolean(t.delegatedFromTaskId || t.delegatedFromOrgId),
+      delegatedFromTaskId: null,
+      delegatedFromOrgId: null,
+      isDelegated: taskDelegationsForCaller.length > 0,
+      delegationLabel,
     };
   });
 

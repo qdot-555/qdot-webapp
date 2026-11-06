@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createLocalMentionSearch } from "@/components/mentions/search";
+import { describe, expect, it, vi } from "vitest";
+import { createLocalMentionSearch, createTaskMentionSearch } from "@/components/mentions/search";
 
 const members = [
   { userId: "u1", displayName: "Jane Doe", avatarUrl: null },
@@ -44,5 +44,23 @@ describe("createLocalMentionSearch", () => {
     const res = await search("");
     expect(res.members).toHaveLength(1);
     expect(res.customers).toHaveLength(1);
+  });
+});
+
+describe("createTaskMentionSearch", () => {
+  it("asks the server for the audience being composed, and caches per audience", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ ok: true, members: [], customers: [] }) } as Response;
+    });
+    const taskId = "11111111-1111-1111-1111-111111111111";
+    await createTaskMentionSearch(taskId, 6, "customer")("ja");
+    await createTaskMentionSearch(taskId, 6, "internal")("ja");
+    await createTaskMentionSearch(taskId, 6)("ja");
+    vi.unstubAllGlobals();
+    expect(urls[0]).toContain("audience=customer");
+    expect(urls[1]).toContain("audience=internal");
+    expect(urls[2]).not.toContain("audience=");
   });
 });

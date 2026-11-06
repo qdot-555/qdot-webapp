@@ -5,6 +5,9 @@ import { insertConversationHistory } from "@/lib/conversation/history";
 import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 import type { OpenCustomerTask } from "@/lib/customers/open-tasks";
+import { resolveViewerSeat } from "@/lib/conversation/audience";
+import { attributionForSeat } from "@/lib/conversation/audience-policy";
+import { recordMessageAttribution } from "@/lib/conversation/attribution";
 
 function escapeHtml(value: string): string {
   return value
@@ -64,6 +67,10 @@ export async function postCustomerRemovedNotes(args: {
             body,
           })
           .returning({ id: taskConversationMessages.id });
+
+        // The note's author is the person removing the customer, from their seat on the task.
+        const seat = await resolveViewerSeat(tx, task.id, args.authorUserId);
+        await recordMessageAttribution(tx, inserted.id, seat ? attributionForSeat(seat) : null);
 
         await insertConversationHistory(tx, {
           taskId: task.id,

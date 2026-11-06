@@ -24,7 +24,7 @@ import {
   type BoardSortKind,
 } from "@/lib/board-task-sort";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { Check, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { Check, CheckSquare, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { SortableContext } from "@dnd-kit/sortable";
 import type { TaskAddMode } from "@/lib/board-task-add-mode";
 
@@ -63,6 +63,16 @@ type BoardColumnProps = {
   onCreateFirstTask?: () => void;
   /** When true, empty board copy reflects assignee-scoped visibility. */
   restrictedToAssigned?: boolean;
+  /**
+   * Read-only boards only (a collaborator's projection): show the column menu with sorting
+   * alone — no rename or delete.
+   */
+  sortOnlyMenu?: boolean;
+  /**
+   * Read-only boards only: cards may still be dragged to another column (a status change the
+   * server checks). Nothing else becomes editable.
+   */
+  allowStatusDrag?: boolean;
 };
 
 export function BoardColumn({
@@ -97,6 +107,8 @@ export function BoardColumn({
   isPrimaryColumn = false,
   onCreateFirstTask,
   restrictedToAssigned = false,
+  sortOnlyMenu = false,
+  allowStatusDrag = false,
 }: BoardColumnProps) {
   const showQuickAddFooter =
     !readOnly &&
@@ -130,7 +142,7 @@ export function BoardColumn({
             >
               {list.length}
             </Badge>
-            {!readOnly && (
+            {(!readOnly || sortOnlyMenu) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -138,7 +150,7 @@ export function BoardColumn({
                     size="icon"
                     className="h-7 w-7"
                     disabled={isDeleting}
-                    aria-label={`${c.name} column options`}
+                    aria-label={readOnly ? `${c.name} sort options` : `${c.name} column options`}
                   >
                     <MoreHorizontal className="h-4 w-4" />
                   </Button>
@@ -163,6 +175,8 @@ export function BoardColumn({
                       </DropdownMenuRadioGroup>
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
+                  {readOnly ? null : (
+                  <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={onRename}>
                     <Pencil className="h-4 w-4" />
@@ -191,12 +205,14 @@ export function BoardColumn({
                       {deleteDisabledReason}
                     </p>
                   ) : null}
+                  </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
           </div>
         </div>
-        {sortBlocksDrag && !readOnly ? (
+        {sortBlocksDrag && (!readOnly || allowStatusDrag) ? (
           <div className="mt-2 flex flex-wrap items-center gap-1 rounded-md border border-border bg-muted/80 px-2 py-1.5 text-[10px] text-muted-foreground">
             <span>Sorted by {BOARD_SORT_LABELS[columnSort]} — drag disabled.</span>
             <Button
@@ -292,22 +308,15 @@ export function BoardColumn({
               (restrictedToAssigned || !readOnly) ? (
               <div className="rounded-md border border-dashed border-border/60 bg-card/60 p-5 text-center">
                 {restrictedToAssigned ? (
-                  <>
+                  <div className="flex flex-col items-center py-2 text-center">
+                    <CheckSquare className="mb-2.5 h-7 w-7 text-muted-foreground/50" />
                     <p className="text-sm font-medium text-foreground">
-                      No tasks assigned to you on this board
+                      No tasks assigned yet
                     </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {readOnly
-                        ? "An owner or admin can assign you to a task so it appears here."
-                        : "An owner or admin can assign you, or create a task and assign yourself."}
+                    <p className="mt-1 text-xs text-muted-foreground max-w-xs">
+                      When a task in this workspace is assigned to you, it will appear here on your board.
                     </p>
-                    {!readOnly && localTaskAddMode !== "none" && onCreateFirstTask ? (
-                      <Button type="button" size="sm" className="mt-4" onClick={onCreateFirstTask}>
-                        <Plus className="mr-1.5 h-4 w-4" />
-                        Create a task
-                      </Button>
-                    ) : null}
-                  </>
+                  </div>
                 ) : (
                   <>
                     <p className="text-sm font-medium text-foreground">No tasks on this board yet</p>
@@ -326,15 +335,15 @@ export function BoardColumn({
             ) : (
               <div className="rounded-md border border-dashed border-border/60 p-3 text-center">
                 <p className="text-xs text-muted-foreground">No tasks</p>
-                <p className="mt-1 text-xs text-muted-foreground/70">
-                  {readOnly
-                    ? "Nothing in this column"
-                    : localTaskAddMode === "none" || c.quickAddEnabled === false
+                {!readOnly && localTaskAddMode !== "none" ? (
+                  <p className="mt-1 text-xs text-muted-foreground/70">
+                    {c.quickAddEnabled === false
                       ? sortBlocksDrag
                         ? "Add tasks when using manual order"
                         : "Add a task below"
                       : "Add one below or use full form"}
-                </p>
+                  </p>
+                ) : null}
               </div>
             )
           ) : (
@@ -343,7 +352,7 @@ export function BoardColumn({
                 key={t.id}
                 task={t}
                 onClick={() => onOpenTask(t)}
-                dragDisabled={readOnly || sortBlocksDrag}
+                dragDisabled={(readOnly && !allowStatusDrag) || sortBlocksDrag}
                 isMoveSaving={persistingMoveTaskId === t.id}
                 expanded={isTaskExpanded(t.id)}
                 onToggleExpanded={() => onToggleTaskExpanded(t.id)}

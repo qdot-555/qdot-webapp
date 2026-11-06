@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { CollaboratorOption } from "@/components/collaborators/MultiCollaboratorPicker";
+import type { CollaboratorOption } from "@/components/board/board-types";
 
 export const collaboratorKeys = {
   all: ["collaborators"] as const,

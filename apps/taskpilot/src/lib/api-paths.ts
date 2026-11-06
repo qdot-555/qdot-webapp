@@ -7,6 +7,8 @@ export const API = {
   BILLING_DOCUMENT: (id: string) => `/api/billing/documents/${id}`,
   BILLING_DOCUMENT_ACTIONS: (id: string) => `/api/billing/documents/${id}/actions`,
   BILLING_DOCUMENT_CONVERT: (id: string) => `/api/billing/documents/${id}/convert`,
+  BILLING_DOCUMENT_DUPLICATE: (id: string) => `/api/billing/documents/${id}/duplicate`,
+  BILLING_DOCUMENT_DATE: (id: string) => `/api/billing/documents/${id}/date`,
   BILLING_DOCUMENT_PAYMENTS: (id: string) => `/api/billing/documents/${id}/payments`,
   BILLING_DOCUMENT_PDF: (id: string, copies: string[] = []) =>
     `/api/billing/documents/${id}/pdf${copies.length > 0 ? `?copies=${copies.join(",")}` : ""}`,
@@ -126,8 +128,9 @@ export const API = {
     if (params.limit != null) sp.set("limit", String(params.limit));
     return `/api/search?${sp.toString()}`;
   },
-  MENTION_SEARCH: (params: { taskId: string; q?: string; types?: string; limit?: number }) => {
+  MENTION_SEARCH: (params: { taskId: string; q?: string; types?: string; limit?: number; audience?: string | null }) => {
     const sp = new URLSearchParams({ taskId: params.taskId });
+    if (params.audience) sp.set("audience", params.audience);
     if (params.q) sp.set("q", params.q);
     if (params.types) sp.set("types", params.types);
     if (params.limit != null) sp.set("limit", String(params.limit));

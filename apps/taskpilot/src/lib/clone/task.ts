@@ -1,4 +1,5 @@
 import { and, count, eq } from "drizzle-orm";
+import { ownerScopedAssigneeCondition } from "@/lib/tasks/assignees";
 import { boards, columns, tasks, taskLabels, taskCustomers, taskAssignees } from "@/db/schema";
 import {
   pickDefaultBacklogColumn,
@@ -116,7 +117,8 @@ export async function cloneTask(
   const assigneeLinks = await tx
     .select({ taskId: taskAssignees.taskId, userId: taskAssignees.userId })
     .from(taskAssignees)
-    .where(eq(taskAssignees.taskId, sourceTaskId));
+    // Only the owner org's own assignees: a delegate org's people belong to its delegation.
+    .where(and(eq(taskAssignees.taskId, sourceTaskId), ownerScopedAssigneeCondition()));
 
   await copyTaskAssignees(tx, {
     taskMap,
