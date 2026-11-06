@@ -7,7 +7,7 @@ import {
   type CustomFieldDefinition,
   type CustomFieldValue,
 } from "@/lib/billing/custom-fields";
-import { isPublicHttps } from "@/lib/billing/pdf";
+import { isPrivateAddress, isPublicWebUrl, renderSlot } from "@/lib/billing/pdf";
 import type { Tx } from "@/lib/billing/numbering";
 import type { DocumentRow } from "@/lib/billing/read";
 
@@ -76,10 +76,14 @@ describe("custom fields an issued document carries", () => {
 });
 
 describe("what the PDF browser may fetch besides the app", () => {
-  it("allows https on a named public host only", () => {
-    expect(isPublicHttps(new URL("https://cdn.example.com/logo.png"))).toBe(true);
+  it("allows http and https on a named public host only", () => {
+    expect(isPublicWebUrl(new URL("https://cdn.example.com/logo.png"))).toBe(true);
+    // Shown on screen, so it prints too.
+    expect(isPublicWebUrl(new URL("http://cdn.example.com/logo.png"))).toBe(true);
     for (const url of [
-      "http://cdn.example.com/logo.png",
+      "ftp://cdn.example.com/logo.png",
+      "https://localhost./x.png",
+      "https://app.localhost/x.png",
       "https://169.254.169.254/latest/meta-data",
       "https://10.0.0.5/x.png",
       "https://[::1]/x.png",
@@ -87,7 +91,40 @@ describe("what the PDF browser may fetch besides the app", () => {
       "https://db.internal/x.png",
       "https://intranet/x.png",
     ]) {
-      expect(isPublicHttps(new URL(url)), url).toBe(false);
+      expect(isPublicWebUrl(new URL(url)), url).toBe(false);
     }
+  });
+
+  it("knows which resolved addresses are inside a private network", () => {
+    for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1"]) {
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    }
+    for (const ip of ["8.8.8.8", "172.32.0.1", "104.16.0.1", "2606:4700::1111"]) {
+      expect(isPrivateAddress(ip), ip).toBe(false);
+    }
+  });
+});
+
+describe("PDF render queue", () => {
+  it("never lets a newcomer slip in while a place is handed to the one waiting", async () => {
+    const first = await renderSlot();
+    const second = await renderSlot();
+    let thirdIn = false;
+    const third = renderSlot().then((release) => { thirdIn = true; return release; });
+    await Promise.resolve();
+    expect(thirdIn).toBe(false);
+    first(); // hands the place to the third
+    let fourthIn = false;
+    const fourth = renderSlot().then((release) => { fourthIn = true; return release; });
+    const releaseThird = await third;
+    await Promise.resolve();
+    expect(thirdIn).toBe(true);
+    expect(fourthIn).toBe(false); // still two running: second and third
+    second();
+    const releaseFourth = await fourth;
+    expect(fourthIn).toBe(true);
+    releaseThird();
+    releaseFourth();
+    releaseFourth(); // a second release is ignored
   });
 });

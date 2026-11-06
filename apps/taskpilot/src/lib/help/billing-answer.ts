@@ -11,6 +11,7 @@
  */
 
 import type { DataAnswer } from "@/lib/help/order-answer";
+import { fetchJson } from "@/lib/help/fetch-json";
 import { formatCurrency } from "@/lib/format-currency";
 import {
   balanceDue,
@@ -36,15 +37,27 @@ const DOC_NUMBER = /\b([A-Z][A-Z0-9]{0,4})\/(\d{2}-\d{2})\/(\d{1,6})([A-Z0-9/-]*
 const HOW_TO = /^(how(?! much| many)|where (?:do|can|is the)|why|can i|do i|should i)\b/i;
 
 const FOCUS: Array<[SummaryFocus, RegExp]> = [
-  ["overdue", /\boverdue\b|\blate\b|\bpast due\b/],
-  ["collect", /\bto collect\b|\boutstanding\b|\bpending (?:amount|payments?|collection)\b|\breceivables?\b|\b(?:owed|owe|due) (?:to us|to me)\b|\bbalance due\b|\bunpaid amount\b|\b(?:money|amount|payments?) (?:is |are )?(?:pending|due)\b|\bpending (?:money|dues)\b/],
-  ["received", /\breceived\b|\bcollected\b|\bcollections?\b|\bpayments? (?:received|in)\b/],
-  ["month", /\bthis month\b|\bmonth'?s? sales\b|\bmonthly sales\b/],
+  ["overdue", /\boverdue\b|\bpast due\b|\blate (?:payments?|invoices?|bills?)\b|\bpaying late\b/],
+  ["collect", /\bto collect\b|\boutstanding\b|\bpending (?:amount|payments?|collection)\b|\breceivables?\b|\b(?:owed|owe|due) (?:to us|to me)\b|\bbalance due\b|\bunpaid amount\b|\b(?:money|amount|payments?) (?:is |are )?(?:pending|due)\b|\bpending (?:money|dues)\b|\bhow much (?:is |are )?(?:still )?(?:pending|due|unpaid|outstanding)\b/],
   ["tax", /\bgst (?:billed|collected|amount|liability)\b|\btax (?:billed|collected)\b|\bhow much gst\b/],
+  // Money words around it: "I haven't received my invite" is not about payments.
+  ["received", /\b(?:payments?|money|amount|cash) (?:received|collected|in)\b|\breceived (?:payments?|money|amount|so far|till now|this (?:month|year)|in total)\b|\btotal (?:received|collected)\b|\bhow much (?:did|have|has) (?:we |i |you )?(?:received?|got)\b|\bcollected\b|\bcollections?\b/],
+  ["month", /\bthis month\b|\bmonth'?s? sales\b|\bmonthly sales\b/],
   ["quotations", /\bopen quot|\bquotations? (?:open|pending)\b|\bpending quot/],
-  ["sales", /\bsales?\b|\bsold\b|\brevenue\b|\bturnover\b|\binvoiced\b|\bbilled\b|\bhow many invoices\b|\bbilling (?:this|for the) year\b/],
+  ["sales", /\bsales?\b(?!\s+(?:team|teams|person|persons|people|staff|reps?|executives?|manager|managers|department|dept|board|pipeline|calls?|meetings?|targets?))|\bsold\b|\brevenue\b|\bturnover\b|\binvoiced\b|\bbilled\b|\bhow many invoices\b|\bbilling (?:this|for the) year\b/],
   ["all", /\bbilling (?:summary|figures|dashboard|report|status)\b|\bdashboard (?:figures|summary|numbers)\b|\bsummary of (?:billing|invoices|sales)\b/],
 ];
+
+/**
+ * "Create a board for my sales team", "invite Ravi to the sales board": a request
+ * to do something. Invoices are read before this, so these go on to the actions.
+ */
+const ACTION =
+  /^(?:please\s+|pls\s+|can you\s+|could you\s+)?(?:create|make|add|new|invite|assign|move|rename|delete|remove|start|set up|setup|build|schedule|remind)\b/i;
+
+/** Words that start a phrase, not a customer's name: "how much is the amount due". */
+const NOT_A_NAME =
+  /^(?:the|a|an|this|that|these|those|all|still|total|my|our|it|its|there|now|currently|amount|money|balance|everything|anything|everyone|everybody|payments?|invoices?|bills?)\b/i;
 
 /** Which document type a number's prefix most likely belongs to. */
 function typeOfPrefix(prefix: string): BillingDocType {
@@ -56,12 +69,13 @@ function typeOfPrefix(prefix: string): BillingDocType {
 }
 
 const ORDER_TALK = /\b(?:orders?|deliver(?:y|ies|ed)|shipments?|shipped|track(?:ing)?|parcels?|courier|cart)\b/;
+const WORK_TALK = /\b(?:tasks?|boards?|cards?|columns?|projects?|to-?dos?|members?|teammates?|invites?|invitations?|emails?)\b/;
 const BILLING_WORD = /\b(?:invoices?|invoiced|sales?|revenue|turnover|receivables?|collect(?:ed|ions?)?|gst|quotations?|credit notes?|debit notes?|billing)\b/;
 
 /** Whether this is a question about the workspace's billing figures, and which. */
 export function billingQuestion(message: string): BillingQuestion | null {
   const text = message.trim();
-  if (!text || HOW_TO.test(text)) return null;
+  if (!text || HOW_TO.test(text) || ACTION.test(text)) return null;
   const lower = text.toLowerCase();
 
   const number = DOC_NUMBER.exec(text);
@@ -72,6 +86,8 @@ export function billingQuestion(message: string): BillingQuestion | null {
   // "Show my late orders", "my orders this month": a shop order, unless a
   // billing word says otherwise. Those go to the order answers.
   if (ORDER_TALK.test(lower) && !BILLING_WORD.test(lower)) return null;
+  // "Show my overdue tasks", "which cards are late": the boards, not the books.
+  if (WORK_TALK.test(lower) && !BILLING_WORD.test(lower)) return null;
 
   // "How much does Ravi Traders owe?", "balance of Ravi Traders", "dues from Ravi".
   const owes =
@@ -79,7 +95,7 @@ export function billingQuestion(message: string): BillingQuestion | null {
     /\b(?:balance|outstanding|dues|pending amount|unpaid invoices?)\s+(?:of|for|from)\s+(.+?)[?.!]*$/i.exec(text);
   if (owes) {
     const name = owes[1].replace(/^(?:the\s+)?(?:customer|client|party)\s+/i, "").trim();
-    if (name && !/^(?:customers?|clients?|people|everyone|they|we|i|us|me|my customers?)$/i.test(name)) {
+    if (name && !NOT_A_NAME.test(name) && !/^(?:customers?|clients?|people|everyone|they|we|i|us|me|my customers?)$/i.test(name)) {
       return { kind: "customer", name };
     }
   }
@@ -122,13 +138,9 @@ interface ListResponse {
   counts?: Record<string, number>;
 }
 
+/** The body, whatever the status: billing routes explain a failure in `error`. */
 async function getJson<T>(url: string): Promise<T | null> {
-  try {
-    const response = await fetch(url, { headers: { accept: "application/json" } });
-    return (await response.json().catch(() => null)) as T | null;
-  } catch {
-    return null;
-  }
+  return (await fetchJson<T>(url)).data;
 }
 
 function cannotRead(error?: string): DataAnswer {

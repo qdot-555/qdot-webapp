@@ -278,15 +278,38 @@ function billWide(piece: string, request: CreateInvoiceRequest): boolean {
  *
  * The name runs up to the first break: a colon, a comma, a new line, " with ",
  * or a number that starts the first item ("Ravi Traders 10 bags cement").
+ *
+ * A number only ends the name when what follows reads as an item — a unit, a
+ * price, a rate — or when there is no other break to end it. So "Shop 24
+ * Stores, 10 Cement at 450" keeps "Shop 24 Stores" whole.
  */
 function splitCustomer(text: string): { customer: string; rest: string } {
   const lead = /^(?:for|to|of|customer|client|party|buyer)\s*[:-]?\s+/i.exec(text);
   if (!lead) return { customer: "", rest: text };
   const after = text.slice(lead[0].length);
-  const stop = /\s*(?:[:\n;,]|\s-\s|\bwith\b|\bitems?\b|\bfor\s+(?=\d)|(?<=\S)\s+(?=\d+(?:\.\d+)?(?:\s*(?:x|×|\*))?\s+[a-z]))/i.exec(after);
-  if (!stop) return { customer: tidy(after), rest: "" };
-  return { customer: tidy(after.slice(0, stop.index)), rest: after.slice(stop.index) };
+  const hard = HARD_BREAK.exec(after);
+  const head = hard ? after.slice(0, hard.index) : after;
+  const starts = [...head.matchAll(NUMBER_START)].map((m) => m.index ?? 0);
+  for (let i = 0; i < starts.length; i++) {
+    const segment = head.slice(starts[i], starts[i + 1] ?? head.length);
+    const last = i === starts.length - 1;
+    if (ITEM_SIGNAL.test(segment) || (last && !hard)) {
+      return { customer: tidy(head.slice(0, starts[i])), rest: after.slice(starts[i]) };
+    }
+  }
+  if (!hard) return { customer: tidy(after), rest: "" };
+  return { customer: tidy(head), rest: after.slice(hard.index) };
 }
+
+/** A break that always ends the customer's name. */
+const HARD_BREAK = /\s*(?:[:\n;,]|\s-\s|\bwith\b|\bitems?\b|\bfor\s+(?=\d))/i;
+/** Where a number followed by a word could start the first item. */
+const NUMBER_START = /(?<=\S)\s+(?=\d+(?:\.\d+)?(?:\s*(?:x|×|\*))?\s+[a-z])/gi;
+/** What makes the words after a number an item rather than part of a name. */
+const ITEM_SIGNAL = new RegExp(
+  `^\\s*\\d+(?:\\.\\d+)?\\s*(?:x\\b|×|\\*|(?:${UNITS})\\b)|@|\\bat\\s+\\d|₹|\\brs\\.?\\s*\\d|\\brate\\b|\\bprice\\b|%|\\bgst\\b|\\/-`,
+  "i"
+);
 
 /**
  * Turns a message into a request for an invoice or a quotation, or null when it
@@ -310,8 +333,10 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   const docType: BillDocType = /quot|estimate/.test(word) ? "quotation" : "invoice";
   text = text.slice(noun[0].length);
 
-  // Thousands separators would split one price into two pieces.
-  text = text.replace(/(\d),(?=\d{2,3}\b)/g, "$1");
+  // Thousands separators would split one price into two pieces. Only a whole
+  // grouped number counts ("12,500", "1,00,000"); "450,10 bags" is two items
+  // with the space left out.
+  text = text.replace(/\b\d{1,3}(?:,\d{2,3})*,\d{3}\b/g, (n) => n.replace(/,/g, ""));
 
   const request: CreateInvoiceRequest = { kind: "create-invoice", docType, customer: "", lines: [] };
 

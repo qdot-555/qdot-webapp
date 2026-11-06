@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import puppeteer, { type Browser } from "puppeteer-core";
 import { getAppBaseUrl } from "@/lib/invitation-tokens";
 import { WORKSPACE_HEADER_NAME } from "@/lib/workspace-middleware";
+import { lookup } from "node:dns/promises";
 
 /** Chrome or Edge on a developer's machine; CHROME_EXECUTABLE_PATH names another. */
 const LOCAL_BROWSERS = [
@@ -37,17 +38,57 @@ async function launch(): Promise<Browser> {
 }
 
 /**
- * An https URL on a named host: not localhost, an IP address or an internal
- * name, so a saved logo URL cannot reach the server's own network.
+ * An http or https URL on a named host: not localhost, an IP address or an
+ * internal name. The first check on a saved logo URL; `resolvesPublic` then
+ * checks where the name really points.
+ *
+ * http is allowed because the page shows such a logo on screen, and the
+ * protocol makes no difference to which network a request can reach.
  */
-export function isPublicHttps(url: URL): boolean {
-  if (url.protocol !== "https:") return false;
-  const host = url.hostname.toLowerCase();
-  if (!host.includes(".") || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
-    return false;
-  }
+export function isPublicWebUrl(url: URL): boolean {
+  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+  // "localhost." is localhost: a trailing dot is the same name, fully qualified.
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host.includes(".") || /(?:^|\.)(?:localhost|local|internal)$/.test(host)) return false;
   // IPv4 literals, and IPv6 ones, which URL keeps in brackets.
   return !/^\d+(\.\d+){3}$/.test(host) && !host.startsWith("[");
+}
+
+/**
+ * An address inside a private network, the machine itself, link-local (cloud
+ * metadata lives at 169.254.169.254), carrier-grade NAT, or reserved space.
+ */
+export function isPrivateAddress(ip: string): boolean {
+  const v4 = /^(?:::ffff:)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/i.exec(ip);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return (
+      a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19))
+    );
+  }
+  const v6 = ip.toLowerCase();
+  return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6);
+}
+
+/**
+ * Whether every address a name resolves to is a public one. A public-looking
+ * name can point anywhere — "169.254.169.254.nip.io" is the metadata service —
+ * so the name alone is not enough. Unresolvable counts as not public.
+ */
+async function resolvesPublic(hostname: string, seen: Map<string, Promise<boolean>>): Promise<boolean> {
+  let answer = seen.get(hostname);
+  if (!answer) {
+    answer = lookup(hostname, { all: true })
+      .then((addresses) => addresses.length > 0 && addresses.every((a) => !isPrivateAddress(a.address)))
+      .catch(() => false);
+    seen.set(hostname, answer);
+  }
+  return answer;
 }
 
 export interface PdfRequest {
@@ -64,12 +105,21 @@ const MAX_RENDERS = 2;
 let running = 0;
 const waiting: Array<() => void> = [];
 
-async function slot(): Promise<() => void> {
-  if (running >= MAX_RENDERS) await new Promise<void>((resolve) => waiting.push(resolve));
-  running += 1;
+/**
+ * A place among the renders running at once. A finishing render hands its place
+ * straight to the next one waiting rather than freeing it, so a caller arriving
+ * in between can never squeeze in and make it MAX_RENDERS + 1.
+ */
+export async function renderSlot(): Promise<() => void> {
+  if (running < MAX_RENDERS) running += 1;
+  else await new Promise<void>((resolve) => waiting.push(resolve));
+  let released = false;
   return () => {
-    running -= 1;
-    waiting.shift()?.();
+    if (released) return;
+    released = true;
+    const next = waiting.shift();
+    if (next) next();
+    else running -= 1;
   };
 }
 
@@ -77,7 +127,7 @@ export async function renderPdf({ path, cookies, workspaceId }: PdfRequest): Pro
   // The configured app URL, never the request's Host header: the browser
   // carries the caller's session, so it only ever opens this app.
   const base = new URL(getAppBaseUrl());
-  const release = await slot();
+  const release = await renderSlot();
   let browser: Browser;
   try {
     browser = await launch();
@@ -99,15 +149,22 @@ export async function renderPdf({ path, cookies, workspaceId }: PdfRequest): Pro
     // and the bypass secret go only to the app itself, and nothing else is
     // fetched from inside the server's network.
     await page.setRequestInterception(true);
+    const lookups = new Map<string, Promise<boolean>>();
     page.on("request", (request) => {
-      const url = new URL(request.url());
-      if (url.origin === base.origin) {
-        void request.continue({ headers: { ...request.headers(), ...ownHeaders } });
-      } else if (url.protocol === "data:" || url.protocol === "blob:" || isPublicHttps(url)) {
-        void request.continue();
-      } else {
-        void request.abort("blockedbyclient");
-      }
+      void (async () => {
+        const url = new URL(request.url());
+        if (url.origin === base.origin) {
+          await request.continue({ headers: { ...request.headers(), ...ownHeaders } });
+        } else if (url.protocol === "data:" || url.protocol === "blob:") {
+          await request.continue();
+        } else if (isPublicWebUrl(url) && (await resolvesPublic(url.hostname.replace(/\.+$/, ""), lookups))) {
+          await request.continue();
+        } else {
+          await request.abort("blockedbyclient");
+        }
+      })().catch(() => {
+        // The page closed while the name was being looked up: nothing to answer.
+      });
     });
 
     const response = await page.goto(new URL(path, base).toString(), { waitUntil: "load", timeout: 30_000 });

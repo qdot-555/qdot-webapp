@@ -24,6 +24,7 @@
 import type { ActionRequest } from "@/lib/help/actions";
 import { planItem, runItem, type CreateItemPlan } from "@/lib/help/item-action";
 import { planInvoice, runInvoice, type CreateInvoicePlan } from "@/lib/help/invoice-action";
+import { fetchJson } from "@/lib/help/fetch-json";
 
 export interface ActionRow {
   label: string;
@@ -131,14 +132,10 @@ const ROLE_MEANS: Record<InviteRole, string> = {
 
 const TEAM_PAGE = { href: "/settings/team", linkLabel: "Open Team Management" };
 
+/** The body of a successful answer; null for any failure. */
 async function getJson<T>(url: string): Promise<T | null> {
-  try {
-    const response = await fetch(url, { headers: { accept: "application/json" } });
-    if (!response.ok) return null;
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  }
+  const { status, data } = await fetchJson<T>(url);
+  return status >= 200 && status < 300 ? data : null;
 }
 
 /** The boards the asker can see, or null when they cannot be read at all. */

@@ -56,6 +56,9 @@ describe("IFSC lookup", () => {
 
   it("throws when the directory is down, and does not remember it", async () => {
     await expect(lookupIfsc("SBIN0000813", reply(503, {}))).rejects.toThrow("503");
+    // A 200 that is not a branch (a maintenance page) is an error, not "not found",
+    // so it is not cached and the next try reaches the directory again.
+    await expect(lookupIfsc("SBIN0000813", reply(200, "<html>down</html>"))).rejects.toThrow(/could not be read/);
     await expect(lookupIfsc("SBIN0000813", reply(200, SBI))).resolves.toMatchObject({ found: true });
   });
 });

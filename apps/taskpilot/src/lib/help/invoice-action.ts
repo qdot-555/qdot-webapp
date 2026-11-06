@@ -20,6 +20,7 @@ import { formatCurrency } from "@/lib/format-currency";
 import { TAX_RATE_VALUES } from "@/lib/tax-rates";
 import type { CreateInvoiceRequest, InvoiceLineRequest } from "@/lib/help/invoice-parse";
 import type { ActionResult, ActionRow, PlanProblem } from "@/lib/help/run-action";
+import { fetchJson } from "@/lib/help/fetch-json";
 
 /** A line as the documents API takes it. */
 export interface PlannedLine {
@@ -100,16 +101,6 @@ const LABEL = { invoice: "invoice", quotation: "quotation" } as const;
 const LIST = { invoice: "/billing/invoices", quotation: "/billing/quotations" } as const;
 const NEW = { invoice: "/billing/invoices/new", quotation: "/billing/quotations/new" } as const;
 
-async function getJson<T>(url: string): Promise<{ status: number; data: T | null }> {
-  try {
-    const response = await fetch(url, { headers: { accept: "application/json" } });
-    const data = (await response.json().catch(() => null)) as T | null;
-    return { status: response.status, data };
-  } catch {
-    return { status: 0, data: null };
-  }
-}
-
 function lower(value: string | null | undefined): string {
   return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 }
@@ -184,6 +175,15 @@ function quantity(value: string): string | null {
 }
 
 /** Works out the bill without saving any of it. */
+/** Lines that are not in the catalogue, and which of them carry no HSN code. */
+function catalogueNote(names: string[], withoutHsn: string[]): string {
+  const one = names.length === 1;
+  const base = `${names.join(", ")} ${one ? "is" : "are"} not in your catalogue, so ${one ? "it goes" : "they go"} on as a one-off line`;
+  if (withoutHsn.length === 0) return `${base}.`;
+  if (withoutHsn.length === names.length) return `${base} with no HSN code.`;
+  return `${base}; ${withoutHsn.join(", ")} ${withoutHsn.length === 1 ? "has" : "have"} no HSN code.`;
+}
+
 export async function planInvoice(request: CreateInvoiceRequest): Promise<CreateInvoicePlan | PlanProblem> {
   const what = LABEL[request.docType];
   const newPage = { href: NEW[request.docType], linkLabel: `Create the ${what} in Billing` };
@@ -202,9 +202,9 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   }
 
   const [settingsRes, customersRes, itemsRes] = await Promise.all([
-    getJson<SettingsResponse>("/api/billing/settings"),
-    getJson<{ ok?: boolean; customers?: CustomerRow[] }>("/api/customers"),
-    getJson<{ ok?: boolean; items?: ItemRow[] }>("/api/billing/items"),
+    fetchJson<SettingsResponse>("/api/billing/settings"),
+    fetchJson<{ ok?: boolean; customers?: CustomerRow[] }>("/api/customers"),
+    fetchJson<{ ok?: boolean; items?: ItemRow[] }>("/api/billing/items"),
   ]);
 
   const s = settingsRes.data;
@@ -282,6 +282,7 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   // Each line: what was said, then what the catalogue knows, then a problem.
   const lines: PlannedLine[] = [];
   const notInCatalogue: string[] = [];
+  const withoutHsn: string[] = [];
   const guessedTax: string[] = [];
   for (const asked of request.lines) {
     const found = matchItem(items, asked.name);
@@ -297,7 +298,10 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
     const item = Array.isArray(found) ? null : found;
     const line = planLine(asked, item, request);
     if ("problem" in line) return { ...line, ...newPage };
-    if (!item) notInCatalogue.push(line.name);
+    if (!item) {
+      notInCatalogue.push(line.name);
+      if (!line.hsn) withoutHsn.push(line.name);
+    }
     if (registered && !asked.taxRate && !request.defaultTaxRate && !item) guessedTax.push(line.name);
     lines.push(registered ? line : { ...line, taxRate: "0" });
   }
@@ -346,11 +350,7 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   if (request.reference) rows.push({ label: "Reference", value: request.reference });
 
   const warnings = [
-    notInCatalogue.length
-      ? `${notInCatalogue.join(", ")} ${notInCatalogue.length === 1 ? "is" : "are"} not in your catalogue, so ${
-          notInCatalogue.length === 1 ? "it goes" : "they go"
-        } on as a one-off line with no HSN code.`
-      : "",
+    notInCatalogue.length ? catalogueNote(notInCatalogue, withoutHsn) : "",
     guessedTax.length ? `No GST rate was given for ${guessedTax.join(", ")}, so it is 0%. Say "18% GST" to change it.` : "",
   ].filter(Boolean);
 

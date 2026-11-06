@@ -71,7 +71,10 @@ export async function lookupIfsc(ifsc: string, fetchImpl: typeof fetch = fetch):
     result = { found: false };
   } else if (res.ok) {
     const branch = parseIfscResponse(await res.json().catch(() => null), ifsc);
-    result = branch ? { found: true, branch } : { found: false };
+    // A 200 with no readable branch is the directory misbehaving (a maintenance
+    // page, a cut-off body), not an answer: thrown, so it is never cached.
+    if (!branch) throw new Error("IFSC directory sent an answer that could not be read");
+    result = { found: true, branch };
   } else {
     throw new Error(`IFSC directory answered ${res.status}`);
   }
