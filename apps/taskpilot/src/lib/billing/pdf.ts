@@ -134,6 +134,14 @@ export function fetchPinned(url: URL, address: LookupAddress): Promise<{ status:
       );
       res.on("error", () => resolve(null));
     });
+    // `timeout` only notices silence; a server sending a byte at a time would
+    // hold the PDF up for good without a deadline on the whole fetch.
+    const deadline = setTimeout(() => req.destroy(), 10_000);
+    req.on("close", () => {
+      clearTimeout(deadline);
+      // After a full body this does nothing; after a cut-off one it ends the wait.
+      resolve(null);
+    });
     req.on("timeout", () => req.destroy());
     req.on("error", () => resolve(null));
   });

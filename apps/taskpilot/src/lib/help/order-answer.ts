@@ -50,7 +50,7 @@ const ORDER_ID = /\bTP-\d{8}-[A-Z0-9]+\b/i;
 const HOW_TO = /^(how(?! much| many)|where|why|what happens|can i|do i|does)\b/;
 
 /**
- * "What payment modes can I record?" asks about the app too, but "what is my
+ * "What are the payment modes I can record?" asks about the app too, but "what is my
  * order status?" asks about an order, so these only count as a how-to when
  * the question does not name the asker's own orders.
  */
