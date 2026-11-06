@@ -1,0 +1,358 @@
+/**
+ * "Create invoice for Ravi Traders, 10 Cement bag at 450, 18% GST" — read as a
+ * request for an invoice or a quotation.
+ *
+ * Pure: a sentence (or a pasted block, one item per line) in, a request out.
+ * Nothing is looked up here. `invoice-action.ts` matches the customer and the
+ * items against the workspace, fills in what the catalogue knows, and shows the
+ * whole bill for confirmation before anything is saved.
+ *
+ * What is read is only what was written. A price, a quantity or a tax rate
+ * nobody gave is left out, so the plan can take it from the catalogue or say
+ * plainly that it is missing.
+ */
+
+export type BillDocType = "invoice" | "quotation";
+
+export interface InvoiceLineRequest {
+  /** What the line is, as written. Matched against the catalogue later. */
+  name: string;
+  quantity?: string;
+  /** Rupees, as written. */
+  price?: string;
+  /** True when the line said its price already has GST in it. */
+  priceIncludesTax?: boolean;
+  taxRate?: string;
+  discountPercent?: string;
+  unit?: string;
+  hsn?: string;
+  /**
+   * A number with nothing to say what it is: "Cement bag 10". The plan decides
+   * between quantity and price once it knows whether the catalogue has a price.
+   */
+  loose?: string;
+}
+
+export interface CreateInvoiceRequest {
+  kind: "create-invoice";
+  docType: BillDocType;
+  /** Who it is for, as written: a name, a company, a phone or a GSTIN. */
+  customer: string;
+  /** Details for a customer who is not on the list yet. */
+  customerPhone?: string;
+  customerEmail?: string;
+  customerGstin?: string;
+  lines: InvoiceLineRequest[];
+  /** "18% GST" said once for the whole bill. A line's own rate wins. */
+  defaultTaxRate?: string;
+  /** "all prices include GST", said once for the whole bill. */
+  pricesIncludeTax?: boolean;
+  /** Days until due (invoice) or valid till (quotation). */
+  dueDays?: number;
+  reference?: string;
+}
+
+/** Asking how, not asking for one: "how do I create an invoice?" */
+const ASKING =
+  /^(how|where|why|what|which|who|when|is there|are there|does|do i|did i|can i|could i|should i|may i)\b/i;
+
+const POLITE =
+  /^(please|pls|plz|can you|could you|would you|will you|kindly|i want to|i need to|i want|i need|i would like to|i'd like to|let's|lets|help me)\s+/i;
+
+const VERB = /^(create|make|raise|generate|prepare|draft|new|add|issue|write|send)\s+/i;
+
+const FILLER = /^(a|an|the|one|new|fresh|gst|tax|draft)\s+/i;
+
+/** The document asked for, and the words that name it. */
+const DOC_NOUN =
+  /^(tax\s+invoice|invoice|bill|quotation|quote|estimate|proforma(?:\s+invoice)?)\b[\s:,-]*/i;
+
+const GSTIN = /\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/i;
+const EMAIL = /[^\s<>()[\]{},;:"']+@[^\s<>()[\]{},;:"']+\.[a-z]{2,}/i;
+/** An Indian mobile number, with or without +91. */
+const PHONE = /(?:\+?91[\s-]?)?\b[6-9][0-9]{9}\b/;
+
+/** Words that mark a detail of the bill rather than an item. */
+const DUE_DAYS = /\b(?:due|valid(?:\s+for|\s+till)?|payable)\s+(?:in\s+)?(\d{1,3})\s*days?\b/i;
+const REFERENCE =
+  /\b(?:ref(?:erence)?|po|p\.o\.|purchase\s+order)(?:\s*(?:no\.?|number|#))?[\s:#-]+([A-Za-z0-9][A-Za-z0-9/-]{0,40})/i;
+const INCLUSIVE = /\b(?:incl(?:usive)?\.?|including|with)\s*(?:of\s+)?(?:gst|tax)\b|\b(?:gst|tax)\s+(?:inclusive|included|incl\.?)\b|\binclusive\b/i;
+const EXCLUSIVE = /\b(?:excl(?:usive)?\.?|excluding|plus|\+)\s*(?:of\s+)?(?:gst|tax)\b|\b(?:gst|tax)\s+extra\b/i;
+const DISCOUNT =
+  /\b(\d{1,3}(?:\.\d{1,2})?)\s*%\s*(?:off|discount|disc\.?)|\b(?:discount|disc\.?)\s*(?:of\s*)?@?\s*(\d{1,3}(?:\.\d{1,2})?)\s*%?/i;
+const TAX =
+  /\b(?:gst|tax|igst)\s*(?:@|at|of|:)?\s*(\d{1,2}(?:\.\d{1,2})?)\s*%?|(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:gst|tax|igst)?/i;
+const HSN = /\b(?:hsn|sac)(?:\s*code)?\s*[:#-]?\s*([0-9]{4,8})\b/i;
+
+/** Units people count things in. The unit is kept when it is said. */
+const UNITS =
+  "nos?|numbers?|pcs?|pieces?|units?|qty|kgs?|kilos?|grams?|gms?|g|tons?|tonnes?|bags?|boxes?|box|packets?|pkts?|cartons?|bottles?|litres?|liters?|ltrs?|l|metres?|meters?|mtrs?|m|ft|feet|sq\\.?\\s*ft|sqft|hours?|hrs?|days?|months?|sets?|pairs?|dozens?|rolls?|sheets?|bundles?";
+
+/** "₹450", "Rs. 450", "@ 450", "at 450", "rate 450", "450/-", "450 each". */
+const PRICE = [
+  /(?:(?:@|\bat\b|\brate\b|\bprice\b|\bfor\b)\s*:?\s*)?(?:₹|\brs\.?|\binr)\s*(\d+(?:\.\d{1,2})?)(?:\s*\/-)?(?:\s*(?:each|per\s+[a-z]+|\/\s*[a-z]+))?/i,
+  /(?:@|\bat\b|\brate\b|\bprice\b|\bpriced\s+at\b|\bcosts?\b|\bfor\b)\s*:?\s*(\d+(?:\.\d{1,2})?)(?:\s*\/-)?(?:\s*(?:each|per\s+[a-z]+|\/\s*[a-z]+))?/i,
+  /\b(\d+(?:\.\d{1,2})?)\s*\/-/,
+  /\b(\d+(?:\.\d{1,2})?)\s*(?:each|per\s+[a-z]+|\/\s*(?:pc|piece|unit|kg|bag|box|hour|hr|day|month|nos?))\b/i,
+] as const;
+
+/** "10 x Cement", "x 10", "qty 10", "10 nos", "10 bags". */
+const QTY_LEADING = new RegExp(`^(\\d+(?:\\.\\d{1,3})?)\\s*(?:(x|×|\\*)\\s*|(${UNITS})\\b\\s*(?:of\\s+)?)?(?=[a-z(])`, "i");
+const QTY_MARKED = /(?:\b(?:x|qty|quantity)|×|\*)\s*:?\s*(\d+(?:\.\d{1,3})?)\b/i;
+const QTY_UNIT = new RegExp(`\\b(\\d+(?:\\.\\d{1,3})?)\\s*(${UNITS})\\b`, "i");
+
+/** Unit words as the catalogue spells them. */
+function unitWord(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const u = raw.toLowerCase().replace(/\s+/g, "");
+  const map: Record<string, string> = {
+    no: "nos", nos: "nos", number: "nos", numbers: "nos", pc: "pcs", pcs: "pcs", piece: "pcs", pieces: "pcs",
+    unit: "nos", units: "nos", qty: "nos", kg: "kg", kgs: "kg", kilo: "kg", kilos: "kg", g: "g", gm: "g", gms: "g",
+    gram: "g", grams: "g", ton: "ton", tons: "ton", tonne: "ton", tonnes: "ton", bag: "bag", bags: "bag", box: "box",
+    boxes: "box", packet: "pkt", packets: "pkt", pkt: "pkt", pkts: "pkt", carton: "ctn", cartons: "ctn",
+    bottle: "btl", bottles: "btl", litre: "ltr", litres: "ltr", liter: "ltr", liters: "ltr", ltr: "ltr", ltrs: "ltr",
+    l: "ltr", metre: "m", metres: "m", meter: "m", meters: "m", mtr: "m", mtrs: "m", m: "m", ft: "ft", feet: "ft",
+    "sq.ft": "sqft", sqft: "sqft", hour: "hr", hours: "hr", hr: "hr", hrs: "hr", day: "day", days: "day",
+    month: "month", months: "month", set: "set", sets: "set", pair: "pair", pairs: "pair", dozen: "dozen",
+    dozens: "dozen", roll: "roll", rolls: "roll", sheet: "sheet", sheets: "sheet", bundle: "bundle", bundles: "bundle",
+  };
+  return map[u] ?? map[u.replace(/\.$/, "")];
+}
+
+function tidy(value: string): string {
+  return value
+    .replace(/^[\s"'“”‘’\-–—•*:,.]+|[\s"'“”‘’\-–—•*:,;.!?]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cut(text: string, match: RegExpExecArray): string {
+  return `${text.slice(0, match.index)} ${text.slice(match.index + match[0].length)}`;
+}
+
+/** Strips a leading pattern, repeatedly, so "please can you" is handled. */
+function strip(text: string, pattern: RegExp): string {
+  let out = text;
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(pattern, "");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+/** A plain number as text, without trailing zeros a person would not write. */
+function num(value: string): string {
+  return String(Number(value));
+}
+
+/**
+ * One item out of one piece of text: "10 x Cement bag @ 450 18%".
+ *
+ * Every detail that matches is cut out, and what is left is the item's name, in
+ * the same way the catalogue's own sentence reader works. Returns null when no
+ * name is left, or when the piece only held details for the whole bill.
+ */
+export function parseLine(raw: string): InvoiceLineRequest | null {
+  let rest = ` ${raw} `;
+  const line: InvoiceLineRequest = { name: "" };
+
+  const hsn = HSN.exec(rest);
+  if (hsn) {
+    line.hsn = hsn[1];
+    rest = cut(rest, hsn);
+  }
+  const discount = DISCOUNT.exec(rest);
+  if (discount) {
+    line.discountPercent = num(discount[1] ?? discount[2]);
+    rest = cut(rest, discount);
+  }
+  const tax = TAX.exec(rest);
+  if (tax) {
+    line.taxRate = num(tax[1] ?? tax[2]);
+    rest = cut(rest, tax);
+  }
+  const inclusive = INCLUSIVE.exec(rest);
+  if (inclusive) {
+    line.priceIncludesTax = true;
+    rest = cut(rest, inclusive);
+  }
+  const exclusive = EXCLUSIVE.exec(rest);
+  if (exclusive) {
+    line.priceIncludesTax = false;
+    rest = cut(rest, exclusive);
+  }
+  for (const pattern of PRICE) {
+    const price = pattern.exec(rest);
+    if (price) {
+      line.price = price[1];
+      rest = cut(rest, price);
+      break;
+    }
+  }
+
+  rest = rest.trim();
+  const leading = QTY_LEADING.exec(rest);
+  if (leading) {
+    line.quantity = leading[1];
+    const unit = unitWord(leading[3]);
+    if (unit) line.unit = unit;
+    rest = rest.slice(leading[0].length);
+  } else {
+    const marked = QTY_MARKED.exec(rest);
+    if (marked) {
+      line.quantity = marked[1];
+      rest = cut(rest, marked);
+    } else {
+      const counted = QTY_UNIT.exec(rest);
+      if (counted) {
+        line.quantity = counted[1];
+        const unit = unitWord(counted[2]);
+        if (unit) line.unit = unit;
+        rest = cut(rest, counted);
+      }
+    }
+  }
+
+  // Whatever number is still standing has nothing to say what it is.
+  const loose = /(?:^|\s)(\d+(?:\.\d{1,3})?)(?=\s|$)/.exec(rest);
+  if (loose) {
+    rest = cut(rest, loose);
+    if (!line.quantity && line.price) line.quantity = loose[1];
+    else if (line.quantity && !line.price) line.price = loose[1];
+    else if (!line.quantity && !line.price) line.loose = loose[1];
+  }
+
+  const name = tidy(
+    rest
+      .replace(/^\s*(?:of|for|item|product|service)\s+/i, " ")
+      .replace(/\s+(?:each|only|rs|rupees|per)\s*$/i, " ")
+  );
+  if (!name || !/[a-z]/i.test(name)) return null;
+  line.name = name;
+  return line;
+}
+
+/** A piece of text that only sets something for the whole bill. */
+function billWide(piece: string, request: CreateInvoiceRequest): boolean {
+  const text = piece.trim();
+  if (!text) return true;
+  // "18% GST", "GST 18% on all", "all prices include GST", "due in 30 days".
+  const due = DUE_DAYS.exec(text);
+  if (due) {
+    request.dueDays = Number(due[1]);
+    return tidy(cut(text, due)) === "";
+  }
+  const ref = REFERENCE.exec(text);
+  if (ref && tidy(cut(text, ref)).split(" ").length <= 1) {
+    request.reference = ref[1];
+    return true;
+  }
+  let rest = text;
+  let said = false;
+  const tax = TAX.exec(rest);
+  if (tax) {
+    rest = cut(rest, tax);
+    const leftover = tidy(rest.replace(/\b(?:on|for|to|all|every|each|the|items?|lines?|products?)\b/gi, " "));
+    if (leftover === "" || /^(?:applicable|extra|included|inclusive|exclusive)$/i.test(leftover)) {
+      request.defaultTaxRate = num(tax[1] ?? tax[2]);
+      if (/inclusive|included/i.test(leftover)) request.pricesIncludeTax = true;
+      if (/extra|exclusive/i.test(leftover)) request.pricesIncludeTax = false;
+      said = true;
+      rest = "";
+    }
+  }
+  if (!said && /^(?:all\s+)?(?:prices?|rates?)\s+(?:are\s+)?(?:incl(?:usive)?|including|include|with)\b.*(?:gst|tax)/i.test(rest.trim())) {
+    request.pricesIncludeTax = true;
+    return true;
+  }
+  if (!said && /^(?:all\s+)?(?:prices?|rates?)\s+(?:are\s+)?(?:excl(?:usive)?|excluding|plus|without)\b.*(?:gst|tax)/i.test(rest.trim())) {
+    request.pricesIncludeTax = false;
+    return true;
+  }
+  return said;
+}
+
+/**
+ * Pulls the customer's name from the start of the text, and what remains.
+ *
+ * The name runs up to the first break: a colon, a comma, a new line, " with ",
+ * or a number that starts the first item ("Ravi Traders 10 bags cement").
+ */
+function splitCustomer(text: string): { customer: string; rest: string } {
+  const lead = /^(?:for|to|of|customer|client|party|buyer)\s*[:-]?\s+/i.exec(text);
+  if (!lead) return { customer: "", rest: text };
+  const after = text.slice(lead[0].length);
+  const stop = /\s*(?:[:\n;,]|\s-\s|\bwith\b|\bitems?\b|\bfor\s+(?=\d)|(?<=\S)\s+(?=\d+(?:\.\d+)?(?:\s*(?:x|×|\*))?\s+[a-z]))/i.exec(after);
+  if (!stop) return { customer: tidy(after), rest: "" };
+  return { customer: tidy(after.slice(0, stop.index)), rest: after.slice(stop.index) };
+}
+
+/**
+ * Turns a message into a request for an invoice or a quotation, or null when it
+ * is not one. Null is common and safe: the message carries on to the other
+ * readers and the help index.
+ */
+export function parseInvoiceRequest(message: string): CreateInvoiceRequest | null {
+  const original = message.trim();
+  if (!original) return null;
+  const firstLine = original.split(/\n/)[0].trim();
+  if (ASKING.test(firstLine) || /\?\s*$/.test(firstLine)) return null;
+
+  let text = strip(original, POLITE);
+  const verbed = text.replace(VERB, "");
+  text = strip(verbed, FILLER);
+  const noun = DOC_NOUN.exec(text);
+  if (!noun) return null;
+  // "Invoice for X …" with no verb is still a request when it carries items.
+  const hadVerb = verbed !== strip(original, POLITE);
+  const word = noun[1].toLowerCase();
+  const docType: BillDocType = /quot|estimate/.test(word) ? "quotation" : "invoice";
+  text = text.slice(noun[0].length);
+
+  // Thousands separators would split one price into two pieces.
+  text = text.replace(/(\d),(?=\d{2,3}\b)/g, "$1");
+
+  const request: CreateInvoiceRequest = { kind: "create-invoice", docType, customer: "", lines: [] };
+
+  const gstin = GSTIN.exec(text);
+  if (gstin) {
+    request.customerGstin = gstin[0].toUpperCase();
+    text = cut(text, gstin);
+  }
+  const email = EMAIL.exec(text);
+  if (email) {
+    request.customerEmail = email[0].toLowerCase();
+    text = cut(text, email);
+  }
+  const phone = PHONE.exec(text);
+  if (phone) {
+    request.customerPhone = phone[0].replace(/\D/g, "").slice(-10);
+    text = cut(text, phone);
+  }
+  // Labels left behind by those details: "phone", "email:", "gstin -".
+  text = text.replace(/\b(?:phone|mobile|mob|ph|email|e-mail|mail|gstin|gst\s*no\.?|gst\s*number)\s*[:#-]?\s*(?=[,;\n]|$|\s)/gi, " ");
+
+  const { customer, rest } = splitCustomer(text.trim());
+  request.customer = customer;
+
+  const pieces = rest
+    .split(/\n|;|,|\s+\+\s+|\band\s+(?=\d)/i)
+    .map((piece) => piece.replace(/^[\s:]+/, "").replace(/^(?:\d+[.)]\s+|[-•*]\s*)/, "").trim())
+    .filter(Boolean);
+
+  for (const piece of pieces) {
+    if (billWide(piece, request)) continue;
+    const line = parseLine(piece);
+    if (line) request.lines.push(line);
+  }
+
+  // "invoice for X" alone, or without a verb and without items, is not enough to act on.
+  if (!request.customer && request.lines.length === 0) return null;
+  if (!hadVerb && request.lines.length === 0) return null;
+  // With no customer, the words after the noun have to read as an item — a
+  // quantity, a price or a rate. "Invoice from shop order", "send invoice on
+  // WhatsApp" and "bill from another GSTIN" are questions, not bills.
+  if (!request.customer && !request.lines.some((l) => l.quantity || l.price || l.taxRate)) return null;
+  return request;
+}

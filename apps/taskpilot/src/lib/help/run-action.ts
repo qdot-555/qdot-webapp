@@ -23,6 +23,7 @@
 
 import type { ActionRequest } from "@/lib/help/actions";
 import { planItem, runItem, type CreateItemPlan } from "@/lib/help/item-action";
+import { planInvoice, runInvoice, type CreateInvoicePlan } from "@/lib/help/invoice-action";
 
 export interface ActionRow {
   label: string;
@@ -71,7 +72,8 @@ export type ActionPlan =
   | CreateTaskPlan
   | CreateColumnPlan
   | InviteMemberPlan
-  | CreateItemPlan;
+  | CreateItemPlan
+  | CreateInvoicePlan;
 
 /** Something is in the way, and it is not the person's fault for asking. */
 export interface PlanProblem {
@@ -354,6 +356,7 @@ export async function planAction(
   if (request.kind === "create-column") return planColumn(request);
   if (request.kind === "invite-member") return planInvite(request);
   if (request.kind === "create-item") return planItem(request);
+  if (request.kind === "create-invoice") return planInvoice(request);
   if (request.kind === "create-board") {
     return {
       kind: "create-board",
@@ -395,6 +398,7 @@ export async function runPlan(plan: ActionPlan): Promise<ActionResult> {
     // this browser, so there is no request to make and nothing to go wrong on the
     // network.
     if (plan.kind === "create-item") return await runItem(plan);
+    if (plan.kind === "create-invoice") return await runInvoice(plan);
 
     if (plan.kind === "create-board") {
       const response = await fetch("/api/boards", {

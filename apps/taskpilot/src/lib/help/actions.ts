@@ -17,7 +17,10 @@
  * will answer "how do I create a board?" perfectly well.
  */
 
+import type { CreateInvoiceRequest } from "@/lib/help/invoice-parse";
+
 export type ActionKind =
+  | "create-invoice"
   | "create-board"
   | "create-task"
   | "create-column"
@@ -78,6 +81,7 @@ export interface CreateItemRequest {
 }
 
 export type ActionRequest =
+  | CreateInvoiceRequest
   | CreateBoardRequest
   | CreateTaskRequest
   | CreateColumnRequest

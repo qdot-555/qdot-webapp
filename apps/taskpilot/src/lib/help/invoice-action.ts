@@ -1,0 +1,497 @@
+/**
+ * An invoice or a quotation from a message, planned and then saved.
+ *
+ * `planInvoice` only reads: billing settings, customers and the catalogue. It
+ * matches the customer and each item, fills in what the catalogue knows (price,
+ * HSN, unit, tax rate), works out the GST the same way the editor does, and
+ * returns the whole bill for the person to check. Anything it cannot fill in
+ * honestly — a price nobody gave, a customer it cannot find — comes back as a
+ * problem rather than a guess.
+ *
+ * `runInvoice` writes, only after Confirm, and always as a DRAFT: a draft takes
+ * no number, so a misread message never uses up an invoice number. The person
+ * opens the draft and issues it from the editor, where every field can be seen.
+ */
+
+import { computeDocument, type LineInput } from "@/lib/billing/calc";
+import { gstStateLabel, stateCodeFromGstin } from "@/lib/billing/gst-states";
+import { addDays, todayIst } from "@/lib/billing/types";
+import { formatCurrency } from "@/lib/format-currency";
+import { TAX_RATE_VALUES } from "@/lib/tax-rates";
+import type { CreateInvoiceRequest, InvoiceLineRequest } from "@/lib/help/invoice-parse";
+import type { ActionResult, ActionRow, PlanProblem } from "@/lib/help/run-action";
+
+/** A line as the documents API takes it. */
+export interface PlannedLine {
+  itemId: string | null;
+  name: string;
+  hsn: string | null;
+  unit: string | null;
+  quantity: string;
+  unitPrice: string;
+  priceIncludesTax: boolean;
+  discountPercent: string;
+  taxRate: string;
+  cessRate: string;
+}
+
+export interface CreateInvoicePlan {
+  kind: "create-invoice";
+  title: string;
+  rows: ActionRow[];
+  note: string;
+  confirmLabel: string;
+  docType: "invoice" | "quotation";
+  /** Null when the customer is new and is created on Confirm. */
+  customerId: string | null;
+  customerName: string;
+  newCustomer: { customerName: string; phoneNumber: string; email: string; gstin: string } | null;
+  /** The document as POST /api/billing/documents takes it, minus the customer id. */
+  body: {
+    issueDate: string;
+    dueDate: string | null;
+    placeOfSupply: string;
+    supplyType: "tax_invoice" | "bill_of_supply";
+    reference: string | null;
+    notes: string | null;
+    terms: string | null;
+    lines: PlannedLine[];
+    draft: true;
+  };
+}
+
+interface SettingsResponse {
+  ok?: boolean;
+  error?: string;
+  settings?: {
+    defaultDueDays: number;
+    quotationValidDays: number;
+    roundOff: boolean;
+    notes: string;
+    terms: string;
+  };
+  seller?: { stateCode?: string | null; gstin?: string | null };
+  gstStatus?: "registered" | "unregistered" | "unknown";
+  canEdit?: boolean;
+}
+
+interface CustomerRow {
+  id: string;
+  customerName: string;
+  companyName: string | null;
+  phoneNumber: string;
+  gstin: string | null;
+  isActive?: boolean;
+  removedAt?: string | null;
+}
+
+interface ItemRow {
+  id: string;
+  type: string;
+  name: string;
+  hsn: string | null;
+  unit: string | null;
+  taxRate: string;
+  sellingPrice: string | null;
+  priceIncludesTax: boolean;
+}
+
+const LABEL = { invoice: "invoice", quotation: "quotation" } as const;
+const LIST = { invoice: "/billing/invoices", quotation: "/billing/quotations" } as const;
+const NEW = { invoice: "/billing/invoices/new", quotation: "/billing/quotations/new" } as const;
+
+async function getJson<T>(url: string): Promise<{ status: number; data: T | null }> {
+  try {
+    const response = await fetch(url, { headers: { accept: "application/json" } });
+    const data = (await response.json().catch(() => null)) as T | null;
+    return { status: response.status, data };
+  } catch {
+    return { status: 0, data: null };
+  }
+}
+
+function lower(value: string | null | undefined): string {
+  return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** "Cement bags" and "cement bag" are the same thing on a bill. */
+function singular(value: string): string {
+  return value.replace(/(?<=[a-z]{3})(?:es|s)\b/g, "");
+}
+
+/** One match wins; two are a question for the person, not a guess. */
+function pick<T>(rows: T[], tests: Array<(row: T) => boolean>): T | T[] {
+  for (const test of tests) {
+    const found = rows.filter(test);
+    if (found.length === 1) return found[0];
+    if (found.length > 1) return found;
+  }
+  return [];
+}
+
+export function matchCustomer(
+  customers: CustomerRow[],
+  wanted: { name: string; phone?: string; gstin?: string }
+): CustomerRow | CustomerRow[] {
+  const live = customers.filter((c) => !c.removedAt && c.isActive !== false);
+  const name = lower(wanted.name);
+  const tests: Array<(c: CustomerRow) => boolean> = [];
+  if (wanted.gstin) tests.push((c) => lower(c.gstin) === lower(wanted.gstin));
+  if (wanted.phone) tests.push((c) => c.phoneNumber.replace(/\D/g, "").endsWith(wanted.phone!));
+  if (name) {
+    tests.push((c) => lower(c.companyName) === name || lower(c.customerName) === name);
+    tests.push((c) => singular(lower(c.companyName)) === singular(name) || singular(lower(c.customerName)) === singular(name));
+    tests.push((c) => lower(c.companyName).includes(name) || lower(c.customerName).includes(name));
+  }
+  return pick(live, tests);
+}
+
+/** The words of a name, singular: "Blue pens" → ["blue", "pen"]. */
+function words(value: string): string[] {
+  return singular(lower(value))
+    .split(/[^\p{L}\p{N}.]+/u)
+    .filter(Boolean);
+}
+
+/** Whether `inner`'s words appear in `outer`, together and in order. */
+function hasWords(outer: string[], inner: string[]): boolean {
+  if (inner.length === 0 || inner.length > outer.length) return false;
+  return outer.some((_, i) => inner.every((w, k) => outer[i + k] === w));
+}
+
+export function matchItem(items: ItemRow[], wanted: string): ItemRow | ItemRow[] {
+  const name = lower(wanted);
+  const asked = words(wanted);
+  return pick(items, [
+    (i) => lower(i.name) === name,
+    (i) => singular(lower(i.name)) === singular(name),
+    // Whole words only: "steel rod" finds "Steel rod 12mm", "blue pens"
+    // finds "Pen", but "pencil" never finds "Pen".
+    (i) => hasWords(words(i.name), asked) || hasWords(asked, words(i.name)),
+  ]);
+}
+
+function customerLabel(c: CustomerRow): string {
+  return c.companyName || c.customerName;
+}
+
+/** Up to 2 decimals for money, up to 3 for a quantity, as the API checks them. */
+function money(value: string): string | null {
+  return /^\d{1,10}(\.\d{1,2})?$/.test(value) ? value : null;
+}
+function quantity(value: string): string | null {
+  return /^\d{1,7}(\.\d{1,3})?$/.test(value) && Number(value) > 0 ? value : null;
+}
+
+/** Works out the bill without saving any of it. */
+export async function planInvoice(request: CreateInvoiceRequest): Promise<CreateInvoicePlan | PlanProblem> {
+  const what = LABEL[request.docType];
+  const newPage = { href: NEW[request.docType], linkLabel: `Create the ${what} in Billing` };
+
+  if (request.lines.length === 0) {
+    return {
+      problem: `Tell me what goes on the ${what}, for example: create ${what} for ${request.customer || "Ravi Traders"}, 10 Cement bag at 450, 18% GST.`,
+      ...newPage,
+    };
+  }
+  if (!request.customer && !request.customerPhone && !request.customerGstin) {
+    return {
+      problem: `Who is the ${what} for? Say it like: create ${what} for Ravi Traders, then the items.`,
+      ...newPage,
+    };
+  }
+
+  const [settingsRes, customersRes, itemsRes] = await Promise.all([
+    getJson<SettingsResponse>("/api/billing/settings"),
+    getJson<{ ok?: boolean; customers?: CustomerRow[] }>("/api/customers"),
+    getJson<{ ok?: boolean; items?: ItemRow[] }>("/api/billing/items"),
+  ]);
+
+  const s = settingsRes.data;
+  if (!s?.ok || !s.settings) {
+    return {
+      problem: s?.error
+        ? `${s.error}`
+        : `I could not open Billing just now, so nothing was planned. Billing works inside an organization workspace; switch to one and try again.`,
+      href: "/billing",
+      linkLabel: "Open Billing",
+    };
+  }
+  if (!s.canEdit) {
+    return {
+      problem: `Viewers cannot create a ${what}. Ask a member or an admin of your organization.`,
+      href: "/billing",
+      linkLabel: "Open Billing",
+    };
+  }
+  const customers = customersRes.data?.customers;
+  const items = itemsRes.data?.items ?? [];
+  if (!customers) {
+    return { problem: "I could not read your customers just now. Try again in a moment.", ...newPage };
+  }
+
+  // The customer: found, or new with enough details to add, or a question back.
+  let customerId: string | null = null;
+  let customerName = request.customer;
+  let customerGstin: string | null = request.customerGstin ?? null;
+  let newCustomer: CreateInvoicePlan["newCustomer"] = null;
+  const matched = matchCustomer(customers, {
+    name: request.customer,
+    phone: request.customerPhone,
+    gstin: request.customerGstin,
+  });
+  if (!Array.isArray(matched)) {
+    customerId = matched.id;
+    customerName = customerLabel(matched);
+    customerGstin = matched.gstin;
+  } else if (matched.length > 1) {
+    return {
+      problem: `"${request.customer}" matches more than one customer: ${matched
+        .slice(0, 6)
+        .map(customerLabel)
+        .join(", ")}. Say the full name.`,
+      ...newPage,
+    };
+  } else if (request.customer && request.customerPhone && request.customerEmail) {
+    newCustomer = {
+      customerName: request.customer,
+      phoneNumber: request.customerPhone,
+      email: request.customerEmail,
+      gstin: request.customerGstin ?? "",
+    };
+  } else {
+    return {
+      problem: `There is no customer called "${request.customer}". Add them in the ${what} editor with Create customer, or tell me their phone and email and I will add them: create ${what} for ${request.customer || "Name"} phone 98xxxxxxxx email name@example.com, then the items.`,
+      ...newPage,
+    };
+  }
+
+  const registered = s.gstStatus !== "unregistered";
+  const sellerState = s.seller?.stateCode || stateCodeFromGstin(s.seller?.gstin) || null;
+  const placeOfSupply = stateCodeFromGstin(customerGstin) || sellerState;
+  if (!placeOfSupply) {
+    return {
+      problem:
+        "Your GST state is not set, so I cannot tell CGST + SGST from IGST. Add the GSTIN in the company profile, or pick the state in Billing → Settings → Business and bank.",
+      href: "/billing/settings",
+      linkLabel: "Open Billing settings",
+    };
+  }
+  const interstate = !!sellerState && placeOfSupply !== sellerState;
+
+  // Each line: what was said, then what the catalogue knows, then a problem.
+  const lines: PlannedLine[] = [];
+  const notInCatalogue: string[] = [];
+  const guessedTax: string[] = [];
+  for (const asked of request.lines) {
+    const found = matchItem(items, asked.name);
+    if (Array.isArray(found) && found.length > 1) {
+      return {
+        problem: `"${asked.name}" matches more than one item in your catalogue: ${found
+          .slice(0, 6)
+          .map((i) => i.name)
+          .join(", ")}. Say the full item name.`,
+        ...newPage,
+      };
+    }
+    const item = Array.isArray(found) ? null : found;
+    const line = planLine(asked, item, request);
+    if ("problem" in line) return { ...line, ...newPage };
+    if (!item) notInCatalogue.push(line.name);
+    if (registered && !asked.taxRate && !request.defaultTaxRate && !item) guessedTax.push(line.name);
+    lines.push(registered ? line : { ...line, taxRate: "0" });
+  }
+
+  const settings = s.settings;
+  const days = request.dueDays ?? (request.docType === "invoice" ? settings.defaultDueDays : settings.quotationValidDays);
+  const issueDate = todayIst();
+  const computed = computeDocument(lines as LineInput[], { interstate, roundOff: settings.roundOff });
+  if (computed.tooLarge) {
+    return { problem: "That bill is too large to save. Check the quantities and prices.", ...newPage };
+  }
+  const totals = computed.totals;
+
+  const rows: ActionRow[] = [
+    {
+      label: "Customer",
+      value: newCustomer
+        ? `${customerName} — new, added on confirm (${newCustomer.phoneNumber}, ${newCustomer.email})`
+        : customerName,
+    },
+    {
+      label: "Place of supply",
+      value: `${gstStateLabel(placeOfSupply)} — ${
+        !registered ? "bill of supply, no GST" : interstate ? "IGST applies" : "CGST + SGST apply"
+      }`,
+    },
+    ...lines.map((line, i) => ({
+      label: `${line.quantity}${line.unit ? ` ${line.unit}` : ""} × ${line.name}`,
+      value: `${formatCurrency(line.unitPrice)}${line.priceIncludesTax ? " incl. tax" : ""}${
+        Number(line.discountPercent) > 0 ? ` · ${line.discountPercent}% off` : ""
+      } · ${line.taxRate}% GST = ${formatCurrency(computed.lines[i].total)}`,
+    })),
+    { label: "Taxable value", value: formatCurrency(totals.taxableTotal) },
+    ...(registered
+      ? interstate
+        ? [{ label: "IGST", value: formatCurrency(totals.igstTotal) }]
+        : [
+            { label: "CGST", value: formatCurrency(totals.cgstTotal) },
+            { label: "SGST", value: formatCurrency(totals.sgstTotal) },
+          ]
+      : []),
+    ...(Number(totals.roundOff) !== 0 ? [{ label: "Round off", value: formatCurrency(totals.roundOff) }] : []),
+    { label: "Total", value: formatCurrency(totals.total) },
+    { label: request.docType === "invoice" ? "Due date" : "Valid till", value: addDays(issueDate, days) },
+  ];
+  if (request.reference) rows.push({ label: "Reference", value: request.reference });
+
+  const warnings = [
+    notInCatalogue.length
+      ? `${notInCatalogue.join(", ")} ${notInCatalogue.length === 1 ? "is" : "are"} not in your catalogue, so ${
+          notInCatalogue.length === 1 ? "it goes" : "they go"
+        } on as a one-off line with no HSN code.`
+      : "",
+    guessedTax.length ? `No GST rate was given for ${guessedTax.join(", ")}, so it is 0%. Say "18% GST" to change it.` : "",
+  ].filter(Boolean);
+
+  return {
+    kind: "create-invoice",
+    title: request.docType === "invoice" ? "Create a draft invoice" : "Create a draft quotation",
+    rows,
+    note: [
+      ...warnings,
+      `This saves a DRAFT ${what}: it has no number yet, so nothing is used up. Open it to check, then click ${
+        request.docType === "invoice" ? "Issue invoice" : "Issue quotation"
+      }. Nothing is saved until you confirm.`,
+    ].join(" "),
+    confirmLabel: request.docType === "invoice" ? "Save draft invoice" : "Save draft quotation",
+    docType: request.docType,
+    customerId,
+    customerName,
+    newCustomer,
+    body: {
+      issueDate,
+      dueDate: addDays(issueDate, days),
+      placeOfSupply,
+      supplyType: registered ? "tax_invoice" : "bill_of_supply",
+      reference: request.reference ?? null,
+      notes: settings.notes || null,
+      terms: settings.terms || null,
+      lines,
+      draft: true,
+    },
+  };
+}
+
+/** One line: what was said wins, then the catalogue, then a problem. */
+export function planLine(
+  asked: InvoiceLineRequest,
+  item: ItemRow | null,
+  request: Pick<CreateInvoiceRequest, "defaultTaxRate" | "pricesIncludeTax">
+): PlannedLine | PlanProblem {
+  let qty = asked.quantity;
+  let price = asked.price;
+  if (asked.loose) {
+    // "Cement bag 10": a quantity when the catalogue has the price, else the price.
+    if (!price && !qty && item?.sellingPrice) qty = asked.loose;
+    else if (!price) price = asked.loose;
+    else if (!qty) qty = asked.loose;
+  }
+  const fromCatalogue = !price && !!item?.sellingPrice;
+  price = price ?? item?.sellingPrice ?? undefined;
+  if (!price) {
+    return {
+      problem: `What is the price of ${asked.name}? It is not in your catalogue with a price. Say it like: ${asked.name} at 450.`,
+    };
+  }
+  const unitPrice = money(String(Number(price).toFixed(2)).replace(/\.00$/, ""));
+  if (!unitPrice) return { problem: `${price} is not a price I can use for ${asked.name}.` };
+  const q = quantity(qty ?? "1");
+  if (!q) return { problem: `${qty} is not a quantity I can use for ${asked.name}.` };
+
+  const taxRate = asked.taxRate ?? request.defaultTaxRate ?? (item ? String(Number(item.taxRate)) : "0");
+  if (!TAX_RATE_VALUES.includes(taxRate)) {
+    return {
+      problem: `${taxRate}% is not one of the GST rates this app offers (${TAX_RATE_VALUES.join("%, ")}%). Say one of those.`,
+    };
+  }
+  const discount = asked.discountPercent ?? "0";
+  if (Number(discount) > 100) return { problem: `A discount cannot be more than 100% (${asked.name}).` };
+
+  return {
+    itemId: item?.id ?? null,
+    name: item?.name ?? asked.name,
+    hsn: asked.hsn ?? item?.hsn ?? null,
+    unit: asked.unit ?? item?.unit ?? null,
+    quantity: q,
+    unitPrice,
+    priceIncludesTax:
+      asked.priceIncludesTax ?? request.pricesIncludeTax ?? (fromCatalogue ? !!item?.priceIncludesTax : false),
+    discountPercent: discount,
+    taxRate,
+    cessRate: "0",
+  };
+}
+
+async function errorOf(response: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await response.json()) as { error?: unknown };
+    if (typeof data.error === "string" && data.error) return data.error;
+  } catch {
+    // Not JSON: nothing worth passing on.
+  }
+  return `${fallback} (${response.status}).`;
+}
+
+/** Saves the draft. Called only after Confirm. */
+export async function runInvoice(plan: CreateInvoicePlan): Promise<ActionResult> {
+  const what = LABEL[plan.docType];
+  try {
+    let customerId = plan.customerId;
+    if (!customerId && plan.newCustomer) {
+      const created = await fetch("/api/customers", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(plan.newCustomer),
+      });
+      if (!created.ok) {
+        return {
+          ok: false,
+          message: `The customer was not added, so no ${what} was saved: ${await errorOf(created, "Could not add the customer")}`,
+          href: NEW[plan.docType],
+          linkLabel: `Create the ${what} in Billing`,
+        };
+      }
+      const data = (await created.json()) as { customer?: { id?: string } };
+      customerId = data.customer?.id ?? null;
+      if (!customerId) {
+        return { ok: false, message: `The customer was added but I could not read it back, so no ${what} was saved.` };
+      }
+    }
+
+    const response = await fetch(`/api/billing/documents?type=${plan.docType}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...plan.body, customerId }),
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        message: `The ${what} was not saved: ${await errorOf(response, `Could not save the ${what}`)}`,
+        href: NEW[plan.docType],
+        linkLabel: `Create the ${what} in Billing`,
+      };
+    }
+    const data = (await response.json()) as { id?: string };
+    return {
+      ok: true,
+      message: `Saved a draft ${what} for ${plan.customerName}${
+        plan.newCustomer ? " (added as a new customer)" : ""
+      }. Open it to check, then issue it to give it a number.`,
+      href: data.id ? `${LIST[plan.docType]}/${data.id}` : LIST[plan.docType],
+      linkLabel: data.id ? "Open the draft" : `Open ${what === "invoice" ? "Invoices" : "Quotations"}`,
+    };
+  } catch {
+    return { ok: false, message: `That did not reach the server, so no ${what} was saved. Check your connection and try again.` };
+  }
+}

@@ -93,7 +93,7 @@ function instructions(topics: HelpTopic[], withFiles: boolean): string {
     "1. Use ONLY the facts below. They are the complete list of what this app does.",
     "2. If the facts do not answer the question, set answer to null. Do not improvise, do not offer a general-purpose answer, and never describe a screen, button or setting that is not in the facts.",
     "3. Never invent a URL. Name the ids you used in topicIds and the app adds the links itself.",
-    "4. Two or three short sentences at most. Plain English, no marketing, no bullet lists, no markdown.",
+    "4. Two or three short sentences at most. Plain English, no marketing, no bullet lists, no markdown. Answer only what was asked; leave out facts about other things.",
     "5. Say the app's own words for things (Boards, Team Management, Catalogue) so the reader can find them on screen.",
     "6. If a fact says a module is NOT BUILT YET, say that outright rather than explaining how to use it.",
     // Only when there is something to read. Read what is in front of you is a

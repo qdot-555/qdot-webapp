@@ -60,6 +60,8 @@ import {
 } from "@/lib/help/capabilities";
 import { answerAboutOrders, type DataAnswer } from "@/lib/help/order-answer";
 import { parseAction } from "@/lib/help/actions";
+import { parseInvoiceRequest } from "@/lib/help/invoice-parse";
+import { answerBilling, billingQuestion } from "@/lib/help/billing-answer";
 import {
   isProblem,
   planAction,
@@ -230,14 +232,20 @@ export default function HomeAssistant({ name }: { name?: string }) {
         : undefined;
     // "What did I order?" is answered from the order, not from help text and not
     // by a model — the figures are the person's own and are read off as written.
+    // Billing first: "create invoice for …" and "how much is to collect?" are
+    // about this workspace's billing, not the buyer's own shop orders.
+    const invoice = hasFiles || hello || can ? null : parseInvoiceRequest(trimmed);
+    const billing =
+      hasFiles || hello || can || invoice ? null : billingQuestion(trimmed);
     const data =
-      hasFiles || hello || can
+      hasFiles || hello || can || invoice || billing
         ? undefined
         : answerAboutOrders(trimmed, readOrders()) ?? undefined;
     // "Make a board called Site Work" is an instruction. It is worked out, shown
     // back, and only carried out once confirmed.
     const wanted =
-      hasFiles || hello || can || data ? null : parseAction(trimmed);
+      invoice ??
+      (hasFiles || hello || can || data || billing ? null : parseAction(trimmed));
     const settled = !!hello || !!can || !!data;
     setExchanges((current) => [
       // Newest first, so the answer to what was just asked is the thing under
@@ -260,6 +268,11 @@ export default function HomeAssistant({ name }: { name?: string }) {
     // Back to its resting height, since the words it had grown for are gone.
     if (box.current) box.current.style.height = "";
     if (settled) return;
+
+    if (billing) {
+      update(id, { pending: false, data: await answerBilling(billing) });
+      return;
+    }
 
     if (wanted) {
       const planned = await planAction(wanted);

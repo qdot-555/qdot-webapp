@@ -16,6 +16,8 @@ import {
 } from "@/lib/help/capabilities";
 import { answerAboutOrders, type DataAnswer } from "@/lib/help/order-answer";
 import { parseAction } from "@/lib/help/actions";
+import { parseInvoiceRequest } from "@/lib/help/invoice-parse";
+import { answerBilling, billingQuestion } from "@/lib/help/billing-answer";
 import {
   isProblem,
   planAction,
@@ -315,12 +317,19 @@ export function useAssistantChat(opts: {
         !hasFiles && !hello && isCapabilityQuestion(trimmed)
           ? capabilities()
           : undefined;
+      // Billing first: "create invoice for …" and "show INV/26-27/0004" are about
+      // this workspace's billing, not the buyer's own shop orders.
+      const invoice =
+        hasFiles || hello || can ? null : parseInvoiceRequest(trimmed);
+      const billing =
+        hasFiles || hello || can || invoice ? null : billingQuestion(trimmed);
       const data =
-        hasFiles || hello || can
+        hasFiles || hello || can || invoice || billing
           ? undefined
           : answerAboutOrders(trimmed, readOrders()) ?? undefined;
       const wanted =
-        hasFiles || hello || can || data ? null : parseAction(trimmed);
+        invoice ??
+        (hasFiles || hello || can || data || billing ? null : parseAction(trimmed));
       const settled = !!hello || !!can || !!data;
 
       const base: Exchange = {
@@ -341,6 +350,14 @@ export function useAssistantChat(opts: {
 
       if (settled) {
         void persistExchange(base);
+        return;
+      }
+
+      if (billing) {
+        const figures = await answerBilling(billing);
+        const answered: Exchange = { ...base, pending: false, data: figures };
+        update(id, { pending: false, data: figures });
+        void persistExchange(answered);
         return;
       }
 

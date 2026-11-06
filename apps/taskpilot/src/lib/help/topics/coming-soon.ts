@@ -76,17 +76,13 @@ const UNBUILT: UnbuiltModule[] = [
     keywords: ["license", "licence", "licenses", "permit", "renewal"],
   },
   {
+    // The subscription-plans page in Settings, not the Billing module (/billing),
+    // which is built and has its own topics. Invoice words stay off this one so
+    // they reach those.
     slug: "billing",
-    title: "Billing",
-    doing: "handle invoices, plans and payment settings",
-    keywords: [
-      "billing",
-      "invoice",
-      "invoices",
-      "plan",
-      "subscription",
-      "payment settings",
-    ],
+    title: "Plans (Settings → Billing)",
+    doing: "see and change your TaskPilot subscription plan",
+    keywords: ["plan", "plans", "subscription", "upgrade", "pricing", "payment settings"],
   },
 ];
 

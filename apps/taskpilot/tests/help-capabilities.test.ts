@@ -53,10 +53,13 @@ describe("isCapabilityQuestion", () => {
 describe("capabilities", () => {
   it("lists only what is wired up, and every limit that matters", () => {
     const answer = capabilities();
-    expect(answer.can).toHaveLength(4);
-    // The four are: answering from the index, reading an order, creating
-    // something on confirmation, and reading an attached file.
+    expect(answer.can).toHaveLength(6);
+    // The six are: answering from the index, a draft invoice or quotation,
+    // billing figures, reading an order, creating something on confirmation,
+    // and reading an attached file.
     expect(answer.can.join(" ")).toMatch(/link to the page/);
+    expect(answer.can.join(" ")).toMatch(/draft invoice or quotation/);
+    expect(answer.can.join(" ")).toMatch(/billing figures/);
     expect(answer.can.join(" ")).toMatch(/order/i);
     expect(answer.can.join(" ")).toMatch(/board, a column, a task/);
     expect(answer.can.join(" ")).toMatch(/PDF/);
@@ -74,12 +77,12 @@ describe("capabilities", () => {
     expect(said).not.toMatch(/delete|remove|pay|refund|edit|rename/i);
   });
 
-  it("does not offer an invoice, or say a payment was taken", () => {
-    // `order-answer.ts` refuses to call an order an invoice, because nothing was
-    // charged and no invoice was raised. This list is read before that answer is,
-    // so it cannot promise the thing the answer then declines to give.
+  it("offers an invoice only as a draft, and never says a payment was taken", () => {
+    // A misread message must not use up an invoice number or record money, so
+    // the box only ever saves drafts, and says so before it is asked.
     const said = [capabilities().lead, ...capabilities().can].join(" ");
-    expect(said).not.toMatch(/invoice|receipt|bill\b/i);
-    expect(said).not.toMatch(/paid|charged|payment/i);
+    expect(said).toMatch(/draft invoice/);
+    expect(said).not.toMatch(/issue an invoice|record a payment|charged|payment/i);
+    expect(capabilities().limits.join(" ")).toMatch(/saved as a draft/);
   });
 });
