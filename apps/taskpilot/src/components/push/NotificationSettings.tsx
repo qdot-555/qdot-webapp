@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Bell, BellOff, Loader2 } from "lucide-react";
+import { Bell, BellOff } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { BrowserPushCategoryToggles } from "@/components/push/BrowserPushCategoryToggles";
 import {
   useUpdateUserPreferences,
@@ -43,13 +44,18 @@ export function NotificationSettings({ className }: { className?: string }) {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: refresh only sets state after getLocalPushStatus resolves
     void refresh();
   }, [refresh]);
 
-  useEffect(() => {
-    if (!preferences) return;
-    setCategories(mergeBrowserPushPrefs(preferences.notifications?.browserPush));
-  }, [preferences]);
+  // Re-seed the toggles whenever saved preferences (re)load.
+  const [seededFrom, setSeededFrom] = useState<typeof preferences | null>(null);
+  if (seededFrom !== preferences) {
+    setSeededFrom(preferences);
+    if (preferences) {
+      setCategories(mergeBrowserPushPrefs(preferences.notifications?.browserPush));
+    }
+  }
 
   const saveCategories = async (next: Prefs) => {
     setCategories(next);
@@ -175,7 +181,7 @@ export function NotificationSettings({ className }: { className?: string }) {
                   !Object.values(categories).some(Boolean)
                 }
               >
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {busy ? <LoadingSpinner size="sm" /> : null}
                 Enable in this browser
               </Button>
             ) : (
@@ -186,7 +192,7 @@ export function NotificationSettings({ className }: { className?: string }) {
                 onClick={() => void onDisable()}
                 disabled={busy}
               >
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {busy ? <LoadingSpinner size="sm" /> : null}
                 Disable on this device
               </Button>
             )}

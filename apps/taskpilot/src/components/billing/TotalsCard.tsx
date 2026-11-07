@@ -94,7 +94,8 @@ export function EditorActionBar({
 }) {
   return (
     <div className="billing-no-print sticky bottom-0 z-30 -mx-4 border-t bg-background/95 backdrop-blur sm:-mx-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      {/* Right padding keeps the buttons clear of the chat and assistant bubbles (56px, 20px from the edge). */}
+      <div className="flex flex-wrap items-center justify-between gap-3 py-3 pl-4 pr-20 sm:pl-6 sm:pr-24">
         <div className="text-sm">
           <span className="text-muted-foreground">TOTAL </span>
           <strong className="text-lg tabular-nums">{formatCurrency(total)}</strong>

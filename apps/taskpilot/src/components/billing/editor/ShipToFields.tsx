@@ -3,8 +3,12 @@
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { GST_STATES, gstStateLabel } from "@/lib/billing/gst-states";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { gstStateOptions } from "@/lib/billing/gst-states";
 import type { ShipToDetails } from "@/lib/billing/types";
+
+// Ship-to state is optional, so it can be cleared again.
+const STATE_OPTIONS = [{ value: "", label: "No state" }, ...gstStateOptions()];
 
 const fieldClass =
   "mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
@@ -54,14 +58,14 @@ export function ShipToFields({
           </label>
           <label className="block text-sm font-medium">
             State
-            <select className={fieldClass} value={value.stateCode ?? ""} onChange={(e) => set({ stateCode: e.target.value })}>
-              <option value="">Select a state</option>
-              {GST_STATES.map((s) => (
-                <option key={s.code} value={s.code}>
-                  {gstStateLabel(s.code)}
-                </option>
-              ))}
-            </select>
+            <SearchableSelect
+              className={fieldClass}
+              value={value.stateCode ?? ""}
+              onValueChange={(stateCode) => set({ stateCode })}
+              options={STATE_OPTIONS}
+              placeholder="Select a state"
+              searchPlaceholder="Type a state or GST code…"
+            />
           </label>
         </div>
       )}

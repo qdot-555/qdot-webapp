@@ -54,7 +54,7 @@ export default function BillingDashboardPage() {
         <h2 className="text-lg font-semibold">
           Overview {data?.fy && <span className="text-muted-foreground">· FY {data.fy}</span>}
         </h2>
-        <div className="flex gap-2">
+        {canEdit && <div className="flex gap-2">
           <Button asChild variant="outline">
             <Link href="/billing/quotations/new">
               <Plus className="mr-1.5 h-4 w-4" /> Quotation
@@ -65,12 +65,12 @@ export default function BillingDashboardPage() {
               <Plus className="mr-1.5 h-4 w-4" /> Invoice
             </Link>
           </Button>
-        </div>
+        </div>}
       </div>
 
       {error && <p className="text-sm text-destructive">{(error as Error).message}</p>}
 
-      {isLoading || !data ? (
+      {error && !data ? null : isLoading || !data ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-28 rounded-xl" />

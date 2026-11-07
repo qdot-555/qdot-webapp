@@ -5,7 +5,16 @@
  * Does not replace dashboard HomeAssistant.
  */
 
-import { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { useHydrated } from "@/lib/use-hydrated";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { isOrgChatEnabled } from "@/lib/chat/feature-flag";
 import { useAssistantChromeHidden } from "@/lib/assistant/use-chrome-hidden";
@@ -59,12 +68,39 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
 
   const membersLoadedFor = useRef<string | null>(null);
   const openRef = useRef(open);
-  openRef.current = open;
+  useLayoutEffect(() => {
+    openRef.current = open;
+  });
 
   const initialThreadId = searchParams.get("chat");
   const effectiveOrgId = orgId || resolvedOrgId;
   /** Staff needs an org workspace; portal always has context. */
   const hasOrgContext = mode === "portal" || !!effectiveOrgId;
+  /** False during SSR/hydration — matches the old post-mount effects. */
+  const isClient = useHydrated();
+
+  // Close on navigation; open when ?chat= points at a thread.
+  const urlThreadId = isClient ? initialThreadId : null;
+  const [prevPathname, setPrevPathname] = useState<string | null>(null);
+  const [prevUrlThreadId, setPrevUrlThreadId] = useState<string | null>(null);
+  if (prevPathname !== pathname || prevUrlThreadId !== urlThreadId) {
+    const pathChanged = prevPathname !== pathname;
+    const threadChanged = prevUrlThreadId !== urlThreadId;
+    setPrevPathname(pathname);
+    setPrevUrlThreadId(urlThreadId);
+    if (threadChanged && urlThreadId) setOpen(true);
+    else if (pathChanged) setOpen(false);
+  }
+
+  // First-run tip on the dashboard (checked once per pathname/mode, client only).
+  const tipKey = isClient ? `${mode}|${pathname}` : null;
+  const [tipCheckedFor, setTipCheckedFor] = useState<string | null>(null);
+  if (tipKey !== null && tipCheckedFor !== tipKey) {
+    setTipCheckedFor(tipKey);
+    if (mode === "staff" && pathname === "/dashboard" && !hasSeenChatTip()) {
+      setShowTip(true);
+    }
+  }
 
   useEffect(() => {
     function mq() {
@@ -74,20 +110,6 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
     window.addEventListener("resize", mq);
     return () => window.removeEventListener("resize", mq);
   }, []);
-
-  useEffect(() => {
-    setOpen(false);
-  }, [pathname]);
-
-  useEffect(() => {
-    if (initialThreadId) setOpen(true);
-  }, [initialThreadId]);
-
-  useEffect(() => {
-    if (mode === "staff" && pathname === "/dashboard" && !hasSeenChatTip()) {
-      setShowTip(true);
-    }
-  }, [pathname, mode]);
 
   // One unread request at a time: a slow server must not pile up overlapping polls.
   const unreadInFlight = useRef(false);
@@ -161,6 +183,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
   }, [mode, orgId]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: refreshUnread only sets state after its fetch resolves
     void refreshUnread();
     // Paused while the tab is hidden; caught up as soon as it is visible again.
     const t = window.setInterval(() => {
@@ -215,6 +238,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
 
   useEffect(() => {
     if (mode !== "staff" || !effectiveOrgId || !canCreate) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: loadMembers only sets state after its fetch resolves
     void loadMembers(false);
   }, [mode, effectiveOrgId, canCreate, loadMembers]);
 

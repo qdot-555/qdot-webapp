@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { HeaderIconButton } from "@/components/layout/HeaderToolbar";
@@ -10,15 +9,12 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useApplyAppTheme } from "@/components/theme/useApplyAppTheme";
+import { useHydrated } from "@/lib/use-hydrated";
 
 export function ThemeToggle() {
   const { resolvedTheme } = useTheme();
   const applyTheme = useApplyAppTheme();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useHydrated();
 
   const isDark = resolvedTheme === "dark";
   const label = isDark ? "Switch to light mode" : "Switch to dark mode";

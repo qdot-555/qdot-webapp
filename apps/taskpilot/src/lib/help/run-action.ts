@@ -23,6 +23,8 @@
 
 import type { ActionRequest } from "@/lib/help/actions";
 import { planItem, runItem, type CreateItemPlan } from "@/lib/help/item-action";
+import { planInvoice, runInvoice, type CreateInvoicePlan } from "@/lib/help/invoice-action";
+import { fetchJson } from "@/lib/help/fetch-json";
 
 export interface ActionRow {
   label: string;
@@ -71,7 +73,8 @@ export type ActionPlan =
   | CreateTaskPlan
   | CreateColumnPlan
   | InviteMemberPlan
-  | CreateItemPlan;
+  | CreateItemPlan
+  | CreateInvoicePlan;
 
 /** Something is in the way, and it is not the person's fault for asking. */
 export interface PlanProblem {
@@ -129,14 +132,10 @@ const ROLE_MEANS: Record<InviteRole, string> = {
 
 const TEAM_PAGE = { href: "/settings/team", linkLabel: "Open Team Management" };
 
+/** The body of a successful answer; null for any failure. */
 async function getJson<T>(url: string): Promise<T | null> {
-  try {
-    const response = await fetch(url, { headers: { accept: "application/json" } });
-    if (!response.ok) return null;
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  }
+  const { status, data } = await fetchJson<T>(url);
+  return status >= 200 && status < 300 ? data : null;
 }
 
 /** The boards the asker can see, or null when they cannot be read at all. */
@@ -354,6 +353,7 @@ export async function planAction(
   if (request.kind === "create-column") return planColumn(request);
   if (request.kind === "invite-member") return planInvite(request);
   if (request.kind === "create-item") return planItem(request);
+  if (request.kind === "create-invoice") return planInvoice(request);
   if (request.kind === "create-board") {
     return {
       kind: "create-board",
@@ -395,6 +395,7 @@ export async function runPlan(plan: ActionPlan): Promise<ActionResult> {
     // this browser, so there is no request to make and nothing to go wrong on the
     // network.
     if (plan.kind === "create-item") return await runItem(plan);
+    if (plan.kind === "create-invoice") return await runInvoice(plan);
 
     if (plan.kind === "create-board") {
       const response = await fetch("/api/boards", {

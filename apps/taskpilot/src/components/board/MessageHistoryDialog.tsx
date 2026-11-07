@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -54,29 +54,36 @@ export function MessageHistoryDialog({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(API.TASK_CONVERSATION_MESSAGE_HISTORY(taskId, messageId));
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setError(data.error ?? "Failed to load history");
-        setHistory([]);
-        return;
-      }
-      setHistory(data.history ?? []);
-    } catch {
-      setError("Failed to load history");
-      setHistory([]);
-    } finally {
-      setLoading(false);
+  // Enter the loading state during render when the dialog opens (or the message changes while open).
+  const [loadedFor, setLoadedFor] = useState({ open: false, taskId, messageId });
+  if (loadedFor.open !== open || loadedFor.taskId !== taskId || loadedFor.messageId !== messageId) {
+    setLoadedFor({ open, taskId, messageId });
+    if (open) {
+      setLoading(true);
+      setError(null);
     }
-  }, [taskId, messageId]);
+  }
 
   useEffect(() => {
-    if (open) void load();
-  }, [open, load]);
+    if (!open) return;
+    void (async () => {
+      try {
+        const res = await fetch(API.TASK_CONVERSATION_MESSAGE_HISTORY(taskId, messageId));
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          setError(data.error ?? "Failed to load history");
+          setHistory([]);
+          return;
+        }
+        setHistory(data.history ?? []);
+      } catch {
+        setError("Failed to load history");
+        setHistory([]);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [open, taskId, messageId]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

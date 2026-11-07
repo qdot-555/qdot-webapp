@@ -23,6 +23,7 @@ import {
 import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/lib/use-hydrated";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -283,16 +284,24 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
   const emailMatches = viewer?.emailMatches ?? false;
   const alreadyMember = viewer?.alreadyMember ?? false;
 
-  // Detect return from auth (sessionStorage flags set before login redirect)
-  useEffect(() => {
+  // Detect return from auth (sessionStorage flags set before login redirect). Read once
+  // hydrated (the server can't see sessionStorage); the flags are cleared in the effect below.
+  const hydrated = useHydrated();
+  const [authReturnCheckedFor, setAuthReturnCheckedFor] = useState<string | null>(null);
+  if (hydrated && authReturnCheckedFor !== token) {
+    setAuthReturnCheckedFor(token);
     const returnFlag = sessionStorage.getItem(INVITATION_RETURN_KEY);
     const storedToken = sessionStorage.getItem(INVITATION_CONTEXT_KEY);
     if (returnFlag === "true" && storedToken === token) {
       setJustAuthenticated(true);
-      sessionStorage.removeItem(INVITATION_RETURN_KEY);
-      sessionStorage.removeItem(INVITATION_CONTEXT_KEY);
     }
-  }, [token]);
+  }
+
+  useEffect(() => {
+    if (!justAuthenticated) return;
+    sessionStorage.removeItem(INVITATION_RETURN_KEY);
+    sessionStorage.removeItem(INVITATION_CONTEXT_KEY);
+  }, [justAuthenticated]);
 
   useEffect(() => {
     if (justAuthenticated && organization?.name && !hasShownWelcomeToast.current) {
@@ -308,17 +317,16 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
   }, [justAuthenticated, organization?.name]);
 
   // If viewer is already a member, surface that state without requiring accept
-  useEffect(() => {
-    if (alreadyMember && status === "pending") {
-      setStatus("already_member");
-      setSuccessOrg({
-        name: organization?.name || "the organization",
-        workspaceId: invitation?.workspaceId ?? viewer?.workspaceId,
-        orgIdentifier: viewer?.orgIdentifier ?? organization?.orgIdentifier,
-        redirectUrl: taskRedirectUrl,
-      });
-    }
-  }, [alreadyMember, status, organization?.name, organization?.orgIdentifier, viewer?.workspaceId, viewer?.orgIdentifier, taskRedirectUrl, invitation?.workspaceId]);
+  // (adjusted during render; converges because status leaves "pending")
+  if (alreadyMember && status === "pending") {
+    setStatus("already_member");
+    setSuccessOrg({
+      name: organization?.name || "the organization",
+      workspaceId: invitation?.workspaceId ?? viewer?.workspaceId,
+      orgIdentifier: viewer?.orgIdentifier ?? organization?.orgIdentifier,
+      redirectUrl: taskRedirectUrl,
+    });
+  }
 
   const storeInviteContext = () => {
     sessionStorage.setItem(INVITATION_CONTEXT_KEY, token);

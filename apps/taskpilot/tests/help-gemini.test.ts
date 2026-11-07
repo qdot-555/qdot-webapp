@@ -240,6 +240,7 @@ describe("askGemini", () => {
     for (const topic of HELP_TOPICS) {
       expect(system, topic.id).toContain(`id: ${topic.id}`);
     }
-    expect(system.length).toBeLessThan(20_000);
+    // Billing's topics took the index past 20k; still small for the model.
+    expect(system.length).toBeLessThan(32_000);
   });
 });

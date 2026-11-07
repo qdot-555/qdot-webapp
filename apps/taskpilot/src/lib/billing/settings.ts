@@ -124,6 +124,17 @@ export const billingSettingsSchema = z.object({
   roundOff: z.boolean(),
   terms: z.string().max(2000, "Use 2000 characters or less"),
   notes: z.string().max(1000, "Use 1000 characters or less"),
+  /**
+   * The logo printed at the top of invoices, as a small PNG, JPEG or WebP data
+   * URL. Empty means the organization profile's logo URL is used instead.
+   */
+  logoUrl: z.union([
+    z.literal(""),
+    z
+      .string()
+      .max(200_000, "Use a smaller logo image")
+      .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, SIGNATURE_TYPE_MESSAGE),
+  ]),
   /** A small PNG, JPEG or WebP as a data URL, printed above "Authorised signatory". */
   signatureUrl: z.union([
     z.literal(""),
@@ -244,6 +255,7 @@ export const DEFAULT_BILLING_SETTINGS: BillingSettings = {
   roundOff: true,
   terms: "",
   notes: "Thank you for your business.",
+  logoUrl: "",
   signatureUrl: "",
   bank: EMPTY_BANK,
   prefixes: {
@@ -295,6 +307,7 @@ export function readBillingSettings(orgSettings: unknown): BillingSettings {
     roundOff: d.roundOff,
     terms: d.terms,
     notes: d.notes,
+    logoUrl: d.logoUrl,
     signatureUrl: d.signatureUrl,
   });
   const savedTemplates = readList(raw.savedTemplates, savedTemplateSchema).slice(0, MAX_SAVED_TEMPLATES);

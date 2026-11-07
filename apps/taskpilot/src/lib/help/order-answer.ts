@@ -9,9 +9,9 @@
  *
  * Two things it will not do, because the app cannot honestly do them:
  *
- * - It does not call the result a tax invoice. Nothing here raises a GST invoice
- *   with a serial number; Billing is not built yet. What an order is, is the
- *   buyer's own record of what was agreed, and that is what this says it is.
+ * - It does not call the result a tax invoice. The seller raises that in
+ *   Billing, from the order. What an order is, is the buyer's own record of
+ *   what was agreed, and that is what this says it is.
  * - It does not report a payment as taken. There is no gateway behind this shop
  *   — see `src/app/marketplace/shop/payment.ts` — so the payment line says what
  *   was chosen at checkout, not what was charged.
@@ -49,11 +49,35 @@ const ORDER_ID = /\bTP-\d{8}-[A-Z0-9]+\b/i;
  */
 const HOW_TO = /^(how(?! much| many)|where|why|what happens|can i|do i|does)\b/;
 
+/**
+ * "What are the payment modes I can record?" asks about the app too, but "what is my
+ * order status?" asks about an order, so these only count as a how-to when
+ * the question does not name the asker's own orders.
+ */
+const WHAT_IS = /^(what (?:is|are|can|do|does)|which|who)\b/;
+const MY_ORDER = /\b(?:my|this|that) (?:last |latest |recent |previous )?(?:orders?|purchases?(?! orders?)|receipts?)\b/;
+/** About the app's screens, even when it names an order: "what does this order status mean?". */
+const SCREEN_WORD = /\b(?:mean|means|meaning|field|button|page|tab|template|format|setting|settings|column|icon)\b/;
+
 /** Words that only ever mean "my order paperwork". */
-const STRONG = /\b(invoice|bill|billing|receipt|invoices|bills|receipts)\b/;
+const STRONG = /\b(receipt|receipts)\b/;
+
+/**
+ * "Invoice" alone, or "give me the invoice for this". Since Billing, an invoice
+ * is also something this workspace raises — "cancel invoice", "change invoice
+ * template" — so the word only means an order's paperwork when nothing else is
+ * said, or when it is tied to an order.
+ */
+const PAPERWORK =
+  /^(?:(?:give|send|get|show)(?: me)?\s+)?(?:the\s+|my\s+)?(?:invoice|bill)s?(?:\s+(?:for|of)\s+(?:this|that|it|my (?:last |latest )?(?:order|purchase)))?[?.!]*$/;
 
 /** Words that mean it only when it is this person's own they are asking about. */
-const SUBJECT = /\b(order|orders|purchase|purchases|payment|payments|paid|pay)\b/;
+const SUBJECT = /\b(order|orders|purchase|purchases|payment|payments)\b/;
+/** "How much did I pay": the asker's own. "How much did Ravi Traders pay" is a customer's. */
+const PAID = /\b(?:paid|pay)\b/;
+const SELF = /\b(?:i|my|me|mine)\b/;
+/** "Payment received from Ravi Traders": money coming in from a customer. */
+const FROM_CUSTOMER = /\b(?:received|collected|payments?)\s+from\b/;
 const MINE =
   /\b(i|my|mine|this|that|these|those|last|latest|recent|previous|current|details|detail|status|summary|show|give|total|how much)\b/;
 
@@ -71,8 +95,11 @@ export function isOrderQuestion(question: string): boolean {
   if (!text) return false;
   if (ORDER_ID.test(text)) return true;
   if (HOW_TO.test(text)) return false;
-  if (STRONG.test(text)) return true;
-  return SUBJECT.test(text) && MINE.test(text);
+  if (WHAT_IS.test(text) && (!MY_ORDER.test(text) || SCREEN_WORD.test(text))) return false;
+  if (STRONG.test(text) || PAPERWORK.test(text)) return true;
+  if (FROM_CUSTOMER.test(text)) return false;
+  const subject = SUBJECT.test(text) || (PAID.test(text) && SELF.test(text));
+  return subject && MINE.test(text);
 }
 
 function placedOn(order: Order): string {
@@ -142,8 +169,8 @@ function oneOrder(order: Order): DataAnswer {
     title: `Order ${order.id}`,
     rows,
     note: isCancelled(order)
-      ? "This is your own record of the order, kept in this browser — not a tax invoice, since Billing is not built yet. Nothing was charged either way: the shop has no payment gateway, so the payment line is what you chose at checkout."
-      : "This is your own record of the order, kept in this browser — not a tax invoice, since Billing is not built yet. Nothing has been charged: the shop has no payment gateway, so the payment line is what you chose and the seller collects it directly. The date is an estimate, not a courier's promise.",
+      ? "This is your own record of the order, kept in this browser — not a tax invoice; the seller raises that in Billing. Nothing was charged either way: the shop has no payment gateway, so the payment line is what you chose at checkout."
+      : "This is your own record of the order, kept in this browser — not a tax invoice; the seller raises that in Billing. Nothing has been charged: the shop has no payment gateway, so the payment line is what you chose and the seller collects it directly. The date is an estimate, not a courier's promise.",
     href: `/marketplace/shop/orders/${order.id}`,
     linkLabel: "Open this order",
   };

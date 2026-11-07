@@ -76,7 +76,8 @@ describe("base templates", () => {
   });
 
   it.each(BASE_TEMPLATE_IDS)("%s hides what the options hide", (id) => {
-    const doc = sampleDocument();
+    // A quotation: a tax invoice keeps the supplier's GSTIN and its HSN codes whatever is hidden.
+    const doc: BillingDocument = { ...sampleDocument(), docType: "quotation", status: "open" };
     const hidden = template(id, (o) => {
       o.display.hideHsn = true;
       o.display.showHsnSummary = false;
@@ -95,6 +96,27 @@ describe("base templates", () => {
     expect(t).not.toContain("KA01AB1234");
     expect(t).not.toContain("Due date");
     expect(t).not.toContain(hidden.options.branding.columnLabels.qty);
+  });
+
+  it.each(BASE_TEMPLATE_IDS)("%s keeps what a tax invoice must show, whatever is hidden", (id) => {
+    const hidden = template(id, (o) => {
+      o.display.hideHsn = true;
+      o.display.showHsnSummary = false;
+      o.display.showCompanyDetails = false;
+    });
+    const m = buildSheetModel(sampleDocument(), hidden);
+    expect(m.seller.show).toBe(true);
+    expect(m.columns.some((c) => c.id === "hsn")).toBe(false);
+    expect(m.hsnRows.map((r) => r.key.split("|")[0])).toContain("6205");
+    const t = text(sampleDocument(), hidden);
+    expect(t).toContain("29AAACY1234K1Z2");
+    expect(t).toContain("6205");
+  });
+
+  it("prints the state of the buyer and of the ship-to address", () => {
+    const m = buildSheetModel(sampleDocument(), template("classic"));
+    expect(m.billTo.lines).toContain("State: 29-Karnataka");
+    expect(m.shipTo?.lines).toContain("State: 29-Karnataka");
   });
 
   it("prints renamed column headings, the footer and the watermark", () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { Input } from "@/components/ui/input";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import type { BillingRegistration } from "@/lib/billing/registrations";
 import { SUFFIX_NONE, type PrefixEntry, type SuffixEntry } from "@/lib/billing/settings";
 import { SUPPLY_TYPES, SUPPLY_TYPE_LABELS, type SupplyType } from "@/lib/billing/supply";
@@ -62,18 +63,13 @@ export function SupplyFields({
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="block text-sm font-medium">
         Supply type
-        <select
+        <SearchableSelect
           className={fieldClass}
           value={supplyType}
           disabled={supplyLocked || choices.length < 2}
-          onChange={(e) => onSupplyType(e.target.value as SupplyType)}
-        >
-          {choices.map((t) => (
-            <option key={t} value={t}>
-              {SUPPLY_TYPE_LABELS[t]}
-            </option>
-          ))}
-        </select>
+          onValueChange={(v) => onSupplyType(v as SupplyType)}
+          options={choices.map((t) => ({ value: t, label: SUPPLY_TYPE_LABELS[t] }))}
+        />
         {!registered && (
           <span className="mt-1 block text-xs font-normal text-muted-foreground">
             Not registered under GST: this is a bill of supply, with no tax.
@@ -95,48 +91,45 @@ export function SupplyFields({
       {registrations.length > 1 && (
         <label className="block text-sm font-medium sm:col-span-2">
           Supplied from GSTIN
-          <select
+          <SearchableSelect
             className={fieldClass}
             value={registrationId}
             disabled={registrationLocked}
-            onChange={(e) => onRegistration(e.target.value)}
-          >
-            {registrations.map((r) => (
-              <option key={r.id ?? "primary"} value={r.id ?? ""}>
-                {r.label}
-                {r.id === null ? " — primary" : ""}
-              </option>
-            ))}
-          </select>
+            onValueChange={onRegistration}
+            options={registrations.map((r) => ({ value: r.id ?? "", label: `${r.label}${r.id === null ? " — primary" : ""}` }))}
+            searchPlaceholder="GSTIN or state…"
+          />
         </label>
       )}
       {prefixes.length > 1 && (
         <label className="block text-sm font-medium">
           Prefix
-          <select className={fieldClass} value={prefixId} disabled={numberingLocked} onChange={(e) => onPrefix(e.target.value)}>
-            <option value="">Default ({prefixes.find((p) => p.isDefault)?.value ?? prefixes[0]?.value})</option>
-            {prefixes.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.value}
-              </option>
-            ))}
-          </select>
+          <SearchableSelect
+            className={fieldClass}
+            value={prefixId}
+            disabled={numberingLocked}
+            onValueChange={onPrefix}
+            options={[
+              { value: "", label: `Default (${prefixes.find((p) => p.isDefault)?.value ?? prefixes[0]?.value})` },
+              ...prefixes.map((p) => ({ value: p.id, label: p.value })),
+            ]}
+          />
         </label>
       )}
       {suffixes.length > 0 && (
         <label className="block text-sm font-medium">
           Suffix
-          <select className={fieldClass} value={suffixId} disabled={numberingLocked} onChange={(e) => onSuffix(e.target.value)}>
-            <option value="">{defaultSuffix ? `Default (${defaultSuffix.value})` : "None"}</option>
-            {defaultSuffix && <option value={SUFFIX_NONE}>None</option>}
-            {suffixes
-              .filter((s) => !s.isDefault)
-              .map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.value}
-                </option>
-              ))}
-          </select>
+          <SearchableSelect
+            className={fieldClass}
+            value={suffixId}
+            disabled={numberingLocked}
+            onValueChange={onSuffix}
+            options={[
+              { value: "", label: defaultSuffix ? `Default (${defaultSuffix.value})` : "None" },
+              ...(defaultSuffix ? [{ value: SUFFIX_NONE, label: "None" }] : []),
+              ...suffixes.filter((s) => !s.isDefault).map((s) => ({ value: s.id, label: s.value })),
+            ]}
+          />
         </label>
       )}
     </div>

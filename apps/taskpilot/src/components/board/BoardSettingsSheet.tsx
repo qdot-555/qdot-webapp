@@ -90,21 +90,35 @@ export default function BoardSettingsSheet({
   const [columns, setColumns] = useState<SheetColumn[]>([]);
   const [transitions, setTransitions] = useState<Transition[]>([]);
 
-  useEffect(() => {
-    setServerTaskAddMode(initialTaskAddMode);
-    setTaskAddMode(initialTaskAddMode);
-  }, [initialTaskAddMode]);
-
-  useEffect(() => {
-    setNameDraft(boardName);
-  }, [boardName]);
-
-  useEffect(() => {
-    if (open) {
+  // Sync drafts with props during render (instead of effects). `open: false` initially so a sheet
+  // mounted already-open still initialises and starts loading.
+  const [syncedFor, setSyncedFor] = useState({
+    open: false,
+    boardId,
+    boardName,
+    defaultTab,
+    initialTaskAddMode,
+  });
+  if (
+    syncedFor.open !== open ||
+    syncedFor.boardId !== boardId ||
+    syncedFor.boardName !== boardName ||
+    syncedFor.defaultTab !== defaultTab ||
+    syncedFor.initialTaskAddMode !== initialTaskAddMode
+  ) {
+    setSyncedFor({ open, boardId, boardName, defaultTab, initialTaskAddMode });
+    if (syncedFor.initialTaskAddMode !== initialTaskAddMode) {
+      setServerTaskAddMode(initialTaskAddMode);
+      setTaskAddMode(initialTaskAddMode);
+    }
+    if (syncedFor.boardName !== boardName) setNameDraft(boardName);
+    if (open && (syncedFor.open !== open || syncedFor.defaultTab !== defaultTab || syncedFor.boardName !== boardName)) {
       setTab(defaultTab);
       setNameDraft(boardName);
     }
-  }, [open, defaultTab, boardName]);
+    // Workflow (re)loads when the sheet opens or the board changes while open (effect below).
+    if (open && (syncedFor.open !== open || syncedFor.boardId !== boardId)) setLoading(true);
+  }
 
   const saveBoardName = async () => {
     const name = nameDraft.trim();
@@ -198,8 +212,13 @@ export default function BoardSettingsSheet({
 
   useEffect(() => {
     if (!open) return;
-    setLoading(true);
-    void fetchWorkflow().finally(() => setLoading(false));
+    void (async () => {
+      try {
+        await fetchWorkflow();
+      } finally {
+        setLoading(false);
+      }
+    })();
   }, [open, fetchWorkflow]);
 
   const isDirty = (() => {

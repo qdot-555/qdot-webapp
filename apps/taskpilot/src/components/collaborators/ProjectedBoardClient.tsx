@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useHydrated } from "@/lib/use-hydrated";
 import { useRouter } from "next/navigation";
 import {
   DndContext,
@@ -131,14 +132,19 @@ export function ProjectedBoardClient({
     initialPanel ? { taskId: initialPanel.task.id, props: initialPanel } : null
   );
   const panelRef = useRef(panel);
-  panelRef.current = panel;
+  useLayoutEffect(() => {
+    panelRef.current = panel;
+  });
   const panelRequest = useRef<AbortController | null>(null);
 
   // A refresh (after a save) brings fresh data for the task in the URL.
-  useEffect(() => {
-    if (!initialPanel) return;
-    setPanel((p) => (p && p.taskId === initialPanel.task.id ? { taskId: p.taskId, props: initialPanel } : p));
-  }, [initialPanel]);
+  const [seenInitialPanel, setSeenInitialPanel] = useState(initialPanel);
+  if (seenInitialPanel !== initialPanel) {
+    setSeenInitialPanel(initialPanel);
+    if (initialPanel) {
+      setPanel((p) => (p && p.taskId === initialPanel.task.id ? { taskId: p.taskId, props: initialPanel } : p));
+    }
+  }
 
   const loadPanel = useCallback(
     async (taskId: string) => {
@@ -219,13 +225,22 @@ export function ProjectedBoardClient({
   const columnIds = useMemo(() => columns.map((c) => c.id), [columns]);
   const columnIdsKey = columnIds.join(",");
 
-  useEffect(() => setTasks(serverTasks), [serverTasks]);
-  // Stored preferences are read after mount (as on the owner's board), so server HTML matches.
-  useLayoutEffect(() => {
+  const [seenServerTasks, setSeenServerTasks] = useState(serverTasks);
+  if (seenServerTasks !== serverTasks) {
+    setSeenServerTasks(serverTasks);
+    setTasks(serverTasks);
+  }
+  // Stored preferences are read once hydrated (as on the owner's board), so server HTML
+  // matches, and again whenever the board or its column set changes.
+  const hydrated = useHydrated();
+  const storedPrefsKey = hydrated ? `${boardId}|${columnIdsKey}` : null;
+  const [loadedPrefsKey, setLoadedPrefsKey] = useState<string | null>(null);
+  if (storedPrefsKey !== null && loadedPrefsKey !== storedPrefsKey) {
+    setLoadedPrefsKey(storedPrefsKey);
     setColumnSorts(parseStoredColumnSorts(prefsKey(boardId), columnIdsKey ? columnIdsKey.split(",") : []));
     setCardDensity(parseStoredCardDensity(prefsKey(boardId)));
     setDensityOverrides(new Set());
-  }, [boardId, columnIdsKey]);
+  }
 
   const isExpanded = useCallback(
     (taskId: string) => isTaskCardExpanded(taskId, cardDensity, densityOverrides),

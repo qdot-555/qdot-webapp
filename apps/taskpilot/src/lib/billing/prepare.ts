@@ -52,6 +52,15 @@ interface PrepareArgs {
 }
 
 /**
+ * The issued fields a line keeps: those of the saved line it was edited from
+ * (`stored`), none for a line added since (null), or by its own position when
+ * the caller does not say.
+ */
+export function keptLineFields(kept: Kept | undefined, stored: number | null | undefined, position: number) {
+  return stored === null ? undefined : kept?.lineFields[stored ?? position];
+}
+
+/**
  * Everything but the ids: the snapshots, the place of supply and the totals,
  * worked out here from the input so the browser's arithmetic is never trusted.
  */
@@ -102,10 +111,12 @@ export function prepare(a: PrepareArgs) {
       issuing: a.issuingNow,
       kept: kept?.customFields,
     });
+    // Each line keeps the fields of the saved line it was edited from, so
+    // removing a line above does not hand it another line's.
     lineFields = input.lines.map((l, i) =>
       snapshotCustomFields(settings.customFields, "line", l.customFields ?? {}, {
         issuing: a.issuingNow,
-        kept: kept?.lineFields[i],
+        kept: keptLineFields(kept, l.stored, i),
         where: `line ${i + 1}`,
       })
     );

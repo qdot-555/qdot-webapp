@@ -94,7 +94,8 @@ export function sellerSnapshot(
     address: profile?.billingAddress || profile?.address || null,
     phone: profile?.companyPhone || null,
     email: profile?.companyEmail || null,
-    logoUrl: profile?.logoUrl || null,
+    // Uploaded in Billing settings; otherwise the organization profile's URL.
+    logoUrl: settings.logoUrl || profile?.logoUrl || null,
     stateCode: stateCode || null,
     tradeName: profile?.tradeName || null,
     dispatchAddress: profile?.shippingAddress || null,

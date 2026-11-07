@@ -39,8 +39,8 @@ export function SellerBlock({
         <div>
           <div className={cn("text-[1.5em] font-bold", nameClassName)}>{s.name}</div>
           {s.brand && <div className={cn("font-medium", muted)}>{s.brand}</div>}
-          {s.lines.map((line) => (
-            <div key={line} className={cn("whitespace-pre-line", muted)}>
+          {s.lines.map((line, i) => (
+            <div key={`${i}-${line}`} className={cn("whitespace-pre-line", muted)}>
               {line}
             </div>
           ))}
@@ -94,8 +94,8 @@ export function PartyBlock({ party }: { party: PartyModel }) {
     <div>
       <Label>{party.heading}</Label>
       <div className="mt-1 font-semibold">{party.name}</div>
-      {party.lines.map((line) => (
-        <div key={line} className="whitespace-pre-line text-neutral-600">
+      {party.lines.map((line, i) => (
+        <div key={`${i}-${line}`} className="whitespace-pre-line text-neutral-600">
           {line}
         </div>
       ))}
@@ -134,8 +134,8 @@ export function MetaGrid({ rows, className }: { rows: MetaRow[]; className?: str
   if (rows.length === 0) return null;
   return (
     <div className={cn("grid grid-cols-[auto_1fr] content-start gap-x-4 gap-y-0.5", className)}>
-      {rows.map((r) => (
-        <MetaPair key={r.label} row={r} />
+      {rows.map((r, i) => (
+        <MetaPair key={`${i}-${r.label}`} row={r} />
       ))}
     </div>
   );
@@ -155,8 +155,8 @@ export function MetaStrip({ rows }: { rows: MetaRow[] }) {
   if (rows.length === 0) return null;
   return (
     <div className="grid grid-cols-4 gap-x-4 gap-y-2 border-b border-neutral-300 py-3">
-      {rows.map((r) => (
-        <div key={r.label}>
+      {rows.map((r, i) => (
+        <div key={`${i}-${r.label}`}>
           <Label>{r.label}</Label>
           <div className="font-medium">{r.value}</div>
         </div>
@@ -407,11 +407,11 @@ function SumRow({ row, large }: { row: SumRowModel; large?: boolean }) {
 export function TotalsList({ m, large }: { m: SheetModel; large?: boolean }) {
   return (
     <div className="space-y-1">
-      {m.totals.map((row) => (
-        <SumRow key={row.label} row={row} large={large} />
+      {m.totals.map((row, i) => (
+        <SumRow key={`${i}-${row.label}`} row={row} large={large} />
       ))}
-      {m.payments.map((p) => (
-        <div key={p} className="text-right text-[0.83em] text-neutral-500">
+      {m.payments.map((p, i) => (
+        <div key={`${i}-${p}`} className="text-right text-[0.83em] text-neutral-500">
           {p}
         </div>
       ))}

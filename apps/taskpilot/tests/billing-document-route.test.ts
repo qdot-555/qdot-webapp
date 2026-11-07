@@ -249,12 +249,15 @@ describe("converting a quotation", () => {
     );
     // The claim's WHERE names the version read (a drizzle SQL tree, so walk
     // it), compared in milliseconds: a quotation never edited has Postgres's
-    // now() in microseconds, which would never equal the copy read.
+    // now() in microseconds, which would never equal the copy read. The time
+    // goes in as ISO text, cast in SQL: postgres-js cannot send a Date bound
+    // into raw sql, and the convert failed with a 500 when it did.
     const where = fake.calls.filter((c) => c.op === "where").at(-1);
     const seen = new Set<unknown>();
     const text: string[] = [];
     const names = (v: unknown): boolean => {
-      if (v === readAt) return true;
+      if (v instanceof Date) throw new Error("a Date was bound into raw sql");
+      if (v === readAt.toISOString()) return true;
       if (typeof v === "string") text.push(v);
       if (!v || typeof v !== "object" || seen.has(v)) return false;
       seen.add(v);
@@ -262,6 +265,7 @@ describe("converting a quotation", () => {
     };
     expect(names(where?.args)).toBe(true);
     expect(text.join("")).toContain("date_trunc('milliseconds', ");
+    expect(text.join("")).toContain("::timestamptz");
     expect(fake.calls.some((c) => c.op === "insert")).toBe(false);
   });
 });

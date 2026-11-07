@@ -95,15 +95,17 @@ export function isCapabilityQuestion(text: string): boolean {
  */
 export function capabilities(): Capabilities {
   return {
-    lead: "I am the ask box for this app. Four things, and only these four:",
+    lead: "I am the ask box for this app. Six things, and only these six:",
     can: [
-      "Answer a question about TaskPilot — boards, your team, the shop, settings — and give you the link to the page that does it.",
+      "Answer a question about TaskPilot — boards, your team, the shop, billing, settings — and give you the link to the page that does it.",
+      "Make a draft invoice or quotation from what you type, like: create invoice for Ravi Traders, 10 Cement bag at 450, 18% GST. Items are matched to your catalogue, and a new customer is added if you give their phone and email.",
+      "Read your billing figures: sales this year, what is to collect, overdue and unpaid invoices, what one customer owes, or one invoice by its number.",
       "Read your own order back to you: what you ordered, what it came to, and what you told us at checkout.",
       "Create something when you tell me to: a board, a column, a task, an invitation to your workspace, or a product or service in your catalogue.",
       "Read a file you attach — an image, a PDF, a text or CSV file — to answer a question about it.",
     ],
     limits: [
-      "I show you exactly what I am about to create, and nothing is written until you press Confirm.",
+      "I show you exactly what I am about to create, and nothing is written until you press Confirm. An invoice or quotation is saved as a draft, so it takes no number until you issue it.",
       "I do not make figures up. A price, a code or a rate you did not say stays blank, and I tell you which ones.",
       "Ask me something outside this app and you get nothing back rather than a guess.",
     ],

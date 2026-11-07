@@ -73,6 +73,10 @@ export function useCreateOrderInvoice() {
         "Could not create the invoice"
       );
     },
-    onSuccess: (_res, order) => queryClient.invalidateQueries({ queryKey: orderKey(order.id) }),
+    onSuccess: (_res, order) => {
+      void queryClient.invalidateQueries({ queryKey: orderKey(order.id) });
+      // The new draft belongs in billing's lists and dashboard too.
+      void queryClient.invalidateQueries({ queryKey: ["billing"] });
+    },
   });
 }

@@ -102,6 +102,7 @@ export function TaskDelegationManager({
   useEffect(() => {
     if (!taskId) return;
     const request = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetches from the API; loading is shown while the request is out
     void loadDelegations(request.signal);
     return () => request.abort();
   }, [taskId]);

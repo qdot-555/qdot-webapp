@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { deriveAmounts, TAX_RATE_GROUPS, taxBreakdown } from "@/lib/tax-rates";
 import { UNITS } from "@/lib/units";
 import {
@@ -31,6 +32,17 @@ import {
   type GoodsServiceRecord,
 } from "@/lib/validations/goods-service";
 import { useBillingItems, useCreateCatalogueItem, type BillingItemOption } from "./hooks";
+
+const TAX_MODE_OPTIONS = [
+  { value: "without", label: "without Tax" },
+  { value: "with", label: "with Tax" },
+];
+
+const TAX_OPTIONS = TAX_RATE_GROUPS.flatMap((g) =>
+  g.rates.map((r) => ({ value: String(r), label: `${r}% (${taxBreakdown(r)})`, group: g.label }))
+);
+
+const UNIT_OPTIONS = UNITS.map((u) => ({ value: u.code, label: `${u.code} · ${u.label}`, keywords: [u.code, u.label] }));
 
 const fieldClass =
   "h-9 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
@@ -256,43 +268,34 @@ function AddItemSheet({
             </label>
             <label className="block text-sm font-medium">
               &nbsp;
-              <select
+              <SearchableSelect
                 className={`${fieldClass} mt-1`}
+                aria-label="Selling price is"
                 value={form.sellingPriceTaxMode}
-                onChange={(e) => set("sellingPriceTaxMode", e.target.value as "with" | "without")}
-              >
-                <option value="without">without Tax</option>
-                <option value="with">with Tax</option>
-              </select>
+                onValueChange={(v) => set("sellingPriceTaxMode", v as "with" | "without")}
+                options={TAX_MODE_OPTIONS}
+              />
             </label>
           </div>
           <label className="block text-sm font-medium">
             Tax %
-            <select className={`${fieldClass} mt-1`} value={form.taxRate} onChange={(e) => set("taxRate", e.target.value)}>
-              {TAX_RATE_GROUPS.map((g) => (
-                <optgroup key={g.label} label={g.label}>
-                  {g.rates.map((r) => (
-                    <option key={`${g.label}-${r}`} value={String(r)}>
-                      {r}% ({taxBreakdown(r)})
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+            <SearchableSelect
+              className={`${fieldClass} mt-1`}
+              value={form.taxRate}
+              onValueChange={(v) => set("taxRate", v)}
+              options={TAX_OPTIONS}
+              searchPlaceholder="Rate…"
+            />
           </label>
           <label className="block text-sm font-medium">
             Primary unit
-            <select
+            <SearchableSelect
               className={`${fieldClass} mt-1`}
               value={form.primaryUnit}
-              onChange={(e) => set("primaryUnit", e.target.value)}
-            >
-              {UNITS.map((u) => (
-                <option key={u.code} value={u.code}>
-                  {u.code} · {u.label}
-                </option>
-              ))}
-            </select>
+              onValueChange={(v) => set("primaryUnit", v)}
+              options={UNIT_OPTIONS}
+              searchPlaceholder="Type a unit, like KGS or box…"
+            />
           </label>
           <div className="pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Additional information

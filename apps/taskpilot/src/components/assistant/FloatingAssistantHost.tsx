@@ -5,7 +5,14 @@
  * Mounted from authenticated chrome (DashboardHeader / SettingsLayoutClient).
  */
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { usePathname } from "next/navigation";
 import { isFloatingAssistantEnabled } from "@/lib/assistant/feature-flag";
 import {
@@ -32,6 +39,16 @@ import {
   type ChatViewMode,
 } from "@/components/ChatUI/types";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/lib/use-hydrated";
+
+function subscribeResize(onChange: () => void) {
+  window.addEventListener("resize", onChange);
+  return () => window.removeEventListener("resize", onChange);
+}
+
+function isMobileViewport() {
+  return window.matchMedia("(max-width: 639px)").matches;
+}
 
 interface FloatingAssistantHostProps {
   userName?: string;
@@ -50,7 +67,6 @@ function FloatingAssistantHostInner({ userName }: FloatingAssistantHostProps) {
   const chromeHidden = useAssistantChromeHidden();
   const messagesOpen = useMessagesHubOpen();
   const [open, setOpen] = useState(false);
-  const [mobile, setMobile] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -71,27 +87,36 @@ function FloatingAssistantHostInner({ userName }: FloatingAssistantHostProps) {
 
   const setExchanges = chat.setExchanges;
 
-  useEffect(() => {
-    function mq() {
-      setMobile(window.matchMedia("(max-width: 639px)").matches);
-    }
-    mq();
+  const mobile = useSyncExternalStore(subscribeResize, isMobileViewport, () => false);
+  const hydrated = useHydrated();
+
+  // The stored view mode lives in localStorage, so it is read once on the client.
+  const [viewModeRead, setViewModeRead] = useState(false);
+  if (hydrated && !viewModeRead) {
+    setViewModeRead(true);
     setViewMode(readChatViewMode());
-    window.addEventListener("resize", mq);
-    return () => window.removeEventListener("resize", mq);
-  }, []);
+  }
 
   const changeViewMode = useCallback((mode: ChatViewMode) => {
     setViewMode(mode);
     writeChatViewMode(mode);
   }, []);
 
-  useEffect(() => {
+  // Close the panel on navigation.
+  const [openPathname, setOpenPathname] = useState(pathname);
+  if (openPathname !== pathname) {
+    setOpenPathname(pathname);
     setOpen(false);
+  }
+
+  useEffect(() => {
     loadedForOpen.current = false;
   }, [pathname]);
 
-  useEffect(() => {
+  // The tip reads sessionStorage, so it is only considered on the client.
+  const [tipCheckedFor, setTipCheckedFor] = useState<string | null>(null);
+  if (hydrated && tipCheckedFor !== pathname) {
+    setTipCheckedFor(pathname);
     if (
       pathname === "/dashboard" &&
       !hasSeenAssistantTip() &&
@@ -99,7 +124,7 @@ function FloatingAssistantHostInner({ userName }: FloatingAssistantHostProps) {
     ) {
       setShowTip(true);
     }
-  }, [pathname]);
+  }
 
   const rememberThread = useCallback((thread: AssistantThread) => {
     setThreads((prev) => [thread, ...prev.filter((item) => item.id !== thread.id)]);
@@ -256,17 +281,21 @@ function FloatingAssistantHostInner({ userName }: FloatingAssistantHostProps) {
     }
   }, [open, loadThread]);
 
-  useEffect(() => {
+  // Title an untitled thread with its first question once one is asked.
+  const [titledFor, setTitledFor] = useState({ conversationId, exchanges: chat.exchanges });
+  if (titledFor.conversationId !== conversationId || titledFor.exchanges !== chat.exchanges) {
+    setTitledFor({ conversationId, exchanges: chat.exchanges });
     const question = chat.exchanges[0]?.question?.trim();
-    if (!conversationId || !question) return;
-    setThreads((prev) => {
-      const current = prev.find((thread) => thread.id === conversationId);
-      if (!current || current.title?.trim()) return prev;
-      return prev.map((thread) =>
-        thread.id === conversationId ? { ...thread, title: question } : thread
-      );
-    });
-  }, [conversationId, chat.exchanges]);
+    if (conversationId && question) {
+      setThreads((prev) => {
+        const current = prev.find((thread) => thread.id === conversationId);
+        if (!current || current.title?.trim()) return prev;
+        return prev.map((thread) =>
+          thread.id === conversationId ? { ...thread, title: question } : thread
+        );
+      });
+    }
+  }
 
   const handleOpen = useCallback(() => {
     setOpen(true);

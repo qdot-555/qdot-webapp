@@ -41,6 +41,8 @@ type Certificate = {
 
 export function DscClient() {
   const [certificates, setCertificates] = useState<Certificate[]>([]);
+  // When the list was last loaded; expiry status is judged against it.
+  const [loadedAt, setLoadedAt] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -53,13 +55,14 @@ export function DscClient() {
   const [validTo, setValidTo] = useState("");
   const [storageLocation, setStorageLocation] = useState("");
 
+  // Callers set `loading` first (it starts true for the initial load).
   const loadCertificates = async () => {
     try {
-      setLoading(true);
       const res = await fetch("/api/dsc");
       const data = await res.json();
       if (data.ok) {
         setCertificates(data.certificates || []);
+        setLoadedAt(Date.now());
       }
     } catch {
       toast.error("Failed to load DSC certificates");
@@ -69,6 +72,7 @@ export function DscClient() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: loadCertificates only sets state after its fetch resolves
     loadCertificates();
   }, []);
 
@@ -103,6 +107,7 @@ export function DscClient() {
         setIssuingAuthority("");
         setValidTo("");
         setStorageLocation("");
+        setLoading(true);
         loadCertificates();
       } else {
         toast.error(data.error || "Failed to register certificate");
@@ -174,7 +179,7 @@ export function DscClient() {
             ) : (
               certificates.map((cert) => {
                 const expiry = new Date(cert.validTo);
-                const isExpired = expiry.getTime() < Date.now();
+                const isExpired = expiry.getTime() < loadedAt;
                 return (
                   <TableRow key={cert.id}>
                     <TableCell className="font-medium">{cert.holderName}</TableCell>

@@ -88,6 +88,7 @@ export function MfaTotpEnrollCard({ compact, onEnrolled }: MfaTotpEnrollCardProp
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: refreshFactors only sets state after listFactors resolves
     void refreshFactors();
   }, [refreshFactors]);
 

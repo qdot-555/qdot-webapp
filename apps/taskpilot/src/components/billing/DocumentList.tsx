@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, Eye, IndianRupee, MoreHorizontal, Plus, Sear
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,9 +29,11 @@ import {
 } from "@/lib/billing/types";
 import { DocumentPreviewDialog } from "./DocumentPreviewDialog";
 import { RecordPaymentDialog } from "./RecordPaymentDialog";
+import { EditDateDialog } from "./EditDateDialog";
 import { StatusBadge } from "./StatusBadge";
 import { formatDate } from "./format";
-import { useBillingDocuments, useBillingSettings, type DocumentCounts } from "./hooks";
+import { toast } from "sonner";
+import { useBillingDocuments, useBillingSettings, useDuplicateDocument, type DocumentCounts } from "./hooks";
 
 type Tab = { value: string; label: string; count: keyof DocumentCounts };
 
@@ -119,6 +122,8 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   const [pageWanted, setPage] = useState(0);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [paying, setPaying] = useState<BillingDocumentSummary | null>(null);
+  const [editingDateDoc, setEditingDateDoc] = useState<BillingDocumentSummary | null>(null);
+  const duplicate = useDuplicateDocument();
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
@@ -179,11 +184,13 @@ export function DocumentList({ type }: { type: BillingDocType }) {
           <Button variant="outline" asChild>
             <Link href="/billing/settings">Document settings</Link>
           </Button>
-          <Button asChild>
-            <Link href={`${base}/new`}>
-              <Plus className="mr-1.5 h-4 w-4" /> Create {label.toLowerCase()}
-            </Link>
-          </Button>
+          {canEdit && (
+            <Button asChild>
+              <Link href={`${base}/new`}>
+                <Plus className="mr-1.5 h-4 w-4" /> Create {label.toLowerCase()}
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -225,19 +232,17 @@ export function DocumentList({ type }: { type: BillingDocType }) {
             aria-label="Search"
           />
         </div>
-        <select
+        <SearchableSelect
           aria-label="Financial year"
-          className="h-9 rounded-md border bg-background px-2 text-sm"
+          className="w-36"
           value={fy}
-          onChange={(e) => setFilter("fy", e.target.value)}
-        >
-          {fyOptions().map((k) => (
-            <option key={k} value={k}>
-              FY {k.slice(2)}
-            </option>
-          ))}
-          <option value="">All years</option>
-        </select>
+          onValueChange={(v) => setFilter("fy", v)}
+          options={[
+            ...fyOptions().map((k) => ({ value: k, label: `FY ${k.slice(2)}`, keywords: [k] })),
+            { value: "", label: "All years" },
+          ]}
+          searchPlaceholder="Year…"
+        />
       </div>
 
       {error ? (
@@ -312,7 +317,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                       <Button
                         variant="ghost"
                         size="icon"
-                        aria-label={`View ${d.number}`}
+                        aria-label={`View ${draft ? "draft" : d.number}`}
                         title="View"
                         onClick={() => setPreviewId(d.id)}
                       >
@@ -322,7 +327,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                         <Button
                           variant="ghost"
                           size="icon"
-                          aria-label={`Send ${d.number}`}
+                          aria-label={`Send ${draft ? "draft" : d.number}`}
                           title="Send by email or WhatsApp"
                           onClick={() => setPreviewId(d.id)}
                         >
@@ -342,6 +347,30 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                           {canEdit && (draft || d.status === "active" || d.status === "open" || d.status === "declined") && (
                             <DropdownMenuItem asChild>
                               <Link href={`${base}/${d.id}/edit`}>Edit</Link>
+                            </DropdownMenuItem>
+                          )}
+                          {canEdit && (type === "invoice" || type === "quotation") && (
+                            <DropdownMenuItem
+                              disabled={duplicate.isPending}
+                              onClick={() =>
+                                duplicate.mutate(d.id, {
+                                  onSuccess: (res) => {
+                                    toast.success(
+                                      res.number
+                                        ? `${label} duplicated as ${res.number}`
+                                        : `${label} duplicated`
+                                    );
+                                    router.push(`${base}/${res.id}`);
+                                  },
+                                })
+                              }
+                            >
+                              Duplicate
+                            </DropdownMenuItem>
+                          )}
+                          {canEdit && d.status !== "cancelled" && (
+                            <DropdownMenuItem onClick={() => setEditingDateDoc(d)}>
+                              Edit date
                             </DropdownMenuItem>
                           )}
                           <DropdownMenuItem asChild>
@@ -432,6 +461,13 @@ export function DocumentList({ type }: { type: BillingDocType }) {
           doc={paying}
           open
           onOpenChange={(o) => !o && setPaying(null)}
+        />
+      )}
+      {editingDateDoc && (
+        <EditDateDialog
+          doc={editingDateDoc}
+          open={!!editingDateDoc}
+          onOpenChange={(o) => !o && setEditingDateDoc(null)}
         />
       )}
     </div>

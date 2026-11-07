@@ -1,6 +1,7 @@
 "use client";
 
 import { MAX_CUSTOM_VALUE_LENGTH, type CustomFieldDefinition } from "@/lib/billing/custom-fields";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { cn } from "@/lib/utils";
 
 const fieldClass =
@@ -21,23 +22,27 @@ function FieldInput({
   value,
   onChange,
   compact,
+  keepValue,
 }: {
   def: CustomFieldDefinition;
   value: string;
   onChange: (v: string) => void;
   compact?: boolean;
+  keepValue?: boolean;
 }) {
   const cls = cn(fieldClass, "mt-1", compact && "h-8 text-xs");
   if (def.type === "dropdown") {
+    // An issued document keeps a choice removed from settings since, as the
+    // server does. A draft has to pick again, so it is not offered there.
+    const choices = !keepValue || !value || def.options.includes(value) ? def.options : [value, ...def.options];
     return (
-      <select className={cls} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">—</option>
-        {def.options.map((o) => (
-          <option key={o} value={o}>
-            {o}
-          </option>
-        ))}
-      </select>
+      <SearchableSelect
+        className={cls}
+        value={value}
+        onValueChange={onChange}
+        aria-label={def.label}
+        options={[{ value: "", label: "—" }, ...choices.map((o) => ({ value: o, label: o }))]}
+      />
     );
   }
   return (
@@ -59,12 +64,15 @@ export function CustomFieldInputs({
   onChange,
   compact,
   className,
+  keepValues,
 }: {
   defs: CustomFieldDefinition[];
   values: Record<string, string>;
   onChange: (values: Record<string, string>) => void;
   compact?: boolean;
   className?: string;
+  /** On an issued document: keep dropdown values whose choice was removed since. */
+  keepValues?: boolean;
 }) {
   if (defs.length === 0) return null;
   return (
@@ -78,6 +86,7 @@ export function CustomFieldInputs({
             value={values[def.id] ?? ""}
             onChange={(v) => onChange({ ...values, [def.id]: v })}
             compact={compact}
+            keepValue={keepValues}
           />
         </label>
       ))}

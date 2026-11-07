@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,6 +30,9 @@ import {
   type YesNo,
 } from "@/lib/company/statutory";
 import { INDIAN_STATES } from "@/lib/location/india-states";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+
+const STATE_OPTIONS = INDIAN_STATES.map((s) => ({ value: s, label: s }));
 import { YesNoField } from "./YesNoField";
 
 type GstRegistrationDialogProps = {
@@ -42,6 +45,27 @@ type GstRegistrationDialogProps = {
   ) => void;
 };
 
+/** The form for a registration being edited, or a blank one for a new one. */
+function formFor(initial: GstRegistration | null): GstRegistrationInput {
+  if (!initial) return DEFAULT_GST_REGISTRATION;
+  return {
+    state: initial.state,
+    registrationType: initial.registrationType as GstRegistrationInput["registrationType"],
+    assesseeOfOtherTerritory: initial.assesseeOfOtherTerritory,
+    gstin: initial.gstin,
+    gstr1Periodicity: initial.gstr1Periodicity as GstRegistrationInput["gstr1Periodicity"],
+    registrationStatus: initial.registrationStatus as GstRegistrationInput["registrationStatus"],
+    gstUsername: initial.gstUsername,
+    modeOfFiling: initial.modeOfFiling as GstRegistrationInput["modeOfFiling"],
+    eInvoiceApplicable: initial.eInvoiceApplicable,
+    eWayBillApplicable: initial.eWayBillApplicable,
+    eWayBillApplicableFrom: initial.eWayBillApplicableFrom,
+    eWayBillIntrastate: initial.eWayBillIntrastate,
+    isPrimary: initial.isPrimary,
+    deactivatedFrom: initial.deactivatedFrom,
+  };
+}
+
 export function GstRegistrationDialog({
   open,
   onOpenChange,
@@ -53,33 +77,20 @@ export function GstRegistrationDialog({
   const [createAnother, setCreateAnother] = useState<YesNo>("false");
   const isEdit = Boolean(initial);
 
-  useEffect(() => {
-    if (!open) return;
-    setCreateAnother("false");
-    if (initial) {
-      setForm({
-        state: initial.state,
-        registrationType:
-          initial.registrationType as GstRegistrationInput["registrationType"],
-        assesseeOfOtherTerritory: initial.assesseeOfOtherTerritory,
-        gstin: initial.gstin,
-        gstr1Periodicity:
-          initial.gstr1Periodicity as GstRegistrationInput["gstr1Periodicity"],
-        registrationStatus:
-          initial.registrationStatus as GstRegistrationInput["registrationStatus"],
-        gstUsername: initial.gstUsername,
-        modeOfFiling: initial.modeOfFiling as GstRegistrationInput["modeOfFiling"],
-        eInvoiceApplicable: initial.eInvoiceApplicable,
-        eWayBillApplicable: initial.eWayBillApplicable,
-        eWayBillApplicableFrom: initial.eWayBillApplicableFrom,
-        eWayBillIntrastate: initial.eWayBillIntrastate,
-        isPrimary: initial.isPrimary,
-        deactivatedFrom: initial.deactivatedFrom,
-      });
-    } else {
-      setForm(DEFAULT_GST_REGISTRATION);
+  // Fill the form each time the dialog opens, or opens on another
+  // registration. Done while rendering rather than in an effect, so the dialog
+  // never paints a frame with the previous registration's values.
+  const [shownFor, setShownFor] = useState<{ open: boolean; initial: GstRegistration | null }>({
+    open: false,
+    initial: null,
+  });
+  if (shownFor.open !== open || shownFor.initial !== initial) {
+    setShownFor({ open, initial });
+    if (open) {
+      setCreateAnother("false");
+      setForm(formFor(initial));
     }
-  }, [open, initial]);
+  }
 
   const set = <K extends keyof GstRegistrationInput>(
     key: K,
@@ -168,21 +179,15 @@ export function GstRegistrationDialog({
 
           <div className="space-y-2">
             <Label>State</Label>
-            <Select
-              value={form.state || undefined}
+            <SearchableSelect
+              className="w-full"
+              aria-label="State"
+              value={form.state ?? ""}
               onValueChange={(v) => set("state", v)}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="Select state" />
-              </SelectTrigger>
-              <SelectContent>
-                {INDIAN_STATES.map((state) => (
-                  <SelectItem key={state} value={state}>
-                    {state}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              options={STATE_OPTIONS}
+              placeholder="Select state"
+              searchPlaceholder="Type a state…"
+            />
           </div>
 
           <div className="space-y-2">

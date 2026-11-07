@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
-import { TAX_RATE_VALUES } from "@/lib/tax-rates";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { TAX_RATE_OPTIONS } from "@/lib/tax-rates";
 import { formatPaise, parseScaled, toPaise, type ChargeAmounts } from "@/lib/billing/calc";
 import { MAX_DOCUMENT_NUMBER_LENGTH } from "@/lib/billing/settings";
 import { EWAY_BILL_THRESHOLD, type BillingDocument } from "@/lib/billing/types";
@@ -124,18 +125,14 @@ export function ChargesEditor({
             value={c.amount}
             onChange={(e) => update(c.key, { amount: e.target.value })}
           />
-          <select
+          <SearchableSelect
             className={fieldClass}
             aria-label="GST rate"
             value={c.taxRate}
-            onChange={(e) => update(c.key, { taxRate: e.target.value })}
-          >
-            {TAX_RATE_VALUES.map((r) => (
-              <option key={r} value={r}>
-                {r}%
-              </option>
-            ))}
-          </select>
+            onValueChange={(taxRate) => update(c.key, { taxRate })}
+            options={TAX_RATE_OPTIONS}
+            searchPlaceholder="Rate…"
+          />
           <span className="text-right text-sm tabular-nums">{formatCurrency(computed[i]?.total ?? "0")}</span>
           <Button
             type="button"

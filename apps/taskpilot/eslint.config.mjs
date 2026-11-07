@@ -1,10 +1,10 @@
 import nextPlugin from "eslint-config-next";
-// v4: native flat config. (v1 through FlatCompat called context.getScope(), removed in ESLint 9,
-// and crashed on every file with a function call.)
 import pluginSecurity from "eslint-plugin-security";
 
 const eslintConfig = [
   ...nextPlugin,
+  // The plugin's own flat config. Version 1 went through FlatCompat and
+  // crashed on ESLint 9 (context.getScope was removed).
   pluginSecurity.configs.recommended,
   {
     ignores: [

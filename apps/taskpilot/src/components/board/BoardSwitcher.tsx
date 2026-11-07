@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, LayoutGrid, Check, Plus, Copy } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -49,29 +49,30 @@ export function BoardSwitcher({
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const router = useRouter();
 
-  const fetchBoards = useCallback(async () => {
-    try {
-      const res = await fetch("/api/boards");
-      const data = await res.json();
-      if (res.ok && data.ok && Array.isArray(data.boards)) {
-        setBoards(data.boards);
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/boards");
+        const data = await res.json();
+        if (res.ok && data.ok && Array.isArray(data.boards)) {
+          setBoards(data.boards);
+        }
+      } catch {
+        setBoards([]);
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setBoards([]);
-    } finally {
-      setLoading(false);
-    }
+    })();
   }, []);
 
-  useEffect(() => {
-    fetchBoards();
-  }, [fetchBoards]);
-
-  useEffect(() => {
+  // Patch the current board's name in the list when it is renamed (render-time, not an effect).
+  const [syncedBoard, setSyncedBoard] = useState({ id: currentBoardId, name: currentBoardName });
+  if (syncedBoard.id !== currentBoardId || syncedBoard.name !== currentBoardName) {
+    setSyncedBoard({ id: currentBoardId, name: currentBoardName });
     setBoards((prev) =>
       prev.map((b) => (b.id === currentBoardId ? { ...b, name: currentBoardName } : b))
     );
-  }, [currentBoardId, currentBoardName]);
+  }
 
   const handleSelect = (board: Board) => {
     if (board.id === currentBoardId || switchingId) {

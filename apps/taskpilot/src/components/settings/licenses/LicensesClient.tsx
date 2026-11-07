@@ -38,6 +38,8 @@ type License = {
 
 export function LicensesClient() {
   const [licenses, setLicenses] = useState<License[]>([]);
+  // When the list was last loaded; expiry status is judged against it.
+  const [loadedAt, setLoadedAt] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -49,13 +51,14 @@ export function LicensesClient() {
   const [expiryDate, setExpiryDate] = useState("");
   const [renewalReminderDays, setRenewalReminderDays] = useState("30");
 
+  // Callers set `loading` first (it starts true for the initial load).
   const loadLicenses = async () => {
     try {
-      setLoading(true);
       const res = await fetch("/api/licenses");
       const data = await res.json();
       if (data.ok) {
         setLicenses(data.licenses || []);
+        setLoadedAt(Date.now());
       }
     } catch {
       toast.error("Failed to load licenses");
@@ -65,6 +68,7 @@ export function LicensesClient() {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: loadLicenses only sets state after its fetch resolves
     loadLicenses();
   }, []);
 
@@ -96,6 +100,7 @@ export function LicensesClient() {
         setLicenseNumber("");
         setIssuingAuthority("");
         setExpiryDate("");
+        setLoading(true);
         loadLicenses();
       } else {
         toast.error(data.error || "Failed to add license");
@@ -166,7 +171,7 @@ export function LicensesClient() {
             ) : (
               licenses.map((lic) => {
                 const expiry = new Date(lic.expiryDate);
-                const isExpired = expiry.getTime() < Date.now();
+                const isExpired = expiry.getTime() < loadedAt;
                 return (
                   <TableRow key={lic.id}>
                     <TableCell className="font-medium">{lic.name}</TableCell>

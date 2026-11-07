@@ -28,6 +28,7 @@ import {
   normalizeLabel,
   type CustomFieldDefinition,
 } from "@/lib/billing/custom-fields";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsSection, SwitchRow, selectClass } from "./controls";
 
 const sameField = (a: Pick<CustomFieldDefinition, "label" | "placement">, b: typeof a) =>
@@ -220,31 +221,21 @@ function FieldDialog({
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium">
               Type
-              <select
+              <SearchableSelect
                 className={selectClass}
                 value={draft.type}
-                onChange={(e) => set("type", e.target.value as CustomFieldDefinition["type"])}
-              >
-                {CUSTOM_FIELD_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {CUSTOM_FIELD_TYPE_LABELS[t]}
-                  </option>
-                ))}
-              </select>
+                onValueChange={(v) => set("type", v as CustomFieldDefinition["type"])}
+                options={CUSTOM_FIELD_TYPES.map((t) => ({ value: t, label: CUSTOM_FIELD_TYPE_LABELS[t] }))}
+              />
             </label>
             <label className="block text-sm font-medium">
               Placement
-              <select
+              <SearchableSelect
                 className={selectClass}
                 value={draft.placement}
-                onChange={(e) => set("placement", e.target.value as CustomFieldDefinition["placement"])}
-              >
-                {CUSTOM_FIELD_PLACEMENTS.map((p) => (
-                  <option key={p} value={p}>
-                    {CUSTOM_FIELD_PLACEMENT_LABELS[p]}
-                  </option>
-                ))}
-              </select>
+                onValueChange={(v) => set("placement", v as CustomFieldDefinition["placement"])}
+                options={CUSTOM_FIELD_PLACEMENTS.map((p) => ({ value: p, label: CUSTOM_FIELD_PLACEMENT_LABELS[p] }))}
+              />
             </label>
           </div>
           {draft.type === "dropdown" && (

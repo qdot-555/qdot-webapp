@@ -81,3 +81,15 @@ export function stateCodeFromGstin(gstin: string | null | undefined): string | n
   const code = gstin?.trim().slice(0, 2) ?? "";
   return isGstStateCode(code) ? code : null;
 }
+
+/**
+ * States as picker options, found by name or GST code: "k" → Karnataka, Kerala;
+ * "29" → Karnataka. Pass `withForeign: false` where only an Indian state fits.
+ */
+export function gstStateOptions({ withForeign = true }: { withForeign?: boolean } = {}) {
+  return GST_STATES.filter((s) => withForeign || s.code !== FOREIGN_COUNTRY).map((s) => ({
+    value: s.code,
+    label: gstStateLabel(s.code),
+    keywords: [s.name, s.code],
+  }));
+}

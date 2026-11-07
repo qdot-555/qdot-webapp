@@ -8,13 +8,6 @@ import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Badge } from "@/components/ui/badge";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -29,6 +22,9 @@ import {
 } from "@/components/ui/command";
 import { COUNTRY_OPTIONS, DEFAULT_COUNTRY, isIndia } from "@/lib/location/countries";
 import { INDIAN_STATES } from "@/lib/location/india-states";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+
+const STATE_OPTIONS = INDIAN_STATES.map((s) => ({ value: s, label: s }));
 import { usePincodeAutofill } from "@/lib/location/use-pincode-autofill";
 import { cn } from "@/lib/utils";
 
@@ -255,27 +251,18 @@ export function LocationFields({
           disabled={disabled}
           hint="Select your state or union territory"
         >
-          <Select
-            value={values.state || undefined}
+          <SearchableSelect
+            id="state"
+            className="w-full"
+            value={values.state ?? ""}
             onValueChange={(v) => onChange("state", v)}
             disabled={disabled}
-          >
-            <SelectTrigger
-              id="state"
-              className="w-full"
-              aria-invalid={errors.state && touched.state ? true : undefined}
-              onBlur={() => onBlur?.("state")}
-            >
-              <SelectValue placeholder="Select state" />
-            </SelectTrigger>
-            <SelectContent>
-              {INDIAN_STATES.map((state) => (
-                <SelectItem key={state} value={state}>
-                  {state}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            aria-invalid={errors.state && touched.state ? true : undefined}
+            onBlur={() => onBlur?.("state")}
+            options={STATE_OPTIONS}
+            placeholder="Select state"
+            searchPlaceholder="Type a state…"
+          />
         </FormField>
       ) : (
         <FormField

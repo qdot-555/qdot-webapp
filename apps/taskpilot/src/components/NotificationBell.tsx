@@ -75,7 +75,8 @@ export default function NotificationBell() {
   const [archivedNotifications, setArchivedNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
+  // Starts true: the mount effect below loads straight away.
+  const [loading, setLoading] = useState(true);
   const [viewArchived, setViewArchived] = useState(false);
   const [hasOpenedDropdown, setHasOpenedDropdown] = useState(false);
   const [bulkAction, setBulkAction] = useState<"markRead" | "archive" | "unarchive" | null>(
@@ -91,8 +92,9 @@ export default function NotificationBell() {
     return { list: [], unreadCount: 0 };
   }, []);
 
+  // Callers set `loading` to true before calling (initial state on mount,
+  // the open transition below when the dropdown opens).
   const loadAll = useCallback(async () => {
-    setLoading(true);
     try {
       const [activeRes, archivedRes] = await Promise.all([
         fetchNotifications(false),
@@ -111,12 +113,22 @@ export default function NotificationBell() {
   }, [fetchNotifications]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: loadAll only sets state after its fetch resolves
     loadAll();
   }, [loadAll]);
 
-  useEffect(() => {
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
     if (open) {
       setHasOpenedDropdown(true);
+      setLoading(true);
+    }
+  }
+
+  useEffect(() => {
+    if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: loadAll only sets state after its fetch resolves
       loadAll();
     }
   }, [open, loadAll]);

@@ -30,10 +30,23 @@ export function usePincodeAutofill({
     onErrorRef.current = onError;
   }, [onApply, onError]);
 
+  // Forget the filled PIN when lookup stops applying (disabled, not India, or
+  // the PIN was cut short); checked whenever the inputs change.
+  const [checkedFor, setCheckedFor] = useState({ pinCode, country, enabled });
+  if (
+    checkedFor.pinCode !== pinCode ||
+    checkedFor.country !== country ||
+    checkedFor.enabled !== enabled
+  ) {
+    setCheckedFor({ pinCode, country, enabled });
+    if (!enabled || !isIndia(country) || pinCode.trim().length < 6) {
+      setLastFilledPin(null);
+    }
+  }
+
   useEffect(() => {
     if (!enabled || !isIndia(country)) {
       lastFilledRef.current = null;
-      setLastFilledPin(null);
       return;
     }
 
@@ -41,7 +54,6 @@ export function usePincodeAutofill({
     if (!/^\d{6}$/.test(trimmed)) {
       if (trimmed.length < 6) {
         lastFilledRef.current = null;
-        setLastFilledPin(null);
       }
       return;
     }

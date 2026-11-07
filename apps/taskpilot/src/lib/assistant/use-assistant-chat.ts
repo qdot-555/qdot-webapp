@@ -16,6 +16,8 @@ import {
 } from "@/lib/help/capabilities";
 import { answerAboutOrders, type DataAnswer } from "@/lib/help/order-answer";
 import { parseAction } from "@/lib/help/actions";
+import { parseInvoiceRequest } from "@/lib/help/invoice-parse";
+import { answerBilling, billingQuestion } from "@/lib/help/billing-answer";
 import {
   isProblem,
   planAction,
@@ -224,10 +226,21 @@ export function useAssistantChat(opts: {
       confirmed.current.add(id);
       update(id, { running: true });
 
-      const claimRes = await fetch(
-        `/api/assistant/conversations/${opts.conversationId}/messages/${ex.messageId}/confirm`,
-        { method: "POST" }
-      );
+      let claimRes: Response;
+      try {
+        claimRes = await fetch(
+          `/api/assistant/conversations/${opts.conversationId}/messages/${ex.messageId}/confirm`,
+          { method: "POST" }
+        );
+      } catch {
+        // Offline or cut off. If the claim never reached the server, trying
+        // again runs it; if it did, the server refuses a second claim, so the
+        // plan can never run twice.
+        confirmed.current.delete(id);
+        update(id, { running: false });
+        toast.error("Couldn’t start this action");
+        return;
+      }
 
       if (claimRes.status === 409) {
         const data = (await claimRes.json()) as {
@@ -270,6 +283,8 @@ export function useAssistantChat(opts: {
 
       const result = await runPlan(plan);
 
+      // The action is done either way, so its result is shown even when saving
+      // it to the conversation fails.
       await fetch(
         `/api/assistant/conversations/${opts.conversationId}/messages/${ex.messageId}/confirm`,
         {
@@ -277,7 +292,7 @@ export function useAssistantChat(opts: {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ result }),
         }
-      );
+      ).catch(() => undefined);
 
       update(id, { running: false, plan: undefined, result });
     },
@@ -315,12 +330,19 @@ export function useAssistantChat(opts: {
         !hasFiles && !hello && isCapabilityQuestion(trimmed)
           ? capabilities()
           : undefined;
+      // Billing first: "create invoice for …" and "show INV/26-27/0004" are about
+      // this workspace's billing, not the buyer's own shop orders.
+      const invoice =
+        hasFiles || hello || can ? null : parseInvoiceRequest(trimmed);
+      const billing =
+        hasFiles || hello || can || invoice ? null : billingQuestion(trimmed);
       const data =
-        hasFiles || hello || can
+        hasFiles || hello || can || invoice || billing
           ? undefined
           : answerAboutOrders(trimmed, readOrders()) ?? undefined;
       const wanted =
-        hasFiles || hello || can || data ? null : parseAction(trimmed);
+        invoice ??
+        (hasFiles || hello || can || data || billing ? null : parseAction(trimmed));
       const settled = !!hello || !!can || !!data;
 
       const base: Exchange = {
@@ -341,6 +363,14 @@ export function useAssistantChat(opts: {
 
       if (settled) {
         void persistExchange(base);
+        return;
+      }
+
+      if (billing) {
+        const figures = await answerBilling(billing);
+        const answered: Exchange = { ...base, pending: false, data: figures };
+        update(id, { pending: false, data: figures });
+        void persistExchange(answered);
         return;
       }
 

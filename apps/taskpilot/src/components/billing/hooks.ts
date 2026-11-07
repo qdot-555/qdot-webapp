@@ -142,6 +142,8 @@ export function useBillingPayments(filters: PaymentFilters) {
 export interface BillingSettingsResponse {
   settings: BillingSettings;
   seller: SellerSnapshot;
+  /** The organization profile's logo URL, printed when Billing has none of its own. */
+  profileLogoUrl: string | null;
   registrations: BillingRegistration[];
   gstStatus: GstStatus;
   /** The company profile says reverse charge can apply to its supplies. */
@@ -199,6 +201,7 @@ export function useSaveDocument(type: BillingDocType, id?: string) {
 
 export function useDocumentAction(id: string) {
   const invalidate = useInvalidateBilling();
+  const queryClient = useQueryClient();
   return useAppMutation({
     mutationFn: (action: "cancel" | "decline" | "reopen" | "issue" | "discard") =>
       apiClient.post<{ status: string; number?: string }>(
@@ -206,7 +209,11 @@ export function useDocumentAction(id: string) {
         { action },
         "Could not update the document"
       ),
-    onSuccess: () => invalidate(),
+    onSuccess: (_res, action) => {
+      invalidate();
+      // A discarded draft may have been a shop order's invoice; the order shows it.
+      if (action === "discard") void queryClient.invalidateQueries({ queryKey: ["marketplace", "order"] });
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 }
@@ -235,6 +242,37 @@ export function useConvertQuotation(id: string) {
     mutationFn: () =>
       apiClient.post<{ id: string }>(API.BILLING_DOCUMENT_CONVERT(id), undefined, "Could not convert"),
     onSuccess: () => invalidate(),
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+export function useDuplicateDocument() {
+  const invalidate = useInvalidateBilling();
+  return useAppMutation({
+    mutationFn: (id: string) =>
+      apiClient.post<{ ok: boolean; id: string; number?: string }>(
+        API.BILLING_DOCUMENT_DUPLICATE(id),
+        undefined,
+        "Could not duplicate"
+      ),
+    onSuccess: () => invalidate(),
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+export function useUpdateDocumentDate(id: string) {
+  const invalidate = useInvalidateBilling();
+  return useAppMutation({
+    mutationFn: (input: { issueDate: string; dueDate?: string | null }) =>
+      apiClient.patch<{ ok: boolean; id: string; issueDate: string; dueDate: string | null }>(
+        API.BILLING_DOCUMENT_DATE(id),
+        input,
+        "Could not update document date"
+      ),
+    onSuccess: () => {
+      invalidate();
+      toast.success("Document date updated");
+    },
     onError: (e: Error) => toast.error(e.message),
   });
 }

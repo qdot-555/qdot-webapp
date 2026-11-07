@@ -18,6 +18,7 @@ import {
   type LayoutOptions,
   type TemplateOptions,
 } from "@/lib/billing/templates";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SegmentedChoice, SettingsSection, SwitchRow, selectClass } from "./controls";
 
 type DisplaySwitch = keyof typeof DISPLAY_SWITCH_LABELS;
@@ -88,18 +89,13 @@ export function TemplateOptionsForm({
                 {group.title === "Lines" && (
                   <label className="flex items-center justify-between gap-4 py-2 text-sm">
                     {PRICE_DECIMALS_LABEL}
-                    <select
+                    <SearchableSelect
                       className={`${selectClass} mt-0 w-20`}
-                      value={options.display.priceDecimals}
+                      value={String(options.display.priceDecimals)}
                       disabled={disabled}
-                      onChange={(e) => setDisplay("priceDecimals", Number(e.target.value))}
-                    >
-                      {[2, 3, 4, 5, 6].map((n) => (
-                        <option key={n} value={n}>
-                          {n}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={(v) => setDisplay("priceDecimals", Number(v))}
+                      options={["2", "3", "4", "5", "6"].map((n) => ({ value: n, label: n }))}
+                    />
                   </label>
                 )}
               </div>

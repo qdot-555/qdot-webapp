@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { Check, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, Eye, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -76,14 +76,40 @@ export function TemplatesTab({
     ...BASE_TEMPLATES.map((t) => ({ id: t.id, name: t.name, description: t.description, saved: false })),
   ];
 
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const preview = cards.find((c) => c.id === previewId);
+  // A single click on a thumbnail opens the customizer; a double click shows
+  // the full page instead. The scroll waits a moment so a double click can
+  // cancel it and the page does not jump away under the preview.
+  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (clickTimer.current) clearTimeout(clickTimer.current);
+    },
+    [],
+  );
+
   const customize = (id: string) => {
     setOpenId(id);
     customizer.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
+  const clickThumbnail = (id: string) => {
+    if (clickTimer.current) clearTimeout(clickTimer.current);
+    setOpenId(id);
+    clickTimer.current = setTimeout(() => customize(id), 250);
+  };
+
+  const showPreview = (id: string) => {
+    if (clickTimer.current) clearTimeout(clickTimer.current);
+    setPreviewId(id);
+  };
+
   return (
     <div className="space-y-6">
-      <p className="text-sm text-muted-foreground">{TEMPLATE_ACTION_LABELS.galleryIntro}</p>
+      <p className="text-sm text-muted-foreground">
+        {TEMPLATE_ACTION_LABELS.galleryIntro} Double-click a template to preview it full size.
+      </p>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {cards.map((card) => {
@@ -99,8 +125,10 @@ export function TemplatesTab({
             >
               <button
                 type="button"
-                onClick={() => customize(card.id)}
+                onClick={() => clickThumbnail(card.id)}
+                onDoubleClick={() => showPreview(card.id)}
                 aria-label={`Open ${card.name}`}
+                title="Double-click to preview"
                 className="block rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <TemplatePreview doc={sample} template={resolveTemplate(form, card.id)} />
@@ -130,6 +158,9 @@ export function TemplatesTab({
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => customize(card.id)}>
                   Customize
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => showPreview(card.id)}>
+                  <Eye className="mr-1 h-4 w-4" aria-hidden /> Preview
                 </Button>
                 {card.saved && !readOnly && (
                   <Button
@@ -197,6 +228,42 @@ export function TemplatesTab({
           </div>
         </div>
       </div>
+
+      <Dialog open={!!preview} onOpenChange={(o) => !o && setPreviewId(null)}>
+        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-4xl">
+          {preview && (
+            <>
+              <DialogHeader>
+                <DialogTitle>{preview.name}</DialogTitle>
+                <DialogDescription>
+                  {preview.description} Shown on a sample invoice with your company details.
+                </DialogDescription>
+              </DialogHeader>
+              <TemplatePreview doc={sample} template={resolveTemplate(form, preview.id)} className="shadow-sm" />
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setPreviewId(null);
+                    customize(preview.id);
+                  }}
+                >
+                  Customize
+                </Button>
+                <Button
+                  disabled={readOnly || form.invoiceTemplate === preview.id}
+                  onClick={() => {
+                    onChange({ ...form, invoiceTemplate: preview.id });
+                    setPreviewId(null);
+                  }}
+                >
+                  {form.invoiceTemplate === preview.id ? "In use" : TEMPLATE_ACTION_LABELS.use}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <SaveAsDialog
         open={naming}
