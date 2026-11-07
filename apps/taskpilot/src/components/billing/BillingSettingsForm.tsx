@@ -288,7 +288,7 @@ export function BillingSettingsForm() {
                 <>
                   Printed at the top of every invoice, quotation and note. Use a PNG with a transparent background for the
                   best result; it is shrunk to fit. Without one, the logo URL from the organization profile is used
-                  {!data.settings.logoUrl && seller.logoUrl ? " (shown faded below)" : ""}.
+                  {!form.logoUrl && data.profileLogoUrl ? " (shown faded below)" : ""}.
                 </>
               }
             >
@@ -296,7 +296,7 @@ export function BillingSettingsForm() {
                 value={form.logoUrl}
                 onChange={(v) => set("logoUrl", v)}
                 disabled={readOnly}
-                fallback={data.settings.logoUrl ? null : seller.logoUrl}
+                fallback={form.logoUrl ? null : data.profileLogoUrl}
               />
             </SettingsSection>
 

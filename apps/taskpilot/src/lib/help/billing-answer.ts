@@ -124,6 +124,8 @@ export function billingQuestion(message: string): BillingQuestion | null {
       name &&
       !/^\d/.test(name) &&
       !NOT_A_NAME.test(name) &&
+      // "Pending invoices for last month", "for March", "for more than 60 days": a period.
+      !/^(?:(?:this|last|next|previous|past) (?:month|week|year|quarter)|today|yesterday|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{2,4})?|(?:more than|over|above|older than|last) \d+ (?:days?|weeks?|months?))$/i.test(name) &&
       !/^(?:customers?|clients?|people|everyone|they|we|i|us|me|my customers?)$/i.test(name)
     ) {
       return { kind: "customer", name };
@@ -131,7 +133,8 @@ export function billingQuestion(message: string): BillingQuestion | null {
   }
 
   // "Invoices", not "bills": "show my pending bills" is the asker's own bills.
-  if (/\b(?:list|show|which|who)\b.*\b(?:overdue|unpaid|pending)\b.*\b(?:invoices?|customers?)\b|\b(?:list|show|which)\b.*\binvoices?\b.*\b(?:overdue|unpaid|pending)\b|\bwho (?:has not|hasn't|have not|haven't) paid(?: (?:me|us|yet|their (?:invoices?|bills?)|the (?:invoices?|bills?)))?(?: yet)?[?.!\s]*$|\bwho owes(?: (?:me|us))?(?: (?:money|anything|payments?|dues|the most|most))?[?.!\s]*$/i.test(lower)) {
+  // With "customers" they are the business's: "which customers have pending bills".
+  if (/\b(?:list|show|which|who)\b.*\b(?:overdue|unpaid|pending)\b.*\b(?:invoices?|customers?)\b|\b(?:list|show|which|who)\b.*\bcustomers?\b.*\b(?:overdue|unpaid|pending)\b|\b(?:list|show|which)\b.*\binvoices?\b.*\b(?:overdue|unpaid|pending)\b|\bwho (?:has not|hasn't|have not|haven't) paid(?: (?:me|us|yet|their (?:invoices?|bills?)|the (?:invoices?|bills?)))?(?: yet)?[?.!\s]*$|\bwho owes(?: (?:me|us))?(?: (?:money|anything|payments?|dues|the most|most))?[?.!\s]*$/i.test(lower)) {
     return { kind: "unpaid", overdueOnly: /\boverdue\b|\blate\b/.test(lower) };
   }
 
@@ -139,8 +142,11 @@ export function billingQuestion(message: string): BillingQuestion | null {
   // "Outstanding amount", "this month sales": a figure word or a period counts too.
   const money = /\b(how much|how many|total|what (?:is|are)|what's|show|tell|give|my|our|amount|money|figures?|this (?:month|year)|so far|till now)\b/.test(lower);
   for (const [focus, pattern] of FOCUS) {
-    // "Pending invoices" needs no figure word: invoices are the business's own.
-    const ownInvoices = focus === "collect" && /\binvoices?\b/.test(lower);
+    // "Pending invoices" on its own needs no figure word: invoices are the
+    // business's own. "Send reminder for pending invoices" is an action, not a figure.
+    const ownInvoices =
+      focus === "collect" &&
+      /^(?:(?:all|the|my|our)\s+)?(?:pending|unpaid|outstanding) invoices?[?.!]*$|^invoices? (?:are |is )?(?:still )?(?:pending|unpaid|outstanding)[?.!]*$/.test(lower.trim());
     if (pattern.test(lower) && (money || ownInvoices || focus === "all")) return { kind: "summary", focus };
   }
   return null;

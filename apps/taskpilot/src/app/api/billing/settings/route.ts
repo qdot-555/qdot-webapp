@@ -31,6 +31,8 @@ export async function GET() {
       ok: true,
       settings,
       seller: sellerSnapshot(company, settings, pickRegistration(company, null)),
+      // What prints once the uploaded logo is removed.
+      profileLogoUrl: sellerSnapshot(company, { ...settings, logoUrl: "" }, pickRegistration(company, null)).logoUrl,
       registrations: company.registrations,
       gstStatus: company.gstStatus,
       reverseChargeAllowed: company.reverseChargeAllowed,

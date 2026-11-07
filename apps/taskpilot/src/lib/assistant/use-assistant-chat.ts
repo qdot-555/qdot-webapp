@@ -226,10 +226,19 @@ export function useAssistantChat(opts: {
       confirmed.current.add(id);
       update(id, { running: true });
 
-      const claimRes = await fetch(
-        `/api/assistant/conversations/${opts.conversationId}/messages/${ex.messageId}/confirm`,
-        { method: "POST" }
-      );
+      let claimRes: Response;
+      try {
+        claimRes = await fetch(
+          `/api/assistant/conversations/${opts.conversationId}/messages/${ex.messageId}/confirm`,
+          { method: "POST" }
+        );
+      } catch {
+        // Offline or cut off: nothing was claimed, so it can be tried again.
+        confirmed.current.delete(id);
+        update(id, { running: false });
+        toast.error("Couldn’t start this action");
+        return;
+      }
 
       if (claimRes.status === 409) {
         const data = (await claimRes.json()) as {
@@ -272,6 +281,8 @@ export function useAssistantChat(opts: {
 
       const result = await runPlan(plan);
 
+      // The action is done either way, so its result is shown even when saving
+      // it to the conversation fails.
       await fetch(
         `/api/assistant/conversations/${opts.conversationId}/messages/${ex.messageId}/confirm`,
         {
@@ -279,7 +290,7 @@ export function useAssistantChat(opts: {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ result }),
         }
-      );
+      ).catch(() => undefined);
 
       update(id, { running: false, plan: undefined, result });
     },

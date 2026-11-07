@@ -26,6 +26,7 @@ export function EditorLinesTable({
   amounts,
   taxed,
   lineFields,
+  issued,
   onUpdate,
   onRemove,
 }: {
@@ -34,6 +35,8 @@ export function EditorLinesTable({
   /** False on a bill of supply or an LUT export: no rate or cess to pick. */
   taxed: boolean;
   lineFields: CustomFieldDefinition[];
+  /** An issued document keeps dropdown values whose choice was removed since. */
+  issued?: boolean;
   onUpdate: (key: string, patch: Partial<EditorLine>) => void;
   onRemove: (key: string) => void;
 }) {
@@ -230,6 +233,7 @@ export function EditorLinesTable({
                           className="sm:col-span-3 sm:grid-cols-3"
                           compact
                           defs={lineFields}
+                          keepValues={issued}
                           values={l.customFields}
                           onChange={(customFields) => onUpdate(l.key, { customFields })}
                         />

@@ -142,6 +142,8 @@ export function useBillingPayments(filters: PaymentFilters) {
 export interface BillingSettingsResponse {
   settings: BillingSettings;
   seller: SellerSnapshot;
+  /** The organization profile's logo URL, printed when Billing has none of its own. */
+  profileLogoUrl: string | null;
   registrations: BillingRegistration[];
   gstStatus: GstStatus;
   /** The company profile says reverse charge can apply to its supplies. */

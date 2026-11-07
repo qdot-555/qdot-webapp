@@ -55,7 +55,9 @@ const HOW_TO = /^(how(?! much| many)|where|why|what happens|can i|do i|does)\b/;
  * the question does not name the asker's own orders.
  */
 const WHAT_IS = /^(what (?:is|are|can|do|does)|which|who)\b/;
-const MY_ORDER = /\b(?:my|this|that) (?:last |latest |recent |previous )?(?:orders?|purchases?|receipts?)\b/;
+const MY_ORDER = /\b(?:my|this|that) (?:last |latest |recent |previous )?(?:orders?|purchases?(?! orders?)|receipts?)\b/;
+/** About the app's screens, even when it names an order: "what does this order status mean?". */
+const SCREEN_WORD = /\b(?:mean|means|meaning|field|button|page|tab|template|format|setting|settings|column|option|icon)\b/;
 
 /** Words that only ever mean "my order paperwork". */
 const STRONG = /\b(receipt|receipts)\b/;
@@ -88,7 +90,7 @@ export function isOrderQuestion(question: string): boolean {
   if (!text) return false;
   if (ORDER_ID.test(text)) return true;
   if (HOW_TO.test(text)) return false;
-  if (WHAT_IS.test(text) && !MY_ORDER.test(text)) return false;
+  if (WHAT_IS.test(text) && (!MY_ORDER.test(text) || SCREEN_WORD.test(text))) return false;
   if (STRONG.test(text) || PAPERWORK.test(text)) return true;
   return SUBJECT.test(text) && MINE.test(text);
 }

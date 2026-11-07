@@ -134,6 +134,32 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["quote 50 chairs for Ravi Traders", {"docType":"quotation","customer":"Ravi Traders","lines":[{"name":"chairs","quantity":"50"}]}],
   ["bill 50 chairs to Ravi Traders", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"chairs","quantity":"50"}]}],
   ["create invoice for Shop 24 Stores, 10 Cement at 450", {"docType":"invoice","customer":"Shop 24 Stores","lines":[{"name":"Cement","price":"450","quantity":"10"}]}],
+  ["Quote: Cement 50 bags, Sand 10 bags", {"docType":"quotation","customer":"","lines":[{"name":"Cement","quantity":"50","unit":"bag"},{"name":"Sand","quantity":"10","unit":"bag"}]}],
+  ["create invoice\nCement 10 bags\nSand 5 bags", {"docType":"invoice","customer":"","lines":[{"name":"Cement","quantity":"10","unit":"bag"},{"name":"Sand","quantity":"5","unit":"bag"}]}],
+  ["Bill Cement 10 bags", {"docType":"invoice","customer":"","lines":[{"name":"Cement","quantity":"10","unit":"bag"}]}],
+  ["quote OPC Cement 50 bags", {"docType":"quotation","customer":"","lines":[{"name":"OPC Cement","quantity":"50","unit":"bag"}]}],
+  ["create invoice for Ravi Traders, 500 copies", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"copies","quantity":"500"}]}],
+  ["create invoice for Ravi Traders, 100 copy paper", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"copy paper","quantity":"100"}]}],
+  ["create invoice for Ravi Traders, 1 paid ads campaign", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"paid ads campaign","quantity":"1"}]}],
+  ["create invoice for Ravi Traders, 1 due diligence report", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"due diligence report","quantity":"1"}]}],
+  ["create invoice for Ravi Traders, 10 cement, 2 late fee", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10"},{"name":"late fee","quantity":"2"}]}],
+  ["bill Ravi Traders 100 copies", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"copies","quantity":"100"}]}],
+  ["invoice 2 sarees for Diwali at 1500", {"docType":"invoice","customer":"","lines":[{"name":"sarees for Diwali","price":"1500","quantity":"2"}]}],
+  ["bill 3 trips to Pune at 4500", {"docType":"invoice","customer":"","lines":[{"name":"trips to Pune","price":"4500","quantity":"3"}]}],
+  ["create invoice 1 AMC for AC at 3000", {"docType":"invoice","customer":"","lines":[{"name":"AMC for AC","price":"3000","quantity":"1"}]}],
+  ["create bill 10 bags cement to Site B", {"docType":"invoice","customer":"","lines":[{"name":"cement to Site B","quantity":"10","unit":"bag"}]}],
+  ["quote 50 chairs for M/s Ravi Traders", {"docType":"quotation","customer":"M/s Ravi Traders","lines":[{"name":"chairs","quantity":"50"}]}],
+  ["bill 10 cement at 450 for Ravi Traders", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
+  ["create invoice for Shop 24 stores, 10 cement at 450", {"docType":"invoice","customer":"Shop 24 stores","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
+  ["create invoice for Hotel 7 seas, 10 cement at 450", {"docType":"invoice","customer":"Hotel 7 seas","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
+  ["create invoice Ravi Traders 50k", {"docType":"invoice","customer":"Ravi Traders","lines":[]}],
+  ["create invoice for Ravi Traders, laptop 50k 18% gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"laptop","taxRate":"18","price":"50000"}]}],
+  ["create invoice for Ravi Traders, laptop 50k incl gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"laptop","priceIncludesTax":true,"price":"50000"}]}],
+  ["create invoice for Ravi Traders, website 1.5 lakh + 18% gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"website","taxRate":"18","priceIncludesTax":false,"price":"150000"}]}],
+  ["create invoice for Ravi Traders, rent 25k per month", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"rent","price":"25000"}]}],
+  ["create invoice for Ravi Traders, 2 laptops 45k each 18% gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"laptops","taxRate":"18","price":"45000","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, laptop 2 x 50k", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"laptop","quantity":"2","price":"50000"}]}],
+  ["create invoice for Ravi Traders, 2 gold chains 22k", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"gold chains 22k","quantity":"2"}]}],
 ];
 
 /** About a bill that exists, or work to estimate: never a new bill. */
@@ -149,6 +175,8 @@ const NOT_A_NEW_BILL = [
   "estimate 2 weeks for the website",
   "estimate 30 minutes for the call",
   "bill 2 hours to Ravi project",
+  "bill 2 tickets to Goa",
+  "bill payment reminder for Ravi",
 ];
 
 const SAME_BILL = { docType: "invoice", customer: "Ravi Traders", lines: [{ name: "cement", price: "450", quantity: "10" }] };
@@ -282,6 +310,15 @@ const NOT_BILLING = [
   "show unpaid bills",
   "my unpaid bills",
   "my electricity bill is pending",
+  "send reminder for pending invoices",
+  "export pending invoices to excel",
+  "download unpaid invoices",
+  "mark pending invoices as paid",
+  "pending invoices not showing",
+  "pending invoices for last month",
+  "pending invoices for March",
+  "pending invoices for more than 60 days",
+  "unpaid invoices from last week",
 ];
 
 /** Questions about billing figures, and what each one asks for. */
@@ -313,6 +350,9 @@ const FIGURES: [string, unknown][] = [
   ["invoices pending", {"kind":"summary","focus":"collect"}],
   ["pending invoices of Ravi Traders", {"kind":"customer","name":"Ravi Traders"}],
   ["unpaid invoices of Ravi Traders", {"kind":"customer","name":"Ravi Traders"}],
+  ["which customers have pending bills", {"kind":"unpaid","overdueOnly":false}],
+  ["list customers with pending bills", {"kind":"unpaid","overdueOnly":false}],
+  ["show customers with overdue bills", {"kind":"unpaid","overdueOnly":true}],
 ];
 
 /** A shopper asking about their own order, and how-to questions that only look like it. */
@@ -323,6 +363,10 @@ const ORDER_QUESTIONS: [string, boolean][] = [
   ["what is my order status", true],
   ["what are the payment modes I can record?", false],
   ["what is the order of steps", false],
+  ["what does this order status mean?", false],
+  ["what does that order button do", false],
+  ["what is this purchase order field", false],
+  ["what is my receipt number format", false],
 ];
 
 describe("phrase bank: bills", () => {
@@ -396,6 +440,9 @@ describe("phrase bank: numbers that are part of a catalogue name", () => {
     const laptop = { ...tea, name: "Laptop", sellingPrice: "50000" };
     expect(planLine({ name: "laptop", loose: "20000" }, laptop, {})).toHaveProperty("problem");
     expect(planLine({ name: "laptop", loose: "2" }, laptop, {})).toMatchObject({ quantity: "2" });
+    const cement = { ...tea, name: "Cement", sellingPrice: "450" };
+    for (const n of ["300", "700", "900"]) expect(planLine({ name: "cement", loose: n }, cement, {}), n).toHaveProperty("problem");
+    expect(planLine({ name: "cement", loose: "10" }, cement, {})).toMatchObject({ quantity: "10" });
   });
 
   it("asks when a bare number left over is near the catalogue price", () => {

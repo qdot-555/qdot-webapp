@@ -162,7 +162,11 @@ const SCALED_PRICE =
  * the piece is a price even with no marker. "22k gold ring" and "4k monitor"
  * have words after it, so they keep their names.
  */
-const SCALED_END = /(\s)(\d+(?:\.\d+)?)(k|\s*(?:thousand|lakhs?|lacs?))(?=\s*(?:each|only|\/-|rs\.?|rupees)?\s*$)/i;
+const SCALED_END =
+  /(\s)(\d+(?:\.\d+)?)(k|\s*(?:thousand|lakhs?|lacs?))(?=\s*(?:each|only|\/-|rs\.?|rupees|per\s+[a-z]+)?\s*$)/i;
+/** Gold purity, not a price: "gold chain 22k". */
+const KARATS = new Set(["9", "14", "18", "20", "22", "24"]);
+const JEWELLERY = /\b(?:gold|silver|jewel\w*|rings?|chains?|bangles?|necklaces?|earrings?|bracelets?|pendants?|karat|carat|kt)\b/i;
 /** The number a "k", "thousand" or "lakh" stands for. */
 const scaled = (n: string, scale: string) =>
   String(Math.round(Number(n) * (/^\s*(?:k|th)/i.test(scale) ? 1_000 : 100_000) * 100) / 100);
@@ -229,9 +233,7 @@ function num(value: string): string {
 export function parseLine(raw: string): InvoiceLineRequest | null {
   // "at 50k", "₹1.5 lakh": a price in words, read as the number. Only after a
   // price marker, so "22k gold ring" and "4k monitor" keep their names.
-  let rest = ` ${raw} `
-    .replace(SCALED_PRICE, (_, mark: string, n: string, scale: string) => `${mark}${scaled(n, scale)}`)
-    .replace(SCALED_END, (_, space: string, n: string, scale: string) => `${space}₹${scaled(n, scale)}`);
+  let rest = ` ${raw} `.replace(SCALED_PRICE, (_, mark: string, n: string, scale: string) => `${mark}${scaled(n, scale)}`);
   const line: InvoiceLineRequest = { name: "" };
 
   // "10 cement @ 450 18": with the count already said, a GST rate straight after
@@ -291,6 +293,14 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
     line.priceIncludesTax = false;
     rest = cut(rest, exclusive);
   }
+  // "laptop 50k", "rent 25k per month", "1.5 lakh + 18% GST": with the tax cut
+  // out, a scaled number ending the line is the price. After "2 x" it stays a
+  // bare number for the count-times-rate reading; "gold chain 22k" is purity.
+  rest = rest.replace(SCALED_END, (match: string, space: string, n: string, scale: string, at: number, whole: string) => {
+    if (/^k$/i.test(scale) && KARATS.has(n) && JEWELLERY.test(whole)) return match;
+    const times = /(?:x|×|\*)\s*$/i.test(whole.slice(0, at));
+    return `${space}${times ? "" : "₹"}${scaled(n, scale)}`;
+  });
   // "10 x 450" and "450 x 10" are both written; the smaller is the count. The
   // total is the same either way, and the plan checks it against the catalogue.
   const times = QTY_TIMES_PRICE.exec(rest) ?? QTY_TIMES_PRICE_FIRST.exec(rest);
@@ -493,7 +503,9 @@ function splitCustomer(text: string): { customer: string; rest: string } {
     const last = i === starts.length - 1;
     // "Ravi Traders 10 cement": a capitalised name, then a count of something in
     // lower case. "Shop 24 Stores" keeps its capitals and stays whole.
-    const countedItem = /^[A-Z]/.test(head) && /^\s*\d+(?:\.\d+)?\s+[a-z]/.test(segment);
+    // Only on a bill with no price: with one, the items carry it ("Shop 24
+    // stores, 10 cement at 450"), and the name runs up to the comma.
+    const countedItem = !PRICE_SIGNAL.test(after) && /^[A-Z]/.test(head) && /^\s*\d+(?:\.\d+)?\s+[a-z]/.test(segment);
     if (ITEM_SIGNAL.test(segment) || countedItem || (last && !hard)) {
       return { customer: tidy(head.slice(0, starts[i])), rest: after.slice(starts[i]) };
     }
@@ -509,14 +521,23 @@ const CUSTOMER_LEAD = /^(?:for|to|of|customer|client|party|buyer)\s*[:-]?\s+/i;
  * a name straight after the noun, with no "for". Only taken when it is
  * capitalised or ends at "for <number>", so "bill cement 10 at 450" stays an item.
  */
-function bareCustomer(text: string): string {
+function bareCustomer(text: string, listed: boolean): string {
   if (!/^[a-z]/i.test(text) || CUSTOMER_LEAD.test(text) || OWN_THING.test(text)) return text;
-  // With no price, only a capitalised name before a count of something: "Ravi Traders 10 cement, 5 sand".
-  if (!PRICE_SIGNAL.test(text)) {
-    return /^[A-Z][^\d,:;\n]*\s\d+(?:\.\d+)?\s+[a-z]/.test(text) ? `for ${text}` : text;
+  // With no price, only a capitalised name before a count of something that is
+  // not a unit: "Ravi Traders 10 cement, 5 sand". "Cement 50 bags" is an item,
+  // and so is the first line of a list after "Quote:".
+  if (!PRICE_SIGNAL.test(text) && !SCALED_SIGNAL.test(text)) {
+    return !listed && COUNTED_AFTER_NAME.test(text) ? `for ${text}` : text;
   }
   return /^[A-Z]/.test(text) || /^[a-z][^\d,:;\n]*\sfor\s+\d/i.test(text) ? `for ${text}` : text;
 }
+
+/** A capitalised name, then a count of something that is not a unit: "Ravi Traders 10 cement". */
+const COUNTED_AFTER_NAME = new RegExp(`^[A-Z][^\\d,:;\\n]*\\s\\d+(?:\\.\\d+)?\\s+(?!(?:${UNITS})\\b)[a-z]`);
+/** A price said with "k" or "lakh": "Ravi Traders 50k". */
+const SCALED_SIGNAL = /\d(?:k|\s*(?:thousand|lakhs?|lacs?))\b/i;
+/** A price left at the end of a name with no item: "Ravi Traders 50k". */
+const AMOUNT_AFTER_NAME = /^(.*\S)\s+\d+(?:\.\d+)?(?:k|\s*(?:thousand|lakhs?|lacs?))$/i;
 
 /** A break that always ends the customer's name. */
 const HARD_BREAK = /\s*(?:[:\n;,]|\s-\s|\bwith\b|\bitems?\b|\bfor\s+(?=\d))/i;
@@ -536,6 +557,13 @@ const ITEM_AFTER =
 
 /** Units of time, as unitWord spells them: "3 days" for a website is work, not goods. */
 const TIME_UNITS = new Set(["min", "hr", "day", "week", "month", "year"]);
+
+/**
+ * "… for Ravi Traders", "… to M/s Sri Balaji": a customer named after the
+ * items. "M/s" or a business word marks it as a business.
+ */
+const TRAILING_CUSTOMER =
+  /\s+(?:for|to)\s+((?:M\/s\.?\s+)[A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*)*|[A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*)*\s+(?:Traders|Trading|Enterprises?|Stores?|Agenc(?:y|ies)|Industries|Associates|Constructions?|Builders|Mart|Pvt\.?|Private|Ltd\.?|Limited|LLP|Co\.?|Company|Corporation|Sons|Brothers|Bros\.?|Solutions|Services|Exports|Imports|Textiles|Hardware|Electricals?|Motors|Hotels?|Restaurants?|Hospital|Clinic|Pharma|Medicals?|Foods?|Bakery|Jewellers)(?:\s+(?:Pvt\.?|Private|Ltd\.?|Limited|LLP))*)$/;
 
 /** Words saying how a bill that exists stands, not what is on a new one. */
 const STATUS_WORD =
@@ -631,8 +659,10 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   // Labels left behind by those details: "phone", "email:", "gstin -".
   text = text.replace(/\b(?:phone|mobile|mob|ph|email|e-mail|mail|gstin|gst\s*no\.?|gst\s*number)\s*[:#-]?\s*(?=[,;\n]|$|\s)/gi, " ");
 
-  const { customer, rest } = splitCustomer(bareCustomer(text.trim()));
-  request.customer = customer;
+  const { customer, rest } = splitCustomer(bareCustomer(text.trim(), /[:\n]/.test(noun[0])));
+  // "Create invoice Ravi Traders 50k": an amount with no item. The plan asks what for.
+  request.customer = rest.trim() ? customer : (AMOUNT_AFTER_NAME.exec(customer)?.[1] ?? customer);
+  const customerSaid = !!request.customer;
 
   // "+" joins two items, except in "+ GST" / "+ 18% GST", which belongs to the line.
   const pieces = rest
@@ -670,20 +700,21 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   if (request.lines.length === 0 && (/^send\b/i.test(strip(original, POLITE)) || /^(?:the|a|an)\s/.test(request.customer))) {
     return null;
   }
-  // "Quote 50 chairs for Ravi Traders", "bill 50 chairs to Ravi Traders": the
-  // customer said last, in capitals, after the items.
+  // "Quote 50 chairs for Ravi Traders", "bill 50 chairs to M/s Ravi Traders":
+  // the customer said last, after a counted item. Only a business name, so
+  // "sarees for Diwali", "trips to Pune" and "AMC for AC" stay items.
   const last = request.lines[request.lines.length - 1];
-  // Only after a counted item: "bill payment reminder for Ravi" is not a bill.
-  const trailing = !request.customer && last?.quantity ?/\s+(?:for|to)\s+([A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*)*)$/.exec(last.name) : null;
+  const trailing = !request.customer && last?.quantity ? TRAILING_CUSTOMER.exec(last.name) : null;
   if (trailing && trailing.index > 0) {
     request.customer = trailing[1];
     last.name = last.name.slice(0, trailing.index);
   }
   const priced = request.lines.some((l) => l.price);
   // "Invoice 45 pending", "bill 3 overdue", "invoice 23 is wrong": a number and
-  // a status, about a bill that exists.
+  // a status, about a bill that exists. With a verb or a customer it is an item:
+  // "create invoice for Ravi Traders, 500 copies".
   const status = (l: InvoiceLineRequest) => STATUS_WORD.test(l.name);
-  if (!priced && request.lines.some(status)) return null;
+  if (!priced && !hadVerb && !customerSaid && request.lines.some(status)) return null;
   // "Estimate 3 days for the website", "bill 2 hours to Ravi project": with no
   // verb, no customer and no price, a count of time is not a bill. "Bill 10
   // cement, 5 sand" and "quote 50 chairs" are.

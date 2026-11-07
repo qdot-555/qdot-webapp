@@ -458,13 +458,14 @@ export function planLine(
   if (asked.loose) {
     // "Cement bag 10": a quantity when the catalogue has the price, else the price.
     if (!price && !qty && item?.sellingPrice) {
-      // Close to the catalogue price ("tea 85" with tea at ₹90, "12 steel rod 750"
-      // with the rod at ₹800) it could be either, and 750 × ₹800 is too costly a
-      // guess, so ask; a number in the thousands too. Otherwise it is a count:
-      // "pens 5" or "pens 100" with pens at ₹8.
+      // Near the catalogue price or above it ("tea 85" with tea at ₹90, "cement
+      // 300" or "700" with cement at ₹450) it could be either, and 300 × ₹450 is
+      // too costly a guess, so ask; a number in the thousands too. Well below
+      // it, or many times a cheap price, it is a count: "pens 5" or "pens 100" at ₹8.
       const n = Number(asked.loose);
       const listed = Number(item.sellingPrice);
-      if ((n >= listed * 0.75 && n <= listed * 1.5) || n >= 1000) {
+      const near = n >= listed * (n >= 100 ? 0.5 : 0.75) && n <= listed * 3;
+      if (near || n >= 1000) {
         return {
           problem: `Is ${asked.loose} the quantity or the price of ${item.name}? Say "${asked.loose} ${item.name}" for the quantity, or "${item.name} at ${asked.loose}" for the price.`,
         };
