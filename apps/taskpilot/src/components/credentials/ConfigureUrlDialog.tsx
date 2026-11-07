@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Globe } from "lucide-react";
 import {
   Dialog,
@@ -34,13 +34,16 @@ export function ConfigureUrlDialog({
   const [submittingMode, setSubmittingMode] = useState<"save" | "save-launch" | null>(null);
   const updateType = useUpdateCredentialType();
 
-  useEffect(() => {
+  // Reset the form when the dialog opens or the type changes.
+  const [shownFor, setShownFor] = useState<{ open: boolean; type: CredentialType | null } | null>(null);
+  if (!shownFor || shownFor.open !== open || shownFor.type !== type) {
+    setShownFor({ open, type });
     if (open) {
       setValue(type?.siteUrl ?? "");
       setError(null);
       setSubmittingMode(null);
     }
-  }, [open, type]);
+  }
 
   const submit = async (mode: "save" | "save-launch") => {
     if (!type) return;

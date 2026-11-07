@@ -50,6 +50,17 @@ export const ActionPlanSchema = z.discriminatedUnion("kind", [
     record: z.record(z.string(), z.unknown()).or(z.object({}).passthrough()),
     ...PlanBase,
   }),
+  z.object({
+    kind: z.literal("create-invoice"),
+    docType: z.enum(["invoice", "quotation"]),
+    customerId: z.string().uuid().nullable(),
+    customerName: z.string(),
+    newCustomer: z
+      .object({ customerName: z.string(), phoneNumber: z.string(), email: z.string(), gstin: z.string() })
+      .nullable(),
+    body: z.object({}).passthrough(),
+    ...PlanBase,
+  }),
 ]);
 
 export const ActionResultSchema = z.object({

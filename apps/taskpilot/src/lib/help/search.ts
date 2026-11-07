@@ -90,9 +90,18 @@ const STOPWORDS = new Set([
   "your",
 ]);
 
-/** Lowercase, and everything that is not a letter or digit becomes a gap. */
+/**
+ * Lowercase, and everything that is not a letter or digit becomes a gap.
+ *
+ * "E-invoice" and "e way bill" are joined into one word first: split, the
+ * "invoice" in them would match every invoice question there is.
+ */
 function normalize(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return text
+    .toLowerCase()
+    .replace(/\be[\s-]*(invoic|way\b)/g, "e$1")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 }
 
 function tokens(text: string): string[] {
@@ -188,12 +197,23 @@ const QUESTION_SCORE = 2;
 const ANSWER_SCORE = 1;
 const MIN_SCORE = 3;
 
+/**
+ * Words that put a question in Billing. "Discount", "tax" and "payment" mean one
+ * thing in the shop and another on an invoice; said next to one of these, the
+ * Billing topic is the one being asked about.
+ */
+const BILLING_TALK =
+  /\b(?:invoices?|bills?|billing|quotations?|quotes?|estimates?|gst|gstin|igst|cgst|sgst|hsn|sac|tds|eway|einvoic\w*|irn|credit notes?|debit notes?|customers?)\b/;
+const BILLING_LIFT = 3;
+
 function score(entry: Indexed, query: string, words: string[]): number {
   let total = 0;
 
-  const normalizedQuery = normalize(query);
+  // Padded, so a phrase only matches whole words: "t c" (from "T&C") is not in
+  // "what can".
+  const normalizedQuery = ` ${normalize(query)} `;
   for (const phrase of entry.phrases) {
-    if (normalizedQuery.includes(phrase)) total += PHRASE_SCORE;
+    if (normalizedQuery.includes(` ${phrase} `)) total += PHRASE_SCORE;
   }
 
   for (const word of words) {
@@ -218,9 +238,15 @@ export function searchHelp(
 ): HelpTopic[] {
   const words = queryWords(query);
   if (words.length === 0) return [];
+  const billingTalk = BILLING_TALK.test(normalize(query));
 
   return index(topics)
-    .map((entry) => ({ entry, score: score(entry, query, words) }))
+    .map((entry) => {
+      const base = score(entry, query, words);
+      // Only a tie-breaker on top of a real match, never a match on its own.
+      const lift = billingTalk && base > 0 && entry.topic.id.startsWith("billing-") ? BILLING_LIFT : 0;
+      return { entry, score: base + lift };
+    })
     .filter((scored) => scored.score >= MIN_SCORE)
     .sort((a, b) => b.score - a.score || a.entry.order - b.entry.order)
     .slice(0, Math.max(0, limit))

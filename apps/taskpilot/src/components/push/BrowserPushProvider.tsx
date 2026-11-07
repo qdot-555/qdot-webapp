@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, Loader2 } from "lucide-react";
+import { Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   Dialog,
   DialogContent,
@@ -46,10 +47,14 @@ export default function BrowserPushProvider() {
   const { data: preferences } = useUserPreferences({ enabled: open });
   const updatePrefs = useUpdateUserPreferences();
 
-  useEffect(() => {
-    if (!open || !preferences) return;
-    setCategories(mergeBrowserPushPrefs(preferences.notifications?.browserPush));
-  }, [open, preferences]);
+  // Seed the toggles from saved preferences while the prompt is open.
+  const [seededFor, setSeededFor] = useState<{ open: boolean; preferences: typeof preferences } | null>(null);
+  if (!seededFor || seededFor.open !== open || seededFor.preferences !== preferences) {
+    setSeededFor({ open, preferences });
+    if (open && preferences) {
+      setCategories(mergeBrowserPushPrefs(preferences.notifications?.browserPush));
+    }
+  }
 
   useEffect(() => {
     if (!isWebPushSupported()) return;
@@ -152,7 +157,7 @@ export default function BrowserPushProvider() {
             onClick={() => void onAllow()}
             disabled={busy || !anySelected}
           >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            {busy ? <LoadingSpinner size="sm" /> : null}
             Allow selected
           </Button>
         </DialogFooter>

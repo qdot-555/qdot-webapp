@@ -75,6 +75,11 @@ export async function openOrderInvoice(
     .limit(1);
   if (!order) throw new BillingInputError("That order was not found in this organization.");
   if (order.status === "cancelled") throw new BillingInputError("A cancelled order cannot start an invoice.");
+  // Priced from the order's workspace catalogue and billed in the caller's, so
+  // the two must be the same one.
+  if (order.workspaceId && order.workspaceId !== ctx.workspaceId) {
+    throw new BillingInputError("This order belongs to another workspace. Switch to it to invoice the order.");
+  }
 
   const existing = await invoiceForOrder(ctx, orderId);
   if (existing) {

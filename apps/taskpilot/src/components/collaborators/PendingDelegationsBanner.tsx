@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { Building2, Check, X, ArrowRight, Loader2 } from "lucide-react";
+import { Building2, Check, X, ArrowRight } from "lucide-react";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
@@ -53,12 +54,17 @@ export function PendingDelegationsBanner({ orgId }: PendingDelegationsBannerProp
     }
   };
 
+  // Another organization's list is never shown under this one's name: cleared
+  // while rendering, then fetched again.
+  const [listedFor, setListedFor] = useState(orgId);
+  if (listedFor !== orgId) {
+    setListedFor(orgId);
+    setDelegations([]);
+  }
+
   useEffect(() => {
-    if (orgId) {
-      fetchDelegations();
-    } else {
-      setDelegations([]);
-    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetches from the API; the loading flag guards the buttons while it runs
+    if (orgId) void fetchDelegations();
   }, [orgId]);
 
   if (!orgId || delegations.length === 0) {
@@ -159,7 +165,7 @@ export function PendingDelegationsBanner({ orgId }: PendingDelegationsBannerProp
                 onClick={() => handleAccept(item)}
               >
                 {isBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                  <LoadingSpinner size="sm" className="mr-1.5" />
                 ) : (
                   <Check className="h-3.5 w-3.5 mr-1.5" />
                 )}

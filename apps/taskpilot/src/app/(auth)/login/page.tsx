@@ -135,11 +135,33 @@ function LoginPageContent() {
   });
 
   // Prefill invite email and prefer email tab when arriving from an invitation
-  useEffect(() => {
-    if (!emailFromUrl) return;
-    setTab("email");
-    setValue("email", emailFromUrl);
-  }, [emailFromUrl, setValue]);
+  // (adjusted during render whenever the URL email changes, including on mount)
+  const [prefilledEmail, setPrefilledEmail] = useState("");
+  if (prefilledEmail !== emailFromUrl) {
+    setPrefilledEmail(emailFromUrl);
+    if (emailFromUrl) {
+      setTab("email");
+      setValue("email", emailFromUrl);
+    }
+  }
+
+  // Reset per-tab state when switching tabs or mobile mode
+  const [prevTab, setPrevTab] = useState(tab);
+  const [prevMobileLoginMode, setPrevMobileLoginMode] = useState(mobileLoginMode);
+  if (prevTab !== tab || prevMobileLoginMode !== mobileLoginMode) {
+    // Clear errors when switching tabs
+    if (prevTab !== tab) {
+      setErrors({});
+      setAuthError(null);
+    }
+    // Reset OTP step when switching to password mode or away from the mobile tab
+    if (tab !== "mobile" || mobileLoginMode === "password") {
+      setOtpStep("phone");
+      setValue("otp", "");
+    }
+    setPrevTab(tab);
+    setPrevMobileLoginMode(mobileLoginMode);
+  }
 
   const forgotPasswordHref = (() => {
     const params = new URLSearchParams();
@@ -152,20 +174,6 @@ function LoginPageContent() {
     const qs = params.toString();
     return qs ? `/forgot-password?${qs}` : "/forgot-password";
   })();
-
-  // Clear errors when switching tabs or mobile mode
-  useEffect(() => {
-    setErrors({});
-    setAuthError(null);
-  }, [tab, setErrors]);
-
-  // Reset OTP step when switching to password mode or changing tab
-  useEffect(() => {
-    if (tab !== "mobile" || mobileLoginMode === "password") {
-      setOtpStep("phone");
-      setValue("otp", "");
-    }
-  }, [tab, mobileLoginMode, setValue]);
 
   // Clear auth error when user starts typing
   const handleChange = useCallback(

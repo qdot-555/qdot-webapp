@@ -22,6 +22,8 @@ export interface EditorLine {
   period: string;
   /** Line custom field values by field id. */
   customFields: Record<string, string>;
+  /** Where this line sat on the saved document, so it keeps its own issued fields after a line above is removed. */
+  stored?: number;
 }
 
 let lineCounter = 0;
@@ -75,7 +77,7 @@ export function lineFromItem(item: BillingItemOption, quantity = "1", fields: Re
 }
 
 /** A saved line as the editor types it. */
-export function lineFromDocument(l: BillingLine): EditorLine {
+export function lineFromDocument(l: BillingLine, position: number): EditorLine {
   return {
     key: newKey(),
     itemId: l.itemId,
@@ -92,6 +94,7 @@ export function lineFromDocument(l: BillingLine): EditorLine {
     section: l.section ?? "",
     period: l.period ?? "",
     customFields: valuesById(l.customFields ?? []),
+    stored: position,
   };
 }
 
@@ -130,5 +133,7 @@ export function linesInput(lines: EditorLine[], taxed: boolean) {
     section: l.section,
     period: l.period,
     customFields: l.customFields,
+    // A line added in the editor came from no saved line.
+    stored: l.stored ?? null,
   }));
 }

@@ -218,7 +218,10 @@ export function ProductTourProvider({ children }: { readonly children: ReactNode
     [destroyDriver, markTourCompleted, markTourDismissed]
   );
 
-  runTourRef.current = runTour;
+  // Declared before the effects that call it, so it is current when they run.
+  useEffect(() => {
+    runTourRef.current = runTour;
+  }, [runTour]);
 
   const startTour = useCallback(() => {
     const tour = findTourForPath(pathname);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
 import { isOrgChatEnabled } from "./feature-flag";
 
@@ -24,8 +24,10 @@ export function useOrgChatRealtime(opts: {
   const [inboxLive, setInboxLive] = useState(false);
   const onThreadRef = useRef(opts.onThreadSignal);
   const onInboxRef = useRef(opts.onInboxSignal);
-  onThreadRef.current = opts.onThreadSignal;
-  onInboxRef.current = opts.onInboxSignal;
+  useLayoutEffect(() => {
+    onThreadRef.current = opts.onThreadSignal;
+    onInboxRef.current = opts.onInboxSignal;
+  });
 
   const inboxOrgKey = (opts.orgIds?.length
     ? opts.orgIds
@@ -39,7 +41,7 @@ export function useOrgChatRealtime(opts: {
 
   useEffect(() => {
     if (!opts.enabled || !opts.threadId || !isOrgChatEnabled()) {
-      setThreadLive(false);
+      // Previous run's cleanup already reset this to false.
       return;
     }
 
@@ -90,7 +92,7 @@ export function useOrgChatRealtime(opts: {
   useEffect(() => {
     const orgIds = inboxOrgKey ? inboxOrgKey.split(",") : [];
     if (!opts.enabled || orgIds.length === 0 || !isOrgChatEnabled()) {
-      setInboxLive(false);
+      // Previous run's cleanup already reset this to false.
       return;
     }
 

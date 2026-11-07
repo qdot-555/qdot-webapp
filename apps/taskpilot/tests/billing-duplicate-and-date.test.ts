@@ -146,7 +146,7 @@ describe("POST /api/billing/documents/[id]/duplicate", () => {
     expect(((await res.json()) as { error: string }).error).toMatch(/Credit and debit notes cannot be duplicated directly/);
   });
 
-  it("duplicates an invoice into a new draft with today's date and preserved details", async () => {
+  it("duplicates an issued invoice into a new issued invoice with the next number and today's date", async () => {
     signedIn("member");
     // 1. findDocumentRow (row)
     fake.queue.push([sampleDoc]);
@@ -168,9 +168,16 @@ describe("POST /api/billing/documents/[id]/duplicate", () => {
       [{ name: "Seller Co" }],
       []
     );
-    // 8. createDocument insert returning id
+    // 8. The source was issued, so the copy is issued too and takes the next number:
+    //    the series counter (the advisory lock is an execute, not a queued query), then
+    //    the check that the number is free, and the legacy counter the default series
+    //    keeps in step.
+    fake.queue.push([{ lastValue: 2 }], [], []);
+    // 9. createDocument insert returning id, then its lines
     const newId = "00000000-0000-4000-8000-0000000000d2";
-    fake.queue.push([{ id: newId }]);
+    fake.queue.push([{ id: newId }], []);
+    // 10. The route reads the new number back for the toast.
+    fake.queue.push([{ number: "INV/26-27/0002" }]);
 
     const res = await duplicateRoute(createMockRequest(`/api/billing/documents/${DOC_ID}/duplicate`, { method: "POST" }), params(DOC_ID));
     expect(res.status).toBe(201);
@@ -178,10 +185,15 @@ describe("POST /api/billing/documents/[id]/duplicate", () => {
     expect(body.ok).toBe(true);
     expect(body.id).toBe(newId);
 
-    // Verify insert args had status "draft" and no customNumber
-    const inserted = fake.calls.find((c) => c.op === "values")?.args[0] as Record<string, unknown>;
-    expect(inserted.status).toBe("draft");
-    expect(inserted.docType).toBe("invoice");
+    // The document insert: issued, numbered from the series, dated today.
+    const inserted = fake.calls
+      .filter((c) => c.op === "values")
+      .map((c) => c.args[0] as Record<string, unknown>)
+      .find((v) => v.docType === "invoice" && "status" in v);
+    expect(inserted?.status).toBe("active");
+    expect(inserted?.number).toMatch(/\/0002$/);
+    expect(inserted?.sequence).toBe(2);
+    expect(inserted?.customerId).toBe(CUSTOMER_ID);
   });
 });
 

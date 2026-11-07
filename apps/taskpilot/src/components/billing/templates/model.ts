@@ -240,6 +240,8 @@ export function buildSheetModel(
       buyer.contactName ?? "",
       buyer.address ?? "",
       [buyer.phone, buyer.email].filter(Boolean).join(" · "),
+      // Rule 46(e) and (f): the state and its code, for the buyer and for where goods go.
+      buyer.stateCode ? `State: ${gstStateLabel(buyer.stateCode)}` : "",
     ].filter(Boolean),
     gstin: buyer.gstin ?? null,
   };
@@ -247,7 +249,11 @@ export function buildSheetModel(
     ? {
         heading: "Ship to",
         name: doc.shipTo.name,
-        lines: [doc.shipTo.address ?? "", doc.shipTo.phone ?? ""].filter(Boolean),
+        lines: [
+          doc.shipTo.address ?? "",
+          doc.shipTo.phone ?? "",
+          doc.shipTo.stateCode ? `State: ${gstStateLabel(doc.shipTo.stateCode)}` : "",
+        ].filter(Boolean),
         gstin: null,
       }
     : null;
@@ -355,7 +361,8 @@ export function buildSheetModel(
     add(`Charges|${Number(c.taxRate)}`, { ...c, taxable: c.taxableValue ?? c.amount });
   }
   const hsnRows: HsnRowModel[] =
-    showTax && display.showHsnSummary
+    // A tax invoice or note always shows its HSN/SAC: in the column, or here when the column is hidden.
+    showTax && (display.showHsnSummary || (display.hideHsn && doc.docType !== "quotation"))
       ? [...byRate.entries()].map(([key, r]) => {
           const [hsn, rate] = key.split("|");
           return {
@@ -418,7 +425,7 @@ export function buildSheetModel(
   const bankRows: MetaRow[] = bankDetails
     ? ([
         ["Bank", bankDetails.bankName],
-        ["Account name", bankDetails.accountName],
+        ["Account holder name", bankDetails.accountName],
         ["Account #", bankDetails.accountNumber],
         ["IFSC", bankDetails.ifsc],
         ["Branch", bankDetails.branch],
@@ -451,7 +458,8 @@ export function buildSheetModel(
     number: draft ? "Draft — not yet numbered" : doc.number,
     status: draft ? "draft" : doc.status === "cancelled" ? "cancelled" : "issued",
     seller: {
-      show: display.showCompanyDetails,
+      // A tax invoice or note must name its supplier and GSTIN (Rule 46(a)), whatever the header shows.
+      show: display.showCompanyDetails || (doc.docType !== "quotation" && !!seller.gstin),
       name: seller.name || "Your company",
       brand: display.showBrandName ? seller.tradeName ?? null : null,
       logoUrl: seller.logoUrl ?? null,

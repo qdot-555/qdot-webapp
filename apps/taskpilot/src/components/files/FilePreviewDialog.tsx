@@ -38,20 +38,24 @@ export function FilePreviewDialog({
 }: FilePreviewDialogProps) {
   const [mediaState, setMediaState] = useState<"loading" | "ready" | "error">("loading");
 
+  // Reset media state during render when the dialog opens or the previewed file changes.
+  const [shownFor, setShownFor] = useState({ open: false, previewUrl, previewMode });
+  if (
+    shownFor.open !== open ||
+    shownFor.previewUrl !== previewUrl ||
+    shownFor.previewMode !== previewMode
+  ) {
+    setShownFor({ open, previewUrl, previewMode });
+    if (open) setMediaState(previewMode === "none" ? "error" : "loading");
+  }
+
   useEffect(() => {
-    if (!open) return;
-    if (previewMode === "none") {
-      setMediaState("error");
-      return;
-    }
-    setMediaState("loading");
     // PDFs / iframes do not always emit reliable load/error events.
-    if (previewMode === "pdf") {
-      const t = window.setTimeout(() => {
-        setMediaState((s) => (s === "loading" ? "ready" : s));
-      }, 1200);
-      return () => window.clearTimeout(t);
-    }
+    if (!open || previewMode !== "pdf") return;
+    const t = window.setTimeout(() => {
+      setMediaState((s) => (s === "loading" ? "ready" : s));
+    }, 1200);
+    return () => window.clearTimeout(t);
   }, [open, previewUrl, previewMode]);
 
   const showDrive =

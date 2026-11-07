@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { Loader2 } from "lucide-react";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 
 export function WorkspaceSwitchRedirect({ switchUrl }: { switchUrl: string }) {
   useEffect(() => {
@@ -11,7 +11,7 @@ export function WorkspaceSwitchRedirect({ switchUrl }: { switchUrl: string }) {
 
   return (
     <div className="flex min-h-[60vh] w-full flex-col items-center justify-center gap-3">
-      <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      <LoadingSpinner size="lg" className="text-primary" />
       <p className="text-sm text-muted-foreground animate-pulse">
         Switching workspace…
       </p>

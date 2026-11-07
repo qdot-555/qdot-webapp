@@ -1,18 +1,11 @@
-import { dirname } from "path";
-import { fileURLToPath } from "url";
-import { FlatCompat } from "@eslint/eslintrc";
 import nextPlugin from "eslint-config-next";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-const compat = new FlatCompat({
-  baseDirectory: __dirname,
-});
+import pluginSecurity from "eslint-plugin-security";
 
 const eslintConfig = [
   ...nextPlugin,
-  ...compat.extends('plugin:security/recommended'),
+  // The plugin's own flat config. Version 1 went through FlatCompat and
+  // crashed on ESLint 9 (context.getScope was removed).
+  pluginSecurity.configs.recommended,
   {
     ignores: [
       "node_modules/**",

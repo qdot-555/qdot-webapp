@@ -549,7 +549,7 @@ export function DocumentEditor({
       {docDefs.length > 0 && (
         <div className="rounded-xl border bg-card p-4">
           <h3 className="text-sm font-semibold">Additional details</h3>
-          <CustomFieldInputs className="mt-3 md:grid-cols-3" defs={docDefs} values={docFields} onChange={setDocFields} />
+          <CustomFieldInputs className="mt-3 md:grid-cols-3" defs={docDefs} keepValues={issuedDoc} values={docFields} onChange={setDocFields} />
         </div>
       )}
 
@@ -585,6 +585,7 @@ export function DocumentEditor({
           amounts={computed.lines}
           taxed={taxed}
           lineFields={lineDefs}
+          issued={issuedDoc}
           onUpdate={update}
           onRemove={(key) => setLines((ls) => ls.filter((x) => x.key !== key))}
         />

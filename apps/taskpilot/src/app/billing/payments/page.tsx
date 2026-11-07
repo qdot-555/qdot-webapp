@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
 import { formatPaise, toPaise } from "@/lib/billing/calc";
 import { PAYMENT_MODES, paymentModeLabel, todayIst } from "@/lib/billing/types";
-import { useBillingPayments, useBillingSummary } from "@/components/billing/hooks";
+import { useBillingPayments, useBillingSettings, useBillingSummary } from "@/components/billing/hooks";
 import { formatDate } from "@/components/billing/format";
 
 function monthBounds(today = todayIst()) {
@@ -20,6 +20,7 @@ function monthBounds(today = todayIst()) {
 }
 
 export default function BillingPaymentsPage() {
+  const canEdit = useBillingSettings().data?.canEdit ?? false;
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [mode, setMode] = useState("");
@@ -44,11 +45,13 @@ export default function BillingPaymentsPage() {
             Reconcile customer bank transfers, UPI transactions, and cash.
           </p>
         </div>
-        <Button asChild>
-          <Link href="/billing/invoices?status=unpaid&fy=">
-            <Plus className="mr-1.5 h-4 w-4" /> Record payment
-          </Link>
-        </Button>
+        {canEdit && (
+          <Button asChild>
+            <Link href="/billing/invoices?status=unpaid&fy=">
+              <Plus className="mr-1.5 h-4 w-4" /> Record payment
+            </Link>
+          </Button>
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
@@ -91,11 +94,11 @@ export default function BillingPaymentsPage() {
           </div>
           <label className="text-xs text-muted-foreground">
             From
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="mt-1 w-36" />
+            <Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="mt-1 w-36" />
           </label>
           <label className="text-xs text-muted-foreground">
             To
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 w-36" />
+            <Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className="mt-1 w-36" />
           </label>
         </div>
 
@@ -148,11 +151,13 @@ export default function BillingPaymentsPage() {
                 Record a payment against an unpaid invoice. Bank, UPI, and cash receipts show up here.
               </p>
             </div>
-            <Button asChild>
-              <Link href="/billing/invoices?status=unpaid&fy=">
-                <IndianRupee className="mr-1.5 h-4 w-4" /> Record a payment
-              </Link>
-            </Button>
+            {canEdit && (
+              <Button asChild>
+                <Link href="/billing/invoices?status=unpaid&fy=">
+                  <IndianRupee className="mr-1.5 h-4 w-4" /> Record a payment
+                </Link>
+              </Button>
+            )}
           </div>
         )}
       </div>

@@ -480,6 +480,7 @@ export default function MembersTab({ orgId, initialBranchFilter }: MembersTabPro
     }
 
     highlightHandledRef.current = highlightId;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot ?highlight= deep link: gated on highlightHandledRef, then scrolls the row into view and rewrites the URL
     setHighlightedMemberId(highlightId);
     setSearch("");
 

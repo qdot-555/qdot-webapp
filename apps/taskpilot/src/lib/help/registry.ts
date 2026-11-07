@@ -14,6 +14,7 @@
 
 import { accountTopics } from "@/lib/help/topics/account";
 import { appTopics } from "@/lib/help/topics/app";
+import { billingTopics } from "@/lib/help/topics/billing";
 import { boardTopics } from "@/lib/help/topics/board";
 import { catalogueTopics } from "@/lib/help/topics/catalogue";
 import { comingSoonTopics } from "@/lib/help/topics/coming-soon";
@@ -24,6 +25,7 @@ export const HELP_TOPICS: HelpTopic[] = [
   ...boardTopics,
   ...insightTopics,
   ...catalogueTopics,
+  ...billingTopics,
   ...accountTopics,
   ...appTopics,
   ...comingSoonTopics,

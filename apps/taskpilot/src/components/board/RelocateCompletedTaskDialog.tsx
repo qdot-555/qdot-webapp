@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -62,14 +62,13 @@ export function RelocateCompletedTaskDialog({
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) {
-      setSelectedId(null);
-      return;
-    }
-    if (selectedId && options.some((o) => o.id === selectedId)) return;
-    setSelectedId(options[0]?.id ?? null);
-  }, [open, options, selectedId]);
+  // Keep the selection valid during render: cleared while closed, else the current pick or the first option.
+  const validSelectedId = !open
+    ? null
+    : selectedId && options.some((o) => o.id === selectedId)
+      ? selectedId
+      : (options[0]?.id ?? null);
+  if (validSelectedId !== selectedId) setSelectedId(validSelectedId);
 
   const selected = options.find((o) => o.id === selectedId) ?? null;
   const canMove = Boolean(selected?.todoColumn) && !submitting;

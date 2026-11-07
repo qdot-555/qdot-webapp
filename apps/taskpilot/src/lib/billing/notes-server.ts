@@ -67,12 +67,27 @@ async function issuedNotesOn(tx: Pick<Tx, "select">, invoiceId: string, exceptId
     );
 }
 
-/** Refuse a credit note worth more than what is left on its invoice; checked as it is issued. */
-export async function checkCreditCap(tx: Tx, invoice: DocumentRow, noteTotal: string, exceptId: string | null) {
+/**
+ * Refuse a note that would leave its invoice's credit notes worth more than the
+ * invoice: a credit note bigger than what is left, or a debit note edited down
+ * below the credit it made room for. Checked as a note is issued or edited.
+ */
+export async function checkCreditCap(
+  tx: Tx,
+  invoice: DocumentRow,
+  note: { docType: string; total: string },
+  exceptId: string | null
+) {
   const room = creditRoom(invoice.total, await issuedNotesOn(tx, invoice.id, exceptId));
-  if (toPaise(noteTotal) > room) {
+  const total = toPaise(note.total);
+  if (note.docType === "credit_note" && total > room) {
     throw new BillingInputError(
-      `This credit note is ₹${formatPaise(toPaise(noteTotal))}, more than the ₹${formatPaise(Math.max(room, 0))} left on ${invoice.number}.`
+      `This credit note is ₹${formatPaise(total)}, more than the ₹${formatPaise(Math.max(room, 0))} left on ${invoice.number}.`
+    );
+  }
+  if (note.docType === "debit_note" && room + total < 0) {
+    throw new BillingInputError(
+      `At ₹${formatPaise(total)}, this debit note leaves the credit notes on ${invoice.number} worth more than the invoice. Cancel a credit note first.`
     );
   }
 }

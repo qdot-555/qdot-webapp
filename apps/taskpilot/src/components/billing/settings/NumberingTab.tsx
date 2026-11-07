@@ -22,6 +22,7 @@ import {
   type SuffixEntry,
 } from "@/lib/billing/settings";
 import { useSetNextNumber } from "../hooks";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsSection, selectClass } from "./controls";
 
 const randomId = (kind: "px" | "sx") => `${kind}_${Math.random().toString(36).slice(2, 10)}`;
@@ -169,19 +170,17 @@ function SeriesCard({
                 {multiGstin && (
                   <label className="block min-w-[14rem] flex-1 text-xs text-muted-foreground">
                     GSTIN
-                    <select
+                    <SearchableSelect
                       className={selectClass}
                       value={p.registrationId ?? ""}
                       disabled={readOnly}
-                      onChange={(e) => updatePrefix(p.id, { registrationId: e.target.value || null, isDefault: false })}
-                    >
-                      {registrations.map((r) => (
-                        <option key={r.id ?? "primary"} value={r.id ?? ""}>
-                          {r.label}
-                          {r.id === null ? " — primary" : ""}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={(v) => updatePrefix(p.id, { registrationId: v || null, isDefault: false })}
+                      options={registrations.map((r) => ({
+                        value: r.id ?? "",
+                        label: `${r.label}${r.id === null ? " — primary" : ""}`,
+                      }))}
+                      searchPlaceholder="GSTIN or state…"
+                    />
                   </label>
                 )}
                 <label className="flex items-center gap-2 pb-2 text-sm">

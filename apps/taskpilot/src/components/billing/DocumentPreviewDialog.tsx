@@ -128,7 +128,7 @@ export function DocumentPreviewDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[92vh] w-full flex-col gap-3 sm:max-w-5xl">
         <DialogHeader>
-          <DialogTitle>{doc ? `${DOC_TYPE_LABEL[doc.docType]} preview · ${doc.number}` : "Preview"}</DialogTitle>
+          <DialogTitle>{doc ? `${DOC_TYPE_LABEL[doc.docType]} preview · ${doc.status === "draft" ? "Draft" : doc.number}` : "Preview"}</DialogTitle>
           <DialogDescription>{doc?.customer.name ?? ""}</DialogDescription>
         </DialogHeader>
         {isLoading || !doc ? (

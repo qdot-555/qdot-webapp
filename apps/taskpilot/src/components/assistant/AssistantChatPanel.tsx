@@ -179,9 +179,12 @@ export default function AssistantChatPanel({
         ? "Opening chat…"
         : null;
 
-  useEffect(() => {
+  // Show the banner again whenever the loader label changes.
+  const [bannerLabel, setBannerLabel] = useState(loaderLabel);
+  if (bannerLabel !== loaderLabel) {
+    setBannerLabel(loaderLabel);
     setBannerHidden(false);
-  }, [loaderLabel]);
+  }
 
   useEffect(() => {
     return () => {

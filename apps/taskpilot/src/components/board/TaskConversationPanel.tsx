@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -301,8 +301,10 @@ export function TaskConversationPanel({
   const onCountRef = useRef(onMessageCountChange);
   const onAutoFocusConsumedRef = useRef(onAutoFocusConsumed);
   const lastReportedCountRef = useRef<number | null>(null);
-  onCountRef.current = onMessageCountChange;
-  onAutoFocusConsumedRef.current = onAutoFocusConsumed;
+  useLayoutEffect(() => {
+    onCountRef.current = onMessageCountChange;
+    onAutoFocusConsumedRef.current = onAutoFocusConsumed;
+  });
 
   const reportCount = useCallback((count: number) => {
     if (lastReportedCountRef.current === count) return;
@@ -347,6 +349,7 @@ export function TaskConversationPanel({
 
   useEffect(() => {
     const request = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- REST fetch per task; load() flags loading before the request
     void load(request.signal);
     return () => request.abort();
   }, [load]);

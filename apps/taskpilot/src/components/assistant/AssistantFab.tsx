@@ -8,6 +8,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useHydrated } from "@/lib/use-hydrated";
 import {
   FAB_SIZE,
   clampFabPosition,
@@ -36,15 +37,17 @@ export default function AssistantFab({
   hidden,
   pulse,
 }: AssistantFabProps) {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
   const [pos, setPos] = useState<FabPosition>({ x: 0, y: 0 });
   const [shouldPulse, setShouldPulse] = useState(false);
+  const [placedFor, setPlacedFor] = useState<boolean | undefined | null>(null);
   const dragging = useRef(false);
   const moved = useRef(false);
   const origin = useRef({ x: 0, y: 0, px: 0, py: 0 });
 
-  useEffect(() => {
-    setMounted(true);
+  // Place the FAB once on the client, and again whenever `pulse` changes.
+  if (mounted && placedFor !== pulse) {
+    setPlacedFor(pulse);
     const w = window.innerWidth;
     const h = window.innerHeight;
     const saved = readFabPosition();
@@ -55,9 +58,12 @@ export default function AssistantFab({
     );
     if (pulse && !hasSeenAssistantPulse()) {
       setShouldPulse(true);
-      markAssistantPulseSeen();
     }
-  }, [pulse]);
+  }
+
+  useEffect(() => {
+    if (shouldPulse) markAssistantPulseSeen();
+  }, [shouldPulse]);
 
   useEffect(() => {
     function onResize() {
