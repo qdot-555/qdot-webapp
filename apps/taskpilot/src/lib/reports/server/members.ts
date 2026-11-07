@@ -29,7 +29,7 @@ export async function fetchMembersReport(params: {
       INNER JOIN tasks t ON t.id = ta.task_id AND ${ownOrgAssigneeSql}
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces ws ON ws.id = b.workspace_id
-      WHERE ws.org_id = ${orgId}::uuid
+      WHERE ws.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
         ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}
@@ -44,7 +44,7 @@ export async function fetchMembersReport(params: {
       INNER JOIN tasks t ON t.id = w.task_id
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces ws ON ws.id = b.workspace_id
-      WHERE ws.org_id = ${orgId}::uuid
+      WHERE coalesce(w.org_id, ws.org_id) = ${orgId}::uuid
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
         ${filters.priority ? sql`AND t.priority = ${filters.priority}` : sql``}

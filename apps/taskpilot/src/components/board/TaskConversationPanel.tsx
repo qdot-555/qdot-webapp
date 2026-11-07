@@ -578,7 +578,9 @@ export function TaskConversationPanel({
           isEmpty={!loading && !loadError && messages.length === 0}
           empty={
             <p className="text-sm text-muted-foreground">
-              Start the conversation. Use @ to mention someone, and attach files from the composer.
+              {readOnly
+                ? "No messages."
+                : "Start the conversation. Use @ to mention someone, and attach files from the composer."}
             </p>
           }
           errorFallback={

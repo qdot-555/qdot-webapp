@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { getServerUser } from "@/lib/auth";
+import { acceptTaskDelegation } from "@/lib/tasks/delegation-service";
 import {
-  acceptTaskDelegation,
-  mapErrorCodeToStatus,
-} from "@/lib/tasks/delegation-service";
+  acceptCollaboration,
+  collaborationErrorStatus,
+  isCollaborationDelegation,
+} from "@/lib/tasks/collaboration-service";
 
 const RouteParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -27,16 +29,16 @@ export async function POST(
       return NextResponse.json({ ok: false, code: "UNAUTHORIZED", error: "Unauthorized" }, { status: 401 });
     }
 
-    const result = await acceptTaskDelegation(db, {
-      taskId,
-      delegationId,
-      actorUserId: user.id,
-    });
+    // A collaboration records who accepted in its history; the rules are the same.
+    const isCollaboration = await isCollaborationDelegation(db, delegationId, taskId);
+    const result = isCollaboration
+      ? await acceptCollaboration(db, { delegationId, actorUserId: user.id })
+      : await acceptTaskDelegation(db, { taskId, delegationId, actorUserId: user.id });
 
     if (!result.ok) {
       return NextResponse.json(
         { ok: false, code: result.code, error: result.error },
-        { status: mapErrorCodeToStatus(result.code) }
+        { status: collaborationErrorStatus(result.code) }
       );
     }
 
@@ -51,17 +53,20 @@ export async function POST(
         const targetOrgName = targetOrg?.name ?? "Partner";
 
         const [task] = await db
-          .select({ title: tasks.title, boardId: tasks.boardId })
+          .select({ title: tasks.title, boardId: tasks.boardId, parentTaskId: tasks.parentTaskId })
           .from(tasks)
           .where(eq(tasks.id, taskId))
           .limit(1);
+        const collaboration = Boolean(task?.parentTaskId);
 
         await createNotifications([
           {
             recipientUserId: result.data.delegatedByUserId,
             type: "task_delegation_accepted",
-            title: `Delegation Accepted by ${targetOrgName}`,
-            body: `${targetOrgName} accepted the delegation for "${task?.title || "a task"}".`,
+            title: collaboration ? `${targetOrgName} accepted your invitation` : `Delegation Accepted by ${targetOrgName}`,
+            body: collaboration
+              ? `You're now working with ${targetOrgName} on "${task?.title || "a task"}".`
+              : `${targetOrgName} accepted the delegation for "${task?.title || "a task"}".`,
             entityType: "task",
             entityId: taskId,
             recipientKind: "member",

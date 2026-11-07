@@ -21,6 +21,7 @@ const PutBodySchema = z.object({
 import { tasks, taskDelegations, memberships } from "@/db/schema";
 import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 import { inArray, sql } from "drizzle-orm";
+import { collaborationBoardWriteRefusal } from "@/lib/boards/board-kind";
 
 async function validateBoardAccess(boardId: string) {
   const user = await getServerUser();
@@ -138,6 +139,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
  */
 export async function PUT(req: NextRequest, context: RouteContext) {
   const { boardId } = await context.params;
+  const refused = await collaborationBoardWriteRefusal(boardId);
+  if (refused) return refused;
   const result = await validateBoardAccess(boardId);
   if ("error" in result) {
     return NextResponse.json({ ok: false, error: result.error }, { status: result.status });

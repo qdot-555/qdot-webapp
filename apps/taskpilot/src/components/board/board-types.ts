@@ -1,3 +1,5 @@
+import type { CollaborationCardSummary } from "@/lib/tasks/collaboration-card-label";
+
 /**
  * Shared types for board and task components.
  */
@@ -39,7 +41,7 @@ export type CollaboratorOption = {
   isPending?: boolean;
 };
 
-export type DelegationStatus = "pending" | "active" | "declined" | "revoked";
+export type DelegationStatus = "on_hold" | "pending" | "active" | "declined" | "revoked";
 
 export type TaskDelegationDTO = {
   id: string;
@@ -52,6 +54,8 @@ export type TaskDelegationDTO = {
   delegatedByUserId: string;
   status: DelegationStatus;
   notes?: string | null;
+  /** Collaborations: "waiting on …" the delegating organization shows its partner. */
+  waitingNote?: string | null;
   createdAt: string;
   updatedAt: string;
   revokedAt?: string | null;
@@ -70,6 +74,8 @@ export type DelegationRelationshipContext = {
   canDelegate: boolean;
   canTerminate: boolean;
   candidateOrgs: Array<{ id: string; name: string }>;
+  /** The task is a collaboration task, shared by exactly two organizations. */
+  isCollaborationTask: boolean;
 };
 
 export type TaskCustomerDTO = {
@@ -101,8 +107,6 @@ export type TaskDTO = {
   completedAt?: string | null;
   originalEstimateMinutes?: number | null;
   remainingEstimateMinutes?: number | null;
-  delegatedFromTaskId?: string | null;
-  delegatedFromOrgId?: string | null;
   delegatedFromOrgName?: string | null;
   delegatedFromWorkspaceName?: string | null;
   isDelegated?: boolean;
@@ -116,6 +120,8 @@ export type TaskDTO = {
   isEscalationRecipient?: boolean;
   escalationUrgency?: string | null;
   escalationCount?: number;
+  /** The collaborations the viewer's organization started from this task (card chip). */
+  collaborationSummary?: CollaborationCardSummary | null;
 };
 
 export type TaskSheetTab = "overview" | "time" | "activity" | "escalate";

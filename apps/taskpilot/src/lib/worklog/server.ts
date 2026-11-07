@@ -107,7 +107,8 @@ export async function getTaskAccessContext(
   };
 }
 
-export async function getTaskTimeSummary(taskId: string): Promise<TaskTimeSummary | null> {
+/** `orgId`: only that organization's hours (a collaboration task's side; see collaboration-time.ts). */
+export async function getTaskTimeSummary(taskId: string, orgId?: string): Promise<TaskTimeSummary | null> {
   const [row] = await db
     .select({
       originalEstimateMinutes: tasks.originalEstimateMinutes,
@@ -116,7 +117,7 @@ export async function getTaskTimeSummary(taskId: string): Promise<TaskTimeSummar
       worklogCount: sql<number>`count(${taskWorklogs.id})::int`,
     })
     .from(tasks)
-    .leftJoin(taskWorklogs, eq(taskWorklogs.taskId, tasks.id))
+    .leftJoin(taskWorklogs, orgId ? and(eq(taskWorklogs.taskId, tasks.id), eq(taskWorklogs.orgId, orgId)) : eq(taskWorklogs.taskId, tasks.id))
     .where(eq(tasks.id, taskId))
     .groupBy(tasks.id)
     .limit(1);
@@ -131,7 +132,7 @@ export async function getTaskTimeSummary(taskId: string): Promise<TaskTimeSummar
   };
 }
 
-export async function listTaskWorklogs(taskId: string): Promise<TaskWorklogListItem[]> {
+export async function listTaskWorklogs(taskId: string, orgId?: string): Promise<TaskWorklogListItem[]> {
   const rows = await db
     .select({
       id: taskWorklogs.id,
@@ -147,7 +148,7 @@ export async function listTaskWorklogs(taskId: string): Promise<TaskWorklogListI
     })
     .from(taskWorklogs)
     .leftJoin(profiles, eq(profiles.userId, taskWorklogs.authorUserId))
-    .where(eq(taskWorklogs.taskId, taskId))
+    .where(orgId ? and(eq(taskWorklogs.taskId, taskId), eq(taskWorklogs.orgId, orgId)) : eq(taskWorklogs.taskId, taskId))
     .orderBy(desc(taskWorklogs.startedAt), desc(taskWorklogs.createdAt));
 
   return rows.map((row) => ({
@@ -174,6 +175,7 @@ export async function getTaskWorklogContext(taskId: string, worklogId: string) {
       id: taskWorklogs.id,
       taskId: taskWorklogs.taskId,
       minutesSpent: taskWorklogs.minutesSpent,
+      orgId: taskWorklogs.orgId,
     })
     .from(taskWorklogs)
     .where(and(eq(taskWorklogs.id, worklogId), eq(taskWorklogs.taskId, taskId)))
@@ -182,8 +184,8 @@ export async function getTaskWorklogContext(taskId: string, worklogId: string) {
   return row ?? null;
 }
 
-export async function syncTaskRemainingEstimateFromWorklogs(taskId: string): Promise<TaskTimeSummary | null> {
-  const summary = await getTaskTimeSummary(taskId);
+export async function syncTaskRemainingEstimateFromWorklogs(taskId: string, orgId?: string): Promise<TaskTimeSummary | null> {
+  const summary = await getTaskTimeSummary(taskId, orgId);
   if (!summary) return null;
 
   if (summary.originalEstimateMinutes == null) {

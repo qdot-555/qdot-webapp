@@ -100,8 +100,9 @@ describe("Phase 4: Component Rendering & UI Verification", () => {
     expect(screen.getByText("Acme Corp")).toBeTruthy();
     expect(screen.getByRole("link", { name: /open collaboration with acme corp/i }).getAttribute("href")).toBe("/collaborations/org-a");
 
-    // Delegate to another organization button visible because canDelegate = true
-    expect(screen.getByRole("button", { name: /delegate to another organization/i })).toBeTruthy();
+    // Inviting a new partner by email stays here because canDelegate = true; connected partners
+    // are collaborated with through the Collaborate button (TaskCollaborations).
+    expect(screen.getByRole("button", { name: /invite a new partner by email/i })).toBeTruthy();
   });
 
   // ==========================================================================
@@ -193,8 +194,8 @@ describe("Phase 4: Component Rendering & UI Verification", () => {
     // Collaborator chip rendered, linking to that neighbour's collaboration view
     expect(screen.getByText("Beta Solutions")).toBeTruthy();
     expect(screen.getByRole("link", { name: /open collaboration with beta solutions/i }).getAttribute("href")).toBe("/collaborations/org-b");
-    // Owner sees Delegate to another organization button
-    expect(screen.getByRole("button", { name: /delegate to another organization/i })).toBeTruthy();
+    // Owner sees the invite-by-email button
+    expect(screen.getByRole("button", { name: /invite a new partner by email/i })).toBeTruthy();
   });
 
   // ==========================================================================

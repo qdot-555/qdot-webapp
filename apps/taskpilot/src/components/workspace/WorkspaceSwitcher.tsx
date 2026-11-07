@@ -647,9 +647,9 @@ export function WorkspaceSwitcher({ className }: WorkspaceSwitcherProps) {
                             <div className="min-w-0 flex-1">
                               <span className="block truncate font-medium">{p.name}</span>
                               <span className="block text-xs text-muted-foreground">
-                                {p.relation === "upstream" ? "Delegates to us" : p.relation === "downstream" ? "We delegate to them" : "Both directions"}
+                                {p.relation === "upstream" ? "Shares with us" : p.relation === "downstream" ? "We share with them" : "Shared both ways"}
                                 {" · "}
-                                {p.taskCount} shared task{p.taskCount === 1 ? "" : "s"}
+                                {p.taskCount} task{p.taskCount === 1 ? "" : "s"}
                               </span>
                             </div>
                             {collaboration.kind === "partner" && collaboration.partner.id === p.id ? (

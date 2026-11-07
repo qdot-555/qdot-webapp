@@ -67,7 +67,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
       .from(tasks)
       .innerJoin(boards, eq(boards.id, tasks.boardId))
       .innerJoin(columns, eq(columns.id, tasks.columnId))
-      .where(and(eq(tasks.orgId, orgId), excludeArchivedClonesCondition()))
+      // Its own tasks; a collaboration task (0077) is reached through its original.
+      .where(and(eq(tasks.orgId, orgId), isNull(tasks.parentTaskId), excludeArchivedClonesCondition()))
       .orderBy(desc(tasks.createdAt))
       .limit(300);
 

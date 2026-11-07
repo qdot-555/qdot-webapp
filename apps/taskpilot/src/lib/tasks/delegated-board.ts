@@ -1,12 +1,14 @@
 import { and, asc, eq, ne } from "drizzle-orm";
-import { boards, columns, memberships, tasks } from "@/db/schema";
+import { boards, columns, memberships, organizations, tasks } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
 import type { ColumnDTO } from "@/components/board/board-types";
 import { loadTaskAssigneesByTaskIds } from "@/lib/tasks/assignees";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import { DELEGATED_BOARD_LABEL, isDelegateContext, loadUpstreamCustomer } from "@/lib/tasks/collaboration-display";
 import { filterAssigneesForRelationship, getTaskRelationshipContext } from "@/lib/tasks/task-access";
-import { taskDelegatedToOrgCondition } from "@/lib/tasks/visibility";
+import { taskDelegatedToOrgOrRecordCondition } from "@/lib/tasks/visibility";
+import { loadCollaborationCardSummaries } from "@/lib/tasks/collaboration-card-summary";
+import type { CollaborationCardSummary } from "@/lib/tasks/collaboration-card-label";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -24,12 +26,18 @@ export type ProjectedTaskCard = {
   assignees: Array<{ userId: string; displayName: string | null; avatarUrl: string | null }>;
   /** The caller's immediate upstream (delegating) organization for this task. */
   upstreamName: string | null;
+  /** The collaborations the caller's organization started from this task (card chip). */
+  collaborationSummary?: CollaborationCardSummary | null;
+  /** The owner's view of a partnership board: the collaboration's state when not active. */
+  stateLabel?: string | null;
 };
 
 export type DelegatedBoardProjection = {
   boardId: string;
   /** Neutral title: the owner's board name stays private. */
   title: string;
+  /** A collaboration board (migration 0077): its partner may add columns. */
+  isCollaborationBoard: boolean;
   columns: ColumnDTO[];
   tasks: ProjectedTaskCard[];
 };
@@ -62,7 +70,12 @@ export async function loadDelegatedBoardProjection(
     .limit(1);
   if (!membership) return null;
 
-  const [board] = await db.select({ id: boards.id, orgId: boards.orgId }).from(boards).where(eq(boards.id, boardId)).limit(1);
+  const [board] = await db
+    .select({ id: boards.id, orgId: boards.orgId, kind: boards.kind, name: boards.name, ownerName: organizations.name })
+    .from(boards)
+    .leftJoin(organizations, eq(organizations.id, boards.orgId))
+    .where(eq(boards.id, boardId))
+    .limit(1);
   // The caller's own board is not a projection (it opens as the real board).
   if (!board || board.orgId === callerOrgId) return null;
 
@@ -78,7 +91,7 @@ export async function loadDelegatedBoardProjection(
       completedAt: tasks.completedAt,
     })
     .from(tasks)
-    .where(and(eq(tasks.boardId, boardId), taskDelegatedToOrgCondition(callerOrgId), excludeArchivedClonesCondition()))
+    .where(and(eq(tasks.boardId, boardId), taskDelegatedToOrgOrRecordCondition(callerOrgId), excludeArchivedClonesCondition()))
     .orderBy(asc(tasks.position))
     .limit(500);
 
@@ -107,6 +120,9 @@ export async function loadDelegatedBoardProjection(
     });
   }
 
+  const summaries = await loadCollaborationCardSummaries(db, { taskIds: cards.map((c) => c.id), viewerOrgId: callerOrgId });
+  for (const card of cards) card.collaborationSummary = summaries.get(card.id) ?? null;
+
   const columnRows = await db
     .select({
       id: columns.id,
@@ -119,9 +135,13 @@ export async function loadDelegatedBoardProjection(
     .where(eq(columns.boardId, boardId))
     .orderBy(asc(columns.position));
 
+  // A partnership's board is named after the organization that shares it; any other board's
+  // name stays the owner's.
+  const isCollaborationBoard = board.kind === "collaboration";
   return {
     boardId,
-    title: DELEGATED_BOARD_LABEL,
+    title: isCollaborationBoard ? `Shared by ${board.ownerName ?? "a collaborator"}` : DELEGATED_BOARD_LABEL,
+    isCollaborationBoard,
     columns: columnRows.map((c) => ({ ...c, quickAddEnabled: false })),
     tasks: cards,
   };

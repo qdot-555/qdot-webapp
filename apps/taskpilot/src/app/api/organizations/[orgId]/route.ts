@@ -33,6 +33,7 @@ import {
 } from "@/db/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import { collaborationOrgDeleteBlock } from "@/lib/tasks/collaboration-delete-guards";
 
 type RouteContext = {
   params: Promise<{ orgId: string }>;
@@ -295,6 +296,10 @@ export async function DELETE(
         { status: 403 }
       );
     }
+
+    // Collaborations are kept as a record for the other organization too.
+    const kept = await collaborationOrgDeleteBlock(db, orgId);
+    if (kept) return NextResponse.json({ ok: false, error: kept }, { status: 409 });
 
     // ========================================================================
     // STEP 2: GATHER PRE-DELETION STATISTICS

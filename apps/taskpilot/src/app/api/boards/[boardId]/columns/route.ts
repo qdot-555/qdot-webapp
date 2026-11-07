@@ -4,6 +4,7 @@ import { getServerUser, getUserContext } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, columns, tasks } from "@/db/schema";
 import { eq, and, asc } from "drizzle-orm";
+import { collaborationBoardWriteRefusal } from "@/lib/boards/board-kind";
 
 type RouteContext = { params: Promise<{ boardId: string }> };
 
@@ -65,6 +66,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
  */
 export async function POST(req: NextRequest, context: RouteContext) {
   const { boardId } = await context.params;
+  const refused = await collaborationBoardWriteRefusal(boardId);
+  if (refused) return refused;
   const result = await validateBoardAccess(boardId);
   if ("error" in result) {
     return NextResponse.json({ ok: false, error: result.error }, { status: result.status });

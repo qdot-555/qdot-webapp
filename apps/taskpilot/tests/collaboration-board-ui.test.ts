@@ -56,7 +56,7 @@ describe("workspace dropdown: collaborator organizations", () => {
     expect(within(section).getByText("Collaborators")).toBeTruthy();
     const row = within(section).getByRole("link", { name: /acme local/i });
     expect(row.getAttribute("href")).toBe("/collaborations/org-a");
-    expect(row.textContent).toMatch(/delegates to us.*2 shared tasks/i);
+    expect(row.textContent).toMatch(/shares with us.*2 tasks/i);
     expect(global.fetch).toHaveBeenCalledWith("/api/collaborations");
   });
 

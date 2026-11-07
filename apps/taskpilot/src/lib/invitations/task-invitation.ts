@@ -1,8 +1,9 @@
 import { and, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import type { DbExecutor } from "@/lib/clone/db-executor";
-import { taskDelegations } from "@/db/schema";
-import { acceptTaskDelegation, createTaskDelegation, type LifecycleDb } from "@/lib/tasks/delegation-service";
+import { taskDelegations, tasks } from "@/db/schema";
+import type { LifecycleDb } from "@/lib/tasks/delegation-service";
+import { acceptCollaboration, createCollaboration } from "@/lib/tasks/collaboration-service";
 
 /**
  * The task a collaborator invitation travels with (migration 0076).
@@ -121,10 +122,10 @@ export async function listPendingTaskInvitations(
 }
 
 /**
- * Delegates the invitation's task to the invitee's organization and accepts it, once the two
- * organizations are partners. The inviter must still be allowed to delegate the task and the
- * invitee must be an owner/admin of their organization; otherwise the task stays undelegated
- * (or pending, for their owner/admin to answer) and nothing else changes.
+ * Starts the invitation's collaboration with the invitee's organization and accepts it, once the
+ * two organizations are partners. The inviter must still be allowed to collaborate from the task
+ * and the invitee must be an owner/admin of their organization; otherwise nothing is shared (or
+ * it stays pending, for their owner/admin to answer) and nothing else changes.
  */
 export async function completeTaskInvitation(
   db: LifecycleDb,
@@ -133,13 +134,14 @@ export async function completeTaskInvitation(
   const task = await loadInvitationTask(db, args.invitationId);
   if (!task) return null;
 
-  // Already delegated to this organization (e.g. accepted twice): nothing to do.
+  // Already collaborating with this organization on the task (e.g. accepted twice): nothing to do.
   const [existing] = await db
     .select({ id: taskDelegations.id, status: taskDelegations.status })
     .from(taskDelegations)
+    .innerJoin(tasks, eq(tasks.id, taskDelegations.taskId))
     .where(
       and(
-        eq(taskDelegations.taskId, task.taskId),
+        eq(tasks.parentTaskId, task.taskId),
         eq(taskDelegations.delegatedByOrgId, args.inviterOrgId),
         eq(taskDelegations.delegatedToOrgId, args.recipientOrgId),
         sql`${taskDelegations.status} in ('pending', 'active')`
@@ -148,23 +150,21 @@ export async function completeTaskInvitation(
     .limit(1);
   if (existing) return { delegationId: existing.id, status: existing.status === "active" ? "active" : "pending" };
 
-  const created = await createTaskDelegation(db, {
-    taskId: task.taskId,
+  const created = await createCollaboration(db, {
+    parentTaskId: task.taskId,
     actorUserId: args.inviterUserId,
+    actingOrgId: args.inviterOrgId,
     targetOrgId: args.recipientOrgId,
-    parentDelegationId: task.parentDelegationId,
-    notes: null,
   });
   if (!created.ok) {
-    console.warn("[task-invitation] task not delegated:", created.code);
+    console.warn("[task-invitation] collaboration not started:", created.code);
     return null;
   }
-  const accepted = await acceptTaskDelegation(db, {
-    taskId: task.taskId,
-    delegationId: created.data.id,
+  const accepted = await acceptCollaboration(db, {
+    delegationId: created.data.delegation.id,
     actorUserId: args.recipientUserId,
   });
-  return { delegationId: created.data.id, status: accepted.ok ? "active" : "pending" };
+  return { delegationId: created.data.delegation.id, status: accepted.ok ? "active" : "pending" };
 }
 
 /**

@@ -11,6 +11,8 @@ import {
   AlertTriangle,
   Mail,
   Clock,
+  Handshake,
+  Hourglass,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +27,8 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { collaborationPartnerHref } from "@/lib/tasks/collaboration-links";
+import { TaskCollaborations } from "./TaskCollaborations";
+import { ReasonDialog } from "./ReasonDialog";
 import type {
   TaskDelegationDTO,
   DelegationRelationshipContext,
@@ -53,15 +57,15 @@ export function TaskDelegationManager({
 
   // Dialog States
   const [delegateDialogOpen, setDelegateDialogOpen] = useState(false);
-  const [selectedTargetOrgId, setSelectedTargetOrgId] = useState<string>("");
   const [inviteEmail, setInviteEmail] = useState<string>("");
-  const [inviteMode, setInviteMode] = useState<"existing" | "email">("existing");
   const [submittingDelegate, setSubmittingDelegate] = useState(false);
 
   // Revoke Dialog State
   const [revokeTarget, setRevokeTarget] = useState<TaskDelegationDTO | null>(null);
   const [submittingRevoke, setSubmittingRevoke] = useState(false);
   const [cancelInvitation, setCancelInvitation] = useState<PendingTaskInvitation | null>(null);
+  // Collaborations end with a reason both organizations see: stop / withdraw / decline.
+  const [endTarget, setEndTarget] = useState<{ delegation: TaskDelegationDTO; kind: "stop" | "decline" } | null>(null);
 
   // Fetch privacy-scoped delegations and relationship context
   const loadDelegations = async (signal?: AbortSignal) => {
@@ -84,10 +88,8 @@ export function TaskDelegationManager({
         canDelegate: Boolean(data.canDelegate),
         canTerminate: Boolean(data.canTerminate),
         candidateOrgs,
+        isCollaborationTask: Boolean(data.isCollaborationTask),
       });
-      if (candidateOrgs.length === 0) {
-        setInviteMode("email");
-      }
     } catch (err: any) {
       // The panel closed before the answer came: not an error.
       if (err?.name === "AbortError" || signal?.aborted) return;
@@ -128,7 +130,7 @@ export function TaskDelegationManager({
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to accept delegation");
-      toast.success("Delegation accepted");
+      toast.success(isCollaborationTask ? "Invitation accepted" : "Delegation accepted");
       await loadDelegations();
       onDelegationChange?.();
     } catch (err: any) {
@@ -148,7 +150,7 @@ export function TaskDelegationManager({
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to decline delegation");
-      toast.success("Delegation declined");
+      toast.success(isCollaborationTask ? "Invitation declined" : "Delegation declined");
       await loadDelegations();
       onDelegationChange?.();
     } catch (err: any) {
@@ -180,6 +182,28 @@ export function TaskDelegationManager({
     }
   };
 
+  // Action: stop / withdraw (either side) or decline (partner) a collaboration, with a reason
+  const handleEndCollaboration = async (reason: string) => {
+    if (!endTarget) return;
+    const { delegation, kind } = endTarget;
+    try {
+      const res = await fetch(`/api/tasks/${taskId}/delegations/${delegation.id}/${kind === "decline" ? "decline" : "revoke"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ reason }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Failed to update the collaboration");
+      toast.success(kind === "decline" ? "Collaboration declined" : "Collaboration stopped");
+      setEndTarget(null);
+      await loadDelegations();
+      onDelegationChange?.();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update the collaboration");
+    }
+  };
+
   // Action: Cancel an email invitation sent from this task
   const handleConfirmCancelInvitation = async () => {
     if (!cancelInvitation || !callerOrgId) return;
@@ -202,76 +226,45 @@ export function TaskDelegationManager({
     }
   };
 
-  // Action: Create new child delegation or invite by email
+  // Action: invite a new partner by email (connected partners are collaborated with instead)
   const handleCreateDelegation = async () => {
-    if (inviteMode === "existing" && meta?.candidateOrgs && meta.candidateOrgs.length > 0) {
-      if (!selectedTargetOrgId) {
-        toast.error("Please select a partner organization");
-        return;
+    const cleanEmail = inviteEmail.trim().toLowerCase();
+    if (!cleanEmail) {
+      toast.error("Please enter a valid email address");
+      return;
+    }
+    if (!callerOrgId) {
+      toast.error("Organization context not resolved");
+      return;
+    }
+    try {
+      setSubmittingDelegate(true);
+      // One request: the server sends the invitation and, when it can, the task with it. The
+      // reply never says which organization the address belongs to.
+      const linkRes = await fetch(`/api/organizations/${callerOrgId}/delegation-links`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ email: cleanEmail, taskId }),
+      });
+      const linkData = await linkRes.json();
+      if (!linkRes.ok || !linkData.ok) {
+        throw new Error(linkData.error || "Failed to send collaboration invite");
       }
-      try {
-        setSubmittingDelegate(true);
-        const res = await fetch(`/api/tasks/${taskId}/delegations`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({
-            targetOrgId: selectedTargetOrgId,
-            parentDelegationId: incomingDelegation?.id ?? null,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delegate task");
-        toast.success("Delegation sent. It becomes active when the partner organization accepts it.");
-        setDelegateDialogOpen(false);
-        setSelectedTargetOrgId("");
-        await loadDelegations();
-        onDelegationChange?.();
-      } catch (err: any) {
-        toast.error(err.message || "Failed to delegate task");
-      } finally {
-        setSubmittingDelegate(false);
-      }
-    } else {
-      const cleanEmail = inviteEmail.trim().toLowerCase();
-      if (!cleanEmail) {
-        toast.error("Please enter a valid email address");
-        return;
-      }
-      if (!callerOrgId) {
-        toast.error("Organization context not resolved");
-        return;
-      }
-      try {
-        setSubmittingDelegate(true);
-        // One request: the server sends the invitation and, when it can, the task with it. The
-        // reply never says which organization the address belongs to.
-        const linkRes = await fetch(`/api/organizations/${callerOrgId}/delegation-links`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ email: cleanEmail, taskId }),
-        });
-        const linkData = await linkRes.json();
-        if (!linkRes.ok || !linkData.ok) {
-          throw new Error(linkData.error || "Failed to send collaboration invite");
-        }
-        toast.success(
-          linkData.taskShared
-            ? `Invitation sent to ${cleanEmail}. The task is shared when they accept.`
-            : `Invitation sent to ${cleanEmail}. Once you are connected, you can delegate this task to them.`
-        );
+      toast.success(
+        linkData.taskShared
+          ? `Invitation sent to ${cleanEmail}. The task is shared when they accept.`
+          : `Invitation sent to ${cleanEmail}. Once you are connected, you can delegate this task to them.`
+      );
 
-        setDelegateDialogOpen(false);
-        setInviteEmail("");
-        setSelectedTargetOrgId("");
-        await loadDelegations();
-        onDelegationChange?.();
-      } catch (err: any) {
-        toast.error(err.message || "Failed to invite collaborator");
-      } finally {
-        setSubmittingDelegate(false);
-      }
+      setDelegateDialogOpen(false);
+      setInviteEmail("");
+      await loadDelegations();
+      onDelegationChange?.();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to invite collaborator");
+    } finally {
+      setSubmittingDelegate(false);
     }
   };
 
@@ -284,7 +277,12 @@ export function TaskDelegationManager({
     );
   }
 
-  const hasCandidateOrgs = Boolean(meta?.candidateOrgs && meta.candidateOrgs.length > 0);
+  const isCollaborationTask = Boolean(meta?.isCollaborationTask);
+
+  // The delegating side of a collaboration task already has it as a 🤝 chip on its original
+  // (with stop, hand over and the rest there): nothing to repeat here. The partner keeps its
+  // "Delegated by" box and, through TaskCollaborations, its own collaborations further down.
+  if (isCollaborationTask && !incomingDelegation) return null;
 
   return (
     <div className={cn("space-y-3 pt-2", className)}>
@@ -299,7 +297,7 @@ export function TaskDelegationManager({
       {incomingDelegation && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-muted/30 rounded-lg p-2.5 border border-border/60">
           <div>
-            Delegated by:{" "}
+            {isCollaborationTask ? "Shared by " : "Delegated by: "}
             {incomingDelegation.status === "active" ? (
               <Link
                 href={collaborationPartnerHref(incomingDelegation.delegatedByOrgId)}
@@ -314,6 +312,16 @@ export function TaskDelegationManager({
               </span>
             )}
           </div>
+          {isCollaborationTask && incomingDelegation.status === "active" && !readOnly && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 text-xs text-destructive hover:bg-destructive/10 px-2"
+              onClick={() => setEndTarget({ delegation: incomingDelegation, kind: "stop" })}
+            >
+              Stop collaboration
+            </Button>
+          )}
           {incomingDelegation.status === "pending" && !readOnly && (
             <div className="flex items-center gap-1.5">
               <Button
@@ -328,7 +336,11 @@ export function TaskDelegationManager({
                 size="sm"
                 variant="outline"
                 className="h-6 text-xs text-destructive hover:bg-destructive/10 gap-1 px-2"
-                onClick={() => handleDecline(incomingDelegation.id)}
+                onClick={() =>
+                  isCollaborationTask
+                    ? setEndTarget({ delegation: incomingDelegation, kind: "decline" })
+                    : handleDecline(incomingDelegation.id)
+                }
               >
                 <X className="h-3 w-3" />
                 Decline
@@ -338,7 +350,24 @@ export function TaskDelegationManager({
         </div>
       )}
 
-      {/* Collaborators List & Action */}
+      {isCollaborationTask && incomingDelegation?.waitingNote && (
+        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] p-2.5 text-xs">
+          <Hourglass className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
+          <span>
+            <span className="font-semibold">Waiting on:</span> {incomingDelegation.waitingNote}
+          </span>
+        </div>
+      )}
+
+      <TaskCollaborations taskId={taskId} readOnly={readOnly} onChange={onDelegationChange} />
+
+      {/* Collaborators List & Action (left out when it would be an empty heading, e.g. a partner's
+          collaboration task: its own collaborations are listed above) */}
+      {(activeOutgoing.length > 0 ||
+        pendingOutgoing.length > 0 ||
+        pendingInvitations.length > 0 ||
+        (!readOnly && meta?.canDelegate) ||
+        !incomingDelegation) && (
       <div className="space-y-1.5">
         <span className="text-xs font-medium text-muted-foreground">Collaborators</span>
         <div className="flex flex-wrap items-center gap-2">
@@ -348,7 +377,11 @@ export function TaskDelegationManager({
               variant="secondary"
               className="h-8 gap-1.5 pl-2.5 pr-1.5 text-xs font-medium bg-muted/60 hover:bg-muted border border-border/70"
             >
-              <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+              {isCollaborationTask ? (
+                <Handshake className="h-3.5 w-3.5 text-muted-foreground" />
+              ) : (
+                <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
+              )}
               <Link
                 href={collaborationPartnerHref(d.delegatedToOrgId)}
                 className="underline-offset-2 hover:underline"
@@ -359,7 +392,7 @@ export function TaskDelegationManager({
               {!readOnly && (
                 <button
                   type="button"
-                  onClick={() => setRevokeTarget(d)}
+                  onClick={() => (isCollaborationTask ? setEndTarget({ delegation: d, kind: "stop" }) : setRevokeTarget(d))}
                   className="ml-1 rounded-sm p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
                   aria-label={`Remove ${d.delegatedToOrgName}`}
                 >
@@ -385,7 +418,7 @@ export function TaskDelegationManager({
               {!readOnly && (
                 <button
                   type="button"
-                  onClick={() => setRevokeTarget(d)}
+                  onClick={() => (isCollaborationTask ? setEndTarget({ delegation: d, kind: "stop" }) : setRevokeTarget(d))}
                   className="ml-1 rounded-sm p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
                   aria-label={`Cancel invitation to ${d.delegatedToOrgName || "invited organization"}`}
                 >
@@ -427,13 +460,10 @@ export function TaskDelegationManager({
               variant="outline"
               size="sm"
               className="h-8 text-xs gap-1 border-dashed"
-              onClick={() => {
-                setInviteMode(hasCandidateOrgs ? "existing" : "email");
-                setDelegateDialogOpen(true);
-              }}
+              onClick={() => setDelegateDialogOpen(true)}
             >
               <Plus className="h-3.5 w-3.5" />
-              Delegate to another organization
+              Invite a new partner by email
             </Button>
           )}
 
@@ -446,81 +476,37 @@ export function TaskDelegationManager({
           )}
         </div>
       </div>
+      )}
 
       {/* DIALOG 1: Add Collaborator Dialog */}
       <Dialog open={delegateDialogOpen} onOpenChange={setDelegateDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Add Collaborator</DialogTitle>
+            <DialogTitle>Invite a new partner</DialogTitle>
             <DialogDescription>
-              {hasCandidateOrgs
-                ? "Select a connected partner organization or invite a new collaborator by email."
-                : "Invite a collaborator organization to work on this task by entering their email address."}
+              Invite an organization that is not your partner yet. For a partner you are already connected
+              with, use Collaborate.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
-            {hasCandidateOrgs && (
-              <div className="flex items-center gap-2 border-b border-border/60 pb-3">
-                <Button
-                  type="button"
-                  variant={inviteMode === "existing" ? "default" : "outline"}
-                  size="sm"
-                  className="h-7 text-xs"
-                  onClick={() => setInviteMode("existing")}
-                >
-                  Connected Partners
-                </Button>
-                <Button
-                  type="button"
-                  variant={inviteMode === "email" ? "default" : "outline"}
-                  size="sm"
-                  className="h-7 text-xs"
-                  onClick={() => setInviteMode("email")}
-                >
-                  Invite by Email
-                </Button>
-              </div>
-            )}
-
-            {inviteMode === "existing" && hasCandidateOrgs ? (
-              <div className="space-y-1.5">
-                <label htmlFor="partner-org-select" className="text-xs font-medium">
-                  Collaborator Organization
-                </label>
-                <select
-                  id="partner-org-select"
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring"
-                  value={selectedTargetOrgId}
-                  onChange={(e) => setSelectedTargetOrgId(e.target.value)}
-                >
-                  <option value="">Select an organization...</option>
-                  {meta?.candidateOrgs?.map((org) => (
-                    <option key={org.id} value={org.id}>
-                      {org.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <label htmlFor="partner-email-input" className="text-xs font-medium">
-                  Collaborator Email Address
-                </label>
-                <input
-                  id="partner-email-input"
-                  type="email"
-                  placeholder="partner@company.com"
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring"
-                  value={inviteEmail}
-                  onChange={(e) => setInviteEmail(e.target.value)}
-                  autoFocus
-                />
-                <p className="text-[11px] text-muted-foreground pt-1">
-                  They will receive one invitation for the partnership and this task. The task is shared with them when they accept.
-                </p>
-              </div>
-            )}
+            <div className="space-y-1.5">
+              <label htmlFor="partner-email-input" className="text-xs font-medium">
+                Collaborator Email Address
+              </label>
+              <input
+                id="partner-email-input"
+                type="email"
+                placeholder="partner@company.com"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                autoFocus
+              />
+              <p className="text-[11px] text-muted-foreground pt-1">
+                They will receive one invitation for the partnership and this task. The task is shared with them when they accept.
+              </p>
+            </div>
           </div>
 
           <DialogFooter>
@@ -537,14 +523,10 @@ export function TaskDelegationManager({
               onClick={handleCreateDelegation}
               disabled={
                 submittingDelegate ||
-                (inviteMode === "existing" && hasCandidateOrgs ? !selectedTargetOrgId : !inviteEmail.trim())
+                !inviteEmail.trim()
               }
             >
-              {submittingDelegate
-                ? "Processing..."
-                : inviteMode === "existing" && hasCandidateOrgs
-                  ? "Delegate"
-                  : "Send Invite & Delegate"}
+              {submittingDelegate ? "Processing..." : "Send Invite & Delegate"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -598,6 +580,20 @@ export function TaskDelegationManager({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* DIALOG: end a collaboration (stop / withdraw / decline), with a reason */}
+      <ReasonDialog
+        open={Boolean(endTarget)}
+        onOpenChange={(open) => !open && setEndTarget(null)}
+        title={endTarget?.kind === "decline" ? "Decline collaboration" : endTarget?.delegation.status === "active" ? "Stop collaboration" : "Withdraw collaboration"}
+        description={
+          endTarget?.kind === "decline"
+            ? "Say why you are declining. The organization that invited you will see it."
+            : "Say why you are ending this collaboration. The other organization will see it."
+        }
+        confirmLabel={endTarget?.kind === "decline" ? "Decline" : endTarget?.delegation.status === "active" ? "Stop collaboration" : "Withdraw"}
+        onConfirm={handleEndCollaboration}
+      />
 
       {/* DIALOG 3: Cancel an email invitation sent from this task */}
       <Dialog open={Boolean(cancelInvitation)} onOpenChange={(open) => !open && setCancelInvitation(null)}>

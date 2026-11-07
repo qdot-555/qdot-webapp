@@ -9,6 +9,7 @@ import { isTransitionAllowed } from "@/lib/workflow";
 import { formatDbError, moveTaskToColumn, TaskAccessChangedError } from "@/lib/tasks/move";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { editableTaskFields, getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { recordCollaborationColumnChange } from "@/lib/tasks/collaboration-history";
 import { logAuditEvent } from "@/lib/audit/log";
 
 const Body = z.object({
@@ -72,6 +73,7 @@ export async function POST(req: NextRequest) {
     }
 
     await moveTaskToColumn({ boardId, taskId, toColumnId, newIndex, authorize });
+    await recordCollaborationColumnChange(db, { taskId, actorUserId: user.id, fromColumnId, toColumnId });
 
     logAuditEvent({
       orgId: access.task.orgId ?? null,

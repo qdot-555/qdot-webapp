@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
+import { db } from "@/data/store";
+import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { uploadTaskAttachmentStaging } from "@/lib/storage/upload";
 import { StorageWriteError } from "@/lib/storage/types";
@@ -22,8 +24,13 @@ export async function POST(req: NextRequest, context: RouteContext) {
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
     }
+    // Owner-org writers by workspace role; the partner on a collaboration task (0077) too, since
+    // it may post in that conversation (files are how the two organizations exchange documents).
     if (!canWriteInWorkspace(access.workspace?.role ?? "viewer")) {
-      return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+      const rel = await getTaskRelationshipContext(db, taskId, user.id);
+      if (!(rel?.isCollaborationTask && rel.canComment)) {
+        return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+      }
     }
 
     const formData = await req.formData();

@@ -10,6 +10,7 @@ import {
   Copy,
   FolderInput,
   FolderOpen,
+  Info,
   Link2,
   Maximize2,
   Minimize2,
@@ -110,6 +111,7 @@ import { MultiAssigneePicker } from "@/components/board/MultiAssigneePicker";
 import { TaskCustomersSection } from "@/components/customers/TaskCustomersSection";
 import { TaskCollaboratorsSection } from "@/components/collaborators/TaskCollaboratorsSection";
 import { TaskDelegationManager } from "@/components/collaborators/TaskDelegationManager";
+import { CollaborationUpdateNotice } from "@/components/collaborators/CollaborationUpdateNotice";
 import { InviteCollaboratorDialog } from "@/components/collaborators/InviteCollaboratorDialog";
 import {
   canManageCollaborators,
@@ -129,6 +131,58 @@ import { isDoneColumnKind } from "@/lib/tasks/completion";
 type ColumnLite = { id: string; name: string; columnKind?: string };
 
 const EMPTY_WORKFLOW_TRANSITIONS: TransitionEdge[] = [];
+
+/**
+ * The edit form's values for a task. `excludeCollaboratorIds`: for a collaborator, its own and
+ * the delegator's ids are not listed as collaborators (null: list everyone).
+ */
+function editFormValues(
+  task: TaskDTO,
+  excludeCollaboratorIds: Array<string | undefined> | null
+): { values: TaskFormValues; regularAssigneeIds: string[] } {
+  const rawCollaboratorIds = (task.collaborators ?? []).map((c) => c.userId);
+  const collaboratorIds = excludeCollaboratorIds
+    ? rawCollaboratorIds.filter((id) => !excludeCollaboratorIds.includes(id))
+    : rawCollaboratorIds;
+  const collaboratorIdSet = new Set(collaboratorIds);
+
+  // assigneeUserIds = only regular (non-collaborator) member and upstream assignee IDs
+  const regularAssigneeIds = (task.assignees ?? [])
+    .map((a) => a.userId)
+    .filter((id) => !collaboratorIdSet.has(id));
+
+  return {
+    regularAssigneeIds,
+    values: {
+      title: task.title,
+      description: task.description ?? "",
+      columnId: task.columnId,
+      priority: task.priority ?? "medium",
+      assigneeUserIds: regularAssigneeIds,
+      customerIds: (task.customers ?? [])
+        .map((c) => c.id)
+        .filter((id) =>
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+        ),
+      collaboratorUserIds: collaboratorIds,
+      dueDate: task.dueDate ? task.dueDate.slice(0, 10) : "",
+      originalEstimate: minutesToDurationInput(task.originalEstimateMinutes),
+      remainingEstimate: minutesToDurationInput(task.remainingEstimateMinutes),
+      repeatEnabled: false,
+      recurrenceType: "daily",
+      recurrenceConfig: { interval: 1 },
+    },
+  };
+}
+
+/** Title and description outside a Sheet (presentation "panel"): plain elements, no dialog context. */
+function PanelTitle({ className, ...rest }: React.ComponentProps<"h2">) {
+  return <h2 className={cn("text-foreground font-semibold", className)} {...rest} />;
+}
+
+function PanelDescription({ className, ...rest }: React.ComponentProps<"p">) {
+  return <p className={cn("text-muted-foreground text-sm", className)} {...rest} />;
+}
 
 function emptyCreateValues(
   columnId: string,
@@ -476,6 +530,9 @@ async function uploadDescriptionFiles(
   return out;
 }
 
+/** Why a collaboration ended, shown on the partner's read-only record. */
+export type CollaborationRecordNotice = { endedByOrgName: string | null; endedAt: string | null; reason: string | null };
+
 export type TaskFormSheetProps =
   | {
       mode: "create";
@@ -559,6 +616,15 @@ export type TaskFormSheetProps =
       onTaskTabChange?: (tab: TaskSheetTab) => void;
       /** When true, the edit sheet fills the viewport. */
       fullWindow?: boolean;
+      /**
+       * "sheet" (default): the slide-over panel. "panel": the same task rendered in place, e.g. a
+       * column of the collaboration split view, with no overlay, focus trap or full-window toggle.
+       */
+      presentation?: "sheet" | "panel";
+      /** A collaboration task (migration 0077): its delegating side has no customers to show. */
+      isCollaborationTask?: boolean;
+      /** A stopped collaboration, kept read-only as the partner's record: why and by whom. */
+      collaborationRecord?: CollaborationRecordNotice | null;
       onFullWindowChange?: (full: boolean) => void;
       /** When true (e.g. deep link from conversation notification), scroll/focus conversation in Overview. */
       focusCommentsOnOpen?: boolean;
@@ -581,7 +647,17 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const router = useRouter();
   const form = useForm<TaskFormValues>({
     resolver: zodResolver(TaskFormSchema),
-    defaultValues: emptyCreateValues(""),
+    // A panel's fields are on screen from the first render (a sheet's mount when it opens), so a
+    // panel starts from the task itself instead of waiting for the reset below.
+    defaultValues:
+      props.mode === "edit" && props.presentation === "panel"
+        ? editFormValues(
+            props.task,
+            (props.currentUserRole && isCollaboratorRole(props.currentUserRole)) || props.delegatorInfo
+              ? [props.currentUserId, props.delegatorInfo?.userId]
+              : null
+          ).values
+        : emptyCreateValues(""),
   });
   const [browseCustomerPickerOpen, setBrowseCustomerPickerOpen] = useState(false);
   const [browseFilesBusy, setBrowseFilesBusy] = useState(false);
@@ -622,6 +698,9 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const editTask = isEdit ? props.task : null;
   const readOnly = isEdit && props.readOnly;
   const fullWindow = isEdit && Boolean(props.fullWindow);
+  const panel = isEdit && props.presentation === "panel";
+  const Title = panel ? PanelTitle : SheetTitle;
+  const Description = panel ? PanelDescription : SheetDescription;
   // Legacy collaborator projection only. `editTask.isDelegated` is the board's "has delegations"
   // label and says nothing about the caller, so it must not make the owner's form read-only.
   const isDelegatedTask = Boolean(props.delegatorInfo);
@@ -644,6 +723,17 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   };
   const canManageTask = !readOnly && (editableSet ? editableSet.has("title") : !isCollaborator);
   const collaboratorView = props.mode === "edit" && Boolean(props.collaboratorView);
+  // A collaborator does not see the owner's time; on a collaboration task each side logs (and
+  // sees) its own hours, so the partner has Time there.
+  const isCollaborationTaskEdit = props.mode === "edit" && Boolean(props.isCollaborationTask);
+  // Shared fields changed and not yet passed on (or just received): highlighted on the task.
+  const [updatedFields, setUpdatedFields] = useState<string[]>([]);
+  const highlight = (...fields: string[]) =>
+    fields.some((f) => updatedFields.includes(f))
+      ? "rounded-md bg-amber-500/[0.06] ring-2 ring-amber-400/70 ring-offset-2 ring-offset-background"
+      : undefined;
+  const showTime = !collaboratorView || isCollaborationTaskEdit;
+  const canLogTime = isCollaborationTaskEdit ? !readOnly : canManageTask;
   const canSaveFields =
     !readOnly &&
     (editableSet
@@ -716,38 +806,11 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
 
   useEffect(() => {
     if (!props.open || !isEdit || !editTask) return;
-    const rawCollaboratorIds = (editTask.collaborators ?? []).map((c) => c.userId);
-    const collaboratorIds = isCollaborator
-      ? rawCollaboratorIds.filter(
-          (id) => id !== props.currentUserId && id !== props.delegatorInfo?.userId
-        )
-      : rawCollaboratorIds;
-    const collaboratorIdSet = new Set(collaboratorIds);
-
-    // assigneeUserIds = only regular (non-collaborator) member and upstream assignee IDs
-    const regularAssigneeIds = (editTask.assignees ?? [])
-      .map((a) => a.userId)
-      .filter((id) => !collaboratorIdSet.has(id));
-
-    form.reset({
-      title: editTask.title,
-      description: editTask.description ?? "",
-      columnId: editTask.columnId,
-      priority: editTask.priority ?? "medium",
-      assigneeUserIds: regularAssigneeIds,
-      customerIds: (editTask.customers ?? [])
-        .map((c) => c.id)
-        .filter((id) =>
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
-        ),
-      collaboratorUserIds: collaboratorIds,
-      dueDate: editTask.dueDate ? editTask.dueDate.slice(0, 10) : "",
-      originalEstimate: minutesToDurationInput(editTask.originalEstimateMinutes),
-      remainingEstimate: minutesToDurationInput(editTask.remainingEstimateMinutes),
-      repeatEnabled: false,
-      recurrenceType: "daily",
-      recurrenceConfig: { interval: 1 },
-    });
+    const { values, regularAssigneeIds } = editFormValues(
+      editTask,
+      isCollaborator ? [props.currentUserId, props.delegatorInfo?.userId] : null
+    );
+    form.reset(values);
     initialEditAssigneeRef.current = regularAssigneeIds;
     setDelegateConfirmOpen(false);
     setDelegationAddedNames([]);
@@ -981,7 +1044,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   };
 
   const descriptionSection = (
-    <section className="space-y-3">
+    <section className={cn("space-y-3", highlight("description", "files"))} data-updated={highlight("description", "files") ? "true" : undefined}>
       <TaskSheetSectionLabel>Description</TaskSheetSectionLabel>
       {fieldReadOnly("description") ? (
         (editTask?.description ?? "").trim() ? (
@@ -1216,6 +1279,8 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const showMoveToBoard =
     isEdit &&
     canManageTask &&
+    // A collaboration task stays on its collaboration board (the server refuses the move too).
+    !props.isCollaborationTask &&
     Boolean(props.onMoveToBoard) &&
     (Boolean(editTask?.completedAt) ||
       isDoneColumnKind(props.columns.find((c) => c.id === statusColumnId)?.columnKind));
@@ -1367,15 +1432,21 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   }, [editTask?.assignees, props.boardOrgName]);
 
   const overviewRail = (
-    <div className="space-y-5">
-      <section>
+    <div
+      className={
+        panel
+          ? "space-y-5 @lg:grid @lg:grid-cols-2 @lg:items-start @lg:gap-x-6 @lg:gap-y-3 @lg:space-y-0"
+          : "space-y-5"
+      }
+    >
+      <section className={panel ? "@lg:col-span-2" : undefined}>
         <RailSectionHeading>Status</RailSectionHeading>
         {statusPicker}
       </section>
 
       <section>
         <RailSectionHeading>Properties</RailSectionHeading>
-        <PropertyRow label="Priority">
+        <PropertyRow label="Priority" className={highlight("priority")}>
           {fieldReadOnly("priority") ? (
             <PriorityChip priority={editTask?.priority} />
           ) : (
@@ -1434,7 +1505,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           )}
         </PropertyRow>
 
-        <PropertyRow label="Due date">
+        <PropertyRow label="Due date" className={highlight("dueDate")}>
           {fieldReadOnly("dueDate") ? (
             <p className="pt-1.5 text-sm font-medium">
               {editTask?.dueDate ? new Date(editTask.dueDate).toLocaleDateString() : "—"}
@@ -1766,7 +1837,38 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   const overviewMainColumn = (
     <>
       {createTitleBlock}
-      {customerSection}
+      {isEdit && editTask ? (
+        <CollaborationUpdateNotice
+          taskId={editTask.id}
+          refreshKey={`${editTask.updatedAt ?? ""}:${descriptionAttachmentsRefreshKey}`}
+          onFields={setUpdatedFields}
+          onChanged={() => props.onAfterMutate?.()}
+        />
+      ) : null}
+      {isEdit && props.collaborationRecord ? (
+        <div
+          className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2.5 text-sm"
+          role="note"
+          data-testid="collaboration-record-notice"
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          <div className="min-w-0">
+            <p className="font-medium text-foreground">
+              Stopped{props.collaborationRecord.endedByOrgName ? ` by ${props.collaborationRecord.endedByOrgName}` : ""}
+              {props.collaborationRecord.endedAt ? ` on ${props.collaborationRecord.endedAt.slice(0, 10)}` : ""}
+            </p>
+            {props.collaborationRecord.reason ? (
+              <p className="text-muted-foreground">Reason: {props.collaborationRecord.reason}</p>
+            ) : null}
+            <p className="text-xs text-muted-foreground">
+              This collaboration is kept as a read-only record: its brief, conversation, files and your time.
+            </p>
+          </div>
+        </div>
+      ) : null}
+      {/* A collaboration task's customer is the delegating organization itself: its own side has
+          nothing to show here (the partner still sees that organization as its customer card). */}
+      {isEdit && props.isCollaborationTask && !props.upstreamCustomer ? null : customerSection}
       {collaboratorSection}
       {isEdit && editTask ? (
         <TaskDelegationManager
@@ -1810,7 +1912,19 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     </>
   );
 
-  const overviewLayout = (
+  // Content beside the properties rail on a wide screen. In a panel (a split-view column) the
+  // choice follows the column's own width instead of the screen's: a narrow column gets one
+  // scrolling stack, properties first (compact), then the content.
+  const overviewLayout = panel ? (
+    <div className="flex min-h-0 flex-1 flex-col @4xl:flex-row">
+      <div className="min-h-0 flex-1 space-y-5 px-5 py-4 @4xl:min-w-0 @4xl:overflow-y-auto @4xl:overscroll-contain">
+        {overviewMainColumn}
+      </div>
+      <aside className="@container order-first min-w-0 shrink-0 overflow-x-hidden border-b bg-muted/20 px-4 py-4 @4xl:order-none @4xl:w-[340px] @4xl:overflow-y-auto @4xl:border-b-0 @4xl:border-l @4xl:px-5">
+        {overviewRail}
+      </aside>
+    </div>
+  ) : (
     <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4 lg:min-w-0">
         {overviewMainColumn}
@@ -1824,13 +1938,16 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       </aside>
     </div>
   );
+  const overviewTabClass = panel
+    ? "mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain data-[state=inactive]:hidden @4xl:flex @4xl:flex-col @4xl:overflow-hidden"
+    : "mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden lg:flex lg:flex-col lg:overflow-hidden";
 
   const timeTabLayout =
-    isEdit && editTask && !collaboratorView ? (
+    isEdit && editTask && showTime ? (
       <div className="px-4 py-4">
         <TaskWorklogPanel
           task={editTask}
-          readOnly={!canManageTask}
+          readOnly={!canLogTime}
           onSummaryChange={(summary) => props.onTaskTimeSummaryChange?.(editTask.id, summary)}
         />
       </div>
@@ -1844,11 +1961,11 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         <TabsTrigger value="overview" className={taskSheetTabTriggerClass}>
           Overview
         </TabsTrigger>
-        {collaboratorView ? null : (
+        {showTime ? (
           <TabsTrigger value="time" className={taskSheetTabTriggerClass}>
             Time
           </TabsTrigger>
-        )}
+        ) : null}
         <TabsTrigger value="activity" className={taskSheetTabTriggerClass}>
           Activity
         </TabsTrigger>
@@ -1865,36 +1982,22 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
     </div>
   );
 
-  return (
+  // The task itself: the same in the slide-over sheet and in a split-view column.
+  const sheetBody = (
     <>
-      <Sheet open={props.open} onOpenChange={handleSheetOpenChange}>
-        <SheetContent
-          side="right"
-          className={cn(
-            "flex h-full w-full flex-col gap-0 border-l p-0",
-            "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:duration-0 motion-reduce:transition-none",
-            "[transition-property:max-width,width]",
-            isCreate
-              ? "lg:max-w-3xl"
-              : fullWindow
-                ? "max-w-[100vw] sm:max-w-[100vw] lg:max-w-[100vw]"
-                : "lg:max-w-4xl",
-            "[&>button]:top-3.5"
-          )}
-        >
           <SheetHeader className="shrink-0 space-y-2 border-b bg-muted/15 px-5 py-3 text-left">
             <div className="flex flex-wrap items-start justify-between gap-3 pr-8">
-              <div className="min-w-0 flex-1 space-y-1.5">
+              <div className={cn("min-w-0 flex-1 space-y-1.5", highlight("title"))}>
                 {isCreate || fieldReadOnly("title") ? (
-                  <SheetTitle className="text-left text-xl font-semibold leading-snug tracking-tight">
+                  <Title className="text-left text-xl font-semibold leading-snug tracking-tight">
                     {headerTitle}
-                  </SheetTitle>
+                  </Title>
                 ) : (
                   <>
-                    <SheetTitle className="sr-only">Edit task</SheetTitle>
-                    <SheetDescription className="sr-only">
+                    <Title className="sr-only">Edit task</Title>
+                    <Description className="sr-only">
                       Update title, status, assignee, due date, and other task details.
-                    </SheetDescription>
+                    </Description>
                     <EditableTaskTitle
                       id={titleId}
                       {...titleField}
@@ -1953,7 +2056,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                     <Link2 className="h-3.5 w-3.5" />
                     Copy link
                   </Button>
-                  <Button
+                  {!panel && <Button
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -1972,7 +2075,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                         Full window
                       </>
                     )}
-                  </Button>
+                  </Button>}
                 </div>
               ) : null}
             </div>
@@ -1988,7 +2091,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                 {tabBar}
                 <TabsContent
                   value="overview"
-                  className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden lg:flex lg:flex-col lg:overflow-hidden"
+                  className={overviewTabClass}
                 >
                   {overviewLayout}
                 </TabsContent>
@@ -2203,7 +2306,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
                   {tabBar}
                   <TabsContent
                     value="overview"
-                    className="mt-0 min-h-0 flex-1 overflow-y-auto data-[state=inactive]:hidden lg:flex lg:flex-col lg:overflow-hidden"
+                    className={overviewTabClass}
                   >
                     {overviewLayout}
                   </TabsContent>
@@ -2360,8 +2463,35 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               </SheetFooter>
             </form>
           )}
-        </SheetContent>
-      </Sheet>
+    </>
+  );
+
+  return (
+    <>
+      {panel ? (
+        <section className="@container flex min-h-0 w-full flex-1 flex-col gap-0 overflow-hidden bg-background" aria-label={editTask?.title ?? "Task"}>
+          {sheetBody}
+        </section>
+      ) : (
+        <Sheet open={props.open} onOpenChange={handleSheetOpenChange}>
+          <SheetContent
+            side="right"
+            className={cn(
+              "flex h-full w-full flex-col gap-0 border-l p-0",
+              "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:duration-0 motion-reduce:transition-none",
+              "[transition-property:max-width,width]",
+              isCreate
+                ? "lg:max-w-3xl"
+                : fullWindow
+                  ? "max-w-[100vw] sm:max-w-[100vw] lg:max-w-[100vw]"
+                  : "lg:max-w-4xl",
+              "[&>button]:top-3.5"
+            )}
+          >
+            {sheetBody}
+          </SheetContent>
+        </Sheet>
+      )}
 
       {isEdit && editTask && !readOnly && (
         <DelegateTaskConfirmDialog

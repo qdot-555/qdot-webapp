@@ -38,6 +38,7 @@ import {
 import { attributionForSeat, canPostWithAudience } from "@/lib/conversation/audience-policy";
 import { anonymizeMentionsForPreview } from "@/lib/conversation/neighbors";
 import { recordMessageAttribution } from "@/lib/conversation/attribution";
+import { isReadOnlyCollaborationRecord } from "@/lib/tasks/collaboration-record-guard";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -118,6 +119,9 @@ export async function POST(req: NextRequest, context: RouteContext) {
     }
     if (!assertCanConverse(access.workspace)) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
+    if (await isReadOnlyCollaborationRecord(db, taskId, user.id)) {
+      return NextResponse.json({ ok: false, error: "This collaboration has been stopped: it is a read-only record" }, { status: 409 });
     }
 
     const audience = access.task.orgId ? await resolveConversationAudience(db, taskId, user.id) : undefined;

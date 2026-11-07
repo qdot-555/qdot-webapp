@@ -137,8 +137,20 @@ export const taskDelegations = pgTable(
       .references(() => profiles.userId, { onDelete: "cascade" }),
     status: text("status")
       .notNull()
-      .default("active"), // 'pending' | 'active' | 'declined' | 'revoked'
+      .default("active"), // 'on_hold' | 'pending' | 'active' | 'declined' | 'revoked' (stopped / withdrawn)
     notes: text("notes"),
+    /** Shown to the partner while the collaboration is on hold. */
+    waitingNote: text("waiting_note"),
+    /** Why a collaboration was stopped, withdrawn or declined; required for collaborations. */
+    endedReason: text("ended_reason"),
+    endedByOrgId: uuid("ended_by_org_id"),
+    endedByUserId: uuid("ended_by_user_id"),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    /** A collaboration started to continue a stopped one. */
+    continuesFromId: uuid("continues_from_id"),
+    /** Org names at creation, so the record stays readable after an organization is gone. */
+    fromOrgName: text("from_org_name"),
+    toOrgName: text("to_org_name"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
@@ -152,7 +164,61 @@ export const taskDelegations = pgTable(
     index("idx_task_delegations_created_at").on(t.createdAt),
     uniqueIndex("uq_active_task_delegation_org")
       .on(t.taskId, t.delegatedToOrgId)
-      .where(sql`${t.status} IN ('pending', 'active')`),
+      .where(sql`${t.status} IN ('on_hold', 'pending', 'active')`),
   ]
 );
 
+/**
+ * Append-only history of every delegation / collaboration, written by a trigger on
+ * task_delegations (migration 0077) so no code path can skip it. No foreign key to
+ * task_delegations: the record outlives the edge.
+ */
+export const taskDelegationEvents = pgTable(
+  "task_delegation_events",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    delegationId: uuid("delegation_id").notNull(),
+    taskId: uuid("task_id").notNull(),
+    /** 'created' | 'status_changed' | 'waiting_note_changed' | 'handed_over' | 'continued' */
+    event: text("event").notNull(),
+    fromStatus: text("from_status"),
+    toStatus: text("to_status"),
+    actorUserId: uuid("actor_user_id"),
+    actorOrgId: uuid("actor_org_id"),
+    reason: text("reason"),
+    details: jsonb("details"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_task_delegation_events_delegation").on(t.delegationId, t.createdAt),
+    index("idx_task_delegation_events_task").on(t.taskId),
+  ]
+);
+
+
+/**
+ * An update to a task's shared fields waiting for its organization to pass it on (migration
+ * 0079): highlighted on the task until that organization shares it with chosen direct
+ * collaborators or dismisses it. One open row per task and organization.
+ */
+export const collaborationUpdates = pgTable(
+  "collaboration_updates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    orgId: uuid("org_id").notNull(),
+    /** The direct neighbour the update came from; null for the organization's own edit. */
+    fromOrgId: uuid("from_org_id"),
+    fromOrgName: text("from_org_name"),
+    /** 'title' | 'description' | 'dueDate' | 'priority' | 'files' */
+    fields: text("fields").array().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolution: text("resolution"),
+    resolvedByUserId: uuid("resolved_by_user_id"),
+  },
+  (t) => [uniqueIndex("uq_collaboration_updates_open").on(t.taskId, t.orgId).where(sql`${t.resolvedAt} IS NULL`)]
+);

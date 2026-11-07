@@ -46,8 +46,8 @@ describe("partner screen tabs", () => {
     render(createElement(PartnerCollaborationView, { partner: { id: "o", name: "Acme Local" }, tasks: [row("1", "from_partner")] }));
     expect(screen.queryByRole("tablist")).toBeNull();
   });
-  it("both directions: All / Delegated to us / Delegated by us", () => {
+  it("both directions: All / Shared with us / Shared by us", () => {
     render(createElement(PartnerCollaborationView, { partner: { id: "o", name: "Acme Local" }, tasks: [row("1", "from_partner"), row("2", "to_partner")] }));
-    expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["All", "Delegated to us", "Delegated by us"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+$/, ""))).toEqual(["All", "Shared with us", "Shared by us"]);
   });
 });

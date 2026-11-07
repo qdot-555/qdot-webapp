@@ -2,11 +2,12 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { Building2, Check, X, ArrowRight, Loader2 } from "lucide-react";
+import { Building2, Check, X, ArrowRight, Loader2, Handshake, Hourglass } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import { ReasonDialog } from "./ReasonDialog";
 
 export interface PendingDelegationItem {
   id: string;
@@ -19,6 +20,8 @@ export interface PendingDelegationItem {
   delegatedToOrgId: string;
   status: string;
   notes?: string | null;
+  isCollaboration?: boolean;
+  waitingNote?: string | null;
   createdAt: string | null;
 }
 
@@ -34,6 +37,7 @@ export function PendingDelegationsBanner({ orgId }: PendingDelegationsBannerProp
   const [delegations, setDelegations] = useState<PendingDelegationItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [actingId, setActingId] = useState<string | null>(null);
+  const [declining, setDeclining] = useState<PendingDelegationItem | null>(null);
 
   const fetchDelegations = async () => {
     if (!orgId) return;
@@ -76,7 +80,11 @@ export function PendingDelegationsBanner({ orgId }: PendingDelegationsBannerProp
       if (!res.ok || !data.ok) {
         throw new Error(data.error || "Failed to accept delegation");
       }
-      toast.success(`Task delegation from "${item.delegatedByOrgName}" accepted`);
+      toast.success(
+        item.isCollaboration
+          ? `You're now working with ${item.delegatedByOrgName} on this task`
+          : `Task delegation from "${item.delegatedByOrgName}" accepted`
+      );
       setDelegations((prev) => prev.filter((d) => d.id !== item.id));
       router.refresh();
     } catch (err: any) {
@@ -86,18 +94,21 @@ export function PendingDelegationsBanner({ orgId }: PendingDelegationsBannerProp
     }
   };
 
-  const handleDecline = async (item: PendingDelegationItem) => {
+  const handleDecline = async (item: PendingDelegationItem, reason?: string) => {
     try {
       setActingId(item.id);
       const res = await fetch(`/api/tasks/${item.taskId}/delegations/${item.id}/decline`, {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         credentials: "include",
+        body: JSON.stringify({ reason: reason ?? null }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
         throw new Error(data.error || "Failed to decline delegation");
       }
-      toast.success(`Task delegation declined`);
+      toast.success(item.isCollaboration ? "Collaboration declined" : "Task delegation declined");
+      setDeclining(null);
       setDelegations((prev) => prev.filter((d) => d.id !== item.id));
       router.refresh();
     } catch (err: any) {
@@ -119,13 +130,13 @@ export function PendingDelegationsBanner({ orgId }: PendingDelegationsBannerProp
           >
             <div className="flex items-start gap-3 min-w-0">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 ring-1 ring-amber-500/25">
-                <Building2 className="h-5 w-5" />
+                {item.isCollaboration ? <Handshake className="h-5 w-5" /> : <Building2 className="h-5 w-5" />}
               </div>
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                    Incoming Task Delegation
+                    {item.isCollaboration ? "Collaboration invitation" : "Incoming Task Delegation"}
                   </span>
                   <Badge
                     variant="outline"
@@ -145,9 +156,18 @@ export function PendingDelegationsBanner({ orgId }: PendingDelegationsBannerProp
                 </p>
 
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Delegated by: <strong className="text-foreground">{item.delegatedByOrgName}</strong>
+                  {item.isCollaboration ? "Invited by " : "Delegated by: "}
+                  <strong className="text-foreground">{item.delegatedByOrgName}</strong>
                   {item.notes ? ` · "${item.notes}"` : ""}
                 </p>
+                {item.waitingNote && (
+                  <p className="mt-1 flex items-start gap-1.5 text-xs text-muted-foreground">
+                    <Hourglass className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+                    <span>
+                      Waiting on: <span className="text-foreground">{item.waitingNote}</span>
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
 
@@ -171,7 +191,7 @@ export function PendingDelegationsBanner({ orgId }: PendingDelegationsBannerProp
                 variant="outline"
                 className="h-8 text-xs text-destructive hover:bg-destructive/10"
                 disabled={isBusy}
-                onClick={() => handleDecline(item)}
+                onClick={() => (item.isCollaboration ? setDeclining(item) : handleDecline(item))}
               >
                 <X className="h-3.5 w-3.5 mr-1.5" />
                 Decline
@@ -180,6 +200,21 @@ export function PendingDelegationsBanner({ orgId }: PendingDelegationsBannerProp
           </div>
         );
       })}
+      <ReasonDialog
+        open={declining !== null}
+        onOpenChange={(open) => !open && setDeclining(null)}
+        title="Decline collaboration"
+        description={
+          <>
+            Say why you are declining <strong>{declining?.taskTitle}</strong>.{" "}
+            {declining?.delegatedByOrgName ?? "The organization that invited you"} will see it.
+          </>
+        }
+        confirmLabel="Decline"
+        onConfirm={async (reason) => {
+          if (declining) await handleDecline(declining, reason);
+        }}
+      />
     </div>
   );
 }

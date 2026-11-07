@@ -16,6 +16,8 @@ export type ContextPartner = {
   /** Optional so a list cached from an older server (without these fields) never throws. */
   incomingTaskIds?: readonly string[];
   incomingBoardIds?: readonly string[];
+  /** The caller's own partnership board with this partner. */
+  outgoingBoardIds?: readonly string[];
 };
 
 export type CollaborationContext =
@@ -44,7 +46,11 @@ export function resolveCollaborationContext(
       const fromTask = one(byTask(task));
       if (fromTask) return fromTask;
     }
-    return one(partners.filter((p) => (p.incomingBoardIds ?? []).includes(parts[2]))) ?? { kind: "neutral" };
+    return (
+      one(partners.filter((p) => (p.incomingBoardIds ?? []).includes(parts[2]))) ??
+      // The caller's own board shared with one partner: that partnership.
+      one(partners.filter((p) => (p.outgoingBoardIds ?? []).includes(parts[2]))) ?? { kind: "neutral" }
+    );
   }
 
   // /collaborations/:orgId: one partner's screen.

@@ -39,7 +39,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
     }
 
     const [current] = await db
-      .select({ boardId: tasks.boardId, workspaceId: tasks.workspaceId })
+      .select({ boardId: tasks.boardId, workspaceId: tasks.workspaceId, parentTaskId: tasks.parentTaskId })
       .from(tasks)
       .where(eq(tasks.id, taskId))
       .limit(1);
@@ -48,10 +48,22 @@ export async function POST(req: NextRequest, context: RouteContext) {
     }
 
     const [targetBoard] = await db
-      .select({ id: boards.id, workspaceId: boards.workspaceId })
+      .select({ id: boards.id, workspaceId: boards.workspaceId, kind: boards.kind })
       .from(boards)
       .where(eq(boards.id, parsed.data.targetBoardId))
       .limit(1);
+
+    // A collaboration task lives on its own collaboration board, shared with the partner (0077):
+    // it never moves off it, and nothing else moves onto one. Its original can move freely.
+    if (current.parentTaskId) {
+      return NextResponse.json(
+        { ok: false, error: "A collaboration stays on its collaboration board. Move its original task instead." },
+        { status: 409 }
+      );
+    }
+    if (targetBoard?.kind === "collaboration") {
+      return NextResponse.json({ ok: false, error: "Tasks cannot be moved onto a collaboration board." }, { status: 409 });
+    }
 
     const sourceWorkspaceId =
       access.workspace?.workspaceId ?? current.workspaceId ?? null;

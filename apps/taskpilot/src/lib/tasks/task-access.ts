@@ -7,6 +7,7 @@ import {
 } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
 import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
+import { wasAcceptedCollaboration } from "@/lib/tasks/collaboration-record";
 import {
   loadTaskDelegations,
   getAncestorDelegationsFromNodes,
@@ -46,6 +47,13 @@ export interface TaskRelationshipContext {
   canComment: boolean;
   canAccessAttachments: boolean;
   delegationPath: string[]; // List of orgIds from owner to caller
+  /** The task is a collaboration task (migration 0077): its partner gets the wider field set. */
+  isCollaborationTask?: boolean;
+  /**
+   * A collaboration the caller's organization accepted and that has since been stopped: the
+   * pair's record, read-only for the partner (no edits, messages, moves or time).
+   */
+  endedCollaborationRecord?: boolean;
 }
 
 export type TaskAssigneeLite = {
@@ -133,6 +141,18 @@ export async function getTaskRelationshipContext(
   userId: string,
   preferredOrgId?: string | null
 ): Promise<TaskRelationshipContext | null> {
+  const task = { isCollaborationTask: false };
+  const context = await resolveTaskRelationshipContext(db, taskId, userId, preferredOrgId, task);
+  return context ? { ...context, isCollaborationTask: task.isCollaborationTask } : null;
+}
+
+async function resolveTaskRelationshipContext(
+  db: DbExecutor,
+  taskId: string,
+  userId: string,
+  preferredOrgId: string | null | undefined,
+  out: { isCollaborationTask: boolean }
+): Promise<TaskRelationshipContext | null> {
   // 1. Fetch task
   const [task] = await db
     .select({
@@ -140,6 +160,7 @@ export async function getTaskRelationshipContext(
       orgId: tasks.orgId,
       workspaceId: tasks.workspaceId,
       boardId: tasks.boardId,
+      parentTaskId: tasks.parentTaskId,
     })
     .from(tasks)
     .where(eq(tasks.id, taskId))
@@ -148,6 +169,7 @@ export async function getTaskRelationshipContext(
   if (!task || !task.orgId) {
     return null;
   }
+  out.isCollaborationTask = Boolean(task.parentTaskId);
 
   const taskOwnerOrgId = task.orgId;
 
@@ -192,7 +214,8 @@ export async function getTaskRelationshipContext(
   const allNodes = await loadTaskDelegations(db, taskId);
 
   // Filter nodes matching any organization the user actively belongs to
-  let matchingNodes = allNodes.filter((node) => userOrgIds.has(node.delegatedToOrgId));
+  // An on-hold collaboration is not shown to its partner yet: it is no relationship at all.
+  let matchingNodes = allNodes.filter((node) => userOrgIds.has(node.delegatedToOrgId) && node.status !== "on_hold");
 
   if (effectivePreferredOrgId) {
     const preferredMatches = matchingNodes.filter(
@@ -303,6 +326,28 @@ export async function getTaskRelationshipContext(
       canComment: false,
       canAccessAttachments: false,
       delegationPath: [],
+    };
+  }
+
+  // A stopped collaboration the partner had accepted stays its record: readable, never editable.
+  if (node.status === "revoked" && node.parentDelegationId === null && (await wasAcceptedCollaboration(db, node.id, taskId))) {
+    return {
+      taskId,
+      taskOwnerOrgId,
+      relationship: "DIRECT_DELEGATE",
+      callerUserId: userId,
+      callerOrgId: node.delegatedToOrgId,
+      callerOrgRole: (userMemberships.find((m) => m.orgId === node.delegatedToOrgId)?.role as OrgMembershipRole | undefined) ?? null,
+      delegationId: node.id,
+      parentDelegationId: null,
+      canViewTask: true,
+      canModifyTask: false,
+      canViewCustomer: false,
+      canViewInternalAssignees: true,
+      canComment: false,
+      canAccessAttachments: true,
+      delegationPath: [taskOwnerOrgId, node.delegatedToOrgId],
+      endedCollaborationRecord: true,
     };
   }
 
@@ -542,6 +587,18 @@ export const DELEGATE_EDITABLE_TASK_FIELDS: readonly string[] = [
   "delegationAttachments",
 ];
 
+/**
+ * The partner on a collaboration task (migration 0077) works on it as its own (status, its own
+ * assignees, estimates, time, conversation) but never changes what it was given: the title,
+ * description and its files, due date and priority belong to the upper side, which passes its
+ * changes down (lib/tasks/collaboration-updates.ts). The customer is the delegating organization.
+ */
+export const COLLABORATION_PARTNER_EDITABLE_TASK_FIELDS: readonly string[] = [
+  ...DELEGATE_EDITABLE_TASK_FIELDS,
+  "originalEstimateMinutes",
+  "remainingEstimateMinutes",
+];
+
 /** Delegate-org viewers may change only the shared status. */
 export const DELEGATE_VIEWER_EDITABLE_TASK_FIELDS: readonly string[] = ["columnId"];
 
@@ -559,7 +616,7 @@ export const LEGACY_COLLABORATOR_EDITABLE_TASK_FIELDS: readonly string[] = [
  * non-active relationship yields an empty set.
  */
 export function editableTaskFields(context: TaskRelationshipContext | null | undefined): ReadonlySet<string> {
-  if (!context?.canViewTask) return new Set();
+  if (!context?.canViewTask || context.endedCollaborationRecord) return new Set();
   const role = context.callerOrgRole ?? null;
   if (!role) return new Set();
   const isDelegate = context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE";
@@ -573,7 +630,8 @@ export function editableTaskFields(context: TaskRelationshipContext | null | und
     return new Set();
   }
   if (context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE") {
-    return DELEGATE_WRITE_ROLES.has(role) ? new Set(DELEGATE_EDITABLE_TASK_FIELDS) : new Set();
+    if (!DELEGATE_WRITE_ROLES.has(role)) return new Set();
+    return new Set(context.isCollaborationTask ? COLLABORATION_PARTNER_EDITABLE_TASK_FIELDS : DELEGATE_EDITABLE_TASK_FIELDS);
   }
   return new Set();
 }
@@ -591,7 +649,9 @@ export function validateCollaboratorTaskMutation(
     return { valid: true };
   }
 
-  const allowed = new Set(DELEGATE_EDITABLE_TASK_FIELDS);
+  const allowed = new Set(
+    context.isCollaborationTask ? COLLABORATION_PARTNER_EDITABLE_TASK_FIELDS : DELEGATE_EDITABLE_TASK_FIELDS
+  );
   for (const field of Object.keys(updates)) {
     if (updates[field] !== undefined && !allowed.has(field)) {
       return { valid: false, forbiddenField: field };
@@ -727,4 +787,3 @@ export async function syncAssigneesForRelationship(
     }
   }
 }
-

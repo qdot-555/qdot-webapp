@@ -20,3 +20,9 @@ export function collaborationTaskHref(task: { id: string; boardId: string; ownBo
     ? `/board/${task.boardId}?task=${encodeURIComponent(task.id)}`
     : delegatedBoardTaskHref(task.boardId, task.id);
 }
+
+/** The collaboration split view: a task on the left, one of its collaborations on the right. */
+export function collaborationSplitHref(taskId: string, collaborationTaskId?: string | null): string {
+  const base = `/tasks/${taskId}/split`;
+  return collaborationTaskId ? `${base}?with=${encodeURIComponent(collaborationTaskId)}` : base;
+}

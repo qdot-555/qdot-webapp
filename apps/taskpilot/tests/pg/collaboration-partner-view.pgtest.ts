@@ -180,10 +180,10 @@ describe("the page", () => {
   it("renders the partner's tasks for a neighbour, and the not-found screen otherwise", async () => {
     const { default: Page } = await import("@/app/collaborations/[orgId]/page");
     as("adminB");
-    const ok = (await Page({ params: Promise.resolve({ orgId: orgs.C.orgId }) })) as { props: Record<string, any> };
+    const ok = (await Page({ params: Promise.resolve({ orgId: orgs.C.orgId }), searchParams: Promise.resolve({}) })) as { props: Record<string, any> };
     expect(ok.props.partner).toEqual({ id: orgs.C.orgId, name: "Org C" });
     expect(ok.props.tasks.map((t: { id: string }) => t.id)).toEqual([T.task1]);
-    const missing = (await Page({ params: Promise.resolve({ orgId: orgs.D.orgId }) })) as { props: Record<string, any> };
+    const missing = (await Page({ params: Promise.resolve({ orgId: orgs.D.orgId }), searchParams: Promise.resolve({}) })) as { props: Record<string, any> };
     expect(missing.props.reason).toBe("not_found");
     expect(JSON.stringify(missing.props)).not.toContain(orgs.D.orgId);
   });

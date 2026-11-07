@@ -10,6 +10,7 @@ import {
   Building2,
   CalendarDays,
   ChevronDown,
+  Handshake,
   MessageSquare,
   Repeat,
 } from "lucide-react";
@@ -25,6 +26,7 @@ import {
   showPriorityOnCard,
 } from "@/lib/task-priority-styles";
 import { cn } from "@/lib/utils";
+import { collaborationCardLabel } from "@/lib/tasks/collaboration-card-label";
 
 function TimeTrackingStrip({
   loggedMinutes,
@@ -156,7 +158,9 @@ export function TaskCard({
     isEscalated,
     isEscalationRecipient,
     escalationUrgency,
+    collaborationSummary,
   } = task;
+  const collaborationLabel = collaborationSummary ? collaborationCardLabel(collaborationSummary) : null;
   const loggedMinutesValue = loggedMinutes ?? 0;
   const worklogCountValue = worklogCount ?? 0;
   const conversationCountValue = conversationMessageCount ?? 0;
@@ -244,6 +248,7 @@ export function TaskCard({
     showPriority ||
     Boolean(customerDisplayLabel) ||
     conversationCountValue > 0 ||
+    Boolean(collaborationSummary) ||
     Boolean(dueDisplay);
 
   return (
@@ -394,6 +399,19 @@ export function TaskCard({
                   <span>{conversationCountValue}</span>
                 </span>
               ) : null}
+              {collaborationSummary && collaborationLabel ? (
+                <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums" title={collaborationLabel.title}>
+                  <Handshake className="h-3 w-3 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                  <span data-testid="card-collaborations">
+                    {collaborationSummary.running}
+                    {collaborationLabel.state ? (
+                      <span className={cn(collaborationSummary.waiting ? "text-amber-700 dark:text-amber-400" : undefined)}>
+                        {" "}· {collaborationLabel.state}
+                      </span>
+                    ) : null}
+                  </span>
+                </span>
+              ) : null}
               {dueDisplay ? (
                 <span
                   className={cn(
@@ -476,6 +494,19 @@ export function TaskCard({
                   >
                     <MessageSquare className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
                     <span className="tabular-nums">{conversationCountValue}</span>
+                  </MetaChip>
+                ) : null}
+                {collaborationSummary && collaborationLabel ? (
+                  <MetaChip title={collaborationLabel.title}>
+                    <Handshake className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                    <span className="tabular-nums" data-testid="card-collaborations">
+                      {collaborationSummary.running}
+                      {collaborationLabel.state ? (
+                        <span className={cn(collaborationSummary.waiting ? "text-amber-700 dark:text-amber-400" : undefined)}>
+                          {" "}· {collaborationLabel.state}
+                        </span>
+                      ) : null}
+                    </span>
                   </MetaChip>
                 ) : null}
               </div>

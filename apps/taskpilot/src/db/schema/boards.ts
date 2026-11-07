@@ -21,6 +21,10 @@ export const boards = pgTable(
     name: text("name").notNull(),
     /** How members may create tasks from the board UI: inline + dialog, dialog only, or disabled. */
     taskAddMode: text("task_add_mode").notNull().default("inline_and_dialog"),
+    /** 'standard', or 'collaboration': one collaboration subtask's own board, kept out of board lists. */
+    kind: text("kind").notNull().default("standard"),
+    /** A collaboration board's partner (migration 0080): one board per owner → partner direction. */
+    collaborationPartnerOrgId: uuid("collaboration_partner_org_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -41,6 +45,8 @@ export const columns = pgTable(
     position: integer("position").notNull().default(0),
     /** When true, this column shows the board quick-add footer (respects board task_add_mode). */
     quickAddEnabled: boolean("quick_add_enabled").notNull().default(true),
+    /** On a collaboration board: the organization that added it (only it renames or removes it). */
+    createdByOrgId: uuid("created_by_org_id"),
   },
   (t) => [index("columns_board_pos_idx").on(t.boardId, t.position)]
 );
@@ -83,11 +89,9 @@ export const tasks = pgTable(
     recurrenceConfig: jsonb("recurrence_config"),
     recurrenceTemplateId: uuid("recurrence_template_id"),
     recurrenceLastGeneratedAt: timestamp("recurrence_last_generated_at", { withTimezone: true }),
-    /** Cross-org delegation links */
-    delegatedFromTaskId: uuid("delegated_from_task_id"),
-    delegatedFromOrgId: uuid("delegated_from_org_id"),
-    delegatedToOrgId: uuid("delegated_to_org_id"),
-    delegatedToUserId: uuid("delegated_to_user_id"),
+    /** Collaboration subtasks: the task this one was created from, and the top of its tree. */
+    parentTaskId: uuid("parent_task_id"),
+    rootTaskId: uuid("root_task_id"),
   },
   (t) => [
     index("tasks_org_idx").on(t.orgId),
@@ -101,10 +105,8 @@ export const tasks = pgTable(
     index("idx_tasks_org_completed_at").on(t.orgId, t.completedAt),
     index("idx_tasks_board_created_at").on(t.boardId, t.createdAt),
     index("idx_tasks_board_completed_at").on(t.boardId, t.completedAt),
-    index("idx_tasks_delegated_from").on(t.delegatedFromTaskId),
-    uniqueIndex("uq_tasks_delegated_from_org")
-      .on(t.delegatedFromTaskId, t.orgId)
-      .where(sql`${t.delegatedFromTaskId} is not null`),
+    index("idx_tasks_parent_task").on(t.parentTaskId).where(sql`${t.parentTaskId} is not null`),
+    index("idx_tasks_root_task").on(t.rootTaskId).where(sql`${t.rootTaskId} is not null`),
   ]
 );
 
@@ -199,25 +201,6 @@ export const taskAssignees = pgTable(
     index("idx_task_assignees_source_org").on(t.sourceOrgId),
     index("idx_task_assignees_delegation").on(t.delegationId),
     uniqueIndex("idx_task_assignees_unique").on(t.taskId, t.userId),
-  ]
-);
-
-/** Many-to-many: collaborators on a task */
-export const taskCollaborators = pgTable(
-  "task_collaborators",
-  {
-    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-    taskId: uuid("task_id").notNull(),
-    userId: uuid("user_id").notNull(),
-    invitedByUserId: uuid("invited_by_user_id"),
-    notes: text("notes"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    index("idx_task_collaborators_task").on(t.taskId),
-    index("idx_task_collaborators_user").on(t.userId),
-    index("idx_task_collaborators_invited_by").on(t.invitedByUserId),
-    uniqueIndex("idx_task_collaborators_unique").on(t.taskId, t.userId),
   ]
 );
 

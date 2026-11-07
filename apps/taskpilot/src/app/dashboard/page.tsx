@@ -19,6 +19,7 @@ import { WorkspaceSwitchRedirect } from "@/components/workspace/WorkspaceSwitchR
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { columns, organizations, taskDelegations } from "@/db/schema";
+import { standardBoardCondition } from "@/lib/boards/board-kind";
 
 export default async function DashboardPage() {
   const ctx = await getUserContext();
@@ -204,7 +205,7 @@ export default async function DashboardPage() {
         updatedAt: boards.updatedAt,
       })
       .from(boards)
-      .where(workspaceFilter)
+      .where(and(workspaceFilter, standardBoardCondition()))
       .orderBy(desc(boards.updatedAt))
       .limit(6);
   }

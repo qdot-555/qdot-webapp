@@ -88,6 +88,37 @@ export function restrictTasksWhere(args: {
  * SQL condition: `tasks.id` is delegated to `orgId` (a uuid, or an SQL column such as
  * `m.org_id`) through a live edge — see liveDelegationEdgeCondition.
  */
+/**
+ * A stopped collaboration its partner had accepted (migration 0077): a root edge, now revoked,
+ * on a collaboration subtask, whose history shows it went active. It stays the partner's
+ * read-only record (task-access.ts).
+ */
+export function acceptedCollaborationRecordCondition(edgeId: SQL | AnyColumn): SQL {
+  return sql`exists (
+    select 1 from task_delegations rec_e
+    join tasks rec_t on rec_t.id = rec_e.task_id
+    where rec_e.id = ${edgeId}
+      and rec_e.status = 'revoked'
+      and rec_e.parent_delegation_id is null
+      and rec_t.parent_task_id is not null
+      and exists (
+        select 1 from task_delegation_events rec_ev
+        where rec_ev.delegation_id = rec_e.id and rec_ev.event = 'status_changed' and rec_ev.to_status = 'active'
+      )
+  )`;
+}
+
+/** Tasks delegated to `orgId` over a live edge, or kept as its record of a stopped collaboration. */
+export function taskDelegatedToOrgOrRecordCondition(orgId: string | SQL): SQL {
+  const org = typeof orgId === "string" ? sql`${orgId}::uuid` : orgId;
+  return sql`exists (
+    select 1 from task_delegations td
+    where td.task_id = ${tasks.id}
+      and td.delegated_to_org_id = ${org}
+      and (${liveDelegationEdgeCondition(sql`td.id`)} or ${acceptedCollaborationRecordCondition(sql`td.id`)})
+  )`;
+}
+
 export function taskDelegatedToOrgCondition(orgId: string | SQL): SQL {
   const org = typeof orgId === "string" ? sql`${orgId}::uuid` : orgId;
   return sql`exists (

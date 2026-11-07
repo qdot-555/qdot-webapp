@@ -659,10 +659,12 @@ export async function fetchWorkloadForWorkspace(params: {
         COALESCE(SUM(w.minutes_spent), 0)::int AS total_logged_minutes,
         COUNT(w.id)::int AS worklog_count,
         COUNT(DISTINCT w.task_id)::int AS task_count_with_logged_time
+      -- A partner's hours on a collaboration task are its own, not this workspace's.
       FROM task_worklogs w
       INNER JOIN tasks t ON t.id = w.task_id
       INNER JOIN boards b ON b.id = t.board_id
       WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        AND (w.org_id IS NULL OR b.org_id IS NULL OR w.org_id = b.org_id)
         ${boardFilter}
         ${assigneeExistsFilter}
         ${priorityFilter}
@@ -682,6 +684,7 @@ export async function fetchWorkloadForWorkspace(params: {
       INNER JOIN boards b ON b.id = t.board_id
       LEFT JOIN profiles p ON p.user_id = w.author_user_id
       WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        AND (w.org_id IS NULL OR b.org_id IS NULL OR w.org_id = b.org_id)
         ${boardFilter}
         ${assigneeExistsFilter}
         ${priorityFilter}
@@ -707,6 +710,7 @@ export async function fetchWorkloadForWorkspace(params: {
         INNER JOIN tasks t ON t.id = w.task_id
         INNER JOIN boards b ON b.id = t.board_id
         WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        AND (w.org_id IS NULL OR b.org_id IS NULL OR w.org_id = b.org_id)
           ${boardFilter}
           ${assigneeExistsFilter}
           ${priorityFilter}
@@ -735,6 +739,7 @@ export async function fetchWorkloadForWorkspace(params: {
       INNER JOIN tasks t ON t.id = w.task_id
       INNER JOIN boards b ON b.id = t.board_id
       WHERE b.workspace_id = ${workspace.workspaceId}::uuid
+        AND (w.org_id IS NULL OR b.org_id IS NULL OR w.org_id = b.org_id)
         ${boardFilter}
         ${assigneeExistsFilter}
         ${priorityFilter}

@@ -25,6 +25,7 @@ import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import { buildScopedInviterMap } from "@/lib/tasks/hop-by-hop";
 import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { loadDelegatedBoardProjection } from "@/lib/tasks/delegated-board";
+import { loadCollaborationCardSummaries } from "@/lib/tasks/collaboration-card-summary";
 
 function firstSearchParam(
   value: string | string[] | undefined
@@ -66,6 +67,7 @@ export default async function BoardPage(context: {
       orgId: boards.orgId,
       workspaceId: boards.workspaceId,
       taskAddMode: boards.taskAddMode,
+      kind: boards.kind,
     })
     .from(boards)
     .where(eq(boards.id, boardId))
@@ -133,6 +135,11 @@ export default async function BoardPage(context: {
         switchUrl={`/api/workspaces/${boardRow.workspaceId}/switch?redirect=${encodeURIComponent(returnPath)}`}
       />
     );
+  }
+
+  // A collaboration board is a partnership's board: it opens as one (owner or partner view).
+  if (boardRow.kind === "collaboration") {
+    redirect(`/collaborations/board/${boardId}${taskParam ? `?task=${encodeURIComponent(taskParam)}` : ""}`);
   }
 
   const cols = await db
@@ -477,6 +484,12 @@ export default async function BoardPage(context: {
     }
   }
 
+  // The 🤝 chip on cards: the collaborations this organization started from each task.
+  const collaborationSummaries = await loadCollaborationCardSummaries(db, {
+    taskIds: taskRows.map((t) => t.id),
+    viewerOrgId: ctx.activeWorkspace.orgId,
+  });
+
   const tasksWithAssignee = taskRows.map((t) => {
     const baseAssignees = assigneesByTaskId.get(t.id) ?? [];
     const rawCollaborators = collaboratorsByTaskId.get(t.id) ?? [];
@@ -553,10 +566,9 @@ export default async function BoardPage(context: {
       recurrenceType: t.recurrenceType ?? null,
       recurrenceConfig: (t.recurrenceConfig ?? null) as Record<string, unknown> | null,
       recurrenceTemplateId: t.recurrenceTemplateId ?? null,
-      delegatedFromTaskId: null,
-      delegatedFromOrgId: null,
       isDelegated: taskDelegationsForCaller.length > 0,
       delegationLabel,
+      collaborationSummary: collaborationSummaries.get(t.id) ?? null,
     };
   });
 

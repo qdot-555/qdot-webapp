@@ -307,6 +307,12 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
     const targetOrgId = task.orgId ?? null;
 
+    // A stopped collaboration is a read-only record: nothing is escalated on it.
+    const recordCtx = await getTaskRelationshipContext(db, taskId, user.id);
+    if (recordCtx?.endedCollaborationRecord) {
+      return NextResponse.json({ ok: false, error: "This collaboration has been stopped: it is a read-only record" }, { status: 409 });
+    }
+
     // 3. Check if caller is a Customer
     const myCustomerRows = await db
       .select({
