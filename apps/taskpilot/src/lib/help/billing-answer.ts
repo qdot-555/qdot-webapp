@@ -125,7 +125,7 @@ export function billingQuestion(message: string): BillingQuestion | null {
       !/^\d/.test(name) &&
       !NOT_A_NAME.test(name) &&
       // "Pending invoices for last month", "for March", "for more than 60 days": a period.
-      !/^(?:(?:this|last|next|previous|past) (?:month|week|year|quarter)|today|yesterday|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?: \d{2,4})?|(?:more than|over|above|older than|last) \d+ (?:days?|weeks?|months?))$/i.test(name) &&
+      !/^(?:(?:this|last|next|previous|past) (?:month|week|year|quarter)|today|yesterday|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?: \d{2,4})?|(?:more than|over|above|older than|last) \d+ (?:days?|weeks?|months?))$/i.test(name) &&
       !/^(?:customers?|clients?|people|everyone|they|we|i|us|me|my customers?)$/i.test(name)
     ) {
       return { kind: "customer", name };
@@ -134,7 +134,7 @@ export function billingQuestion(message: string): BillingQuestion | null {
 
   // "Invoices", not "bills": "show my pending bills" is the asker's own bills.
   // With "customers" they are the business's: "which customers have pending bills".
-  if (/\b(?:list|show|which|who)\b.*\b(?:overdue|unpaid|pending)\b.*\b(?:invoices?|customers?)\b|\b(?:list|show|which|who)\b.*\bcustomers?\b.*\b(?:overdue|unpaid|pending)\b|\b(?:list|show|which)\b.*\binvoices?\b.*\b(?:overdue|unpaid|pending)\b|\bwho (?:has not|hasn't|have not|haven't) paid(?: (?:me|us|yet|their (?:invoices?|bills?)|the (?:invoices?|bills?)))?(?: yet)?[?.!\s]*$|\bwho owes(?: (?:me|us))?(?: (?:money|anything|payments?|dues|the most|most))?[?.!\s]*$/i.test(lower)) {
+  if (/\b(?:list|show|which|who)\b.*\b(?:overdue|unpaid|pending)\b.*\b(?:invoices?|customers?)\b|\b(?:list|show|which|who)\b.*\bcustomers?\b.*\b(?:overdue|unpaid|pending) (?:bills?|invoices?|payments?|dues|amounts?)\b|\b(?:list|show|which)\b.*\binvoices?\b.*\b(?:overdue|unpaid|pending)\b|\bwho (?:has not|hasn't|have not|haven't) paid(?: (?:me|us|yet|their (?:invoices?|bills?)|the (?:invoices?|bills?)))?(?: yet)?[?.!\s]*$|\bwho owes(?: (?:me|us))?(?: (?:money|anything|payments?|dues|the most|most))?[?.!\s]*$/i.test(lower)) {
     return { kind: "unpaid", overdueOnly: /\boverdue\b|\blate\b/.test(lower) };
   }
 
@@ -146,7 +146,7 @@ export function billingQuestion(message: string): BillingQuestion | null {
     // business's own. "Send reminder for pending invoices" is an action, not a figure.
     const ownInvoices =
       focus === "collect" &&
-      /^(?:(?:all|the|my|our)\s+)?(?:pending|unpaid|outstanding) invoices?[?.!]*$|^invoices? (?:are |is )?(?:still )?(?:pending|unpaid|outstanding)[?.!]*$/.test(lower.trim());
+      /^(?:(?:all|the|my|our|any|list of)\s+)?(?:pending|unpaid|outstanding) invoices?(?: (?:list|please|pls|details))?[?.!]*$|^invoices? (?:are |is )?(?:still )?(?:pending|unpaid|outstanding)[?.!]*$/.test(lower.trim());
     if (pattern.test(lower) && (money || ownInvoices || focus === "all")) return { kind: "summary", focus };
   }
   return null;

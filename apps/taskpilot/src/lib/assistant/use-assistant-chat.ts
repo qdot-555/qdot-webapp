@@ -233,7 +233,9 @@ export function useAssistantChat(opts: {
           { method: "POST" }
         );
       } catch {
-        // Offline or cut off: nothing was claimed, so it can be tried again.
+        // Offline or cut off. If the claim never reached the server, trying
+        // again runs it; if it did, the server refuses a second claim, so the
+        // plan can never run twice.
         confirmed.current.delete(id);
         update(id, { running: false });
         toast.error("Couldn’t start this action");

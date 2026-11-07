@@ -68,6 +68,11 @@ export const billingLineSchema = z.object({
     .default("0"),
   section: optionalText(60),
   period: optionalText(40),
+  /**
+   * The position of the saved line this one was edited from; null for a line
+   * added since. Left out, the line's own position is used.
+   */
+  stored: z.number().int().min(0).max(199).nullable().optional(),
   customFields: customFieldValuesInputSchema,
 });
 

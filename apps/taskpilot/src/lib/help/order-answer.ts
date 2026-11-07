@@ -57,7 +57,7 @@ const HOW_TO = /^(how(?! much| many)|where|why|what happens|can i|do i|does)\b/;
 const WHAT_IS = /^(what (?:is|are|can|do|does)|which|who)\b/;
 const MY_ORDER = /\b(?:my|this|that) (?:last |latest |recent |previous )?(?:orders?|purchases?(?! orders?)|receipts?)\b/;
 /** About the app's screens, even when it names an order: "what does this order status mean?". */
-const SCREEN_WORD = /\b(?:mean|means|meaning|field|button|page|tab|template|format|setting|settings|column|option|icon)\b/;
+const SCREEN_WORD = /\b(?:mean|means|meaning|field|button|page|tab|template|format|setting|settings|column|icon)\b/;
 
 /** Words that only ever mean "my order paperwork". */
 const STRONG = /\b(receipt|receipts)\b/;

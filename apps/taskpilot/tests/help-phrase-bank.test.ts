@@ -160,6 +160,21 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["create invoice for Ravi Traders, 2 laptops 45k each 18% gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"laptops","taxRate":"18","price":"45000","quantity":"2"}]}],
   ["create invoice for Ravi Traders, laptop 2 x 50k", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"laptop","quantity":"2","price":"50000"}]}],
   ["create invoice for Ravi Traders, 2 gold chains 22k", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"gold chains 22k","quantity":"2"}]}],
+  ["bill Ravi Traders 10 bags cement", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","unit":"bag"}]}],
+  ["bill Ramesh 5 kg sugar", {"docType":"invoice","customer":"Ramesh","lines":[{"name":"sugar","quantity":"5","unit":"kg"}]}],
+  ["invoice Sharma Hardware 5 kg nails", {"docType":"invoice","customer":"Sharma Hardware","lines":[{"name":"nails","quantity":"5","unit":"kg"}]}],
+  ["create invoice for Ravi Traders 10 cement, 5 sand at 300", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10"},{"name":"sand","price":"300","quantity":"5"}]}],
+  ["invoice for Ravi Traders 10 chairs, 2 tables at 1500", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"chairs","quantity":"10"},{"name":"tables","price":"1500","quantity":"2"}]}],
+  ["Bill: Ravi Traders 10 cement, 5 sand", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10"},{"name":"sand","quantity":"5"}]}],
+  ["Quote: Ravi Traders 50 chairs", {"docType":"quotation","customer":"Ravi Traders","lines":[{"name":"chairs","quantity":"50"}]}],
+  ["create invoice\nRavi Traders\n10 chairs\n5 tables", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"chairs","quantity":"10"},{"name":"tables","quantity":"5"}]}],
+  ["quote 50 chairs for M/S Sri Balaji", {"docType":"quotation","customer":"M/S Sri Balaji","lines":[{"name":"chairs","quantity":"50"}]}],
+  ["quote 50 chairs for Sri Balaji Electronics", {"docType":"quotation","customer":"Sri Balaji Electronics","lines":[{"name":"chairs","quantity":"50"}]}],
+  ["bill 20 bags cement to Balaji Hardwares", {"docType":"invoice","customer":"Balaji Hardwares","lines":[{"name":"cement","quantity":"20","unit":"bag"}]}],
+  ["quote 10 chairs for Sharma & Sons", {"docType":"quotation","customer":"Sharma & Sons","lines":[{"name":"chairs","quantity":"10"}]}],
+  ["Quote Samsung 4k TV 2 nos", {"docType":"quotation","customer":"","lines":[{"name":"Samsung 4k TV","quantity":"2","unit":"nos"}]}],
+  ["create invoice for Ravi Traders, iPhone 15 Pro Max 1.3 lakh", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"iPhone 15 Pro Max","price":"130000"}]}],
+  ["create invoice for Ravi Traders, 2 silver anklets 20k", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"silver anklets","price":"20000","quantity":"2"}]}],
 ];
 
 /** About a bill that exists, or work to estimate: never a new bill. */
@@ -177,6 +192,7 @@ const NOT_A_NEW_BILL = [
   "bill 2 hours to Ravi project",
   "bill 2 tickets to Goa",
   "bill payment reminder for Ravi",
+  "invoice Ravi Traders 3 pending",
 ];
 
 const SAME_BILL = { docType: "invoice", customer: "Ravi Traders", lines: [{ name: "cement", price: "450", quantity: "10" }] };
@@ -319,6 +335,10 @@ const NOT_BILLING = [
   "pending invoices for March",
   "pending invoices for more than 60 days",
   "unpaid invoices from last week",
+  "which customers have pending complaints",
+  "show customers with pending KYC",
+  "list customers pending approval",
+  "which customers have pending quotations",
 ];
 
 /** Questions about billing figures, and what each one asks for. */
@@ -353,6 +373,14 @@ const FIGURES: [string, unknown][] = [
   ["which customers have pending bills", {"kind":"unpaid","overdueOnly":false}],
   ["list customers with pending bills", {"kind":"unpaid","overdueOnly":false}],
   ["show customers with overdue bills", {"kind":"unpaid","overdueOnly":true}],
+  ["how much does Mayur owe", {"kind":"customer","name":"Mayur"}],
+  ["how much does Maria owe", {"kind":"customer","name":"Maria"}],
+  ["dues from Junaid", {"kind":"customer","name":"Junaid"}],
+  ["pending invoices of Augustine", {"kind":"customer","name":"Augustine"}],
+  ["how much is pending from Janaki", {"kind":"customer","name":"Janaki"}],
+  ["pending invoices list", {"kind":"summary","focus":"collect"}],
+  ["any pending invoices", {"kind":"summary","focus":"collect"}],
+  ["pending invoices please", {"kind":"summary","focus":"collect"}],
 ];
 
 /** A shopper asking about their own order, and how-to questions that only look like it. */
@@ -367,6 +395,8 @@ const ORDER_QUESTIONS: [string, boolean][] = [
   ["what does that order button do", false],
   ["what is this purchase order field", false],
   ["what is my receipt number format", false],
+  ["which payment option did I use for my last order", true],
+  ["what is the delivery option on my last order", true],
 ];
 
 describe("phrase bank: bills", () => {

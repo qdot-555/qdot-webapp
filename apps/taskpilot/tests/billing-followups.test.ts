@@ -9,6 +9,8 @@ import {
 } from "@/lib/billing/custom-fields";
 import { isPrivateAddress, isPublicWebUrl, renderSlot } from "@/lib/billing/pdf";
 import type { Tx } from "@/lib/billing/numbering";
+import { keptLineFields, type Kept } from "@/lib/billing/prepare";
+import { blankLine, lineFromDocument, linesInput } from "@/components/billing/editor-lines";
 import type { DocumentRow } from "@/lib/billing/read";
 
 /** A transaction whose only query is the list of issued notes on the invoice. */
@@ -61,6 +63,30 @@ describe("custom fields an issued document carries", () => {
     const keptMode: CustomFieldValue[] = [{ id: "cf_mode", label: "Mode", type: "dropdown", value: "Air", print: true }];
     const now = def({ id: "cf_mode", label: "Mode", type: "dropdown", options: ["Road", "Rail"] });
     expect(snapshotCustomFields([now], "document", { cf_mode: "Air" }, { issuing: true, kept: keptMode })).toEqual(keptMode);
+  });
+
+  it("stay with their own line when a line above is removed", () => {
+    const grade = def({ id: "cf_grade", label: "Grade", type: "dropdown", placement: "line", options: ["New"] });
+    const keptLines: Kept = {
+      isInterstate: false,
+      supplyType: "tax_invoice",
+      customFields: [],
+      lineFields: [[], [{ id: "cf_grade", label: "Grade", type: "dropdown", value: "Old", print: true }]],
+    };
+    // The first line was removed: the old second line is now first, and says where it came from.
+    const own = keptLineFields(keptLines, 1, 0);
+    expect(snapshotCustomFields([grade], "line", { cf_grade: "Old" }, { issuing: true, kept: own })).toEqual(own);
+    // A line added since keeps nothing, so a removed choice is refused.
+    expect(keptLineFields(keptLines, null, 1)).toBeUndefined();
+    // A caller that does not say falls back to the line's own position.
+    expect(keptLineFields(keptLines, undefined, 1)).toBe(keptLines.lineFields[1]);
+  });
+
+  it("are sent from the editor with the saved line each came from", () => {
+    const saved = lineFromDocument({ name: "Cement", quantity: "1", unitPrice: "10", taxRate: "18", discountPercent: "0" } as never, 3);
+    const [first, second] = linesInput([saved, blankLine()], true);
+    expect(first.stored).toBe(3);
+    expect(second.stored).toBeNull();
   });
 
   it("still need a required field filled in", () => {
