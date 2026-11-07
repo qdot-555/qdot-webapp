@@ -30,13 +30,15 @@ function FieldInput({
 }) {
   const cls = cn(fieldClass, "mt-1", compact && "h-8 text-xs");
   if (def.type === "dropdown") {
+    // An issued document keeps a choice removed from settings since; it is still valid here.
+    const choices = !value || def.options.includes(value) ? def.options : [value, ...def.options];
     return (
       <SearchableSelect
         className={cls}
         value={value}
         onValueChange={onChange}
         aria-label={def.label}
-        options={[{ value: "", label: "—" }, ...def.options.map((o) => ({ value: o, label: o }))]}
+        options={[{ value: "", label: "—" }, ...choices.map((o) => ({ value: o, label: o }))]}
       />
     );
   }

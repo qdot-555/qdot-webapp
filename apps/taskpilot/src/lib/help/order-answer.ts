@@ -55,7 +55,7 @@ const HOW_TO = /^(how(?! much| many)|where|why|what happens|can i|do i|does)\b/;
  * the question does not name the asker's own orders.
  */
 const WHAT_IS = /^(what (?:is|are|can|do|does)|which|who)\b/;
-const MY_ORDER = /\bmy (?:last |latest |recent |previous )?(?:orders?|purchases?)\b/;
+const MY_ORDER = /\b(?:my|this|that) (?:last |latest |recent |previous )?(?:orders?|purchases?|receipts?)\b/;
 
 /** Words that only ever mean "my order paperwork". */
 const STRONG = /\b(receipt|receipts)\b/;

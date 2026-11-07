@@ -128,7 +128,7 @@ const HSN = /\b(?:hsn|sac)(?:\s*code)?\s*[:#-]?\s*([0-9]{4,8})\b/i;
 
 /** Units people count things in. The unit is kept when it is said. */
 const UNITS =
-  "nos?|numbers?|pcs?|pieces?|units?|qty|kgs?|kilos?|grams?|gms?|g|tons?|tonnes?|bags?|boxes?|box|packets?|pkts?|cartons?|bottles?|litres?|liters?|ltrs?|l|metres?|meters?|mtrs?|m|ft|feet|sq\\.?\\s*ft|sqft|hours?|hrs?|days?|months?|years?|yrs?|sets?|pairs?|dozens?|rolls?|sheets?|bundles?";
+  "nos?|numbers?|pcs?|pieces?|units?|qty|kgs?|kilos?|grams?|gms?|g|tons?|tonnes?|bags?|boxes?|box|packets?|pkts?|cartons?|bottles?|litres?|liters?|ltrs?|l|metres?|meters?|mtrs?|m|ft|feet|sq\\.?\\s*ft|sqft|hours?|hrs?|minutes?|mins?|days?|weeks?|wks?|months?|years?|yrs?|sets?|pairs?|dozens?|rolls?|sheets?|bundles?";
 
 /** "₹450", "Rs. 450", "@ 450", "at 450", "rate 450", "450/-", "450 each". */
 const PRICE = [
@@ -145,7 +145,9 @@ const PRICE = [
 ] as const;
 
 /** "10 x Cement", "x 10", "qty 10", "10 nos", "10 bags". */
-const QTY_LEADING = new RegExp(`^(\\d+(?:\\.\\d{1,3})?)\\s*(?:(x|×|\\*)\\s*|(${UNITS})\\b\\s*(?:of\\s+)?)?(?=[a-z(])`, "i");
+// One letter glued to the number is part of the name ("5k bricks", "4k monitor");
+// a word glued to it is not ("10cement").
+const QTY_LEADING = new RegExp(`^(\\d+(?:\\.\\d{1,3})?)(?:\\s*(x|×|\\*)\\s*|\\s*(${UNITS})\\b\\s*(?:of\\s+)?|\\s+|(?=\\(|[a-z]{2}))(?=[a-z(])`, "i");
 const QTY_MARKED = /(?:\b(?:x|qty|quantity)|×|\*)\s*:?\s*(\d+(?:\.\d{1,3})?)\b/i;
 const QTY_UNIT = new RegExp(`\\b(\\d+(?:\\.\\d{1,3})?)\\s*(${UNITS})\\b`, "i");
 /** "10 x 450", "10*450": a quantity times a rate, as written on a bill. */
@@ -155,6 +157,15 @@ const QTY_TIMES_PRICE_FIRST = /^\s*(\d+(?:\.\d{1,3})?)\s*(?:x|×|\*)\s*(\d+(?:\.
 /** "at 50k", "₹1.5 lakh": "k" written on the number; lakh and thousand as words. */
 const SCALED_PRICE =
   /((?:@|\bat\b|\brate\b|\bprice\b|\bfor\b|₹|\brs\.?|\binr\b)\s*:?\s*)(\d+(?:\.\d+)?)(k\b|\s*(?:thousand|lakhs?|lacs?)\b)/gi;
+/**
+ * "laptop 50k", "website design 1.5 lakh", "45k each": a scaled number ending
+ * the piece is a price even with no marker. "22k gold ring" and "4k monitor"
+ * have words after it, so they keep their names.
+ */
+const SCALED_END = /(\s)(\d+(?:\.\d+)?)(k|\s*(?:thousand|lakhs?|lacs?))(?=\s*(?:each|only|\/-|rs\.?|rupees)?\s*$)/i;
+/** The number a "k", "thousand" or "lakh" stands for. */
+const scaled = (n: string, scale: string) =>
+  String(Math.round(Number(n) * (/^\s*(?:k|th)/i.test(scale) ? 1_000 : 100_000) * 100) / 100);
 /** "@ 450 18": a number after a marked price, at the end of the line. */
 const RATE_AFTER_PRICE = /(?:@|\bat\b|₹|\brs\.?|\brate\b|\bprice\b)\s*:?\s*\d+(?:\.\d{1,2})?(?:\s*\/-)?\s+(\d{1,2}(?:\.\d{1,2})?)(\s*)$/i;
 /** GST rates a bare trailing number can be read as. */
@@ -173,7 +184,8 @@ function unitWord(raw: string | undefined): string | undefined {
     boxes: "box", packet: "pkt", packets: "pkt", pkt: "pkt", pkts: "pkt", carton: "ctn", cartons: "ctn",
     bottle: "btl", bottles: "btl", litre: "ltr", litres: "ltr", liter: "ltr", liters: "ltr", ltr: "ltr", ltrs: "ltr",
     l: "ltr", metre: "m", metres: "m", meter: "m", meters: "m", mtr: "m", mtrs: "m", m: "m", ft: "ft", feet: "ft",
-    "sq.ft": "sqft", sqft: "sqft", hour: "hr", hours: "hr", hr: "hr", hrs: "hr", day: "day", days: "day",
+    "sq.ft": "sqft", sqft: "sqft", hour: "hr", hours: "hr", hr: "hr", hrs: "hr", minute: "min", minutes: "min", min: "min", mins: "min", day: "day", days: "day",
+    week: "week", weeks: "week", wk: "week", wks: "week",
     month: "month", months: "month", year: "year", years: "year", yr: "year", yrs: "year", set: "set", sets: "set", pair: "pair", pairs: "pair", dozen: "dozen",
     dozens: "dozen", roll: "roll", rolls: "roll", sheet: "sheet", sheets: "sheet", bundle: "bundle", bundles: "bundle",
   };
@@ -217,15 +229,18 @@ function num(value: string): string {
 export function parseLine(raw: string): InvoiceLineRequest | null {
   // "at 50k", "₹1.5 lakh": a price in words, read as the number. Only after a
   // price marker, so "22k gold ring" and "4k monitor" keep their names.
-  let rest = ` ${raw} `.replace(SCALED_PRICE, (_, mark: string, n: string, scale: string) =>
-    `${mark}${Math.round(Number(n) * (/^k|^th/i.test(scale) ? 1_000 : 100_000) * 100) / 100}`
-  );
+  let rest = ` ${raw} `
+    .replace(SCALED_PRICE, (_, mark: string, n: string, scale: string) => `${mark}${scaled(n, scale)}`)
+    .replace(SCALED_END, (_, space: string, n: string, scale: string) => `${space}₹${scaled(n, scale)}`);
   const line: InvoiceLineRequest = { name: "" };
 
-  // "@ 450 18": a GST rate straight after the price. A number left at the end
-  // otherwise stays in the name ("2 iPhone 15 at 70000").
+  // "10 cement @ 450 18": with the count already said, a GST rate straight after
+  // the price. Without one, "cement @ 450 5" is 5 of them. A number left at the
+  // end otherwise stays in the name ("2 iPhone 15 at 70000").
   const rateAfter = RATE_AFTER_PRICE.exec(rest);
-  if (rateAfter && GST_RATES.has(num(rateAfter[1]))) {
+  const before = rateAfter ? rest.slice(0, rateAfter.index) : "";
+  const countSaid = QTY_LEADING.test(before.trimStart()) || QTY_MARKED.test(before) || QTY_UNIT.test(before);
+  if (rateAfter && countSaid && GST_RATES.has(num(rateAfter[1]))) {
     line.taxRate = num(rateAfter[1]);
     rest = rest.slice(0, rateAfter.index + rateAfter[0].length - rateAfter[1].length - rateAfter[2].length) + " ";
   }
@@ -372,9 +387,11 @@ function billTerms(piece: string, request: CreateInvoiceRequest): string {
   const net = NET_TERMS.exec(text);
   if (net) {
     const before = text.slice(0, net.index);
-    if (!tidy(before) || PRICE_SIGNAL.test(before)) {
+    // "payment net 15", "terms net 30", or after a price, even a bare one ("cement 450 net 30").
+    const termsWord = /(?:^|\s)(?:payment(?:\s+terms?)?|terms?)\s*:?\s*$/i;
+    if (!tidy(before) || PRICE_SIGNAL.test(before) || termsWord.test(before) || /[a-z].*\d\s*(?:\/-)?\s*$/i.test(before)) {
       request.dueDays = Number(net[2]);
-      text = before;
+      text = before.replace(termsWord, " ");
     }
   }
   const ref = REFERENCE.exec(text);
@@ -474,7 +491,10 @@ function splitCustomer(text: string): { customer: string; rest: string } {
   for (let i = 0; i < starts.length; i++) {
     const segment = head.slice(starts[i], starts[i + 1] ?? head.length);
     const last = i === starts.length - 1;
-    if (ITEM_SIGNAL.test(segment) || (last && !hard)) {
+    // "Ravi Traders 10 cement": a capitalised name, then a count of something in
+    // lower case. "Shop 24 Stores" keeps its capitals and stays whole.
+    const countedItem = /^[A-Z]/.test(head) && /^\s*\d+(?:\.\d+)?\s+[a-z]/.test(segment);
+    if (ITEM_SIGNAL.test(segment) || countedItem || (last && !hard)) {
       return { customer: tidy(head.slice(0, starts[i])), rest: after.slice(starts[i]) };
     }
   }
@@ -490,7 +510,11 @@ const CUSTOMER_LEAD = /^(?:for|to|of|customer|client|party|buyer)\s*[:-]?\s+/i;
  * capitalised or ends at "for <number>", so "bill cement 10 at 450" stays an item.
  */
 function bareCustomer(text: string): string {
-  if (!/^[a-z]/i.test(text) || CUSTOMER_LEAD.test(text) || OWN_THING.test(text) || !PRICE_SIGNAL.test(text)) return text;
+  if (!/^[a-z]/i.test(text) || CUSTOMER_LEAD.test(text) || OWN_THING.test(text)) return text;
+  // With no price, only a capitalised name before a count of something: "Ravi Traders 10 cement, 5 sand".
+  if (!PRICE_SIGNAL.test(text)) {
+    return /^[A-Z][^\d,:;\n]*\s\d+(?:\.\d+)?\s+[a-z]/.test(text) ? `for ${text}` : text;
+  }
   return /^[A-Z]/.test(text) || /^[a-z][^\d,:;\n]*\sfor\s+\d/i.test(text) ? `for ${text}` : text;
 }
 
@@ -511,7 +535,11 @@ const ITEM_AFTER =
   /^\s+(?:x\s*)?(?!(?:each|per|only|for|to|rupees|rs|inr|incl|including|inclusive|plus|excl|excluding|exclusive|gst|tax|igst|with|discount|disc|off|and|due|valid|payable|hsn|sac|ref|po)\b)[a-z]/i;
 
 /** Units of time, as unitWord spells them: "3 days" for a website is work, not goods. */
-const TIME_UNITS = new Set(["hr", "day", "month", "year"]);
+const TIME_UNITS = new Set(["min", "hr", "day", "week", "month", "year"]);
+
+/** Words saying how a bill that exists stands, not what is on a new one. */
+const STATUS_WORD =
+  /^(?:is|was|are|were|has|had|have|not|does|did|do|wrong|missing|still|got|shows?|paid|pending|overdue|unpaid|cancel(?:l?ed)?|sent|late|due|received|deleted|issued|copy|copies)\b/i;
 
 /** Board words: an estimate on a task is not a quotation. */
 const WORK_WORDS = /\b(?:tasks?|cards?|boards?|story\s+points?|sprints?|tickets?|projects?|stor(?:y|ies)|epics?)\b/i;
@@ -642,12 +670,24 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   if (request.lines.length === 0 && (/^send\b/i.test(strip(original, POLITE)) || /^(?:the|a|an)\s/.test(request.customer))) {
     return null;
   }
+  // "Quote 50 chairs for Ravi Traders", "bill 50 chairs to Ravi Traders": the
+  // customer said last, in capitals, after the items.
+  const last = request.lines[request.lines.length - 1];
+  // Only after a counted item: "bill payment reminder for Ravi" is not a bill.
+  const trailing = !request.customer && last?.quantity ?/\s+(?:for|to)\s+([A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*)*)$/.exec(last.name) : null;
+  if (trailing && trailing.index > 0) {
+    request.customer = trailing[1];
+    last.name = last.name.slice(0, trailing.index);
+  }
   const priced = request.lines.some((l) => l.price);
-  // "Estimate 3 days for the website", "invoice 23 is wrong", "bill 2 hours to
-  // Ravi project": with no verb, no customer and no price, a count of time or a
-  // lone number is not a bill. "Bill 10 cement, 5 sand" and "quote 50 chairs" are.
-  const counted = (l: InvoiceLineRequest) =>
-    !!l.quantity && !TIME_UNITS.has(l.unit ?? "") && !/^(?:is|was|are|were|has|had|have|not|does|did|do|wrong|missing|still|got|shows?)\b/i.test(l.name);
+  // "Invoice 45 pending", "bill 3 overdue", "invoice 23 is wrong": a number and
+  // a status, about a bill that exists.
+  const status = (l: InvoiceLineRequest) => STATUS_WORD.test(l.name);
+  if (!priced && request.lines.some(status)) return null;
+  // "Estimate 3 days for the website", "bill 2 hours to Ravi project": with no
+  // verb, no customer and no price, a count of time is not a bill. "Bill 10
+  // cement, 5 sand" and "quote 50 chairs" are.
+  const counted = (l: InvoiceLineRequest) => !!l.quantity && !TIME_UNITS.has(l.unit ?? "");
   if (!hadVerb && !request.customer && !priced && !request.lines.some(counted)) return null;
   // "Add estimate 3 hours to the task", "estimate 5 story points": work, not a bill.
   if (!priced && !request.customer && WORK_WORDS.test(original)) return null;

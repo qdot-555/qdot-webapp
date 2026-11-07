@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { billingQuestion } from "@/lib/help/billing-answer";
 import { matchCustomer, planLine, withNumberedName } from "@/lib/help/invoice-action";
 import { parseInvoiceRequest } from "@/lib/help/invoice-parse";
+import { isOrderQuestion } from "@/lib/help/order-answer";
 
 /**
  * A shared bank of everyday phrasings for the help bot's readers. Each change
@@ -110,6 +111,44 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["bill 2 tyres", {"docType":"invoice","customer":"","lines":[{"name":"tyres","quantity":"2"}]}],
   ["quote 50 chairs", {"docType":"quotation","customer":"","lines":[{"name":"chairs","quantity":"50"}]}],
   ["new bill for 3 months rent at 5000", {"docType":"invoice","customer":"","lines":[{"name":"rent","price":"5000","quantity":"3","unit":"month"}]}],
+  ["create invoice for Ravi Traders, 3 phones at 15 thousand", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"phones","price":"15000","quantity":"3"}]}],
+  ["create invoice for Ravi Traders, cement @ 450 5", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"5"}]}],
+  ["create invoice for Ravi Traders, cement at 450 18", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"18"}]}],
+  ["create invoice for Ravi Traders, 10 cement @ 450 18", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"18","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 bags cement @ 450 18", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"18","price":"450","quantity":"10","unit":"bag"}]}],
+  ["create invoice for Ravi Traders, website design 1.5 lakh", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"website design","price":"150000"}]}],
+  ["create invoice for Ravi Traders, laptop 50k", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"laptop","price":"50000"}]}],
+  ["create invoice for Ravi Traders, consulting 1 lakh", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"consulting","price":"100000"}]}],
+  ["create invoice for Ravi Traders, 2 laptops 45k each", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"laptops","price":"45000","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, 4k monitor at 30000", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"4k monitor","price":"30000"}]}],
+  ["create invoice for Ravi Traders, 5k bricks at 8", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"5k bricks","price":"8"}]}],
+  ["create invoice for Ravi Traders, 10cement at 450", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10kg sugar at 40", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"sugar","price":"40","quantity":"10","unit":"kg"}]}],
+  ["create invoice for Ravi Traders, 2 weeks rent at 5000", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"rent","price":"5000","quantity":"2","unit":"week"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450, payment net 15", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}],"dueDays":15}],
+  ["create invoice for Ravi Traders, 10 cement at 450, terms net 30", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}],"dueDays":30}],
+  ["create invoice for Ravi Traders, 10 cement 450 net 30", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","price":"450","priceGuessed":true}],"dueDays":30}],
+  ["create invoice for Ravi Traders, mosquito net 2 at 350", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"mosquito net","price":"350","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, 3 net 50 at 120", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"net 50","price":"120","quantity":"3"}]}],
+  ["bill Ravi Traders 10 cement, 5 sand", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10"},{"name":"sand","quantity":"5"}]}],
+  ["quote 50 chairs for Ravi Traders", {"docType":"quotation","customer":"Ravi Traders","lines":[{"name":"chairs","quantity":"50"}]}],
+  ["bill 50 chairs to Ravi Traders", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"chairs","quantity":"50"}]}],
+  ["create invoice for Shop 24 Stores, 10 Cement at 450", {"docType":"invoice","customer":"Shop 24 Stores","lines":[{"name":"Cement","price":"450","quantity":"10"}]}],
+];
+
+/** About a bill that exists, or work to estimate: never a new bill. */
+const NOT_A_NEW_BILL = [
+  "invoice 45 pending",
+  "invoice 102 paid",
+  "invoice 12 cancelled",
+  "bill 3 overdue",
+  "invoice 7 sent to Ravi",
+  "bill 500 paid by Ravi",
+  "invoice 5 pending from Ravi",
+  "invoice 23 is wrong",
+  "estimate 2 weeks for the website",
+  "estimate 30 minutes for the call",
+  "bill 2 hours to Ravi project",
 ];
 
 const SAME_BILL = { docType: "invoice", customer: "Ravi Traders", lines: [{ name: "cement", price: "450", quantity: "10" }] };
@@ -237,6 +276,12 @@ const NOT_BILLING = [
   "my hospital bills are pending",
   "total pending bills this month",
   "invoice 5 was missing",
+  "show my pending bills",
+  "list my pending bills",
+  "which bills are pending",
+  "show unpaid bills",
+  "my unpaid bills",
+  "my electricity bill is pending",
 ];
 
 /** Questions about billing figures, and what each one asks for. */
@@ -263,6 +308,21 @@ const FIGURES: [string, unknown][] = [
   ["who hasn't paid yet", {"kind":"unpaid","overdueOnly":false}],
   ["show pending invoices", {"kind":"unpaid","overdueOnly":false}],
   ["total unpaid invoices", {"kind":"summary","focus":"collect"}],
+  ["pending invoices", {"kind":"summary","focus":"collect"}],
+  ["unpaid invoices", {"kind":"summary","focus":"collect"}],
+  ["invoices pending", {"kind":"summary","focus":"collect"}],
+  ["pending invoices of Ravi Traders", {"kind":"customer","name":"Ravi Traders"}],
+  ["unpaid invoices of Ravi Traders", {"kind":"customer","name":"Ravi Traders"}],
+];
+
+/** A shopper asking about their own order, and how-to questions that only look like it. */
+const ORDER_QUESTIONS: [string, boolean][] = [
+  ["what is the total of this order?", true],
+  ["what is the status of this order", true],
+  ["what is my receipt", true],
+  ["what is my order status", true],
+  ["what are the payment modes I can record?", false],
+  ["what is the order of steps", false],
 ];
 
 describe("phrase bank: bills", () => {
@@ -289,9 +349,21 @@ describe("phrase bank: not billing", () => {
   });
 });
 
+describe("phrase bank: not a new bill", () => {
+  it.each(NOT_A_NEW_BILL)("%s", (phrase) => {
+    expect(parseInvoiceRequest(phrase)).toBeNull();
+  });
+});
+
 describe("phrase bank: billing figures", () => {
   it.each(FIGURES)("%s", (phrase, expected) => {
     expect(billingQuestion(phrase)).toEqual(expected);
+  });
+});
+
+describe("phrase bank: order questions", () => {
+  it.each(ORDER_QUESTIONS)("%s", (phrase, expected) => {
+    expect(isOrderQuestion(phrase)).toBe(expected);
   });
 });
 
@@ -315,6 +387,15 @@ describe("phrase bank: numbers that are part of a catalogue name", () => {
     expect(planLine({ name: "pens", loose: "5" }, pen, {})).toMatchObject({ quantity: "5", unitPrice: "8" });
     const book = { ...pen, name: "Notebook", sellingPrice: "50" };
     expect(planLine({ name: "notebooks", loose: "30" }, book, {})).toMatchObject({ quantity: "30", unitPrice: "50" });
+    expect(planLine({ name: "pens", loose: "100" }, pen, {})).toMatchObject({ quantity: "100", unitPrice: "8" });
+  });
+
+  it("asks when a bare number is close to a cheap item's price, or in the thousands", () => {
+    const tea = { id: "p6", type: "product", name: "Tea", hsn: null, unit: "pcs", taxRate: "5", sellingPrice: "90", priceIncludesTax: false };
+    expect(planLine({ name: "tea", loose: "85" }, tea, {})).toHaveProperty("problem");
+    const laptop = { ...tea, name: "Laptop", sellingPrice: "50000" };
+    expect(planLine({ name: "laptop", loose: "20000" }, laptop, {})).toHaveProperty("problem");
+    expect(planLine({ name: "laptop", loose: "2" }, laptop, {})).toMatchObject({ quantity: "2" });
   });
 
   it("asks when a bare number left over is near the catalogue price", () => {
