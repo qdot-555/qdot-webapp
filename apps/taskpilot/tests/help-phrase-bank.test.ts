@@ -429,7 +429,9 @@ const ORDER_QUESTIONS: [string, boolean][] = [
 
 describe("phrase bank: bills", () => {
   it.each(BILLS)("%s", (phrase, expected) => {
-    expect(parseInvoiceRequest(phrase)).toEqual({ kind: "create-invoice", ...expected });
+    // Whether the name came without "for" is checked on its own below.
+    const { customerBare: _bare, ...read } = parseInvoiceRequest(phrase) ?? {};
+    expect(read).toEqual({ kind: "create-invoice", ...expected });
   });
 
   it("reads the same bill whatever the opening words", () => {
@@ -560,6 +562,10 @@ describe("phrase bank: customers", () => {
     const ramesh = parseInvoiceRequest("bill Ramesh 5 kg sugar")!;
     expect(itemSaidAsCustomer(ramesh, [ravi] as never[], [saree] as never[]).customer).toBe("Ramesh");
     expect(itemSaidAsCustomer({ ...asked, customerPhone: "9876543210" }, [] as never[], [saree] as never[]).customer).toBe("Saree");
+    // A name typed after "for" is taken as said, even when it is an item's.
+    const said = parseInvoiceRequest("bill for Saree, 2 silk at 1500")!;
+    expect(said.customer).toBe("Saree");
+    expect(itemSaidAsCustomer(said, [] as never[], [saree] as never[]).customer).toBe("Saree");
     const sareeCustomer = { ...ravi, id: "c", customerName: "Saree", companyName: "" };
     expect(itemSaidAsCustomer(asked, [sareeCustomer] as never[], [saree] as never[]).customer).toBe("Saree");
   });

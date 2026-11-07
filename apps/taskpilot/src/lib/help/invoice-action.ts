@@ -159,7 +159,8 @@ export function matchCustomer(
  * read from the words that is no customer's name but is an item's ("Saree"),
  * or part of one together with the first line ("Dal" + "toor" is "Toor Dal"),
  * goes back on the first line, and the plan asks who the bill is for. A phone,
- * an email or a GSTIN says it is a customer, so it stays.
+ * an email or a GSTIN says it is a customer, so it stays, and so does a name
+ * typed after "for" ("bill for Saree Palace").
  */
 export function itemSaidAsCustomer(
   request: CreateInvoiceRequest,
@@ -167,7 +168,7 @@ export function itemSaidAsCustomer(
   items: ItemRow[]
 ): CreateInvoiceRequest {
   const name = request.customer.trim();
-  if (!name || request.customerPhone || request.customerEmail || request.customerGstin || request.lines.length === 0) {
+  if (!name || !request.customerBare || request.customerPhone || request.customerEmail || request.customerGstin || request.lines.length === 0) {
     return request;
   }
   const exact = (value: string | null | undefined) =>

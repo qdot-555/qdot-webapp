@@ -49,6 +49,8 @@ export interface CreateInvoiceRequest {
   customerPhone?: string;
   customerEmail?: string;
   customerGstin?: string;
+  /** The name was read with no "for" before it, so the plan checks it is not an item. */
+  customerBare?: boolean;
   lines: InvoiceLineRequest[];
   /** "18% GST" said once for the whole bill. A line's own rate wins. */
   defaultTaxRate?: string;
@@ -707,9 +709,12 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   // Labels left behind by those details: "phone", "email:", "gstin -".
   text = text.replace(/\b(?:phone|mobile|mob|ph|email|e-mail|mail|gstin|gst\s*no\.?|gst\s*number)\s*[:#-]?\s*(?=[,;\n]|$|\s)/gi, " ");
 
-  const { customer, rest } = splitCustomer(bareCustomer(text.trim(), /[:\n]/.test(noun[0])));
+  const typed = text.trim();
+  const framed = bareCustomer(typed, /[:\n]/.test(noun[0]));
+  const { customer, rest } = splitCustomer(framed);
   // "Create invoice Ravi Traders 50k": an amount with no item. The plan asks what for.
   request.customer = rest.trim() ? customer : (AMOUNT_AFTER_NAME.exec(customer)?.[1] ?? customer);
+  if (request.customer && framed !== typed) request.customerBare = true;
   const customerSaid = !!request.customer;
 
   // "+" joins two items, except in "+ GST" / "+ 18% GST", which belongs to the line.

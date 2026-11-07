@@ -58,7 +58,12 @@ export async function PUT(req: NextRequest) {
   if (!ctx) return response;
   if (!ctx.canManage) return billingError("Only owners and admins can change billing settings.", 403);
 
-  const parsed = billingSettingsInputSchema.safeParse(await req.json().catch(() => null));
+  const body: unknown = await req.json().catch(() => null);
+  // A tab opened before the billing logo existed sends no logoUrl; keep the saved one.
+  if (body && typeof body === "object" && !("logoUrl" in body)) {
+    (body as { logoUrl?: string }).logoUrl = (await loadBillingSettings(ctx.orgId)).logoUrl;
+  }
+  const parsed = billingSettingsInputSchema.safeParse(body);
   if (!parsed.success) {
     return billingError(parsed.error.issues[0]?.message ?? "Invalid settings", 400);
   }
