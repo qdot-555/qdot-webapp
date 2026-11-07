@@ -76,11 +76,13 @@ export function isPrivateAddress(ip: string): boolean {
     );
   }
   const v6 = ip.toLowerCase();
-  // IPv4 carried inside IPv6 ("::ffff:7f00:1", NAT64 64:ff9b::, 6to4 2002::)
-  // could point anywhere, so none of it counts as public.
+  // IPv4 carried inside IPv6 ("::ffff:7f00:1", NAT64 64:ff9b::, 6to4 2002::,
+  // Teredo 2001:0::) could point anywhere, so none of it counts as public.
+  // fe80::/10 is link-local and fec0::/10 the old site-local range.
   return (
-    v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) ||
-    v6.startsWith("::ffff:") || v6.startsWith("64:ff9b:") || v6.startsWith("2002:")
+    v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89a-f]/.test(v6) ||
+    v6.startsWith("::ffff:") || v6.startsWith("64:ff9b:") || v6.startsWith("2002:") ||
+    v6.startsWith("2001:0:") || v6.startsWith("2001::")
   );
 }
 

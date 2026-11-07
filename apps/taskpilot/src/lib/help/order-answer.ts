@@ -72,7 +72,12 @@ const PAPERWORK =
   /^(?:(?:give|send|get|show)(?: me)?\s+)?(?:the\s+|my\s+)?(?:invoice|bill)s?(?:\s+(?:for|of)\s+(?:this|that|it|my (?:last |latest )?(?:order|purchase)))?[?.!]*$/;
 
 /** Words that mean it only when it is this person's own they are asking about. */
-const SUBJECT = /\b(order|orders|purchase|purchases|payment|payments|paid|pay)\b/;
+const SUBJECT = /\b(order|orders|purchase|purchases|payment|payments)\b/;
+/** "How much did I pay": the asker's own. "How much did Ravi Traders pay" is a customer's. */
+const PAID = /\b(?:paid|pay)\b/;
+const SELF = /\b(?:i|my|me|mine)\b/;
+/** "Payment received from Ravi Traders": money coming in from a customer. */
+const FROM_CUSTOMER = /\b(?:received|collected|payments?)\s+from\b/;
 const MINE =
   /\b(i|my|mine|this|that|these|those|last|latest|recent|previous|current|details|detail|status|summary|show|give|total|how much)\b/;
 
@@ -92,7 +97,9 @@ export function isOrderQuestion(question: string): boolean {
   if (HOW_TO.test(text)) return false;
   if (WHAT_IS.test(text) && (!MY_ORDER.test(text) || SCREEN_WORD.test(text))) return false;
   if (STRONG.test(text) || PAPERWORK.test(text)) return true;
-  return SUBJECT.test(text) && MINE.test(text);
+  if (FROM_CUSTOMER.test(text)) return false;
+  const subject = SUBJECT.test(text) || (PAID.test(text) && SELF.test(text));
+  return subject && MINE.test(text);
 }
 
 function placedOn(order: Order): string {

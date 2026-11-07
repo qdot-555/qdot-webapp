@@ -195,6 +195,17 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["Bill M/s Balaji 10 bags cement", {"docType":"invoice","customer":"M/s Balaji","lines":[{"name":"cement","quantity":"10","unit":"bag"}]}],
   ["bill Ravi traders 10 kg rice", {"docType":"invoice","customer":"Ravi traders","lines":[{"name":"rice","quantity":"10","unit":"kg"}]}],
   ["create invoice for Ravi Traders, 10 cement at 450 only", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450, 10% discount on cement bags", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10","discountPercent":"10"}]}],
+  ["create invoice for Ravi Traders, 10 silk saree at 1500, 10% discount on silk sarees", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"silk saree","price":"1500","quantity":"10","discountPercent":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450, 5 white cement at 600, 10% discount on white cement bags", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"},{"name":"white cement","price":"600","quantity":"5","discountPercent":"10"}]}],
+  ["create invoice for Ravi Traders, cement 10 450 18", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","price":"450","priceGuessed":true,"taxRate":"18"}]}],
+  ["create invoice for Ravi Traders, Cement OPC 53 10 450", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"Cement OPC 53","quantity":"10","price":"450","priceGuessed":true}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 cgst 6% sgst 6%", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"12","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 gold ring at 50000 cgst 1.5% sgst 1.5%", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"gold ring","taxRate":"3","price":"50000","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 CGST @ 9% + SGST @ 9%", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","taxRate":"18","price":"450","quantity":"10"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450, cgst 9% sgst 9%", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}],"defaultTaxRate":"18"}],
+  ["create invoice for Ravi Traders, 5 sand at 300 18 gst", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"sand","taxRate":"18","price":"300","quantity":"5"}]}],
+  ["create invoice for Ravi Traders, 5 GST filings at 2000", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"GST filings","price":"2000","quantity":"5"}]}],
 ];
 
 /** About a bill that exists, or work to estimate: never a new bill. */
@@ -409,6 +420,16 @@ const FIGURES: [string, unknown][] = [
   ["which customers are pending", {"kind":"unpaid","overdueOnly":false}],
   ["list customers with pending balance", {"kind":"unpaid","overdueOnly":false}],
   ["which customers have pending money", {"kind":"unpaid","overdueOnly":false}],
+  ["how much is overdue from Ravi Traders", {"kind":"customer","name":"Ravi Traders"}],
+  ["overdue amount of Ravi Traders", {"kind":"customer","name":"Ravi Traders"}],
+  ["show pending payment from Ravi Traders", {"kind":"customer","name":"Ravi Traders"}],
+  ["show overdue invoices of Ravi Traders", {"kind":"customer","name":"Ravi Traders"}],
+  ["how much amount Ravi Traders has to pay", {"kind":"customer","name":"Ravi Traders"}],
+  // One customer's takings or sales: not the workspace totals.
+  ["how much payment received from Ravi Traders", null],
+  ["how much did we sell to Ravi Traders", null],
+  ["how much did Ravi Traders pay", null],
+  ["how much payment received this month", {"kind":"summary","focus":"received"}],
 ];
 
 /** A shopper asking about their own order, and how-to questions that only look like it. */
@@ -425,6 +446,9 @@ const ORDER_QUESTIONS: [string, boolean][] = [
   ["what is my receipt number format", false],
   ["which payment option did I use for my last order", true],
   ["what is the delivery option on my last order", true],
+  ["how much did i pay for my last order", true],
+  ["how much did Ravi Traders pay", false],
+  ["how much payment received from Ravi Traders", false],
 ];
 
 describe("phrase bank: bills", () => {

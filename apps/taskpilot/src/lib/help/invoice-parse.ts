@@ -179,6 +179,17 @@ const RATE_AFTER_PRICE = /(?:@|\bat\b|₹|\brs\.?|\brate\b|\bprice\b)\s*:?\s*\d+
 const GST_RATES = new Set(["0.25", "3", "5", "12", "18", "28", "40"]);
 /** Two numbers ending a line, as a pasted table has them: "Cement\t10\t450". */
 const QTY_THEN_PRICE = /\s(\d+(?:\.\d{1,3})?)\s+(\d+(?:\.\d{1,2})?)\s*$/;
+/** "Cement 10 450 18": a pasted row of quantity, price and GST rate. */
+const QTY_PRICE_RATE = /\s(\d+(?:\.\d{1,3})?)\s+(\d+(?:\.\d{1,2})?)\s+(\d{1,2}(?:\.\d{1,2})?)\s*$/;
+/** "cgst 6% sgst 6%", "CGST @ 9% + SGST @ 9%": GST said in two halves. */
+const SPLIT_GST =
+  /\b(?:c|s|ut)\s*gst\s*(?:@|at|:)?\s*(\d{1,2}(?:\.\d{1,3})?)\s*%?\s*(?:\+|&|and|,)?\s*(?:c|s|ut)\s*gst\s*(?:@|at|:)?\s*(\d{1,2}(?:\.\d{1,3})?)\s*%?/gi;
+/**
+ * "18 gst" without the %: a rate, when it is one and only tax words follow.
+ * "5 GST filings at 2000" is 5 of a service.
+ */
+const RATE_BEFORE_GST =
+  /\b(\d{1,2}(?:\.\d{1,2})?)\s+(?=(?:gst|igst)\b(?!\s+(?!(?:extra|incl\w*|excl\w*|applicable|on|rate|only|and|plus)\b)[a-z]))/gi;
 
 /** Unit words as the catalogue spells them. */
 function unitWord(raw: string | undefined): string | undefined {
@@ -343,6 +354,16 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
     rest = cut(rest, counted);
   }
 
+  // Three numbers at the end, the last a GST rate: a pasted row of quantity,
+  // price and rate, the order of a table's columns.
+  const row = line.quantity || line.price || line.taxRate ? null : QTY_PRICE_RATE.exec(` ${rest}`);
+  if (row && GST_RATES.has(num(row[3]))) {
+    line.quantity = row[1];
+    line.price = row[2];
+    line.priceGuessed = true;
+    line.taxRate = num(row[3]);
+    rest = ` ${rest}`.slice(0, row.index);
+  }
   // Two numbers at the end, with nothing to say what they are, read as a
   // quantity then a price: the order of a pasted table's columns.
   const pair = line.quantity || line.price ? null : QTY_THEN_PRICE.exec(` ${rest}`);
@@ -637,12 +658,30 @@ function detailFor(line: InvoiceLineRequest, lines: InvoiceLineRequest[]): Invoi
   if (line.quantity || line.price || line.loose) return null;
   const named = /^(?:on|for|to)\s+(?:the\s+)?(.+)$/i.exec(line.name);
   if (!named) return null;
-  const wanted = named[1].toLowerCase();
+  const wanted = nameWords(named[1]);
+  const same = (l: InvoiceLineRequest) => nameWords(l.name).join(" ") === wanted.join(" ");
   // The exact name first: "on cement" means cement, not white cement.
-  const exact = lines.find((l) => l.name.toLowerCase() === wanted);
+  const exact = lines.find(same);
   if (exact) return exact;
-  const partial = lines.filter((l) => l.name.toLowerCase().includes(wanted));
-  return partial.length === 1 ? partial[0] : null;
+  // Then one line named within it, or holding it: "on cement bags" is the
+  // cement line, "on sarees" the silk saree line.
+  const within = (outer: string[], inner: string[]) => inner.length > 0 && inner.every((w) => outer.includes(w));
+  const partial = lines.filter((l) => within(wanted, nameWords(l.name)) || within(nameWords(l.name), wanted));
+  if (partial.length === 1) return partial[0];
+  // "On white cement bags" with cement and white cement: the longest name said.
+  const said = partial.filter((l) => within(wanted, nameWords(l.name)));
+  const longest = Math.max(...said.map((l) => nameWords(l.name).length));
+  const best = said.filter((l) => nameWords(l.name).length === longest);
+  return best.length === 1 ? best[0] : null;
+}
+
+/** A name's words, lower case and singular: "Cement Bags" → ["cement", "bag"]. */
+function nameWords(name: string): string[] {
+  return name
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}.]+/u)
+    .filter(Boolean)
+    .map((w) => w.replace(/ies$/, "y").replace(/(x|ch|sh|ss)es$/, "$1").replace(/(?<!s)s$/, ""));
 }
 
 /** The details a qualifying piece carries, without its name. */
@@ -688,6 +727,13 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
 
   // "5 percent" is "5%".
   text = text.replace(/\b(\d+(?:\.\d+)?)\s*(?:percent|per\s+cent)\b/gi, "$1%");
+  // "cgst 6% sgst 6%" is 12% GST. Only equal halves, so a typo is not added up.
+  text = text.replace(SPLIT_GST, (said: string, a: string, b: string) => {
+    const total = num(String(Number(a) + Number(b)));
+    return num(a) === num(b) && GST_RATES.has(total) ? `${total}% gst` : said;
+  });
+  // "18 gst" is "18% gst".
+  text = text.replace(RATE_BEFORE_GST, (said: string, n: string) => (GST_RATES.has(num(n)) ? `${n}% ` : said));
 
   const request: CreateInvoiceRequest = { kind: "create-invoice", docType, customer: "", lines: [] };
 

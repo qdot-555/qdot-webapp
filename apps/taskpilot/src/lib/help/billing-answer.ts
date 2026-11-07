@@ -110,9 +110,10 @@ export function billingQuestion(message: string): BillingQuestion | null {
   // pending from Ravi". It needs "how much" or an amount word with it.
   const owes =
     /(?:how much (?:does|do|did|is)\s+)(.+?)\s+(?:owe|owes|pending|due|have to pay)\b/i.exec(text) ??
-    /\b(?:balance|outstanding|dues|pending amount|(?:unpaid|pending) invoices?)\s+(?:of|for|from)\s+(.+?)[?.!]*$/i.exec(text) ??
+    /\bhow much (?:amount |money )?(?!(?:i|we|you)\s)(.+?)\s+(?:has|have|needs?) to pay\b/i.exec(text) ??
+    /\b(?:balance|outstanding|dues|pending amount|overdue(?: amount)?|pending payments?|(?:unpaid|pending|overdue) invoices?)\s+(?:of|for|from)\s+(.+?)[?.!]*$/i.exec(text) ??
     (MONEY_ASKED.test(text)
-      ? /\b(?:pending|due|outstanding|unpaid|to (?:collect|receive))\s+(?:amount\s+)?(?:from|with)\s+(.+?)[?.!]*$/i.exec(text)
+      ? /\b(?:pending|due|overdue|outstanding|unpaid|to (?:collect|receive))\s+(?:amount\s+|payments?\s+)?(?:from|with)\s+(.+?)[?.!]*$/i.exec(text)
       : null);
   if (owes) {
     const name = owes[1]
@@ -130,6 +131,13 @@ export function billingQuestion(message: string): BillingQuestion | null {
     ) {
       return { kind: "customer", name };
     }
+  }
+
+  // "Payment received from Ravi Traders", "how much did we sell to Ravi
+  // Traders": one customer's figures, which the workspace totals are not.
+  // Help or Gemini answers rather than the wrong figure.
+  if (/\b(?:received|collected|collection|sales?|sold|sell|paid|pay)\b/i.test(text) && /\b(?:from|to|by|of)\s+(?:m\/s\.?\s+)?[A-Z][\w&.'-]*/.test(text)) {
+    return null;
   }
 
   // "Invoices", not "bills": "show my pending bills" is the asker's own bills.

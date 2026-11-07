@@ -289,7 +289,8 @@ export function FileExplorerClient(props: {
         setFys([]);
         setFyKey(null);
       } finally {
-        setLoadingFys(false);
+        // A cancelled load leaves the spinner to the one that replaced it.
+        if (!ac.signal.aborted) setLoadingFys(false);
       }
     },
     [props.orgId, props.initialFyKey, workspaceId]

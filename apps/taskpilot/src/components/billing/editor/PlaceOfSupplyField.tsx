@@ -4,7 +4,8 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { gstStateOptions } from "@/lib/billing/gst-states";
 import { chargesNoTax, isExport, type SupplyType } from "@/lib/billing/supply";
 
-const STATE_OPTIONS = gstStateOptions();
+// The empty choice lets a draft go back to no place of supply.
+const STATE_OPTIONS = [{ value: "", label: "Select a state" }, ...gstStateOptions()];
 
 const fieldClass =
   "h-9 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";

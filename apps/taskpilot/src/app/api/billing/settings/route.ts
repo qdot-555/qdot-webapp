@@ -61,7 +61,11 @@ export async function PUT(req: NextRequest) {
   const body: unknown = await req.json().catch(() => null);
   // A tab opened before the billing logo existed sends no logoUrl; keep the saved one.
   if (body && typeof body === "object" && !("logoUrl" in body)) {
-    (body as { logoUrl?: string }).logoUrl = (await loadBillingSettings(ctx.orgId)).logoUrl;
+    try {
+      (body as { logoUrl?: string }).logoUrl = (await loadBillingSettings(ctx.orgId)).logoUrl;
+    } catch (e) {
+      return billingFailure(e, "save billing settings");
+    }
   }
   const parsed = billingSettingsInputSchema.safeParse(body);
   if (!parsed.success) {
