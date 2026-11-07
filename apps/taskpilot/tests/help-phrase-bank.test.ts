@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { billingQuestion } from "@/lib/help/billing-answer";
-import { matchCustomer, planLine, withNumberedName } from "@/lib/help/invoice-action";
+import { itemSaidAsCustomer, matchCustomer, planLine, withNumberedName } from "@/lib/help/invoice-action";
 import { parseInvoiceRequest } from "@/lib/help/invoice-parse";
 import { isOrderQuestion } from "@/lib/help/order-answer";
 
@@ -175,6 +175,18 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["Quote Samsung 4k TV 2 nos", {"docType":"quotation","customer":"","lines":[{"name":"Samsung 4k TV","quantity":"2","unit":"nos"}]}],
   ["create invoice for Ravi Traders, iPhone 15 Pro Max 1.3 lakh", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"iPhone 15 Pro Max","price":"130000"}]}],
   ["create invoice for Ravi Traders, 2 silver anklets 20k", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"silver anklets","price":"20000","quantity":"2"}]}],
+  ["Bill Cement 50 bags today", {"docType":"invoice","customer":"","lines":[{"name":"Cement today","quantity":"50","unit":"bag"}]}],
+  ["bill Sugar 5 kg only", {"docType":"invoice","customer":"","lines":[{"name":"Sugar","quantity":"5","unit":"kg"}]}],
+  ["Bill Milk 2 litres daily", {"docType":"invoice","customer":"","lines":[{"name":"Milk daily","quantity":"2","unit":"ltr"}]}],
+  ["bill Diesel 50 litres for JCB", {"docType":"invoice","customer":"","lines":[{"name":"Diesel for JCB","quantity":"50","unit":"ltr"}]}],
+  ["Quote Ultratech cement 50 bags ppc", {"docType":"quotation","customer":"","lines":[{"name":"Ultratech cement ppc","quantity":"50","unit":"bag"}]}],
+  ["Quote:\nCement 50 bags delivered\nSand 10 bags", {"docType":"quotation","customer":"","lines":[{"name":"Cement delivered","quantity":"50","unit":"bag"},{"name":"Sand","quantity":"10","unit":"bag"}]}],
+  ["create invoice Ravi Traders 50k only", {"docType":"invoice","customer":"Ravi Traders","lines":[]}],
+  ["create invoice for Ravi Traders, 100 xerox copies at 2", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"xerox copies","price":"2","quantity":"100"}]}],
+  ["quote 3 xiaomi phones at 15000", {"docType":"quotation","customer":"","lines":[{"name":"xiaomi phones","price":"15000","quantity":"3"}]}],
+  ["create invoice for Ravi Traders, 5 xl shirts at 300", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"xl shirts","price":"300","quantity":"5"}]}],
+  ["create invoice for Ravi Traders, 2 xxl tshirts at 350", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"xxl tshirts","price":"350","quantity":"2"}]}],
+  ["create invoice for Ravi Traders, 2x cement at 450", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"2"}]}],
 ];
 
 /** About a bill that exists, or work to estimate: never a new bill. */
@@ -193,6 +205,10 @@ const NOT_A_NEW_BILL = [
   "bill 2 tickets to Goa",
   "bill payment reminder for Ravi",
   "invoice Ravi Traders 3 pending",
+  "estimate Login page 3 days work",
+  "Estimate Website redesign 2 weeks effort",
+  "bill JCB 8 hours work",
+  "invoice Rent 3 months advance",
 ];
 
 const SAME_BILL = { docType: "invoice", customer: "Ravi Traders", lines: [{ name: "cement", price: "450", quantity: "10" }] };
@@ -381,6 +397,10 @@ const FIGURES: [string, unknown][] = [
   ["pending invoices list", {"kind":"summary","focus":"collect"}],
   ["any pending invoices", {"kind":"summary","focus":"collect"}],
   ["pending invoices please", {"kind":"summary","focus":"collect"}],
+  ["which customers are overdue", {"kind":"unpaid","overdueOnly":true}],
+  ["which customers are pending", {"kind":"unpaid","overdueOnly":false}],
+  ["list customers with pending balance", {"kind":"unpaid","overdueOnly":false}],
+  ["which customers have pending money", {"kind":"unpaid","overdueOnly":false}],
 ];
 
 /** A shopper asking about their own order, and how-to questions that only look like it. */
@@ -497,6 +517,25 @@ describe("phrase bank: numbers that are part of a catalogue name", () => {
 
 describe("phrase bank: customers", () => {
   const ravi = { id: "k", customerName: "Ravi Kumar", companyName: "Ravi Kumar Enterprises", phoneNumber: "9000000000", email: "", gstin: "29ABCDE1234F1Z5", removedAt: null, isActive: true };
+
+  it("puts an item read as the customer back on its line, using the catalogue", () => {
+    const saree = { id: "s", type: "product", name: "Saree", hsn: null, unit: "nos", taxRate: "5", sellingPrice: "1500", priceIncludesTax: false };
+    const paints = { ...ravi, id: "p", customerName: "Ravi Paints", companyName: "Ravi Paints" };
+    const asked = parseInvoiceRequest("Bill Saree 2 nos silk")!;
+    expect(asked.customer).toBe("Saree");
+    const fixed = itemSaidAsCustomer(asked, [ravi, paints] as never[], [saree] as never[]);
+    expect(fixed.customer).toBe("");
+    expect(fixed.lines[0]).toMatchObject({ name: "Saree silk", quantity: "2" });
+    // "Paint" is an item even though "Ravi Paints" holds the word.
+    const paint = { ...saree, name: "Paint" };
+    expect(itemSaidAsCustomer({ ...asked, customer: "Paint" }, [paints] as never[], [paint] as never[]).customer).toBe("");
+    // A real customer, or one given with a phone, stays a customer.
+    const ramesh = parseInvoiceRequest("bill Ramesh 5 kg sugar")!;
+    expect(itemSaidAsCustomer(ramesh, [ravi] as never[], [saree] as never[]).customer).toBe("Ramesh");
+    expect(itemSaidAsCustomer({ ...asked, customerPhone: "9876543210" }, [] as never[], [saree] as never[]).customer).toBe("Saree");
+    const sareeCustomer = { ...ravi, id: "c", customerName: "Saree", companyName: "" };
+    expect(itemSaidAsCustomer(asked, [sareeCustomer] as never[], [saree] as never[]).customer).toBe("Saree");
+  });
 
   it("does not pick a customer by part of the name when the phone or GSTIN found no one", () => {
     expect(matchCustomer([ravi] as never[], { name: "Ravi", phone: "9876543210" })).toEqual([]);

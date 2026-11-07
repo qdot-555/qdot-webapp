@@ -147,7 +147,8 @@ const PRICE = [
 /** "10 x Cement", "x 10", "qty 10", "10 nos", "10 bags". */
 // One letter glued to the number is part of the name ("5k bricks", "4k monitor");
 // a word glued to it is not ("10cement").
-const QTY_LEADING = new RegExp(`^(\\d+(?:\\.\\d{1,3})?)(?:\\s*(x|×|\\*)\\s*|\\s*(${UNITS})\\b\\s*(?:of\\s+)?|\\s+|(?=\\(|[a-z]{2}))(?=[a-z(])`, "i");
+// "100 xerox copies", "5 xl shirts": an x starting a word is not the times sign.
+const QTY_LEADING = new RegExp(`^(\\d+(?:\\.\\d{1,3})?)(?:\\s*(x(?![a-z])|×|\\*)\\s*|\\s*(${UNITS})\\b\\s*(?:of\\s+)?|\\s+|(?=\\(|[a-z]{2}))(?=[a-z(])`, "i");
 const QTY_MARKED = /(?:\b(?:x|qty|quantity)|×|\*)\s*:?\s*(\d+(?:\.\d{1,3})?)\b/i;
 const QTY_UNIT = new RegExp(`\\b(\\d+(?:\\.\\d{1,3})?)\\s*(${UNITS})\\b`, "i");
 /** "10 x 450", "10*450": a quantity times a rate, as written on a bill. */
@@ -526,34 +527,45 @@ const CUSTOMER_LEAD = /^(?:for|to|of|customer|client|party|buyer)\s*[:-]?\s+/i;
  * a name straight after the noun, with no "for". Only taken when it is
  * capitalised or ends at "for <number>", so "bill cement 10 at 450" stays an item.
  */
-function bareCustomer(text: string): string {
+function bareCustomer(text: string, listed: boolean): string {
   if (!/^[a-z]/i.test(text) || CUSTOMER_LEAD.test(text) || OWN_THING.test(text)) return text;
   // With no price, only a capitalised name before a count of something: "Ravi
-  // Traders 10 cement, 5 sand", "Ravi Traders 10 bags cement". "Cement 50 bags"
-  // ends at its unit, so it is an item.
+  // Traders 10 cement, 5 sand", or "Ravi Traders 10 bags cement" when not a
+  // list after "Quote:". "Cement 50 bags" ends at its unit, so it is an item.
+  // The plan checks the name against the customers and the catalogue.
   if (!PRICE_SIGNAL.test(text) && !SCALED_SIGNAL.test(text)) {
-    return COUNTED_AFTER_NAME.test(text) ? `for ${text}` : text;
+    return COUNTED_AFTER_NAME.test(text) || (!listed && UNIT_AFTER_NAME.test(text)) ? `for ${text}` : text;
   }
   return /^[A-Z]/.test(text) || /^[a-z][^\d,:;\n]*\sfor\s+\d/i.test(text) ? `for ${text}` : text;
 }
 
+/** A capitalised name, then a count of something that is not a unit: "Ravi Traders 10 cement". */
+const COUNTED_AFTER_NAME = new RegExp(`^[A-Z][^\\d,:;\\n]*\\s\\d+(?:\\.\\d+)?\\s+(?!(?:${UNITS})\\b)[a-z]`);
+/** Units of goods, not of time: "3 days work" after a name is an estimate. */
+const GOODS_UNITS = UNITS.split("|")
+  .filter((u) => !/^(?:hours|hrs|minutes|mins|days|weeks|wks|months|years|yrs)\?$/.test(u))
+  .join("|");
 /**
- * A capitalised name, then a count of something: "Ravi Traders 10 cement",
- * "Ramesh 5 kg sugar". A unit with nothing after it is the end of an item:
- * "Cement 50 bags".
+ * "Ramesh 5 kg sugar", "Ravi Traders 10 bags cement": a name with every word
+ * capitalised, a count of goods, then the item. "Cement 50 bags today" and
+ * "Milk 2 litres daily" end in a word that is not an item.
  */
-const COUNTED_AFTER_NAME = new RegExp(
-  `^[A-Z][^\\d,:;\\n]*\\s\\d+(?:\\.\\d+)?[ \\t]+(?:(?:${UNITS})[ \\t]+(?:of[ \\t]+)?[a-z]|(?!(?:${UNITS})\\b)[a-z])`
+const UNIT_AFTER_NAME = new RegExp(
+  `^[A-Z][\\w.&'-]*(?:[ \\t]+(?:&[ \\t]+)?[A-Z][\\w.&'-]*)*[ \\t]+\\d+(?:\\.\\d+)?[ \\t]+(?:${GOODS_UNITS})[ \\t]+(?:of[ \\t]+)?(?!(?:only|each|approx\\w*|today|daily|extra|more|total|per|delivered|required|needed|urgent|for|to|at)\\b)[a-z]`
 );
-/** A price said with "k" or "lakh" at the end: "Ravi Traders 50k". "Samsung 4k TV" is a name. */
-const SCALED_SIGNAL = /\d(?:k|\s*(?:thousand|lakhs?|lacs?))\s*$/i;
+/**
+ * A price said with "k" or "lakh", with nothing but "only", "each" or tax
+ * after it: "Ravi Traders 50k only". "Samsung 4k TV" is a name.
+ */
+const SCALED_SIGNAL =
+  /\d(?:k|\s*(?:thousand|lakhs?|lacs?))\b(?!\s*(?!(?:each|only|per|rs|rupees|plus|incl\w*|excl\w*|gst)\b)[a-z0-9])/i;
 /** Words a business name ends with: "Ravi Traders", "Balaji Hardwares", "Sharma & Sons". */
 const BUSINESS_WORDS =
   "Traders|Trading|Enterprises?|Stores?|Agenc(?:y|ies)|Industries|Associates|Constructions?|Builders|Mart|Pvt\\.?|Private|Ltd\\.?|Limited|LLP|Co\\.?|Company|Corporation|Sons|Brothers|Bros\\.?|Solutions|Services|Exports|Imports|Textiles|Hardwares?|Electricals?|Electronics|Distributors|Suppliers|Motors|Hotels?|Restaurants?|Hospital|Clinic|Pharma|Medicals?|Foods?|Bakery|Jewellers";
 /** A name ending in one, after another word: "Ravi Traders", not "Hotel" alone in "Hotel 7 seas". */
 const BUSINESS_END = new RegExp(`\\S\\s+(?:&\\s+)?(?:${BUSINESS_WORDS})\\s*$`, "i");
 /** A price left at the end of a name with no item: "Ravi Traders 50k". */
-const AMOUNT_AFTER_NAME = /^(.*\S)\s+\d+(?:\.\d+)?(?:k|\s*(?:thousand|lakhs?|lacs?))$/i;
+const AMOUNT_AFTER_NAME = /^(.*\S)\s+\d+(?:\.\d+)?(?:k|\s*(?:thousand|lakhs?|lacs?))(?:\s*(?:only|\/-))?$/i;
 
 /** A break that always ends the customer's name. */
 const HARD_BREAK = /\s*(?:[:\n;,]|\s-\s|\bwith\b|\bitems?\b|\bfor\s+(?=\d))/i;
@@ -679,7 +691,7 @@ export function parseInvoiceRequest(message: string): CreateInvoiceRequest | nul
   // Labels left behind by those details: "phone", "email:", "gstin -".
   text = text.replace(/\b(?:phone|mobile|mob|ph|email|e-mail|mail|gstin|gst\s*no\.?|gst\s*number)\s*[:#-]?\s*(?=[,;\n]|$|\s)/gi, " ");
 
-  const { customer, rest } = splitCustomer(bareCustomer(text.trim()));
+  const { customer, rest } = splitCustomer(bareCustomer(text.trim(), /[:\n]/.test(noun[0])));
   // "Create invoice Ravi Traders 50k": an amount with no item. The plan asks what for.
   request.customer = rest.trim() ? customer : (AMOUNT_AFTER_NAME.exec(customer)?.[1] ?? customer);
   const customerSaid = !!request.customer;

@@ -134,7 +134,7 @@ export function billingQuestion(message: string): BillingQuestion | null {
 
   // "Invoices", not "bills": "show my pending bills" is the asker's own bills.
   // With "customers" they are the business's: "which customers have pending bills".
-  if (/\b(?:list|show|which|who)\b.*\b(?:overdue|unpaid|pending)\b.*\b(?:invoices?|customers?)\b|\b(?:list|show|which|who)\b.*\bcustomers?\b.*\b(?:overdue|unpaid|pending) (?:bills?|invoices?|payments?|dues|amounts?)\b|\b(?:list|show|which)\b.*\binvoices?\b.*\b(?:overdue|unpaid|pending)\b|\bwho (?:has not|hasn't|have not|haven't) paid(?: (?:me|us|yet|their (?:invoices?|bills?)|the (?:invoices?|bills?)))?(?: yet)?[?.!\s]*$|\bwho owes(?: (?:me|us))?(?: (?:money|anything|payments?|dues|the most|most))?[?.!\s]*$/i.test(lower)) {
+  if (/\b(?:list|show|which|who)\b.*\b(?:overdue|unpaid|pending)\b.*\b(?:invoices?|customers?)\b|\b(?:list|show|which|who)\b.*\bcustomers?\b.*\b(?:overdue|unpaid|pending)(?: (?:bills?|invoices?|payments?|dues|amounts?|balances?|money)\b|[?.!\s]*$)|\b(?:list|show|which)\b.*\binvoices?\b.*\b(?:overdue|unpaid|pending)\b|\bwho (?:has not|hasn't|have not|haven't) paid(?: (?:me|us|yet|their (?:invoices?|bills?)|the (?:invoices?|bills?)))?(?: yet)?[?.!\s]*$|\bwho owes(?: (?:me|us))?(?: (?:money|anything|payments?|dues|the most|most))?[?.!\s]*$/i.test(lower)) {
     return { kind: "unpaid", overdueOnly: /\boverdue\b|\blate\b/.test(lower) };
   }
 

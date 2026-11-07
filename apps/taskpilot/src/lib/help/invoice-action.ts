@@ -150,6 +150,31 @@ export function matchCustomer(
   return pick(live, tests);
 }
 
+/**
+ * "Bill Saree 2 nos silk", "Bill Paint 5 litres white": the reader can't tell a
+ * product from a person by the words alone, but the catalogue can. A customer
+ * read from the words that is no customer's name but is exactly an item's goes
+ * back on the first line, and the plan asks who the bill is for. A phone, an
+ * email or a GSTIN says it is a customer, so it stays.
+ */
+export function itemSaidAsCustomer(
+  request: CreateInvoiceRequest,
+  customers: CustomerRow[],
+  items: ItemRow[]
+): CreateInvoiceRequest {
+  const name = request.customer.trim();
+  if (!name || request.customerPhone || request.customerEmail || request.customerGstin || request.lines.length === 0) {
+    return request;
+  }
+  const exact = (value: string | null | undefined) =>
+    lower(value) === lower(name) || singular(lower(value)) === singular(lower(name));
+  const live = customers.filter((c) => !c.removedAt && c.isActive !== false);
+  if (live.some((c) => exact(c.companyName) || exact(c.customerName))) return request;
+  if (!items.some((i) => exact(i.name))) return request;
+  const [first, ...rest] = request.lines;
+  return { ...request, customer: "", lines: [{ ...first, name: `${name} ${first.name}`.trim() }, ...rest] };
+}
+
 /** The words of a name, singular: "Blue pens" → ["blue", "pen"]. */
 function words(value: string): string[] {
   return singular(lower(value))
@@ -279,6 +304,13 @@ export async function planInvoice(request: CreateInvoiceRequest): Promise<Create
   // Without the catalogue every line would look new; better to ask again.
   if (!items) {
     return { problem: "I could not read your catalogue just now. Try again in a moment.", ...newPage };
+  }
+  // "Bill Saree 2 nos silk": Saree is an item, not a customer.
+  if (request.customer && !itemSaidAsCustomer(request, customers, items).customer) {
+    return {
+      problem: `"${request.customer}" is an item in your catalogue, not a customer. Who is the ${what} for? Say it like: create ${what} for Ravi Traders, then the items.`,
+      ...newPage,
+    };
   }
 
   // The customer: found, or new with enough details to add, or a question back.
