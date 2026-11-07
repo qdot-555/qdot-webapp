@@ -187,6 +187,14 @@ const BILLS: [string, Record<string, unknown>][] = [
   ["create invoice for Ravi Traders, 5 xl shirts at 300", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"xl shirts","price":"300","quantity":"5"}]}],
   ["create invoice for Ravi Traders, 2 xxl tshirts at 350", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"xxl tshirts","price":"350","quantity":"2"}]}],
   ["create invoice for Ravi Traders, 2x cement at 450", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"2"}]}],
+  ["create invoice for Ravi Traders 50 thousand only", {"docType":"invoice","customer":"Ravi Traders","lines":[]}],
+  ["create invoice for Ravi Traders 1 lakh only", {"docType":"invoice","customer":"Ravi Traders","lines":[]}],
+  ["Invoice:\nRavi Traders\n10 bags cement", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","unit":"bag"}]}],
+  ["Quote: Ravi Traders 10 bags cement", {"docType":"quotation","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","unit":"bag"}]}],
+  ["Quote:\nRavi Traders 10 bags cement\n5 bags sand", {"docType":"quotation","customer":"Ravi Traders","lines":[{"name":"cement","quantity":"10","unit":"bag"},{"name":"sand","quantity":"5","unit":"bag"}]}],
+  ["Bill M/s Balaji 10 bags cement", {"docType":"invoice","customer":"M/s Balaji","lines":[{"name":"cement","quantity":"10","unit":"bag"}]}],
+  ["bill Ravi traders 10 kg rice", {"docType":"invoice","customer":"Ravi traders","lines":[{"name":"rice","quantity":"10","unit":"kg"}]}],
+  ["create invoice for Ravi Traders, 10 cement at 450 only", {"docType":"invoice","customer":"Ravi Traders","lines":[{"name":"cement","price":"450","quantity":"10"}]}],
 ];
 
 /** About a bill that exists, or work to estimate: never a new bill. */
@@ -517,6 +525,25 @@ describe("phrase bank: numbers that are part of a catalogue name", () => {
 
 describe("phrase bank: customers", () => {
   const ravi = { id: "k", customerName: "Ravi Kumar", companyName: "Ravi Kumar Enterprises", phoneNumber: "9000000000", email: "", gstin: "29ABCDE1234F1Z5", removedAt: null, isActive: true };
+
+  it("finds part of a customer's name only in whole words", () => {
+    const person = (n: string) => ({ ...ravi, id: n, customerName: n, companyName: "", phoneNumber: "", gstin: "" });
+    const list = [person("Amit Mandal"), person("Fancy Stores"), person("Ravi Bhattacharya")] as never[];
+    for (const part of ["dal", "fan", "atta"]) expect(matchCustomer(list, { name: part }), part).toEqual([]);
+    expect(matchCustomer(list, { name: "Mandal" })).toMatchObject({ id: "Amit Mandal" });
+    expect(matchCustomer([ravi] as never[], { name: "Ravi" })).toMatchObject({ id: "k" });
+  });
+
+  it("asks when the customer read is part of a catalogue item with the first line", () => {
+    const product = (n: string) => ({ id: n, type: "product", name: n, hsn: null, unit: "nos", taxRate: "5", sellingPrice: "140", priceIncludesTax: false });
+    const mandal = { ...ravi, id: "m", customerName: "Amit Mandal", companyName: "" };
+    const items = [product("Toor Dal"), product("Ceiling Fan"), product("Sugar")] as never[];
+    for (const phrase of ["Bill Dal 5 kg toor", "Bill Fan 2 nos ceiling"]) {
+      expect(itemSaidAsCustomer(parseInvoiceRequest(phrase)!, [mandal] as never[], items).customer, phrase).toBe("");
+    }
+    const ramesh = parseInvoiceRequest("bill Ramesh 5 kg sugar")!;
+    expect(itemSaidAsCustomer(ramesh, [mandal] as never[], items).customer).toBe("Ramesh");
+  });
 
   it("puts an item read as the customer back on its line, using the catalogue", () => {
     const saree = { id: "s", type: "product", name: "Saree", hsn: null, unit: "nos", taxRate: "5", sellingPrice: "1500", priceIncludesTax: false };

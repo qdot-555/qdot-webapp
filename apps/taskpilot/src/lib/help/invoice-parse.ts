@@ -376,7 +376,8 @@ export function parseLine(raw: string): InvoiceLineRequest | null {
   const name = tidy(
     rest
       .replace(/^\s*(?:of|for|item|product|service)\s+/i, " ")
-      .replace(/(?:\s+(?:each|only|rs|rupees|per|for|with|and|plus))+\s*$/i, " ")
+      // Also when that is all there is: "50 thousand only" leaves no item.
+      .replace(/(?:(?:^|\s+)(?:each|only|rs|rupees|per|for|with|and|plus))+\s*$/i, " ")
   );
   if (!name || !/[a-z]/i.test(name)) return null;
   line.name = name;
@@ -534,7 +535,12 @@ function bareCustomer(text: string, listed: boolean): string {
   // list after "Quote:". "Cement 50 bags" ends at its unit, so it is an item.
   // The plan checks the name against the customers and the catalogue.
   if (!PRICE_SIGNAL.test(text) && !SCALED_SIGNAL.test(text)) {
-    return COUNTED_AFTER_NAME.test(text) || (!listed && UNIT_AFTER_NAME.test(text)) ? `for ${text}` : text;
+    const named =
+      COUNTED_AFTER_NAME.test(text) ||
+      NAME_LINE.test(text) ||
+      UNIT_AFTER_BUSINESS.test(text) ||
+      (!listed && UNIT_AFTER_NAME.test(text));
+    return named ? `for ${text}` : text;
   }
   return /^[A-Z]/.test(text) || /^[a-z][^\d,:;\n]*\sfor\s+\d/i.test(text) ? `for ${text}` : text;
 }
@@ -551,7 +557,7 @@ const GOODS_UNITS = UNITS.split("|")
  * "Milk 2 litres daily" end in a word that is not an item.
  */
 const UNIT_AFTER_NAME = new RegExp(
-  `^[A-Z][\\w.&'-]*(?:[ \\t]+(?:&[ \\t]+)?[A-Z][\\w.&'-]*)*[ \\t]+\\d+(?:\\.\\d+)?[ \\t]+(?:${GOODS_UNITS})[ \\t]+(?:of[ \\t]+)?(?!(?:only|each|approx\\w*|today|daily|extra|more|total|per|delivered|required|needed|urgent|for|to|at)\\b)[a-z]`
+  `^[A-Z][\\w.&'/-]*(?:[ \\t]+(?:&[ \\t]+)?[A-Z][\\w.&'/-]*)*[ \\t]+\\d+(?:\\.\\d+)?[ \\t]+(?:${GOODS_UNITS})[ \\t]+(?:of[ \\t]+)?(?!(?:only|each|approx\\w*|today|daily|extra|more|total|per|delivered|required|needed|urgent|for|to|at)\\b)[a-z]`
 );
 /**
  * A price said with "k" or "lakh", with nothing but "only", "each" or tax
@@ -564,6 +570,16 @@ const BUSINESS_WORDS =
   "Traders|Trading|Enterprises?|Stores?|Agenc(?:y|ies)|Industries|Associates|Constructions?|Builders|Mart|Pvt\\.?|Private|Ltd\\.?|Limited|LLP|Co\\.?|Company|Corporation|Sons|Brothers|Bros\\.?|Solutions|Services|Exports|Imports|Textiles|Hardwares?|Electricals?|Electronics|Distributors|Suppliers|Motors|Hotels?|Restaurants?|Hospital|Clinic|Pharma|Medicals?|Foods?|Bakery|Jewellers";
 /** A name ending in one, after another word: "Ravi Traders", not "Hotel" alone in "Hotel 7 seas". */
 const BUSINESS_END = new RegExp(`\\S\\s+(?:&\\s+)?(?:${BUSINESS_WORDS})\\s*$`, "i");
+/**
+ * "Ravi Traders 10 bags cement", "Ravi traders 10 kg rice": a business name,
+ * then a count of goods, even in a list after "Quote:".
+ */
+const UNIT_AFTER_BUSINESS = new RegExp(
+  `^[A-Z][^\\d,:;\\n]*?\\S[ \\t]+(?:&[ \\t]+)?(?:${BUSINESS_WORDS})[ \\t]+\\d+(?:\\.\\d+)?[ \\t]+(?:${GOODS_UNITS})[ \\t]+(?:of[ \\t]+)?[a-z]`,
+  "i"
+);
+/** A name on its own line, then the items: "Ravi Traders\n10 bags cement". */
+const NAME_LINE = new RegExp(`^[A-Z][^\\d,:;\\n]*\\n[ \\t]*\\d+(?:\\.\\d+)?[ \\t]*(?:(?:${UNITS})\\b[ \\t]*)?(?:of[ \\t]+)?[a-z]`);
 /** A price left at the end of a name with no item: "Ravi Traders 50k". */
 const AMOUNT_AFTER_NAME = /^(.*\S)\s+\d+(?:\.\d+)?(?:k|\s*(?:thousand|lakhs?|lacs?))(?:\s*(?:only|\/-))?$/i;
 

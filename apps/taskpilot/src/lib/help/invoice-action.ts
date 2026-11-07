@@ -143,19 +143,23 @@ export function matchCustomer(
     tests.push((c) => singular(lower(c.companyName)) === singular(name) || singular(lower(c.customerName)) === singular(name));
     // A phone or GSTIN that found no one is a new customer, not "Ravi" inside
     // "Ravi Kumar Enterprises": only the whole name may still match.
+    // Otherwise part of a name, in whole words: "Ravi" finds "Ravi Traders",
+    // but "dal" never finds "Amit Mandal".
     if (!wanted.phone && !wanted.gstin) {
-      tests.push((c) => lower(c.companyName).includes(name) || lower(c.customerName).includes(name));
+      const asked = words(name);
+      tests.push((c) => hasWords(words(c.companyName ?? ""), asked) || hasWords(words(c.customerName ?? ""), asked));
     }
   }
   return pick(live, tests);
 }
 
 /**
- * "Bill Saree 2 nos silk", "Bill Paint 5 litres white": the reader can't tell a
+ * "Bill Saree 2 nos silk", "Bill Dal 5 kg toor": the reader can't tell a
  * product from a person by the words alone, but the catalogue can. A customer
- * read from the words that is no customer's name but is exactly an item's goes
- * back on the first line, and the plan asks who the bill is for. A phone, an
- * email or a GSTIN says it is a customer, so it stays.
+ * read from the words that is no customer's name but is an item's ("Saree"),
+ * or part of one together with the first line ("Dal" + "toor" is "Toor Dal"),
+ * goes back on the first line, and the plan asks who the bill is for. A phone,
+ * an email or a GSTIN says it is a customer, so it stays.
  */
 export function itemSaidAsCustomer(
   request: CreateInvoiceRequest,
@@ -170,8 +174,15 @@ export function itemSaidAsCustomer(
     lower(value) === lower(name) || singular(lower(value)) === singular(lower(name));
   const live = customers.filter((c) => !c.removedAt && c.isActive !== false);
   if (live.some((c) => exact(c.companyName) || exact(c.customerName))) return request;
-  if (!items.some((i) => exact(i.name))) return request;
   const [first, ...rest] = request.lines;
+  // The name and the first line together find one item that holds the name.
+  const joined = (wanted: string) => {
+    const found = matchItem(items, wanted);
+    return !Array.isArray(found) && words(found.name).some((w) => words(name).includes(w));
+  };
+  if (!items.some((i) => exact(i.name)) && !joined(`${first.name} ${name}`) && !joined(`${name} ${first.name}`)) {
+    return request;
+  }
   return { ...request, customer: "", lines: [{ ...first, name: `${name} ${first.name}`.trim() }, ...rest] };
 }
 
