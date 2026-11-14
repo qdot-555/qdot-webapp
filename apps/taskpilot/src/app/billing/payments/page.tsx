@@ -2,15 +2,22 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Clock, IndianRupee, Plus, TrendingUp, Wallet } from "lucide-react";
+import { Clock, Download, IndianRupee, Plus, TrendingUp, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
 import { formatPaise, toPaise } from "@/lib/billing/calc";
 import { PAYMENT_MODES, paymentModeLabel, todayIst } from "@/lib/billing/types";
-import { useBillingPayments, useBillingSettings, useBillingSummary } from "@/components/billing/hooks";
+import {
+  useBillingPayments,
+  useBillingSettings,
+  useBillingSummary,
+  useDownloadPdf,
+  useIsDocumentDownloading,
+} from "@/components/billing/hooks";
 import { formatDate } from "@/components/billing/format";
 
 function monthBounds(today = todayIst()) {
@@ -118,6 +125,7 @@ export default function BillingPaymentsPage() {
                     <th className="px-4 py-2.5">Mode</th>
                     <th className="px-4 py-2.5">Reference</th>
                     <th className="px-4 py-2.5 text-right">Amount</th>
+                    <th className="px-4 py-2.5 text-center w-20">Invoice PDF</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -133,6 +141,12 @@ export default function BillingPaymentsPage() {
                       <td className="px-4 py-3">{paymentModeLabel(p.mode)}</td>
                       <td className="px-4 py-3 text-muted-foreground">{p.reference || "—"}</td>
                       <td className="px-4 py-3 text-right font-medium tabular-nums">{formatCurrency(p.amount)}</td>
+                      <td className="px-4 py-3 text-center">
+                        <PaymentInvoiceDownloadButton
+                          documentId={p.documentId}
+                          documentNumber={p.documentNumber}
+                        />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -217,5 +231,39 @@ function ModeChip({
     >
       {children}
     </button>
+  );
+}
+
+function PaymentInvoiceDownloadButton({
+  documentId,
+  documentNumber,
+}: {
+  documentId: string;
+  documentNumber: string;
+}) {
+  const isDownloading = useIsDocumentDownloading(documentId);
+  const downloadPdf = useDownloadPdf();
+
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="h-7 w-7"
+      title={`Download PDF for ${documentNumber}`}
+      aria-label={`Download PDF for ${documentNumber}`}
+      disabled={isDownloading}
+      onClick={() =>
+        downloadPdf.mutate({
+          doc: { id: documentId, number: documentNumber },
+          copies: ["original"],
+        })
+      }
+    >
+      {isDownloading ? (
+        <LoadingSpinner size="sm" className="text-primary" />
+      ) : (
+        <Download className="h-4 w-4 text-muted-foreground" />
+      )}
+    </Button>
   );
 }

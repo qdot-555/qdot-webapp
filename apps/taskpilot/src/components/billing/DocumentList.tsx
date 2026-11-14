@@ -3,15 +3,18 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, Eye, IndianRupee, MoreHorizontal, Plus, Search, Send } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, FileCode, FileSpreadsheet, FileText, IndianRupee, MoreHorizontal, Plus, Search, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
@@ -33,7 +36,15 @@ import { EditDateDialog } from "./EditDateDialog";
 import { StatusBadge } from "./StatusBadge";
 import { formatDate } from "./format";
 import { toast } from "sonner";
-import { useBillingDocuments, useBillingSettings, useDuplicateDocument, useExportDocument, type DocumentCounts } from "./hooks";
+import {
+  useBillingDocuments,
+  useBillingSettings,
+  useDownloadPdf,
+  useDuplicateDocument,
+  useExportDocument,
+  useIsDocumentDownloading,
+  type DocumentCounts,
+} from "./hooks";
 
 type Tab = { value: string; label: string; count: keyof DocumentCounts };
 
@@ -124,6 +135,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   const [paying, setPaying] = useState<BillingDocumentSummary | null>(null);
   const [editingDateDoc, setEditingDateDoc] = useState<BillingDocumentSummary | null>(null);
   const duplicate = useDuplicateDocument();
+  const downloadPdf = useDownloadPdf();
   const exportDoc = useExportDocument();
 
   useEffect(() => {
@@ -335,66 +347,18 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                           <Send className="h-4 w-4" />
                         </Button>
                       )}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" aria-label="More actions">
-                            <MoreHorizontal className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem asChild>
-                            <Link href={`${base}/${d.id}`}>Open</Link>
-                          </DropdownMenuItem>
-                          {canEdit && (draft || d.status === "active" || d.status === "open" || d.status === "declined") && (
-                            <DropdownMenuItem asChild>
-                              <Link href={`${base}/${d.id}/edit`}>Edit</Link>
-                            </DropdownMenuItem>
-                          )}
-                          {canEdit && (type === "invoice" || type === "quotation") && (
-                            <DropdownMenuItem
-                              disabled={duplicate.isPending}
-                              onClick={() =>
-                                duplicate.mutate(d.id, {
-                                  onSuccess: (res) => {
-                                    toast.success(
-                                      res.number
-                                        ? `${label} duplicated as ${res.number}`
-                                        : `${label} duplicated`
-                                    );
-                                    router.push(`${base}/${res.id}`);
-                                  },
-                                })
-                              }
-                            >
-                              Duplicate
-                            </DropdownMenuItem>
-                          )}
-                          {canEdit && d.status !== "cancelled" && (
-                            <DropdownMenuItem onClick={() => setEditingDateDoc(d)}>
-                              Edit date
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem asChild>
-                            <Link href={`${base}/${d.id}?print=1`}>Print / PDF</Link>
-                          </DropdownMenuItem>
-                          {type !== "quotation" && d.status !== "draft" && (
-                            <>
-                              <DropdownMenuItem onClick={() => exportDoc.mutate({ doc: d, format: "excel" })}>
-                                Download GST Excel (.xlsx)
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "einvoice" })}>
-                                Download e-Invoice JSON
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "gstr1" })}>
-                                Download GSTR-1 JSON
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => exportDoc.mutate({ doc: d, format: "xml" })}>
-                                Download GST XML
-                              </DropdownMenuItem>
-                            </>
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <DocumentRowActions
+                        d={d}
+                        base={base}
+                        label={label}
+                        type={type}
+                        canEdit={canEdit}
+                        duplicate={duplicate}
+                        router={router}
+                        setEditingDateDoc={setEditingDateDoc}
+                        downloadPdf={downloadPdf}
+                        exportDoc={exportDoc}
+                      />
                     </td>
                   </tr>
                 );
@@ -497,5 +461,135 @@ function LedgerStat({ label, value, tone }: { label: string; value: string; tone
       <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</div>
       <div className={cn("font-semibold tabular-nums", tone)}>{value}</div>
     </div>
+  );
+}
+
+function DocumentRowActions({
+  d,
+  base,
+  label,
+  type,
+  canEdit,
+  duplicate,
+  router,
+  setEditingDateDoc,
+  downloadPdf,
+  exportDoc,
+}: {
+  d: BillingDocumentSummary;
+  base: string;
+  label: string;
+  type: BillingDocType;
+  canEdit: boolean;
+  duplicate: ReturnType<typeof useDuplicateDocument>;
+  router: ReturnType<typeof useRouter>;
+  setEditingDateDoc: (doc: BillingDocumentSummary) => void;
+  downloadPdf: ReturnType<typeof useDownloadPdf>;
+  exportDoc: ReturnType<typeof useExportDocument>;
+}) {
+  const isDownloading = useIsDocumentDownloading(d.id);
+  const draft = d.status === "draft";
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="More actions"
+          aria-busy={isDownloading}
+          className="relative"
+        >
+          {isDownloading ? (
+            <LoadingSpinner size="sm" className="text-primary" />
+          ) : (
+            <MoreHorizontal className="h-4 w-4" />
+          )}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuItem asChild>
+          <Link href={`${base}/${d.id}`}>Open</Link>
+        </DropdownMenuItem>
+        {canEdit && (draft || d.status === "active" || d.status === "open" || d.status === "declined") && (
+          <DropdownMenuItem asChild>
+            <Link href={`${base}/${d.id}/edit`}>Edit</Link>
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          disabled={isDownloading}
+          onClick={() => downloadPdf.mutate({ doc: d, copies: ["original"] })}
+        >
+          <FileText className="mr-2 h-4 w-4 text-muted-foreground" />
+          Download PDF
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href={`${base}/${d.id}?print=1`}>Print preview</Link>
+        </DropdownMenuItem>
+        {type !== "quotation" && d.status !== "draft" && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+              GST Compliance & Exports
+            </DropdownMenuLabel>
+            <DropdownMenuItem
+              disabled={isDownloading}
+              onClick={() => exportDoc.mutate({ doc: d, format: "excel" })}
+            >
+              <FileSpreadsheet className="mr-2 h-4 w-4 text-emerald-600" />
+              Download GST Excel (.xlsx)
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={isDownloading}
+              onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "einvoice" })}
+            >
+              <FileCode className="mr-2 h-4 w-4 text-blue-600" />
+              Download e-Invoice JSON
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={isDownloading}
+              onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "gstr1" })}
+            >
+              <FileCode className="mr-2 h-4 w-4 text-amber-600" />
+              Download GSTR-1 JSON
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={isDownloading}
+              onClick={() => exportDoc.mutate({ doc: d, format: "xml" })}
+            >
+              <FileCode className="mr-2 h-4 w-4 text-purple-600" />
+              Download GST XML
+            </DropdownMenuItem>
+          </>
+        )}
+        {(canEdit && (type === "invoice" || type === "quotation")) || (canEdit && d.status !== "cancelled") ? (
+          <DropdownMenuSeparator />
+        ) : null}
+        {canEdit && (type === "invoice" || type === "quotation") && (
+          <DropdownMenuItem
+            disabled={duplicate.isPending}
+            onClick={() =>
+              duplicate.mutate(d.id, {
+                onSuccess: (res) => {
+                  toast.success(
+                    res.number
+                      ? `${label} duplicated as ${res.number}`
+                      : `${label} duplicated`
+                  );
+                  router.push(`${base}/${res.id}`);
+                },
+              })
+            }
+          >
+            Duplicate
+          </DropdownMenuItem>
+        )}
+        {canEdit && d.status !== "cancelled" && (
+          <DropdownMenuItem onClick={() => setEditingDateDoc(d)}>
+            Edit date
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

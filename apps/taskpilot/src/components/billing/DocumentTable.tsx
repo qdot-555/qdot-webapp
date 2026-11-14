@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { Eye, IndianRupee, MoreHorizontal } from "lucide-react";
+import { Eye, FileCode, FileSpreadsheet, FileText, IndianRupee, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
@@ -19,6 +22,7 @@ import {
 } from "@/lib/billing/types";
 import { StatusBadge } from "./StatusBadge";
 import { formatDate } from "./format";
+import { useDownloadPdf, useExportDocument, useIsDocumentDownloading } from "./hooks";
 
 const BALANCE_TONE: Record<string, string> = {
   overdue: "text-red-600 dark:text-red-400",
@@ -41,6 +45,8 @@ export function DocumentTable({
 }) {
   const isInvoice = documents[0]?.docType !== "quotation";
   const withActions = isInvoice && (!!onRecord || !!onPreview);
+  const downloadPdf = useDownloadPdf();
+  const exportDoc = useExportDocument();
 
   return (
     <div className="overflow-x-auto">
@@ -131,18 +137,11 @@ export function DocumentTable({
                           <Eye className="h-4 w-4" />
                         </Button>
                       )}
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="More actions">
-                            <MoreHorizontal className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem asChild>
-                            <Link href={`${DOC_TYPE_BASE[d.docType]}/${d.id}`}>Open</Link>
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <DocumentTableRowActions
+                        d={d}
+                        downloadPdf={downloadPdf}
+                        exportDoc={exportDoc}
+                      />
                     </div>
                   </td>
                 )}
@@ -152,5 +151,90 @@ export function DocumentTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+function DocumentTableRowActions({
+  d,
+  downloadPdf,
+  exportDoc,
+}: {
+  d: BillingDocumentSummary;
+  downloadPdf: ReturnType<typeof useDownloadPdf>;
+  exportDoc: ReturnType<typeof useExportDocument>;
+}) {
+  const isDownloading = useIsDocumentDownloading(d.id);
+  const draft = d.status === "draft";
+  const isGstExportable = !draft && d.docType !== "quotation";
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 relative"
+          aria-label="More actions"
+          aria-busy={isDownloading}
+        >
+          {isDownloading ? (
+            <LoadingSpinner size="sm" className="text-primary" />
+          ) : (
+            <MoreHorizontal className="h-4 w-4" />
+          )}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuItem asChild>
+          <Link href={`${DOC_TYPE_BASE[d.docType]}/${d.id}`}>Open</Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={isDownloading}
+          onClick={() => downloadPdf.mutate({ doc: d, copies: ["original"] })}
+        >
+          <FileText className="mr-2 h-4 w-4 text-muted-foreground" />
+          Download PDF
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href={`${DOC_TYPE_BASE[d.docType]}/${d.id}?print=1`}>Print preview</Link>
+        </DropdownMenuItem>
+        {isGstExportable && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
+              GST Compliance & Exports
+            </DropdownMenuLabel>
+            <DropdownMenuItem
+              disabled={isDownloading}
+              onClick={() => exportDoc.mutate({ doc: d, format: "excel" })}
+            >
+              <FileSpreadsheet className="mr-2 h-4 w-4 text-emerald-600" />
+              Download GST Excel (.xlsx)
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={isDownloading}
+              onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "einvoice" })}
+            >
+              <FileCode className="mr-2 h-4 w-4 text-blue-600" />
+              Download e-Invoice JSON
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={isDownloading}
+              onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "gstr1" })}
+            >
+              <FileCode className="mr-2 h-4 w-4 text-amber-600" />
+              Download GSTR-1 JSON
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={isDownloading}
+              onClick={() => exportDoc.mutate({ doc: d, format: "xml" })}
+            >
+              <FileCode className="mr-2 h-4 w-4 text-purple-600" />
+              Download GST XML
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

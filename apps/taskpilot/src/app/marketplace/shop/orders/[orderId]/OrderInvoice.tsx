@@ -2,18 +2,18 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FileText } from "lucide-react";
+import { Download, FileText } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { useBillingSettings } from "@/components/billing/hooks";
+import { useBillingSettings, useDownloadPdf, useIsDocumentDownloading } from "@/components/billing/hooks";
 import { DOC_TYPE_BASE } from "@/lib/billing/types";
 import { isCancelled, type Order } from "../../orders";
 import { useCreateOrderInvoice, useSavedOrder } from "../../order-sync";
 
 /**
- * The invoice for an order: open its draft in billing, or view the one already
- * opened. Creating one is offered to people who can create invoices in this
+ * The invoice for an order: open its draft in billing, view the one already
+ * opened, or download its PDF directly. Creating one is offered to people who can create invoices in this
  * workspace, on orders still placed.
  */
 export default function OrderInvoice({ order }: { order: Order }) {
@@ -21,16 +21,38 @@ export default function OrderInvoice({ order }: { order: Order }) {
   const billing = useBillingSettings();
   const saved = useSavedOrder(order.id);
   const create = useCreateOrderInvoice();
-
   const invoiceId = saved.data?.billingDocumentId ?? null;
+  const isDownloading = useIsDocumentDownloading(invoiceId ?? undefined);
+  const downloadPdf = useDownloadPdf();
+
   if (invoiceId) {
     return (
-      <Button variant="outline" className="gap-1.5" asChild>
-        <Link href={`${DOC_TYPE_BASE.invoice}/${invoiceId}`}>
-          <FileText className="h-4 w-4" aria-hidden />
-          View invoice
-        </Link>
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" className="gap-1.5" asChild>
+          <Link href={`${DOC_TYPE_BASE.invoice}/${invoiceId}`}>
+            <FileText className="h-4 w-4" aria-hidden />
+            View invoice
+          </Link>
+        </Button>
+        <Button
+          variant="outline"
+          className="gap-1.5"
+          disabled={isDownloading}
+          onClick={() =>
+            downloadPdf.mutate({
+              doc: { id: invoiceId, number: `Order-${order.id.slice(0, 8)}` },
+              copies: ["original"],
+            })
+          }
+        >
+          {isDownloading ? (
+            <LoadingSpinner size="sm" className="mr-1" />
+          ) : (
+            <Download className="h-4 w-4" aria-hidden />
+          )}
+          Download PDF
+        </Button>
+      </div>
     );
   }
   if (isCancelled(order) || !billing.data?.canEdit || saved.isLoading) return null;

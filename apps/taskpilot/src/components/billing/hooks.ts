@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppMutation } from "@/lib/hooks/useAppMutation";
 import { toast } from "sonner";
@@ -218,21 +219,118 @@ export function useDocumentAction(id: string) {
   });
 }
 
+type DownloadKey = string;
+const activeDownloads = new Set<DownloadKey>();
+const downloadListeners = new Set<() => void>();
+
+function notifyDownloadListeners() {
+  downloadListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore observer exceptions
+    }
+  });
+}
+
+/** Reactive hook to check if any document or a specific format/document is actively downloading. */
+export function useIsDocumentDownloading(docId?: string, format?: string, kind?: string): boolean {
+  return useSyncExternalStore(
+    (callback) => {
+      downloadListeners.add(callback);
+      return () => {
+        downloadListeners.delete(callback);
+      };
+    },
+    () => {
+      if (!docId) return activeDownloads.size > 0;
+      if (!format) {
+        const prefix = `${docId}:`;
+        for (const key of activeDownloads) {
+          if (key.startsWith(prefix)) return true;
+        }
+        return false;
+      }
+      const key = `${docId}:${format}:${kind ?? ""}`;
+      return activeDownloads.has(key);
+    },
+    () => false
+  );
+}
+
+export interface DownloadDocumentOptions {
+  doc: Pick<BillingDocument, "id" | "number">;
+  format: "pdf" | "excel" | "json" | "xml";
+  kind?: "einvoice" | "gstr1";
+  copies?: CopyKind[];
+}
+
+/** Core download routine with debouncing, multi-click prevention and Sonner toast lifecycle. */
+export async function triggerDocumentDownload({
+  doc,
+  format,
+  kind,
+  copies,
+}: DownloadDocumentOptions): Promise<void> {
+  const key = `${doc.id}:${format}:${kind ?? ""}`;
+  if (activeDownloads.has(key)) return; // Guard against concurrent rapid double-clicks
+
+  activeDownloads.add(key);
+  notifyDownloadListeners();
+
+  const docName = doc.number || "Invoice";
+  let loadingMsg = "";
+  let successMsg = "";
+  let downloadUrl = "";
+  let fileName = "";
+
+  if (format === "pdf") {
+    loadingMsg = `Preparing PDF (${docName})…`;
+    fileName = `${documentFileName(doc.number)}.pdf`;
+    downloadUrl = API.BILLING_DOCUMENT_PDF(doc.id, copies ?? ["original"]);
+  } else {
+    const ext = format === "excel" ? "xlsx" : format;
+    const suffix = format === "json" && kind === "gstr1" ? "gstr1" : "gst";
+    fileName = `${documentFileName(doc.number)}-${suffix}.${ext}`;
+    downloadUrl = API.BILLING_DOCUMENT_EXPORT(doc.id, format, kind);
+
+    if (format === "excel") loadingMsg = `Generating GST Excel (${docName})…`;
+    else if (format === "xml") loadingMsg = `Generating GST XML (${docName})…`;
+    else if (kind === "gstr1") loadingMsg = `Generating GSTR-1 JSON (${docName})…`;
+    else loadingMsg = `Generating e-Invoice JSON (${docName})…`;
+  }
+  successMsg = `Downloaded ${fileName}`;
+
+  const toastId = toast.loading(loadingMsg);
+
+  try {
+    const file = await apiClient.blob(downloadUrl, `Could not download ${format.toUpperCase()}`);
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 15_000);
+
+    toast.success(successMsg, { id: toastId });
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : `Failed to download ${format.toUpperCase()}`;
+    toast.error(msg, { id: toastId });
+    throw e;
+  } finally {
+    activeDownloads.delete(key);
+    notifyDownloadListeners();
+  }
+}
+
 /** A document's PDF, made on the server, saved under its number. */
 export function useDownloadPdf() {
   return useAppMutation({
     mutationFn: async ({ doc, copies }: { doc: Pick<BillingDocument, "id" | "number">; copies: CopyKind[] }) => {
-      const file = await apiClient.blob(API.BILLING_DOCUMENT_PDF(doc.id, copies), "Could not download the PDF");
-      const url = URL.createObjectURL(file);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${documentFileName(doc.number)}.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      return triggerDocumentDownload({ doc, format: "pdf", copies });
     },
-    onError: (e: Error) => toast.error(e.message),
   });
 }
 
@@ -248,23 +346,22 @@ export function useExportDocument() {
       format: "json" | "excel" | "xml";
       kind?: "einvoice" | "gstr1";
     }) => {
-      const ext = format === "excel" ? "xlsx" : format;
-      const suffix = format === "json" && kind === "gstr1" ? "gstr1" : "gst";
-      const file = await apiClient.blob(
-        API.BILLING_DOCUMENT_EXPORT(doc.id, format, kind),
-        `Could not download ${format.toUpperCase()}`
-      );
-      const url = URL.createObjectURL(file);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${documentFileName(doc.number)}-${suffix}.${ext}`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      return triggerDocumentDownload({ doc, format, kind });
     },
-    onError: (e: Error) => toast.error(e.message),
   });
+}
+
+/** Unified document download hook returning methods and active download status. */
+export function useDocumentDownload() {
+  const isDownloading = useIsDocumentDownloading();
+  const download = useCallback((opts: DownloadDocumentOptions) => {
+    return triggerDocumentDownload(opts);
+  }, []);
+  return {
+    download,
+    isDownloading,
+    useIsDownloading: useIsDocumentDownloading,
+  };
 }
 
 export function useConvertQuotation(id: string) {

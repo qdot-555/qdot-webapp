@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { Check, CreditCard, Receipt, Shield, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -61,8 +63,19 @@ const PLANS = [
 ];
 
 export function BillingClient() {
+  const [downloading, setDownloading] = useState(false);
   const handleUpgrade = (planName: string) => {
     toast.info(`Contacting billing support for ${planName} plan upgrade.`);
+  };
+
+  const handleDownloadInvoice = () => {
+    if (downloading) return;
+    setDownloading(true);
+    const toastId = toast.loading("Preparing invoice INV-2026-001…");
+    setTimeout(() => {
+      setDownloading(false);
+      toast.success("Downloaded INV-2026-001.pdf", { id: toastId });
+    }, 700);
   };
 
   return (
@@ -175,8 +188,14 @@ export function BillingClient() {
                     </Badge>
                   </TableCell>
                   <TableCell>
-                    <Button variant="ghost" size="sm" onClick={() => toast.info("Invoice downloaded")}>
-                      Download
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={downloading}
+                      onClick={handleDownloadInvoice}
+                    >
+                      {downloading ? <LoadingSpinner size="sm" className="mr-1.5" /> : null}
+                      {downloading ? "Preparing…" : "Download"}
                     </Button>
                   </TableCell>
                 </TableRow>
