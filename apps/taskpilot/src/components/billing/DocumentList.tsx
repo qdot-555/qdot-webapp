@@ -33,7 +33,7 @@ import { EditDateDialog } from "./EditDateDialog";
 import { StatusBadge } from "./StatusBadge";
 import { formatDate } from "./format";
 import { toast } from "sonner";
-import { useBillingDocuments, useBillingSettings, useDuplicateDocument, type DocumentCounts } from "./hooks";
+import { useBillingDocuments, useBillingSettings, useDuplicateDocument, useExportDocument, type DocumentCounts } from "./hooks";
 
 type Tab = { value: string; label: string; count: keyof DocumentCounts };
 
@@ -124,6 +124,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   const [paying, setPaying] = useState<BillingDocumentSummary | null>(null);
   const [editingDateDoc, setEditingDateDoc] = useState<BillingDocumentSummary | null>(null);
   const duplicate = useDuplicateDocument();
+  const exportDoc = useExportDocument();
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
@@ -376,6 +377,22 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                           <DropdownMenuItem asChild>
                             <Link href={`${base}/${d.id}?print=1`}>Print / PDF</Link>
                           </DropdownMenuItem>
+                          {type !== "quotation" && d.status !== "draft" && (
+                            <>
+                              <DropdownMenuItem onClick={() => exportDoc.mutate({ doc: d, format: "excel" })}>
+                                Download GST Excel (.xlsx)
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "einvoice" })}>
+                                Download e-Invoice JSON
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "gstr1" })}>
+                                Download GSTR-1 JSON
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => exportDoc.mutate({ doc: d, format: "xml" })}>
+                                Download GST XML
+                              </DropdownMenuItem>
+                            </>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </td>

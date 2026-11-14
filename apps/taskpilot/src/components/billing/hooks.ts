@@ -236,6 +236,37 @@ export function useDownloadPdf() {
   });
 }
 
+/** Export a document in GST-compatible JSON, Excel or XML. */
+export function useExportDocument() {
+  return useAppMutation({
+    mutationFn: async ({
+      doc,
+      format,
+      kind,
+    }: {
+      doc: Pick<BillingDocument, "id" | "number">;
+      format: "json" | "excel" | "xml";
+      kind?: "einvoice" | "gstr1";
+    }) => {
+      const ext = format === "excel" ? "xlsx" : format;
+      const suffix = format === "json" && kind === "gstr1" ? "gstr1" : "gst";
+      const file = await apiClient.blob(
+        API.BILLING_DOCUMENT_EXPORT(doc.id, format, kind),
+        `Could not download ${format.toUpperCase()}`
+      );
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${documentFileName(doc.number)}-${suffix}.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
 export function useConvertQuotation(id: string) {
   const invalidate = useInvalidateBilling();
   return useAppMutation({

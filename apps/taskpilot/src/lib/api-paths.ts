@@ -12,6 +12,8 @@ export const API = {
   BILLING_DOCUMENT_PAYMENTS: (id: string) => `/api/billing/documents/${id}/payments`,
   BILLING_DOCUMENT_PDF: (id: string, copies: string[] = []) =>
     `/api/billing/documents/${id}/pdf${copies.length > 0 ? `?copies=${copies.join(",")}` : ""}`,
+  BILLING_DOCUMENT_EXPORT: (id: string, format: string, kind?: string) =>
+    `/api/billing/documents/${id}/export?format=${encodeURIComponent(format)}${kind ? `&kind=${encodeURIComponent(kind)}` : ""}`,
   BILLING_PAYMENTS: "/api/billing/payments",
   BILLING_PAYMENT: (id: string) => `/api/billing/payments/${id}`,
   BILLING_SUMMARY: "/api/billing/summary",
