@@ -41,6 +41,32 @@ async function launch(): Promise<Browser> {
   return puppeteer.launch({ executablePath, headless: true });
 }
 
+let sharedBrowser: Browser | null = null;
+let sharedBrowserPromise: Promise<Browser> | null = null;
+
+async function getSharedBrowser(): Promise<Browser> {
+  if (sharedBrowser && sharedBrowser.connected) {
+    return sharedBrowser;
+  }
+  if (!sharedBrowserPromise) {
+    sharedBrowserPromise = launch()
+      .then((b) => {
+        sharedBrowser = b;
+        b.once("disconnected", () => {
+          sharedBrowser = null;
+          sharedBrowserPromise = null;
+        });
+        return b;
+      })
+      .catch((err) => {
+        sharedBrowser = null;
+        sharedBrowserPromise = null;
+        throw err;
+      });
+  }
+  return sharedBrowserPromise;
+}
+
 /**
  * An http or https URL on a named host: not localhost, an IP address or an
  * internal name. The first check on a saved logo URL; `publicAddress` then
@@ -193,13 +219,14 @@ export async function renderPdf({ path, cookies, workspaceId }: PdfRequest): Pro
   const release = await renderSlot();
   let browser: Browser;
   try {
-    browser = await launch();
+    browser = await getSharedBrowser();
   } catch (e) {
     release();
     throw e;
   }
+  let page: Awaited<ReturnType<Browser["newPage"]>> | null = null;
   try {
-    const page = await browser.newPage();
+    page = await browser.newPage();
     await browser.setCookie(
       ...cookies.map((c) => ({ name: c.name, value: c.value, domain: base.hostname, path: "/", secure: base.protocol === "https:" }))
     );
@@ -242,6 +269,9 @@ export async function renderPdf({ path, cookies, workspaceId }: PdfRequest): Pro
     await page.evaluate(() => document.fonts.ready);
     return await page.pdf({ preferCSSPageSize: true, printBackground: true });
   } finally {
-    await browser.close().finally(release);
+    if (page) {
+      await page.close().catch(() => {});
+    }
+    release();
   }
 }

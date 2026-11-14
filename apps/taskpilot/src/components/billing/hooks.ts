@@ -98,6 +98,7 @@ export function useBillingDocuments(type: BillingDocType, filters: DocumentFilte
       );
       return { documents: data.documents, counts: data.counts ?? {} };
     },
+    staleTime: 15_000,
     placeholderData: (previous) => previous,
   });
 }
@@ -113,6 +114,7 @@ export function useBillingDocument(id: string | undefined) {
       );
       return data.document;
     },
+    staleTime: 30_000,
   });
 }
 
@@ -124,6 +126,7 @@ export function useBillingSummary() {
         API.BILLING_SUMMARY,
         "Could not load the billing summary"
       ),
+    staleTime: 30_000,
   });
 }
 
@@ -137,6 +140,7 @@ export function useBillingPayments(filters: PaymentFilters) {
       );
       return data.payments;
     },
+    staleTime: 15_000,
   });
 }
 
@@ -162,6 +166,7 @@ export function useBillingSettings() {
   return useQuery({
     queryKey: billingKeys.settings(),
     queryFn: () => apiClient.get<BillingSettingsResponse>(API.BILLING_SETTINGS, "Could not load billing settings"),
+    staleTime: 60_000,
   });
 }
 
@@ -175,6 +180,7 @@ export function useBillingItems() {
       );
       return data.items;
     },
+    staleTime: 60_000,
   });
 }
 

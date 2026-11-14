@@ -97,7 +97,7 @@ export async function GET() {
             ne(billingDocuments.status, "draft")
           )
         )
-        .orderBy(desc(billingDocuments.createdAt))
+        .orderBy(desc(billingDocuments.issueDate), desc(billingDocuments.sequence))
         .limit(8),
     ]);
 

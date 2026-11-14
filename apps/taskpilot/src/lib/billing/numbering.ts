@@ -242,6 +242,28 @@ export async function peekNumber(orgId: string, series: Series, fy: string) {
   return { number: formatDocumentNumber(series.prefix, fy, sequence) + series.suffix, sequence };
 }
 
+/** Batch-peek multiple series for an organization and fiscal year in a single database query. */
+export async function peekNumbersBatch(orgId: string, seriesList: Series[], fy: string) {
+  const rows = await db
+    .select({
+      docType: billingOrgSequences.docType,
+      seriesKey: billingOrgSequences.seriesKey,
+      lastValue: billingOrgSequences.lastValue,
+    })
+    .from(billingOrgSequences)
+    .where(and(eq(billingOrgSequences.orgId, orgId), eq(billingOrgSequences.fy, fy)));
+
+  const map = new Map<string, number>();
+  for (const r of rows) {
+    map.set(`${r.docType}:${r.seriesKey}`, r.lastValue);
+  }
+
+  return seriesList.map((s) => {
+    const sequence = (map.get(`${s.docType}:${s.key}`) ?? 0) + 1;
+    return { number: formatDocumentNumber(s.prefix, fy, sequence) + s.suffix, sequence };
+  });
+}
+
 /** The highest place in this series already printed on a document this year. */
 async function highestIssued(tx: Tx, orgId: string, series: Series, fy: string) {
   const rows = await tx

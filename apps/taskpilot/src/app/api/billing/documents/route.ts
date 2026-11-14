@@ -97,40 +97,53 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const rows = await db
-      .select(summaryColumns)
-      .from(billingDocuments)
-      .where(and(...conditions))
-      .orderBy(desc(billingDocuments.issueDate), desc(billingDocuments.sequence))
-      .limit(500);
-
-    // The whole filtered set, not just the 500 rows sent: what the assistant
-    // reports as owed must not stop at the page.
-    const [matched] = await db
-      .select({
-        count: sql<number>`COUNT(*)`,
-        due: sql<string>`COALESCE(SUM(GREATEST(${payable} - ${billingDocuments.amountPaid}, 0)), 0)`,
-      })
-      .from(billingDocuments)
-      .where(and(...conditions));
-
     const d = billingDocuments;
-    const [counts] = await db
-      .select({
-        all: sql<number>`COUNT(*) FILTER (WHERE ${d.status} <> 'draft')`,
-        draft: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'draft')`,
-        cancelled: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'cancelled')`,
-        active: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active')`,
-        paid: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} >= ${payable})`,
-        partial: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} > 0 AND ${d.amountPaid} < ${payable})`,
-        unpaid: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} < ${payable})`,
-        overdue: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} < ${payable} AND ${d.dueDate} < ${today})`,
-        open: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'open')`,
-        converted: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'converted')`,
-        declined: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'declined')`,
-      })
-      .from(d)
-      .where(and(...shared));
+    const [rows, [counts]] = await Promise.all([
+      db
+        .select(summaryColumns)
+        .from(billingDocuments)
+        .where(and(...conditions))
+        .orderBy(desc(billingDocuments.issueDate), desc(billingDocuments.sequence))
+        .limit(500),
+      db
+        .select({
+          all: sql<number>`COUNT(*) FILTER (WHERE ${d.status} <> 'draft')`,
+          draft: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'draft')`,
+          cancelled: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'cancelled')`,
+          active: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active')`,
+          paid: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} >= ${payable})`,
+          partial: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} > 0 AND ${d.amountPaid} < ${payable})`,
+          unpaid: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} < ${payable})`,
+          overdue: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'active' AND ${d.amountPaid} < ${payable} AND ${d.dueDate} < ${today})`,
+          open: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'open')`,
+          converted: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'converted')`,
+          declined: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'declined')`,
+        })
+        .from(d)
+        .where(and(...shared)),
+    ]);
+
+    // If rows fit under the 500 limit, calculate matched count and due in-memory
+    // without executing another expensive full-table aggregation scan.
+    let matchedCount = rows.length;
+    let matchedDue = 0;
+    if (rows.length < 500) {
+      for (const r of rows) {
+        const p = Number(r.total) + Number(r.netAdjustment ?? 0);
+        const paid = Number(r.amountPaid);
+        if (p > paid) matchedDue += (p - paid);
+      }
+    } else {
+      const [matched] = await db
+        .select({
+          count: sql<number>`COUNT(*)`,
+          due: sql<string>`COALESCE(SUM(GREATEST(${payable} - ${billingDocuments.amountPaid}, 0)), 0)`,
+        })
+        .from(billingDocuments)
+        .where(and(...conditions));
+      matchedCount = Number(matched?.count ?? 0);
+      matchedDue = Number(matched?.due ?? 0);
+    }
 
     // The latest payment's mode, for the list's Mode column.
     const lastMode = new Map<string, string>();
@@ -148,7 +161,7 @@ export async function GET(req: NextRequest) {
       ok: true,
       documents: rows.map((r) => ({ ...toSummary(r), lastPaymentMode: lastMode.get(r.id) ?? null })),
       counts: Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, Number(v)])),
-      matched: { count: Number(matched?.count ?? 0), due: Number(matched?.due ?? 0).toFixed(2) },
+      matched: { count: matchedCount, due: matchedDue.toFixed(2) },
     });
   } catch (e) {
     return billingFailure(e, "load documents");
