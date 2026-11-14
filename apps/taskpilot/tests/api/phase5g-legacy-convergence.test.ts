@@ -21,7 +21,6 @@ import {
   memberships,
   taskDelegations,
   taskAssignees,
-  taskCollaborators,
   customers,
   taskCustomers,
   orgDelegationLinks,
@@ -41,7 +40,6 @@ function getTargetTableName(table: any): string {
   if (table === orgDelegationLinks) return "org_delegation_links";
   if (table === taskDelegations) return "task_delegations";
   if (table === taskAssignees) return "task_assignees";
-  if (table === taskCollaborators) return "task_collaborators";
   if (table === taskCustomers) return "task_customers";
   if (table === customers) return "customers";
   if (table === contractorRoster) return "contractor_roster";

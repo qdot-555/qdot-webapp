@@ -6,8 +6,10 @@ import { and, eq } from "drizzle-orm";
 import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { canUserViewTask } from "@/lib/tasks/visibility";
+import { editableTaskFields, getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { resolveReadAdapter } from "@/lib/storage/resolver";
 import type { StoredObjectRef } from "@/lib/storage/types";
+import { storedObjectStillUsed } from "@/lib/tasks/collaboration-updates";
 
 const Params = z.object({
   taskId: z.string().uuid(),
@@ -132,7 +134,11 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     if (!access) {
       return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
     }
-    if (!canWriteInWorkspace(access.workspace?.role ?? "viewer")) {
+    // Owner-org writers by workspace role; a collaboration task's partner by its field policy.
+    if (
+      !canWriteInWorkspace(access.workspace?.role ?? "viewer") &&
+      !editableTaskFields(await getTaskRelationshipContext(db, taskId, user.id)).has("descriptionAttachments")
+    ) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
@@ -152,8 +158,12 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
 
     const ref = toStoredRef(row);
     try {
-      const adapter = await resolveReadAdapter(ref);
-      await adapter.remove(ref);
+      // A file shared with a collaboration (passed down with an update) keeps its stored object
+      // until the last task using it lets it go.
+      if (!(row.storagePath && (await storedObjectStillUsed(db, row.storagePath, attachmentId)))) {
+        const adapter = await resolveReadAdapter(ref);
+        await adapter.remove(ref);
+      }
     } catch (storageErr) {
       // Still remove the DB row so the file disappears from the task UI.
       console.error("[description-attachments DELETE] storage remove failed", storageErr);

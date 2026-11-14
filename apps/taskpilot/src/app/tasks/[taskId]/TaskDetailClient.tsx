@@ -11,6 +11,7 @@ import { TaskFormSheet } from "@/components/board/TaskFormSheet";
 import type { TaskDTO, ColumnDTO } from "@/components/board/board-types";
 import type { OrgMembershipRole } from "@/lib/auth";
 import { parseDurationInputToMinutes } from "@/lib/worklog/utils";
+import type { CollaborationRecordNotice } from "@/components/board/TaskFormSheet";
 
 export interface TaskDetailClientProps {
   task: TaskDTO;
@@ -37,6 +38,12 @@ export interface TaskDetailClientProps {
   onClose?: () => void;
   /** Fields the server allows this caller to change (S4); the form and the save follow it. */
   editableFields?: string[];
+  /** "panel": render the task in place (a column of the collaboration split view). */
+  presentation?: "sheet" | "panel";
+  /** A collaboration task (migration 0077), shared by two organizations. */
+  isCollaborationTask?: boolean;
+  /** A stopped collaboration kept as the partner's read-only record. */
+  collaborationRecord?: CollaborationRecordNotice | null;
 }
 
 export function TaskDetailClient({
@@ -58,6 +65,9 @@ export function TaskDetailClient({
   closeHref,
   onClose,
   editableFields,
+  presentation = "sheet",
+  isCollaborationTask = false,
+  collaborationRecord = null,
 }: TaskDetailClientProps) {
   const router = useRouter();
   const [sheetOpen, setSheetOpen] = useState(true);
@@ -123,14 +133,17 @@ export function TaskDetailClient({
     <TaskFormSheet
       key={task.id}
       mode="edit"
-      open={sheetOpen}
+      presentation={presentation}
+      isCollaborationTask={isCollaborationTask}
+      open={presentation === "panel" ? true : sheetOpen}
       onOpenChange={(open) => {
         setSheetOpen(open);
         if (!open && onClose) onClose();
         else if (!open && closeHref) router.push(closeHref, { scroll: false });
       }}
       task={task}
-      readOnly={false}
+      readOnly={Boolean(collaborationRecord)}
+      collaborationRecord={collaborationRecord}
       editableFields={editableFields}
       upstreamCustomer={upstreamCustomer}
       collaboratorView={collaboratorView}
@@ -160,6 +173,9 @@ export function TaskDetailClient({
       onAfterMutate={() => router.refresh()}
     />
   );
+
+  // A split-view column: just the task, in place. Closing it is the column's business.
+  if (presentation === "panel") return formSheet;
 
   // Over the delegated board projection: the board stays in view behind the panel.
   if (backdrop || onClose) {

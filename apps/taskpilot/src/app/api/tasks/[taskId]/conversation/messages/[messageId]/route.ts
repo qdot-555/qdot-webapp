@@ -22,6 +22,7 @@ import { prepareRichText } from "@/lib/richtext/sanitize";
 import { RICHTEXT_MAX_HTML, RICHTEXT_MAX_PLAIN } from "@/lib/richtext/feature";
 import { deleteExplorerEntriesForAttachment } from "@/lib/files/index-writer";
 import { taskConversationAttachment } from "@/db/schema";
+import { isReadOnlyCollaborationRecord } from "@/lib/tasks/collaboration-record-guard";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -51,6 +52,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     }
     if (!assertCanConverse(access.workspace)) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
+    if (await isReadOnlyCollaborationRecord(db, taskId, user.id)) {
+      return NextResponse.json({ ok: false, error: "This collaboration has been stopped: it is a read-only record" }, { status: 409 });
     }
 
     const audience = access.task.orgId ? await resolveConversationAudience(db, taskId, user.id) : undefined;
@@ -156,6 +160,9 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     }
     if (!assertCanConverse(access.workspace)) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
+    }
+    if (await isReadOnlyCollaborationRecord(db, taskId, user.id)) {
+      return NextResponse.json({ ok: false, error: "This collaboration has been stopped: it is a read-only record" }, { status: 409 });
     }
 
     const audience = access.task.orgId ? await resolveConversationAudience(db, taskId, user.id) : undefined;

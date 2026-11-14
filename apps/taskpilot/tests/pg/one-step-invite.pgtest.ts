@@ -5,15 +5,21 @@ import { _resetRateLimitForTests } from "@/lib/auth/rate-limit";
 
 // Inviting a collaborator from a task, on real PostgreSQL, through the real routes.
 //
-// * Not yet partners: the partnership request and the task delegation are sent together; ONE
-//   accept (of the task, or of the request in settings) approves both; declining or cancelling
-//   the last task waiting on the request withdraws the request too. Until then the invited org
-//   sees nothing, and the inviter sees the org on the task as "Invitation pending".
-// * No organization yet (migration 0076): the invitation remembers the task, which is delegated
-//   and accepted once the invitee has an organization. Skipped until 0076 is applied here.
+// * Not yet partners: the partnership request and the collaboration (a collaboration task under
+//   the task, migration 0077) are sent together; ONE accept (of the collaboration, or of the
+//   request in settings) approves both; declining or cancelling the last collaboration waiting on
+//   the request withdraws the request too. Until then the invited org sees nothing, and the
+//   inviter sees it on the task as "Invited organization", unnamed.
+// * No organization yet (migration 0076): the invitation remembers the task, and the
+//   collaboration starts and is accepted once the invitee has an organization.
 
-const h = vi.hoisted(() => ({ user: null as null | { id: string; email: string } }));
-vi.mock("@/lib/auth", async (orig) => ({ ...(await orig<Record<string, unknown>>()), getServerUser: async () => h.user }));
+const h = vi.hoisted(() => ({ user: null as null | { id: string; email: string }, orgId: null as null | string }));
+vi.mock("@/lib/auth", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  getServerUser: async () => h.user,
+  getUserContext: async () =>
+    h.user ? { ...h.user, activeWorkspace: { id: null, type: "organization", name: "WS", slug: null, role: "admin", orgId: h.orgId } } : null,
+}));
 vi.mock("@/lib/notifications/create", () => ({ createNotification: async () => {}, createNotifications: async () => {} }));
 vi.mock("@/lib/email", async (orig) => ({ ...(await orig<Record<string, unknown>>()), sendInvitationEmail: async () => ({ success: true }) }));
 vi.mock("@/lib/workspace-middleware", async (orig) => ({ ...(await orig<Record<string, unknown>>()), setWorkspaceCookie: async () => {} }));
@@ -26,7 +32,11 @@ const migrated = taskColumns === 2;
 
 const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 let who: Record<string, { id: string; email: string }> = {};
-const as = (label: string) => { h.user = who[label]; };
+// "adminX" acts as org X.
+const as = (label: string) => {
+  h.user = who[label];
+  h.orgId = label.startsWith("admin") ? o[label.slice(5)]?.orgId ?? null : null;
+};
 const emailOf = async (userId: string) => (await db.raw`select email from profiles where user_id = ${userId}`)[0].email as string;
 
 async function inviteByEmail(label: string, orgId: string, email: string, taskId: string) {
@@ -36,22 +46,24 @@ async function inviteByEmail(label: string, orgId: string, email: string, taskId
   const res = (await POST(req({ email, taskId }), { params: Promise.resolve({ orgId }) })) as Response;
   return { status: res.status, body: await res.json() };
 }
-async function delegate(label: string, taskId: string, targetOrgId: string, parentDelegationId: string | null = null) {
+/** Starts a collaboration from a task with an organization (the Collaborate dialog). */
+async function collaborate(label: string, taskId: string, targetOrgId: string) {
   as(label);
-  const { POST } = await import("@/app/api/tasks/[taskId]/delegations/route");
-  const res = (await POST(req({ targetOrgId, parentDelegationId }), { params: Promise.resolve({ taskId }) })) as Response;
+  const { POST } = await import("@/app/api/tasks/[taskId]/collaborations/route");
+  const res = (await POST(req({ targetOrgId }), { params: Promise.resolve({ taskId }) })) as Response;
   return { status: res.status, body: await res.json() };
 }
 /**
- * The task's "Invite by email": one request; the server sends the task along when it can. The
- * delegation it created (if any) is read from the database, since the reply never names it.
+ * The task's "Invite by email": one request; the server starts a collaboration when it can. The
+ * collaboration it created (if any) is read from the database, since the reply never names it.
  */
-async function inviteFromTask(label: string, orgId: string, email: string, taskId: string, _parent: string | null = null) {
+async function inviteFromTask(label: string, orgId: string, email: string, taskId: string) {
   const link = await inviteByEmail(label, orgId, email, taskId);
   if (!link.body.taskShared) return { link, delegation: null };
-  const [d] = await db.raw`select id from task_delegations where task_id = ${taskId} and delegated_by_org_id = ${orgId}
-    and status = 'pending' order by created_at desc limit 1`;
-  return { link, delegation: { status: 201, body: { delegation: { id: d.id as string } } } };
+  const [d] = await db.raw`select d.id, d.task_id from task_delegations d join tasks s on s.id = d.task_id
+    where s.parent_task_id = ${taskId} and d.delegated_by_org_id = ${orgId} and d.status = 'pending'
+    order by d.created_at desc limit 1`;
+  return { link, delegation: { status: 201, body: { delegation: { id: d.id as string }, subtaskId: d.task_id as string } } };
 }
 const invitationFor = async (email: string) =>
   (await db.raw`select id, token from invitations where email = ${email} order by created_at desc limit 1`)[0] as { id: string; token: string };
@@ -61,6 +73,14 @@ async function listOnTask(label: string, taskId: string) {
   const res = (await GET(req(), { params: Promise.resolve({ taskId }) })) as Response;
   return { status: res.status, body: await res.json() };
 }
+/** The collaborations started from a task, as its chips list them (viewer: the caller's org). */
+async function collaborationsOn(label: string, taskId: string) {
+  as(label);
+  const { GET } = await import("@/app/api/tasks/[taskId]/collaborations/route");
+  const res = (await GET(req(), { params: Promise.resolve({ taskId }) })) as Response;
+  return { status: res.status, body: await res.json() };
+}
+/** Accept / decline / stop a collaboration, on its collaboration task (decline and stop need a reason). */
 async function answer(label: string, taskId: string, delegationId: string, verb: "accept" | "decline" | "revoke") {
   as(label);
   const mod =
@@ -69,7 +89,9 @@ async function answer(label: string, taskId: string, delegationId: string, verb:
       : verb === "decline"
         ? await import("@/app/api/tasks/[taskId]/delegations/[delegationId]/decline/route")
         : await import("@/app/api/tasks/[taskId]/delegations/[delegationId]/revoke/route");
-  const res = (await mod.POST(req(), { params: Promise.resolve({ taskId, delegationId }) })) as Response;
+  const res = (await mod.POST(req(verb === "accept" ? undefined : { reason: "Not this time" }), {
+    params: Promise.resolve({ taskId, delegationId }),
+  })) as Response;
   return { status: res.status, body: await res.json() };
 }
 async function patchLink(label: string, orgId: string, linkId: string, status: "approved" | "revoked") {
@@ -90,6 +112,8 @@ let board: Awaited<ReturnType<typeof seedBoard>>;
 beforeAll(async () => {
   o = await seedOrgs(db.raw, ["A", "B", "C", "D", "E", "F", "R", "G"]);
   board = await seedBoard(db.raw, o.A.orgId);
+  // A collaboration starts in To Do.
+  await db.raw`update columns set column_kind = 'backlog' where id = ${board.columnId}`;
   who = {};
   for (const k of Object.keys(o)) who[`admin${k}`] = { id: o[k].adminUserId, email: await emailOf(o[k].adminUserId) };
 });
@@ -97,38 +121,44 @@ afterAll(() => db.end());
 
 describe("inviting an organization that is not a partner yet", () => {
   let taskId = "";
+  let subtaskId = "";
   let delegationId = "";
 
-  it("sends the request and the task together; the task shows an invited organization, unnamed", async () => {
+  it("sends the request and the collaboration together; the task shows an invited organization, unnamed", async () => {
     taskId = await board.newTask("One-step invite");
     const sent = await inviteFromTask("adminA", o.A.orgId, who.adminB.email, taskId);
     expect(sent.link.status).toBe(200);
     expect(sent.delegation?.status).toBe(201);
     delegationId = sent.delegation!.body.delegation.id;
+    subtaskId = sent.delegation!.body.subtaskId;
     expect(delegationId).toBeTruthy();
     expect((await link(o.A.orgId, o.B.orgId))?.status).toBe("pending");
     expect(await delegationStatus(delegationId)).toBe("pending");
 
-    const a = await listOnTask("adminA", taskId);
-    const pending = (a.body.delegations as Array<{ id: string; status: string; delegatedToOrgName: string }>).find((d) => d.id === delegationId);
+    const a = await collaborationsOn("adminA", taskId);
+    const pending = (a.body.collaborations as Array<{ delegationId: string; status: string; partnerOrgName: string | null }>).find(
+      (d) => d.delegationId === delegationId
+    );
     expect(pending?.status).toBe("pending");
-    expect(pending?.delegatedToOrgName).toBeNull(); // hidden until they accept
+    expect(pending?.partnerOrgName).toBeNull(); // hidden until they accept
   });
 
   it("the invited org sees nothing of the task before it answers", async () => {
-    const b = await listOnTask("adminB", taskId);
-    expect(b.status).toBe(404);
+    expect((await listOnTask("adminB", subtaskId)).status).toBe(404);
+    expect((await listOnTask("adminB", taskId)).status).toBe(404);
   });
 
-  it("one accept approves both the partnership and the task", async () => {
-    const res = await answer("adminB", taskId, delegationId, "accept");
+  it("one accept approves both the partnership and the collaboration", async () => {
+    const res = await answer("adminB", subtaskId, delegationId, "accept");
     expect(res.status).toBe(200);
     expect(await delegationStatus(delegationId)).toBe("active");
     expect((await link(o.A.orgId, o.B.orgId))?.status).toBe("approved");
-    expect((await listOnTask("adminB", taskId)).status).toBe(200);
+    expect((await listOnTask("adminB", subtaskId)).status).toBe(200);
+    // The original stays A's alone.
+    expect((await listOnTask("adminB", taskId)).status).toBe(404);
   });
 
-  it("inviting an existing partner by email still delegates (no new request)", async () => {
+  it("inviting an existing partner by email still starts a collaboration (no new request)", async () => {
     const t2 = await board.newTask("Existing partner");
     const sent = await inviteFromTask("adminA", o.A.orgId, who.adminB.email, t2);
     expect(sent.link.body.message).toBe(`Invitation sent to ${who.adminB.email}`);
@@ -141,7 +171,7 @@ describe("declining or cancelling withdraws the request it came with", () => {
     const t = await board.newTask("Decline");
     const sent = await inviteFromTask("adminA", o.A.orgId, who.adminC.email, t);
     const id = sent.delegation!.body.delegation.id;
-    expect((await answer("adminC", t, id, "decline")).status).toBe(200);
+    expect((await answer("adminC", sent.delegation!.body.subtaskId, id, "decline")).status).toBe(200);
     expect(await delegationStatus(id)).toBe("declined");
     expect((await link(o.A.orgId, o.C.orgId))?.status).toBe("revoked");
   });
@@ -150,7 +180,7 @@ describe("declining or cancelling withdraws the request it came with", () => {
     const t = await board.newTask("Cancel");
     const sent = await inviteFromTask("adminA", o.A.orgId, who.adminD.email, t);
     const id = sent.delegation!.body.delegation.id;
-    expect((await answer("adminA", t, id, "revoke")).status).toBe(200);
+    expect((await answer("adminA", sent.delegation!.body.subtaskId, id, "revoke")).status).toBe(200);
     expect(await delegationStatus(id)).toBe("revoked");
     expect((await link(o.A.orgId, o.D.orgId))?.status).toBe("revoked");
     // D can be invited again later.
@@ -166,9 +196,9 @@ describe("declining or cancelling withdraws the request it came with", () => {
     const s2 = await inviteFromTask("adminA", o.A.orgId, who.adminE.email, t2);
     const id1 = s1.delegation!.body.delegation.id;
     const id2 = s2.delegation!.body.delegation.id;
-    expect((await answer("adminE", t1, id1, "decline")).status).toBe(200);
+    expect((await answer("adminE", s1.delegation!.body.subtaskId, id1, "decline")).status).toBe(200);
     expect((await link(o.A.orgId, o.E.orgId))?.status).toBe("pending");
-    expect((await answer("adminE", t2, id2, "accept")).status).toBe(200);
+    expect((await answer("adminE", s2.delegation!.body.subtaskId, id2, "accept")).status).toBe(200);
     expect((await link(o.A.orgId, o.E.orgId))?.status).toBe("approved");
     expect(await delegationStatus(id1)).toBe("declined");
   });
@@ -204,10 +234,11 @@ describe("races", () => {
       const sent = await inviteFromTask("adminA", o.A.orgId, who.adminP.email, t);
       const id = sent.delegation!.body.delegation.id;
       const l = (await link(o.A.orgId, p.orgId))!;
-      const { acceptTaskDelegation, revokePartnerLink } = await import("@/lib/tasks/delegation-service");
+      const { revokePartnerLink } = await import("@/lib/tasks/delegation-service");
+      const { acceptCollaboration } = await import("@/lib/tasks/collaboration-service");
       const { db: appDb } = await import("@/data/store");
       await Promise.allSettled([
-        acceptTaskDelegation(appDb as never, { taskId: t, delegationId: id, actorUserId: p.adminUserId }),
+        acceptCollaboration(appDb as never, { delegationId: id, actorUserId: p.adminUserId }),
         revokePartnerLink(appDb as never, { linkId: l.id, actorUserId: o.A.adminUserId }),
       ]);
       const linkNow = (await link(o.A.orgId, p.orgId))!.status;
@@ -223,7 +254,7 @@ describe("what still needs an approved partnership", () => {
   it("a request the OTHER org sent does not let the task through", async () => {
     await db.raw`insert into org_delegation_links (source_org_id, target_org_id, status) values (${o.R.orgId}, ${o.A.orgId}, 'pending')`;
     const t = await board.newTask("Reverse request");
-    const res = await delegate("adminA", t, o.R.orgId);
+    const res = await collaborate("adminA", t, o.R.orgId);
     expect(res.status).toBeGreaterThanOrEqual(400);
   });
 
@@ -233,22 +264,29 @@ describe("what still needs an approved partnership", () => {
     who.adminX = { id: x.adminUserId, email: await emailOf(x.adminUserId) };
     who.adminY = { id: y.adminUserId, email: await emailOf(y.adminUserId) };
     await approveLink(db.raw, o.A.orgId, x.orgId);
+    // X's own collaborations live in X's workspace (every real organization has one).
+    await db.raw`insert into workspaces (type, name, org_id) values ('organization', 'X WS', ${x.orgId})`;
+    o.X = x;
+    o.Y = y;
     const t = await board.newTask("Down the tree");
-    const ax = await delegate("adminA", t, x.orgId);
+    const ax = await collaborate("adminA", t, x.orgId);
+    expect(ax.status).toBe(201);
     const axId = ax.body.delegation.id;
-    await answer("adminX", t, axId, "accept");
+    const axTask = ax.body.subtaskId as string;
+    await answer("adminX", axTask, axId, "accept");
 
-    const sent = await inviteFromTask("adminX", x.orgId, who.adminY.email, t, axId);
+    // X invites Y from the collaboration it works on: a collaboration one level down.
+    const sent = await inviteFromTask("adminX", x.orgId, who.adminY.email, axTask);
     expect(sent.delegation?.status).toBe(201);
     const xyId = sent.delegation!.body.delegation.id;
     expect((await link(x.orgId, y.orgId))?.status).toBe("pending");
     // A (owner) never sees X's pending invitation; X does.
-    const xList = await listOnTask("adminX", t);
-    expect((xList.body.delegations as Array<{ id: string }>).some((d) => d.id === xyId)).toBe(true);
-    const aList = await listOnTask("adminA", t);
-    expect((aList.body.delegations as Array<{ id: string }>).some((d) => d.id === xyId)).toBe(false);
+    const xList = await collaborationsOn("adminX", axTask);
+    expect((xList.body.collaborations as Array<{ delegationId: string }>).some((d) => d.delegationId === xyId)).toBe(true);
+    const aList = await collaborationsOn("adminA", axTask);
+    expect((aList.body.collaborations as Array<{ delegationId: string }>).some((d) => d.delegationId === xyId)).toBe(false);
 
-    expect((await answer("adminY", t, xyId, "accept")).status).toBe(200);
+    expect((await answer("adminY", sent.delegation!.body.subtaskId, xyId, "accept")).status).toBe(200);
     expect((await link(x.orgId, y.orgId))?.status).toBe("approved");
     expect(await delegationStatus(xyId)).toBe("active");
   });
@@ -298,7 +336,8 @@ describe("inviting an email with no organization yet", () => {
       await db.raw`insert into memberships (org_id, user_id, role, status) values (${z.orgId}, ${userId}, 'owner', 'active')`;
       expect((await acceptInvitation(userId, email, (await invitationFor(email)).token)).status).toBe(200);
       expect((await link(o.A.orgId, z.orgId))?.status).toBe("approved");
-      const [d] = await db.raw`select status from task_delegations where task_id = ${t} and delegated_to_org_id = ${z.orgId}`;
+      const [d] = await db.raw`select d.status from task_delegations d join tasks s on s.id = d.task_id
+        where s.parent_task_id = ${t} and d.delegated_to_org_id = ${z.orgId}`;
       expect(d?.status).toBe("active");
       expect((await listOnTask("adminA", t)).body.pendingInvitations).toEqual([]);
     });
@@ -317,7 +356,8 @@ describe("inviting an email with no organization yet", () => {
       expect(created.ok, JSON.stringify(created)).toBe(true);
       const newOrgId = created.organization.id as string;
       expect((await link(o.A.orgId, newOrgId))?.status).toBe("approved");
-      const [d] = await db.raw`select status from task_delegations where task_id = ${t} and delegated_to_org_id = ${newOrgId}`;
+      const [d] = await db.raw`select d.status from task_delegations d join tasks s on s.id = d.task_id
+        where s.parent_task_id = ${t} and d.delegated_to_org_id = ${newOrgId}`;
       expect(d?.status).toBe("active");
     });
 
@@ -370,12 +410,16 @@ describe("an email never reveals which organization it belongs to", () => {
     const sent = await inviteFromTask("adminA", o.A.orgId, who.adminSecret.email, t);
     expect(sent.link.body.taskShared).toBe(true);
 
-    const onTask = await listOnTask("adminA", t);
-    const pending = (onTask.body.delegations as Array<{ status: string; delegatedToOrgId: string; delegatedToOrgName: string | null }>).find((d) => d.status === "pending")!;
-    expect(pending.delegatedToOrgName).toBeNull();
-    expect(pending.delegatedToOrgId).toBe("");
+    const onTask = await collaborationsOn("adminA", t);
+    const pending = (onTask.body.collaborations as Array<{ status: string; partnerOrgId: string; partnerOrgName: string | null }>).find((d) => d.status === "pending")!;
+    expect(pending.partnerOrgName).toBeNull();
+    expect(pending.partnerOrgId).toBe("");
     expect(JSON.stringify(onTask.body)).not.toContain(h.orgId);
     expect(JSON.stringify(onTask.body)).not.toContain("Org Secret");
+    // Nor on the collaboration task itself.
+    const onCollaboration = await listOnTask("adminA", sent.delegation!.body.subtaskId);
+    expect(JSON.stringify(onCollaboration.body)).not.toContain(h.orgId);
+    expect(JSON.stringify(onCollaboration.body)).not.toContain("Org Secret");
 
     const settings = await settingsList("adminA", o.A.orgId);
     expect(JSON.stringify(settings)).not.toContain(h.orgId);
@@ -387,9 +431,9 @@ describe("an email never reveals which organization it belongs to", () => {
     expect(JSON.stringify(theirs)).toContain("Org A");
 
     // Once they accept, the inviter sees them by name.
-    expect((await answer("adminSecret", t, sent.delegation!.body.delegation.id, "accept")).status).toBe(200);
-    const after = await listOnTask("adminA", t);
-    expect((after.body.delegations as Array<{ delegatedToOrgName: string | null }>).some((d) => d.delegatedToOrgName === "Org Secret")).toBe(true);
+    expect((await answer("adminSecret", sent.delegation!.body.subtaskId, sent.delegation!.body.delegation.id, "accept")).status).toBe(200);
+    const after = await collaborationsOn("adminA", t);
+    expect((after.body.collaborations as Array<{ partnerOrgName: string | null }>).some((d) => d.partnerOrgName === "Org Secret")).toBe(true);
     expect(JSON.stringify(await settingsList("adminA", o.A.orgId))).toContain("Org Secret");
   });
 

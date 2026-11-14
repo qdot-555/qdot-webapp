@@ -2,7 +2,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { taskDelegations, tasks } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
 
-export type DelegationStatus = "pending" | "active" | "declined" | "revoked";
+/** "on_hold": prepared by the delegating org, not shown to the partner yet (collaborations). */
+export type DelegationStatus = "on_hold" | "pending" | "active" | "declined" | "revoked";
 
 export interface TaskDelegationNode {
   id: string;
@@ -18,6 +19,12 @@ export interface TaskDelegationNode {
   revokedAt?: Date | null;
   delegatedByOrgName?: string | null;
   delegatedToOrgName?: string | null;
+  /** Collaborations (migration 0077); present when the full row was read. */
+  waitingNote?: string | null;
+  endedReason?: string | null;
+  endedByOrgId?: string | null;
+  endedAt?: Date | null;
+  continuesFromId?: string | null;
 }
 
 export type DelegationValidationCode =
@@ -305,6 +312,7 @@ export async function loadTaskDelegations(
       delegatedByUserId: taskDelegations.delegatedByUserId,
       status: taskDelegations.status,
       notes: taskDelegations.notes,
+      waitingNote: taskDelegations.waitingNote,
       createdAt: taskDelegations.createdAt,
       updatedAt: taskDelegations.updatedAt,
       revokedAt: taskDelegations.revokedAt,

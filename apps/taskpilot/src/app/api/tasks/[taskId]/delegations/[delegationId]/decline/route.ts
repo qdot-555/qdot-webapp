@@ -6,6 +6,12 @@ import {
   declineTaskDelegation,
   mapErrorCodeToStatus,
 } from "@/lib/tasks/delegation-service";
+import {
+  collaborationErrorStatus,
+  declineCollaboration,
+  isCollaborationDelegation,
+} from "@/lib/tasks/collaboration-service";
+import { notifyCollaborationEnded } from "@/lib/tasks/collaboration-notify";
 
 const RouteParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -16,8 +22,11 @@ import { createNotifications } from "@/lib/notifications/create";
 import { organizations, tasks } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
+// A collaboration is declined with a reason both organizations see.
+const DeclineBodySchema = z.object({ reason: z.string().max(2000).optional().nullable() });
+
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ taskId: string; delegationId: string }> }
 ) {
   try {
@@ -25,6 +34,26 @@ export async function POST(
     const user = await getServerUser();
     if (!user) {
       return NextResponse.json({ ok: false, code: "UNAUTHORIZED", error: "Unauthorized" }, { status: 401 });
+    }
+
+    const body = DeclineBodySchema.parse((await req.json().catch(() => null)) ?? {});
+
+    if (await isCollaborationDelegation(db, delegationId, taskId)) {
+      const declined = await declineCollaboration(db, { delegationId, actorUserId: user.id, reason: body.reason ?? "" });
+      if (!declined.ok) {
+        return NextResponse.json(
+          { ok: false, code: declined.code, error: declined.error },
+          { status: collaborationErrorStatus(declined.code) }
+        );
+      }
+      await notifyCollaborationEnded(db, {
+        subtaskId: taskId,
+        delegation: declined.data,
+        endedByOrgId: declined.data.delegatedToOrgId,
+        reason: (body.reason ?? "").trim(),
+        kind: "declined",
+      });
+      return NextResponse.json({ ok: true, delegation: declined.data });
     }
 
     const result = await declineTaskDelegation(db, {

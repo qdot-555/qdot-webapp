@@ -148,7 +148,7 @@ export async function isOrgInCollaboratorCircle(
 }
 
 /** The pending partnership request one organization sent another (null when none). */
-async function pendingLinkRequest(db: DbExecutor, sourceOrgId: string, targetOrgId: string) {
+export async function pendingLinkRequest(db: DbExecutor, sourceOrgId: string, targetOrgId: string) {
   const [link] = await db
     .select({ id: orgDelegationLinks.id })
     .from(orgDelegationLinks)
@@ -614,7 +614,9 @@ export async function revokeTaskDelegation(
     taskId: string;
     delegationId: string;
     actorUserId: string;
-  }
+  },
+  /** Collaborations: either side may stop, so the recipient organization is authorized too. */
+  options: { allowRecipient?: boolean } = {}
 ): Promise<DelegationServiceResult<{ revokedDelegationIds: string[]; revokedCount: number }>> {
   const { taskId, delegationId, actorUserId } = params;
 
@@ -662,6 +664,7 @@ export async function revokeTaskDelegation(
       task.orgId,
       delegation.delegatedByOrgId,
       ...getAncestorDelegationsFromNodes(allNodes, delegation.parentDelegationId).map((a) => a.delegatedByOrgId),
+      ...(options.allowRecipient ? [delegation.delegatedToOrgId] : []),
     ];
     let isAuthorized = false;
     for (const orgId of new Set(authorizingOrgIds)) {
@@ -988,8 +991,10 @@ export async function listPrivacyScopedDelegations(
     visible = context.callerOrgRole === "collaborator" ? [] : allNodes.filter((n) => n.parentDelegationId === null && isRelationship(n));
   } else if (context.relationship === "DIRECT_DELEGATE" || context.relationship === "DOWNSTREAM_DELEGATE") {
     const incoming = allNodes.find((n) => n.id === context.delegationId);
+    // A stopped collaboration kept as the caller's record still shows who shared it.
+    const keptAsRecord = Boolean(context.endedCollaborationRecord && incoming);
     visible = [
-      ...(incoming && isRelationship(incoming) ? [incoming] : []),
+      ...(incoming && (isRelationship(incoming) || keptAsRecord) ? [incoming] : []),
       ...allNodes.filter((n) => n.parentDelegationId === context.delegationId && isRelationship(n)),
     ];
   }

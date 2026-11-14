@@ -56,6 +56,8 @@ export async function GET(
         delegatedToOrgId: taskDelegations.delegatedToOrgId,
         status: taskDelegations.status,
         notes: taskDelegations.notes,
+        waitingNote: taskDelegations.waitingNote,
+        parentTaskId: tasks.parentTaskId,
         createdAt: taskDelegations.createdAt,
       })
       .from(taskDelegations)
@@ -94,6 +96,9 @@ export async function GET(
       delegatedToOrgId: r.delegatedToOrgId,
       status: r.status,
       notes: r.notes,
+      // A collaboration (migration 0077): declined with a reason, and may say what it waits on.
+      isCollaboration: r.parentTaskId !== null,
+      waitingNote: r.waitingNote,
       createdAt: r.createdAt ? r.createdAt.toISOString() : null,
     }));
 

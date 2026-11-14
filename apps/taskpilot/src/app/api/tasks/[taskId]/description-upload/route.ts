@@ -4,6 +4,8 @@ import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { uploadTaskAttachmentStaging } from "@/lib/storage/upload";
 import { StorageWriteError } from "@/lib/storage/types";
+import { db } from "@/data/store";
+import { editableTaskFields, getTaskRelationshipContext } from "@/lib/tasks/task-access";
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -22,7 +24,11 @@ export async function POST(req: NextRequest, context: RouteContext) {
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found" }, { status: 404 });
     }
-    if (!canWriteInWorkspace(access.workspace?.role ?? "viewer")) {
+    // Owner-org writers by workspace role; a collaboration task's partner by its field policy.
+    if (
+      !canWriteInWorkspace(access.workspace?.role ?? "viewer") &&
+      !editableTaskFields(await getTaskRelationshipContext(db, taskId, user.id)).has("descriptionAttachments")
+    ) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 

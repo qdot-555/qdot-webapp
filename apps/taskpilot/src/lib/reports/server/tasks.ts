@@ -49,7 +49,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
     FROM tasks t
     INNER JOIN boards b ON b.id = t.board_id
     INNER JOIN workspaces w ON w.id = b.workspace_id
-    WHERE w.org_id = ${orgId}::uuid
+    WHERE w.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
       ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${assigneeExistsFilter}
@@ -74,7 +74,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
       FROM tasks t
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces w ON w.id = b.workspace_id
-      WHERE w.org_id = ${orgId}::uuid
+      WHERE w.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
         ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
         ${assigneeExistsFilter}
@@ -91,7 +91,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
       FROM tasks t
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces w ON w.id = b.workspace_id
-      WHERE w.org_id = ${orgId}::uuid
+      WHERE w.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
         ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
         ${assigneeExistsFilter}
@@ -121,7 +121,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
     FROM tasks t
     INNER JOIN boards b ON b.id = t.board_id
     INNER JOIN workspaces w ON w.id = b.workspace_id
-    WHERE w.org_id = ${orgId}::uuid
+    WHERE w.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
       ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${assigneeExistsFilter}
@@ -150,7 +150,7 @@ export async function fetchTasksReport({ orgId, filters, now }: Ctx): Promise<{ 
     INNER JOIN boards b ON b.id = t.board_id
     INNER JOIN columns c ON c.id = t.column_id
     INNER JOIN workspaces w ON w.id = b.workspace_id
-    WHERE w.org_id = ${orgId}::uuid
+    WHERE w.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
       ${filters.workspaceId ? sql`AND b.workspace_id = ${filters.workspaceId}::uuid` : sql``}
       ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
       ${assigneeExistsFilter}

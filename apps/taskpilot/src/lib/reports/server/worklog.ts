@@ -23,7 +23,7 @@ export async function fetchWorklogReport(params: {
       INNER JOIN tasks t ON t.id = w.task_id
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces ws ON ws.id = b.workspace_id
-      WHERE ws.org_id = ${orgId}::uuid
+      WHERE coalesce(w.org_id, ws.org_id) = ${orgId}::uuid
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
         ${filters.authorUserId ? sql`AND w.author_user_id = ${filters.authorUserId}::uuid` : sql``}
@@ -42,7 +42,7 @@ export async function fetchWorklogReport(params: {
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces ws ON ws.id = b.workspace_id
       LEFT JOIN profiles p ON p.user_id = w.author_user_id
-      WHERE ws.org_id = ${orgId}::uuid
+      WHERE coalesce(w.org_id, ws.org_id) = ${orgId}::uuid
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
         ${filters.authorUserId ? sql`AND w.author_user_id = ${filters.authorUserId}::uuid` : sql``}
@@ -64,7 +64,7 @@ export async function fetchWorklogReport(params: {
       INNER JOIN tasks t ON t.id = w.task_id
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces ws ON ws.id = b.workspace_id
-      WHERE ws.org_id = ${orgId}::uuid
+      WHERE coalesce(w.org_id, ws.org_id) = ${orgId}::uuid
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
         ${filters.authorUserId ? sql`AND w.author_user_id = ${filters.authorUserId}::uuid` : sql``}
@@ -93,7 +93,7 @@ export async function fetchWorklogReport(params: {
         INNER JOIN tasks t ON t.id = w.task_id
         INNER JOIN boards b ON b.id = t.board_id
         INNER JOIN workspaces ws ON ws.id = b.workspace_id
-        WHERE ws.org_id = ${orgId}::uuid
+        WHERE coalesce(w.org_id, ws.org_id) = ${orgId}::uuid
           ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
           ${filters.authorUserId ? sql`AND w.author_user_id = ${filters.authorUserId}::uuid` : sql``}

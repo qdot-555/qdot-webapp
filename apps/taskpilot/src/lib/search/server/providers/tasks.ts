@@ -1,4 +1,4 @@
-import { and, eq, ilike, or } from "drizzle-orm";
+import { and, eq, ilike, isNull, or } from "drizzle-orm";
 import { db } from "@/data/store";
 import { tasks, boards } from "@/db/schema";
 import { detectMatchedField } from "@/lib/search/matched-field";
@@ -42,7 +42,8 @@ export const taskSearchProvider: SearchProvider = {
       const ownScope = restrictTasksWhere({
         role: ctx.role,
         userId: validUserId,
-        base: own.length === 1 ? own[0] : or(...own),
+        // A collaboration task (0077) is reached through its original, not listed beside it.
+        base: and(own.length === 1 ? own[0] : or(...own), isNull(tasks.parentTaskId)),
       });
       if (ownScope) scopes.push(ownScope);
     }

@@ -1,5 +1,5 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { memberships, profiles, taskCollaborators, invitations, tasks, contractorRoster } from "@/db/schema";
+import { memberships, profiles, invitations, tasks, contractorRoster } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
 import type { OrgMembershipRole } from "@/lib/auth/roles";
 

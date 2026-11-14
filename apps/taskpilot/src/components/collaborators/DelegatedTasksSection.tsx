@@ -47,10 +47,10 @@ export function DelegatedTasksSection({
         <div>
           <h2 className="text-lg font-semibold tracking-tight flex items-center gap-2 text-foreground">
             <Building2 className="h-5 w-5 text-primary" />
-            Delegated to Us ({tasks.length})
+            Shared with us ({tasks.length})
           </h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Tasks delegated to {activeWorkspaceName} by partner organizations.
+            Tasks other organizations are working on with {activeWorkspaceName}.
           </p>
         </div>
       </div>

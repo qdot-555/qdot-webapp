@@ -4,6 +4,7 @@ import { boards } from "@/db/schema";
 import { detectMatchedField } from "@/lib/search/matched-field";
 import { buildIlikePattern } from "@/lib/search/normalize";
 import type { SearchContext, SearchProvider, SearchResult } from "@/lib/search/types";
+import { standardBoardCondition } from "@/lib/boards/board-kind";
 
 export const boardSearchProvider: SearchProvider = {
   meta: { type: "board", label: "Boards" },
@@ -25,7 +26,7 @@ export const boardSearchProvider: SearchProvider = {
         taskAddMode: boards.taskAddMode,
       })
       .from(boards)
-      .where(and(scopeCondition, ilike(boards.name, like)))
+      .where(and(scopeCondition, ilike(boards.name, like), standardBoardCondition()))
       .orderBy(boards.name)
       .limit(limit);
 

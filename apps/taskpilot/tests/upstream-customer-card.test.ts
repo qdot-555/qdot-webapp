@@ -26,7 +26,7 @@ describe("delegating organization card", () => {
     const card = within(screen.getByTestId("upstream-customer"));
     expect(card.getByText("apple")).toBeTruthy();
     expect(card.getByText("Apple Industries Pvt Ltd")).toBeTruthy();
-    expect(card.getByText("Delegating organization")).toBeTruthy();
+    expect(card.getByText("Shared this task with you")).toBeTruthy();
     expect(card.getByRole("link", { name: /accounts@apple\.example/ }).getAttribute("href")).toBe("mailto:accounts@apple.example");
     expect(card.getByText("29ABCDE1234F1Z5")).toBeTruthy();
     expect(card.queryByRole("button", { name: /view apple details/i })).toBeNull();

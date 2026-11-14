@@ -33,7 +33,7 @@ export async function notifyIncomingDelegation(
       .where(eq(organizations.id, delegation.delegatedByOrgId))
       .limit(1);
     const [task] = await db
-      .select({ title: tasks.title, boardId: tasks.boardId })
+      .select({ title: tasks.title, boardId: tasks.boardId, parentTaskId: tasks.parentTaskId })
       .from(tasks)
       .where(eq(tasks.id, taskId))
       .limit(1);
@@ -45,8 +45,11 @@ export async function notifyIncomingDelegation(
       targetMembers.map((m) => ({
         recipientUserId: m.userId,
         type: "task_delegation",
-        title: `Incoming Task Delegation from ${delegatingOrgName}`,
-        body: `"${taskTitle}" has been delegated to your organization.`,
+        // A collaboration (migration 0077) is an invitation to work on the task together.
+        title: task?.parentTaskId ? `${delegatingOrgName} invited you to collaborate` : `Incoming Task Delegation from ${delegatingOrgName}`,
+        body: task?.parentTaskId
+          ? `"${taskTitle}": accept the invitation to open it.`
+          : `"${taskTitle}" has been delegated to your organization.`,
         entityType: "task",
         entityId: taskId,
         recipientKind: "member" as const,

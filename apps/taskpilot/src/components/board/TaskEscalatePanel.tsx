@@ -15,7 +15,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import Link from "next/link";
 import { API } from "@/lib/api-paths";
+import { collaborationSplitHref } from "@/lib/tasks/collaboration-links";
 import type { TaskDTO, TaskEscalationDTO } from "./board-types";
 
 export interface TargetRecipientInfo {
@@ -51,6 +53,8 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
   const [isCustomer, setIsCustomer] = useState(false);
   const [eligibleRecipients, setEligibleRecipients] = useState<TargetRecipientInfo[]>([]);
   const [selectedRecipientId, setSelectedRecipientId] = useState<string | null>(null);
+  // Collaborations are escalated on the collaboration itself: offered when nobody is here.
+  const [collaborations, setCollaborations] = useState<Array<{ subtaskId: string; partnerOrgName: string }>>([]);
 
   const isCompleted = Boolean(task.completedAt);
 
@@ -76,6 +80,19 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
         }
         if (typeof data.isCustomer === "boolean") {
           setIsCustomer(data.isCustomer);
+        }
+        if (Array.isArray(data.eligibleRecipients) && data.eligibleRecipients.length === 0 && !data.isCustomer) {
+          void fetch(`/api/tasks/${task.id}/collaborations`)
+            .then((r) => r.json())
+            .then((c) => {
+              if (!c?.ok || !Array.isArray(c.collaborations)) return;
+              setCollaborations(
+                c.collaborations
+                  .filter((x: { status: string; partnerOrgName: string | null }) => x.status === "active" && x.partnerOrgName)
+                  .map((x: { subtaskId: string; partnerOrgName: string }) => ({ subtaskId: x.subtaskId, partnerOrgName: x.partnerOrgName }))
+              );
+            })
+            .catch(() => {});
         }
         if (Array.isArray(data.eligibleRecipients)) {
           setEligibleRecipients(data.eligibleRecipients);
@@ -155,7 +172,7 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
   const headerTitle = isCustomer ? "Escalate to Project Lead" : "Task Escalation via Email";
   const headerSubtitle = isCustomer
     ? "Notify the project lead or admin directly when this task requires urgent attention or delivery is delayed."
-    : "Notify your team's assignees, or the organization you delegated this task to, when it needs urgent attention.";
+    : "Notify your team's assignees, or the collaborator you shared this task with, when it needs urgent attention.";
 
   return (
     <div className="space-y-6 px-5 py-4 max-w-2xl">
@@ -181,11 +198,26 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
         ) : !activeRecipient ? (
           <div className="flex items-center gap-2 rounded-lg bg-amber-500/10 border border-amber-500/20 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
             <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>
-              {isCustomer
-                ? "Project lead information not found for this task."
-                : "There is no one to escalate to: nobody else on your team is assigned, and the task is not delegated further."}
-            </span>
+            {!isCustomer && collaborations.length > 0 ? (
+              <span data-testid="escalate-collaborations">
+                Nobody else on your team is assigned. To escalate to a collaborator, open its collaboration and use
+                Escalate there:{" "}
+                {collaborations.map((c, i) => (
+                  <span key={c.subtaskId}>
+                    {i > 0 ? " · " : ""}
+                    <Link href={collaborationSplitHref(task.id, c.subtaskId)} className="font-medium underline underline-offset-2">
+                      {c.partnerOrgName}
+                    </Link>
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span>
+                {isCustomer
+                  ? "Project lead information not found for this task."
+                  : "There is no one to escalate to: nobody else on your team is assigned, and the task is not delegated further."}
+              </span>
+            )}
           </div>
         ) : (
           <div className="flex items-center justify-between rounded-lg bg-background/80 border border-border/60 px-3.5 py-2.5">
@@ -211,7 +243,7 @@ export function TaskEscalatePanel({ task, onEscalated }: TaskEscalatePanelProps)
               </div>
             </div>
             <Badge variant="secondary" className="text-xs font-normal">
-              {activeRecipient.external ? "Delegated to" : "Your team"}
+              {activeRecipient.external ? "Collaborator" : "Your team"}
             </Badge>
           </div>
         )}

@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { taskConversationAttachment, taskConversationMessages } from "@/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { canWriteInWorkspace, getServerUser } from "@/lib/auth";
 import { getTaskAccessContext } from "@/lib/worklog/server";
 import { canUserViewTask } from "@/lib/tasks/visibility";
 import { resolveReadAdapter } from "@/lib/storage/resolver";
 import { canUserReadMessage } from "@/lib/conversation/audience";
 import type { StoredObjectRef } from "@/lib/storage/types";
+import { isReadOnlyCollaborationRecord } from "@/lib/tasks/collaboration-record-guard";
 
 const Params = z.object({
   taskId: z.string().uuid(),
@@ -142,6 +143,9 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     if (!canWriteInWorkspace(access.workspace?.role ?? "viewer")) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
+    if (await isReadOnlyCollaborationRecord(db, taskId, user.id)) {
+      return NextResponse.json({ ok: false, error: "This collaboration has been stopped: it is a read-only record" }, { status: 409 });
+    }
 
     const canView = await canUserViewTask(db, {
       taskId,
@@ -162,11 +166,28 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     }
 
     const ref = toStoredRef(row);
-    try {
-      const adapter = await resolveReadAdapter(ref);
-      await adapter.remove(ref);
-    } catch (storageErr) {
-      console.error("[conversation-attachments DELETE] storage remove failed", storageErr);
+    // A file handed over to another collaboration (0077) shares its stored object: the object
+    // goes only with the last attachment that uses it.
+    const [shared] = row.storagePath
+      ? await db
+          .select({ id: taskConversationAttachment.id })
+          .from(taskConversationAttachment)
+          .where(
+            and(
+              eq(taskConversationAttachment.storagePath, row.storagePath),
+              eq(taskConversationAttachment.storageProvider, row.storageProvider),
+              ne(taskConversationAttachment.id, attachmentId)
+            )
+          )
+          .limit(1)
+      : [];
+    if (!shared) {
+      try {
+        const adapter = await resolveReadAdapter(ref);
+        await adapter.remove(ref);
+      } catch (storageErr) {
+        console.error("[conversation-attachments DELETE] storage remove failed", storageErr);
+      }
     }
 
     try {

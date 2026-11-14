@@ -13,6 +13,7 @@ import {
   listTaskWorklogs,
   syncTaskRemainingEstimateFromWorklogs,
 } from "@/lib/worklog/server";
+import { resolveTimeScope } from "@/lib/worklog/collaboration-time";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -39,6 +40,14 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     const access = await getTaskAccessContext(taskId, user.id);
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
+    }
+
+    // A collaboration task: each organization sees only its own hours.
+    const scope = await resolveTimeScope(taskId, user.id, access);
+    if (scope === null) return NextResponse.json({ ok: true, summary: null, worklogs: [] });
+    if (scope.kind === "collaboration") {
+      const [summary, worklogs] = await Promise.all([getTaskTimeSummary(taskId, scope.orgId), listTaskWorklogs(taskId, scope.orgId)]);
+      return NextResponse.json({ ok: true, summary, worklogs });
     }
 
     const [summary, worklogs] = await Promise.all([getTaskTimeSummary(taskId), listTaskWorklogs(taskId)]);
@@ -69,13 +78,17 @@ export async function POST(req: NextRequest, context: RouteContext) {
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
     }
-    if (!assertCanWrite(access.workspace)) {
+    const scope = await resolveTimeScope(taskId, user.id, access);
+    const canWrite = scope?.kind === "collaboration" ? scope.canWrite : scope !== null && assertCanWrite(access.workspace);
+    if (!canWrite) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
+    const timeOrgId = scope?.kind === "collaboration" ? scope.orgId : undefined;
 
     await db.insert(taskWorklogs).values({
       taskId,
-      orgId: access.task.orgId ?? null,
+      // On a collaboration task the hours are the logging organization's own.
+      orgId: timeOrgId ?? access.task.orgId ?? null,
       workspaceId: access.task.workspaceId ?? null,
       authorUserId: user.id,
       startedAt: new Date(parsed.startedAt),
@@ -83,7 +96,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       description: parsed.description?.trim() ? parsed.description.trim() : null,
     });
 
-    const summary = (await syncTaskRemainingEstimateFromWorklogs(taskId)) ?? (await getTaskTimeSummary(taskId));
+    const summary = (await syncTaskRemainingEstimateFromWorklogs(taskId, timeOrgId)) ?? (await getTaskTimeSummary(taskId, timeOrgId));
     return NextResponse.json({ ok: true, summary });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });

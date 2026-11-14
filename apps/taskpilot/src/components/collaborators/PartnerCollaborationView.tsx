@@ -33,12 +33,12 @@ export function PartnerCollaborationView({ partner, tasks, workspaceName = "Work
   const fromPartner = tasks.filter((t) => t.direction === "from_partner").length;
   const toPartner = tasks.filter((t) => t.direction === "to_partner").length;
   const done = tasks.filter((t) => t.completed).length;
-  const relation = fromPartner && toPartner ? "Both directions" : fromPartner ? "Delegates to us" : "We delegate to them";
+  const relation = fromPartner && toPartner ? "Shared both ways" : fromPartner ? "Shares tasks with us" : "We share tasks with them";
 
   const tabs: Array<{ id: Tab; label: string; count: number }> = [
     { id: "all", label: "All", count: tasks.length },
-    ...(fromPartner ? [{ id: "from_partner" as const, label: "Delegated to us", count: fromPartner }] : []),
-    ...(toPartner ? [{ id: "to_partner" as const, label: "Delegated by us", count: toPartner }] : []),
+    ...(fromPartner ? [{ id: "from_partner" as const, label: "Shared with us", count: fromPartner }] : []),
+    ...(toPartner ? [{ id: "to_partner" as const, label: "Shared by us", count: toPartner }] : []),
   ];
 
   const visible = useMemo(() => {
@@ -59,7 +59,7 @@ export function PartnerCollaborationView({ partner, tasks, workspaceName = "Work
           </p>
           <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">{partner.name}</h1>
           <p className="text-sm text-muted-foreground">
-            {relation} · tasks shared directly with {workspaceName}
+            {relation} · directly with {workspaceName}
           </p>
         </div>
         <dl className="flex gap-6 text-center">
@@ -118,7 +118,7 @@ export function PartnerCollaborationView({ partner, tasks, workspaceName = "Work
               return (
                 <li key={task.id}>
                   <Link
-                    href={collaborationTaskHref({ id: task.id, boardId: task.boardId, ownBoard: task.ownBoard })}
+                    href={task.openHref ?? collaborationTaskHref({ id: task.id, boardId: task.boardId, ownBoard: task.ownBoard })}
                     data-testid={incoming ? "partner-task-from" : "partner-task-to"}
                     className="group flex items-center gap-4 px-5 py-3.5 transition-colors hover:bg-muted/50 focus:bg-muted/50 focus:outline-none"
                   >
@@ -127,14 +127,14 @@ export function PartnerCollaborationView({ partner, tasks, workspaceName = "Work
                         "flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
                         incoming ? "bg-blue-500/10 text-blue-600 dark:text-blue-400" : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
                       )}
-                      title={incoming ? `Delegated to us by ${partner.name}` : `Delegated by us to ${partner.name}`}
+                      title={incoming ? `Shared with us by ${partner.name}` : `Shared by us with ${partner.name}`}
                     >
                       {incoming ? <ArrowDownLeft className="h-4 w-4" aria-hidden /> : <ArrowUpRight className="h-4 w-4" aria-hidden />}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-foreground group-hover:text-primary">{task.title}</p>
                       <p className="truncate text-xs text-muted-foreground">
-                        {incoming ? "Delegated to us" : "Delegated by us"} · {task.boardLabel}
+                        {incoming ? "Shared with us" : "Shared by us"} · {task.boardLabel}
                       </p>
                     </div>
                     <span
@@ -145,7 +145,7 @@ export function PartnerCollaborationView({ partner, tasks, workspaceName = "Work
                           : "border-border bg-muted/60 text-foreground/80"
                       )}
                     >
-                      {task.status ?? "—"}
+                      {task.ended ? "Stopped" : task.status ?? "—"}
                     </span>
                     <span className="hidden shrink-0 sm:inline-flex">
                       <PriorityChip priority={task.priority} />

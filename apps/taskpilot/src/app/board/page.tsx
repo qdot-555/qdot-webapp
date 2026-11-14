@@ -5,6 +5,7 @@ import { boards, tasks, taskAssignees, taskDelegations, memberships } from "@/db
 import { asc, eq, and, or, inArray, isNotNull, sql } from "drizzle-orm";
 import { liveDelegationEdgeCondition, taskAssigneeVisibilityCondition, taskCollaboratorVisibilityCondition } from "@/lib/tasks/visibility";
 import BoardEmptyState from "./BoardEmptyState";
+import { standardBoardCondition } from "@/lib/boards/board-kind";
 
 /**
  * Board index page - redirects to the first available board in the workspace.
@@ -65,7 +66,7 @@ export default async function BoardIndexPage() {
     const firstWsBoard = await db
       .select({ id: boards.id })
       .from(boards)
-      .where(eq(boards.workspaceId, ctx.activeWorkspace.id))
+      .where(and(eq(boards.workspaceId, ctx.activeWorkspace.id), standardBoardCondition()))
       .orderBy(asc(boards.createdAt))
       .limit(1)
       .then((rows) => rows[0]);
@@ -80,7 +81,7 @@ export default async function BoardIndexPage() {
   const firstBoard = await db
     .select({ id: boards.id })
     .from(boards)
-    .where(eq(boards.workspaceId, ctx.activeWorkspace.id))
+    .where(and(eq(boards.workspaceId, ctx.activeWorkspace.id), standardBoardCondition()))
     .orderBy(asc(boards.createdAt))
     .limit(1)
     .then((rows) => rows[0]);

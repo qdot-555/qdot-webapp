@@ -8,6 +8,7 @@ import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
 import { normalizeTaskAddMode, taskAddModeSchema } from "@/lib/board-task-add-mode";
 import { deleteBoardWithDependencies } from "@/lib/boards/delete-board";
+import { collaborationBoardDeleteBlock } from "@/lib/tasks/collaboration-delete-guards";
 
 type RouteContext = { params: Promise<{ boardId: string }> };
 
@@ -149,6 +150,9 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
       { status: 403 }
     );
   }
+
+  const kept = await collaborationBoardDeleteBlock(db, boardId);
+  if (kept) return NextResponse.json({ ok: false, error: kept }, { status: 409 });
 
   try {
     const deleted = await deleteBoardWithDependencies(boardId, workspace.id);

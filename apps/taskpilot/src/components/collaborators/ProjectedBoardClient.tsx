@@ -16,7 +16,7 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { LayoutGrid, Search, X } from "lucide-react";
+import { Columns3, LayoutGrid, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BoardFilterPopover } from "@/components/board/BoardFilterPopover";
@@ -46,6 +46,10 @@ import { delegatedBoardTaskHref } from "@/lib/tasks/collaboration-links";
 import { TaskDetailClient, type TaskDetailClientProps } from "@/app/tasks/[taskId]/TaskDetailClient";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ManageColumnsDialog } from "./ManageColumnsDialog";
+import Link from "next/link";
+import { cn } from "@/lib/utils";
+import type { PartnershipNav } from "@/lib/tasks/partnership-boards";
 
 /** The task panel's data, as the server builds it for this board (same checks as the page). */
 export type ProjectedTaskPanel = Omit<TaskDetailClientProps, "backdrop" | "closeHref" | "onClose">;
@@ -60,6 +64,17 @@ interface ProjectedBoardClientProps {
   selectedTaskId?: string | null;
   /** The panel of the task in the URL on a direct link or a refresh (server-rendered). */
   initialPanel?: ProjectedTaskPanel | null;
+  /** A collaboration board: shared by the two organizations, so the partner may add columns. */
+  isCollaborationBoard?: boolean;
+  /**
+   * The owner's view of its partnership board: cards open next to their original (the split
+   * view) at these links instead of in a panel here.
+   */
+  taskHrefs?: Record<string, string> | null;
+  /** The other organization of a partnership board, for its wording. */
+  partnerName?: string | null;
+  /** The switch between the two directions of the partnership and its list. */
+  nav?: PartnershipNav | null;
 }
 
 const noop = () => {};
@@ -81,7 +96,8 @@ function toTaskDTO(t: ProjectedTaskCard): TaskDTO {
     collaborators: [],
     customers: [],
     isDelegated: true,
-    delegationLabel: t.upstreamName ? `From ${t.upstreamName}` : null,
+    delegationLabel: t.stateLabel ?? (t.upstreamName ? `From ${t.upstreamName}` : null),
+    collaborationSummary: t.collaborationSummary ?? null,
   };
 }
 
@@ -101,6 +117,10 @@ export function ProjectedBoardClient({
   columns,
   tasks: serverTasks,
   initialPanel = null,
+  isCollaborationBoard = false,
+  taskHrefs = null,
+  partnerName = null,
+  nav = null,
 }: ProjectedBoardClientProps) {
   const router = useRouter();
 
@@ -155,11 +175,17 @@ export function ProjectedBoardClient({
 
   const openTask = useCallback(
     (taskId: string) => {
+      // The owner's partnership board: the collaboration opens next to its original.
+      const href = taskHrefs?.[taskId];
+      if (href) {
+        router.push(href);
+        return;
+      }
       if (panelRef.current?.taskId === taskId) return;
       window.history.pushState(null, "", delegatedBoardTaskHref(boardId, taskId));
       void loadPanel(taskId);
     },
-    [boardId, loadPanel]
+    [boardId, loadPanel, taskHrefs, router]
   );
 
   const closeTask = useCallback(() => {
@@ -183,6 +209,7 @@ export function ProjectedBoardClient({
     return () => window.removeEventListener("popstate", onPop);
   }, [loadPanel]);
   useEffect(() => () => panelRequest.current?.abort(), []);
+  const [columnsOpen, setColumnsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [filterAssignee, setFilterAssignee] = useState<string | null>(null);
   const [filterPriority, setFilterPriority] = useState<string | null>(null);
@@ -311,11 +338,31 @@ export function ProjectedBoardClient({
             <LayoutGrid className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
             <div className="min-w-0">
               <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">{title}</h1>
-              <p className="truncate text-xs text-muted-foreground">Tasks delegated to {workspaceName}</p>
+              <p className="truncate text-xs text-muted-foreground">
+                {isCollaborationBoard
+                  ? `${serverTasks.length} ${serverTasks.length === 1 ? "task" : "tasks"} shared between ${workspaceName} and ${partnerName ?? "a collaborator"}`
+                  : `Tasks delegated to ${workspaceName}`}
+              </p>
+              {nav ? <PartnershipSwitch nav={nav} /> : null}
             </div>
           </div>
           {/* Same order as the owner's toolbar: Search, Filters, Compact/Comfortable, board menu. */}
           <div className="flex flex-wrap items-center gap-2">
+            {isCollaborationBoard && (
+              <>
+                <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5" onClick={() => setColumnsOpen(true)}>
+                  <Columns3 className="h-4 w-4" />
+                  Columns
+                </Button>
+                <ManageColumnsDialog
+                  open={columnsOpen}
+                  onOpenChange={setColumnsOpen}
+                  boardId={boardId}
+                  partnerName={partnerName ?? "your collaborator"}
+                  onChanged={() => router.refresh()}
+                />
+              </>
+            )}
             <div className="relative min-w-[200px] flex-1 sm:min-w-[280px] sm:flex-none">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <Input
@@ -451,5 +498,29 @@ export function ProjectedBoardClient({
         </Sheet>
       ) : null}
     </div>
+  );
+}
+
+/** "Shared with us · Shared by us · List": the partnership's boards each way, and its list. */
+function PartnershipSwitch({ nav }: { nav: PartnershipNav }) {
+  const item = (href: string | null, label: string, active: boolean) =>
+    href ? (
+      <Link
+        href={href}
+        className={cn(
+          "rounded px-2 py-0.5",
+          active ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground"
+        )}
+        aria-current={active ? "page" : undefined}
+      >
+        {label}
+      </Link>
+    ) : null;
+  return (
+    <nav className="mt-1 flex items-center gap-1 text-xs" aria-label={`Work with ${nav.partnerName}`} data-testid="partnership-switch">
+      {item(nav.incomingHref, "Shared with us", nav.current === "incoming")}
+      {item(nav.outgoingHref, "Shared by us", nav.current === "outgoing")}
+      {item(nav.listHref, "List", false)}
+    </nav>
   );
 }

@@ -22,7 +22,7 @@ const CreateDelegationSchema = z.object({
 });
 
 import { and, eq, inArray, or } from "drizzle-orm";
-import { organizations, orgDelegationLinks } from "@/db/schema";
+import { organizations, orgDelegationLinks, tasks } from "@/db/schema";
 import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { listPendingTaskInvitations } from "@/lib/invitations/task-invitation";
 
@@ -117,14 +117,25 @@ export async function GET(
         ? await listPendingTaskInvitations(db, { taskId, orgId: relCtx.callerOrgId }).catch(() => [])
         : [];
 
+    // A collaboration task (migration 0077) is shared by exactly two organizations: it is never
+    // delegated further; its partner collaborates further from it with a new collaboration.
+    const [taskRow] = await db
+      .select({ parentTaskId: tasks.parentTaskId })
+      .from(tasks)
+      .where(eq(tasks.id, taskId))
+      .limit(1);
+    const isCollaborationTask = Boolean(taskRow?.parentTaskId);
+
     return NextResponse.json({
       ok: true,
+      isCollaborationTask,
       delegations: result.data,
       pendingInvitations,
       relationship: relCtx.relationship,
       callerOrgId: relCtx.callerOrgId ?? null,
       canDelegate: Boolean(
         isManager &&
+          !isCollaborationTask &&
           (relCtx.relationship === "OWNER" ||
             relCtx.relationship === "DIRECT_DELEGATE" ||
             relCtx.relationship === "DOWNSTREAM_DELEGATE")
@@ -143,6 +154,11 @@ export async function GET(
 
 import { notifyIncomingDelegation } from "@/lib/tasks/delegation-notify";
 
+/**
+ * @deprecated New work is shared as a collaboration (POST /api/tasks/[taskId]/collaborations,
+ * migration 0077); the app no longer calls this. It stays for the old one-shared-task model
+ * until existing delegations are converted (design §7).
+ */
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ taskId: string }> }

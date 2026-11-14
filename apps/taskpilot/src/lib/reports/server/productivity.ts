@@ -38,7 +38,7 @@ export async function fetchProductivityReport(params: {
         FROM tasks t
         INNER JOIN boards b ON b.id = t.board_id
         INNER JOIN workspaces ws ON ws.id = b.workspace_id
-        WHERE ws.org_id = ${orgId}::uuid
+        WHERE ws.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
           ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
           ${assigneeExistsFilter}
@@ -55,7 +55,7 @@ export async function fetchProductivityReport(params: {
         FROM tasks t
         INNER JOIN boards b ON b.id = t.board_id
         INNER JOIN workspaces ws ON ws.id = b.workspace_id
-        WHERE ws.org_id = ${orgId}::uuid
+        WHERE ws.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
           ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
           ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
           ${assigneeExistsFilter}
@@ -88,7 +88,7 @@ export async function fetchProductivityReport(params: {
       INNER JOIN workspaces ws ON ws.id = b.workspace_id
       INNER JOIN task_assignees ta ON ta.task_id = t.id AND ${ownOrgAssigneeSql}
       LEFT JOIN profiles p ON p.user_id = ta.user_id
-      WHERE ws.org_id = ${orgId}::uuid
+      WHERE ws.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
         ${assigneeJoinFilter}
@@ -107,7 +107,7 @@ export async function fetchProductivityReport(params: {
       FROM tasks t
       INNER JOIN boards b ON b.id = t.board_id
       INNER JOIN workspaces ws ON ws.id = b.workspace_id
-      WHERE ws.org_id = ${orgId}::uuid
+      WHERE ws.org_id = ${orgId}::uuid AND t.parent_task_id IS NULL
         ${filters.workspaceId ? sql`AND ws.id = ${filters.workspaceId}::uuid` : sql``}
         ${filters.boardId ? sql`AND b.id = ${filters.boardId}::uuid` : sql``}
         ${assigneeExistsFilter}

@@ -3,8 +3,9 @@ import { boards, columns, memberships, organizations, taskDelegations, tasks } f
 import type { DbExecutor } from "@/lib/clone/db-executor";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import { DELEGATED_BOARD_LABEL } from "@/lib/tasks/collaboration-display";
+import { delegatedBoardTaskHref } from "@/lib/tasks/collaboration-links";
 import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
-import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
+import { acceptedCollaborationRecordCondition, liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -21,6 +22,15 @@ export type PartnerTask = {
   ownBoard: boolean;
   /** The caller's own board name, or a neutral label for another org's board. */
   boardLabel: string;
+  /**
+   * A collaboration the caller's org started opens its own task (the one it collaborates from)
+   * on that task's board; the collaboration is one of its Collaborations there. Null otherwise.
+   */
+  openHref?: string | null;
+  /** A stopped collaboration: kept as a read-only record. */
+  ended?: boolean;
+  /** On a partnership's collaboration board (migration 0080). */
+  isPartnershipBoard?: boolean;
 };
 
 export type PartnerCollaboration = {
@@ -61,6 +71,7 @@ export async function loadPartnerCollaboration(
     .select({
       taskId: taskDelegations.taskId,
       delegatedByOrgId: taskDelegations.delegatedByOrgId,
+      status: taskDelegations.status,
     })
     .from(taskDelegations)
     .where(
@@ -69,14 +80,21 @@ export async function loadPartnerCollaboration(
           and(eq(taskDelegations.delegatedByOrgId, callerOrgId), eq(taskDelegations.delegatedToOrgId, partnerOrgId)),
           and(eq(taskDelegations.delegatedByOrgId, partnerOrgId), eq(taskDelegations.delegatedToOrgId, callerOrgId))
         ),
-        eq(taskDelegations.status, "active"),
-        liveDelegationEdgeCondition(taskDelegations.id)
+        // Live work, and the stopped collaborations both organizations keep as their record.
+        or(
+          and(eq(taskDelegations.status, "active"), liveDelegationEdgeCondition(taskDelegations.id)),
+          acceptedCollaborationRecordCondition(taskDelegations.id)
+        )
       )
     );
   if (edges.length === 0) return null;
 
   const directionByTask = new Map<string, PartnerTask["direction"]>();
-  for (const e of edges) directionByTask.set(e.taskId, e.delegatedByOrgId === callerOrgId ? "to_partner" : "from_partner");
+  const endedTasks = new Set<string>();
+  for (const e of edges) {
+    directionByTask.set(e.taskId, e.delegatedByOrgId === callerOrgId ? "to_partner" : "from_partner");
+    if (e.status === "revoked") endedTasks.add(e.taskId);
+  }
 
   const rows = await db
     .select({
@@ -88,6 +106,8 @@ export async function loadPartnerCollaboration(
       taskOrgId: tasks.orgId,
       boardName: boards.name,
       columnName: columns.name,
+      parentTaskId: tasks.parentTaskId,
+      boardKind: boards.kind,
       updatedAt: tasks.updatedAt,
     })
     .from(tasks)
@@ -99,6 +119,20 @@ export async function loadPartnerCollaboration(
 
   // Every task goes through the same per-task rule as opening it, in the caller's active org
   // (owner-org members reach only tasks assigned to them; delegates through the live edge).
+  // The tasks the caller's org collaborates from, for its own collaborations' rows.
+  const parentIds = [...new Set(rows.filter((r) => r.parentTaskId && directionByTask.get(r.id) === "to_partner").map((r) => r.parentTaskId!))];
+  const parents = new Map(
+    (parentIds.length
+      ? await db.select({ id: tasks.id, boardId: tasks.boardId, orgId: tasks.orgId }).from(tasks).where(inArray(tasks.id, parentIds))
+      : []
+    ).map((t) => [t.id, t])
+  );
+  const parentHref = (id: string | null) => {
+    const parent = id ? parents.get(id) : undefined;
+    if (!parent) return null;
+    return parent.orgId === callerOrgId ? `/board/${parent.boardId}?task=${encodeURIComponent(parent.id)}` : delegatedBoardTaskHref(parent.boardId, parent.id);
+  };
+
   const visible: PartnerTask[] = [];
   for (const r of rows) {
     const ctx = await getTaskRelationshipContext(db, r.id, userId, callerOrgId);
@@ -113,6 +147,9 @@ export async function loadPartnerCollaboration(
       boardId: r.boardId,
       ownBoard: r.taskOrgId === callerOrgId,
       boardLabel: r.taskOrgId === callerOrgId ? r.boardName ?? "Board" : DELEGATED_BOARD_LABEL,
+      openHref: directionByTask.get(r.id) === "to_partner" ? parentHref(r.parentTaskId) : null,
+      ended: endedTasks.has(r.id),
+      isPartnershipBoard: r.boardKind === "collaboration",
     });
   }
   if (visible.length === 0) return null;
@@ -141,6 +178,8 @@ export type CollaborationPartner = {
    */
   incomingTaskIds: string[];
   incomingBoardIds: string[];
+  /** The caller's own partnership board with this partner (migration 0080), if any. */
+  outgoingBoardIds?: string[];
 };
 
 /**
@@ -175,8 +214,10 @@ export async function listCollaborationPartners(
     .where(
       and(
         or(eq(taskDelegations.delegatedByOrgId, callerOrgId), eq(taskDelegations.delegatedToOrgId, callerOrgId)),
-        eq(taskDelegations.status, "active"),
-        liveDelegationEdgeCondition(taskDelegations.id)
+        or(
+          and(eq(taskDelegations.status, "active"), liveDelegationEdgeCondition(taskDelegations.id)),
+          acceptedCollaborationRecordCondition(taskDelegations.id)
+        )
       )
     );
   const partnerIds = [...new Set(edges.map((e) => (e.by === callerOrgId ? e.to : e.by)))].filter((id) => id !== callerOrgId);
@@ -194,6 +235,7 @@ export async function listCollaborationPartners(
       taskCount: view.tasks.length,
       incomingTaskIds: view.tasks.filter((t) => t.direction === "from_partner").map((t) => t.id),
       incomingBoardIds: [...new Set(view.tasks.filter((t) => t.direction === "from_partner" && !t.ownBoard).map((t) => t.boardId))],
+      outgoingBoardIds: [...new Set(view.tasks.filter((t) => t.direction === "to_partner" && t.isPartnershipBoard).map((t) => t.boardId))],
     });
   }
   return partners.sort((a, b) => a.name.localeCompare(b.name));

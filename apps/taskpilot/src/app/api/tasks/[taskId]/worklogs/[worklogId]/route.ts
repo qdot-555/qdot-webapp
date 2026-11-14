@@ -11,6 +11,7 @@ import {
   getTaskWorklogContext,
   syncTaskRemainingEstimateFromWorklogs,
 } from "@/lib/worklog/server";
+import { resolveTimeScope } from "@/lib/worklog/collaboration-time";
 
 const ParamsSchema = z.object({
   taskId: z.string().uuid(),
@@ -40,12 +41,16 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
     }
-    if (!assertCanWrite(access.workspace)) {
+    const scope = await resolveTimeScope(taskId, user.id, access);
+    const canWrite = scope?.kind === "collaboration" ? scope.canWrite : scope !== null && assertCanWrite(access.workspace);
+    if (!canWrite) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
+    const timeOrgId = scope?.kind === "collaboration" ? scope.orgId : undefined;
 
     const worklog = await getTaskWorklogContext(taskId, worklogId);
-    if (!worklog) {
+    // On a collaboration task, only the organization's own hours (the other side's do not exist for it).
+    if (!worklog || (timeOrgId && worklog.orgId !== timeOrgId)) {
       return NextResponse.json({ ok: false, error: "Work log not found" }, { status: 404 });
     }
 
@@ -59,7 +64,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       })
       .where(eq(taskWorklogs.id, worklogId));
 
-    const summary = (await syncTaskRemainingEstimateFromWorklogs(taskId)) ?? (await getTaskTimeSummary(taskId));
+    const summary = (await syncTaskRemainingEstimateFromWorklogs(taskId, timeOrgId)) ?? (await getTaskTimeSummary(taskId, timeOrgId));
     return NextResponse.json({ ok: true, summary });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
@@ -78,18 +83,22 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     if (!access) {
       return NextResponse.json({ ok: false, error: "Task not found or access denied" }, { status: 404 });
     }
-    if (!assertCanWrite(access.workspace)) {
+    const scope = await resolveTimeScope(taskId, user.id, access);
+    const canWrite = scope?.kind === "collaboration" ? scope.canWrite : scope !== null && assertCanWrite(access.workspace);
+    if (!canWrite) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
+    const timeOrgId = scope?.kind === "collaboration" ? scope.orgId : undefined;
 
     const worklog = await getTaskWorklogContext(taskId, worklogId);
-    if (!worklog) {
+    // On a collaboration task, only the organization's own hours (the other side's do not exist for it).
+    if (!worklog || (timeOrgId && worklog.orgId !== timeOrgId)) {
       return NextResponse.json({ ok: false, error: "Work log not found" }, { status: 404 });
     }
 
     await db.delete(taskWorklogs).where(eq(taskWorklogs.id, worklogId));
 
-    const summary = (await syncTaskRemainingEstimateFromWorklogs(taskId)) ?? (await getTaskTimeSummary(taskId));
+    const summary = (await syncTaskRemainingEstimateFromWorklogs(taskId, timeOrgId)) ?? (await getTaskTimeSummary(taskId, timeOrgId));
     return NextResponse.json({ ok: true, summary });
   } catch (error) {
     return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });

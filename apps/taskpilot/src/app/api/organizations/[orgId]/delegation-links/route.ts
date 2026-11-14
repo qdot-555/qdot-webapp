@@ -3,9 +3,9 @@ import { z } from "zod";
 import { and, eq, or, inArray, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
 import { memberships, organizations, orgDelegationLinks, profiles, taskDelegations, tasks, invitations } from "@/db/schema";
-import { getTaskRelationshipContext } from "@/lib/tasks/task-access";
 import { recordInvitationTask } from "@/lib/invitations/task-invitation";
-import { createTaskDelegation } from "@/lib/tasks/delegation-service";
+import { createCollaboration } from "@/lib/tasks/collaboration-service";
+import { resolveCollaboratingOrg } from "@/lib/tasks/collaboration-queries";
 import { notifyIncomingDelegation } from "@/lib/tasks/delegation-notify";
 import { rateLimit, rateLimitHeaders, type RateLimitOptions } from "@/lib/auth/rate-limit";
 import { getServerUser } from "@/lib/auth";
@@ -535,10 +535,11 @@ function emailInvitationSent(email: string, taskShared: boolean) {
 }
 
 /**
- * Invited from a task: delegates it (pending) to the invitee's organization together with the
- * partnership request — one invitation, one answer. Server-side, so the browser never learns
- * the organization. False when the task cannot travel (not delegable by the caller, or a
- * request the other organization sent is still waiting for the caller's answer).
+ * Invited from a task: starts a collaboration on it (pending) with the invitee's organization,
+ * together with the partnership request — one invitation, one answer. Server-side, so the
+ * browser never learns the organization. False when the task cannot travel (the caller may not
+ * collaborate from it, or a request the other organization sent is still waiting for the
+ * caller's answer).
  */
 async function sendTaskAlong(
   taskId: string | null | undefined,
@@ -549,41 +550,27 @@ async function sendTaskAlong(
   if (!taskId) return false;
   const travelling = await delegableTaskFor(taskId, orgId, userId);
   if (!travelling) return false;
-  const created = await createTaskDelegation(db, {
-    taskId,
+  const created = await createCollaboration(db, {
+    parentTaskId: taskId,
     actorUserId: userId,
+    actingOrgId: orgId,
     targetOrgId,
-    parentDelegationId: travelling.parentDelegationId,
-    notes: null,
+    allowPendingLinkRequest: true,
   });
   if (!created.ok) return false;
-  await notifyIncomingDelegation(db, { taskId, delegation: created.data });
+  await notifyIncomingDelegation(db, { taskId: created.data.subtaskId, delegation: created.data.delegation });
   return true;
 }
 
 /**
- * The task (and the edge it re-delegates from) the caller's organization may delegate: its owner,
- * or an organization the task is actively delegated to. Null otherwise.
+ * The task the caller's organization may collaborate from (its own ordinary task, or a
+ * collaboration it is the active partner on; owners and admins only). Null otherwise.
  */
 async function delegableTaskFor(
   taskId: string,
   orgId: string,
   userId: string
 ): Promise<{ taskId: string; parentDelegationId: string | null } | null> {
-  const ctx = await getTaskRelationshipContext(db, taskId, userId);
-  if (!ctx?.canViewTask || ctx.callerOrgId !== orgId) return null;
-  if (ctx.relationship === "OWNER") return { taskId, parentDelegationId: null };
-  if (ctx.relationship !== "DIRECT_DELEGATE" && ctx.relationship !== "DOWNSTREAM_DELEGATE") return null;
-  const [edge] = await db
-    .select({ id: taskDelegations.id })
-    .from(taskDelegations)
-    .where(
-      and(
-        eq(taskDelegations.taskId, taskId),
-        eq(taskDelegations.delegatedToOrgId, orgId),
-        eq(taskDelegations.status, "active")
-      )
-    )
-    .limit(1);
-  return edge ? { taskId, parentDelegationId: edge.id } : null;
+  const acting = await resolveCollaboratingOrg(db, { taskId, userId, activeOrgId: orgId });
+  return acting === orgId ? { taskId, parentDelegationId: null } : null;
 }

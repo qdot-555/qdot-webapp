@@ -57,6 +57,9 @@ import {
 import { createNotifications } from "@/lib/notifications/create";
 import { TASK_ASSIGNEES } from "@/config/task-assignees";
 import { logAuditEvent } from "@/lib/audit/log";
+import { collaborationDeleteBlock } from "@/lib/tasks/collaboration-delete-guards";
+import { recordCollaborationColumnChange, recordCollaborationEdits } from "@/lib/tasks/collaboration-history";
+import { recordSharedFieldChange } from "@/lib/tasks/collaboration-updates";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
@@ -179,6 +182,8 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         orgId: tasks.orgId,
         description: tasks.description,
         completedAt: tasks.completedAt,
+        priority: tasks.priority,
+        dueDate: tasks.dueDate,
       })
       .from(tasks)
       .where(eq(tasks.id, taskId))
@@ -678,6 +683,25 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         fromColumnId: statusFromColumnId,
         toColumnId: columnId,
       });
+      await recordCollaborationColumnChange(db, { taskId, actorUserId: user.id, fromColumnId: statusFromColumnId, toColumnId: columnId });
+    }
+    await recordCollaborationEdits(db, {
+      taskId,
+      actorUserId: user.id,
+      before: current[0],
+      after: { title: updateData.title, description: updateData.description, priority: updateData.priority, dueDate: updateData.dueDate },
+    });
+    // Shared fields changed on a task with collaborations: highlighted for passing on.
+    {
+      const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
+      const before = current[0];
+      const changed: string[] = [];
+      if (updateData.title !== undefined && updateData.title !== before.title) changed.push("title");
+      if (updateData.description !== undefined && (updateData.description || null) !== (before.description || null)) changed.push("description");
+      if (updateData.dueDate !== undefined && day(updateData.dueDate) !== day(before.dueDate)) changed.push("dueDate");
+      if (updateData.priority !== undefined && updateData.priority !== before.priority) changed.push("priority");
+      if (resolvedDescriptionAttachments.length > 0) changed.push("files");
+      await recordSharedFieldChange(db, { taskId, actorUserId: user.id, fields: changed });
     }
 
     logAuditEvent({
@@ -728,6 +752,9 @@ export async function DELETE(_req: NextRequest, context: { params: Promise<{ tas
       .limit(1);
     if (current.length === 0) return NextResponse.json({ ok: true });
     const fromColumnId = current[0].columnId as string;
+
+    const kept = await collaborationDeleteBlock(db, taskId);
+    if (kept) return NextResponse.json({ ok: false, error: kept }, { status: 409 });
 
     try {
       await deleteExplorerEntriesForTask(taskId);

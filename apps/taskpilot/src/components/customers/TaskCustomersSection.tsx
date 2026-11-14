@@ -137,7 +137,7 @@ export function TaskCustomersSection({
           email={upstreamOrganization.email ?? null}
           gstin={upstreamOrganization.gstin ?? null}
           phoneNumber={upstreamOrganization.phoneNumber ?? null}
-          note="Delegating organization"
+          note="Shared this task with you"
         />
       ) : null}
 

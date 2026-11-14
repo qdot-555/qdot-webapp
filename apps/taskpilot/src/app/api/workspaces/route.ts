@@ -4,6 +4,7 @@ import { db } from "@/data/store";
 import { workspaces, memberships, profiles, organizations, branches, boards, taskDelegations, orgDelegationLinks } from "@/db/schema";
 import { eq, and, or, inArray, sql } from "drizzle-orm";
 import { getServerUser, getUserContext } from "@/lib/auth";
+import { standardBoardCondition } from "@/lib/boards/board-kind";
 
 // ============================================================================
 // Types
@@ -161,7 +162,10 @@ export async function GET() {
         })
         .from(boards)
         .where(
-          sql`${boards.orgId} IN (${sql.join(adminOrgIds.map((id) => sql`${id}::uuid`), sql`, `)})`
+          and(
+            sql`${boards.orgId} IN (${sql.join(adminOrgIds.map((id) => sql`${id}::uuid`), sql`, `)})`,
+            standardBoardCondition()
+          )
         )
         .groupBy(boards.orgId);
 

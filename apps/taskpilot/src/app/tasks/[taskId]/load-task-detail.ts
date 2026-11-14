@@ -1,5 +1,5 @@
 import { db } from "@/data/store";
-import { tasks, boards, columns, memberships, profiles } from "@/db/schema";
+import { tasks, boards, columns, memberships, organizations, profiles, taskDelegations } from "@/db/schema";
 import { and, eq, asc } from "drizzle-orm";
 import type { UserContext } from "@/lib/auth";
 import {
@@ -191,7 +191,12 @@ export async function loadTaskDetailView(ctx: UserContext, taskId: string): Prom
       boardId: taskRow.boardId,
       boardOrgId: delegate ? "" : taskRow.orgId,
       boardWorkspaceId: delegate ? "" : taskRow.workspaceId,
-      boardName: delegate ? DELEGATED_BOARD_LABEL : taskRow.boardName || "Board",
+      // A collaborator's task says whose collaboration it is ("Shared by …"), not "Delegated tasks".
+      boardName: delegate
+        ? relCtx.isCollaborationTask
+          ? `Shared by ${delegatingOrgName ?? "a collaborator"}`
+          : DELEGATED_BOARD_LABEL
+        : taskRow.boardName || "Board",
       upstreamCustomer,
       collaboratorView: delegate,
       currentUserId: ctx.id,
@@ -199,6 +204,20 @@ export async function loadTaskDetailView(ctx: UserContext, taskId: string): Prom
       workspaceName: activeWorkspace.name,
       delegatingOrgName,
       editableFields: [...editableTaskFields(relCtx)],
+      isCollaborationTask: Boolean(relCtx.isCollaborationTask),
+      collaborationRecord: relCtx.endedCollaborationRecord ? await loadCollaborationRecordNotice(relCtx.delegationId) : null,
     },
   };
+}
+
+/** Why and by whom a stopped collaboration ended (the partner's read-only record). */
+async function loadCollaborationRecordNotice(delegationId: string | null) {
+  if (!delegationId) return null;
+  const [edge] = await db
+    .select({ reason: taskDelegations.endedReason, endedAt: taskDelegations.endedAt, endedByOrgName: organizations.name })
+    .from(taskDelegations)
+    .leftJoin(organizations, eq(organizations.id, taskDelegations.endedByOrgId))
+    .where(eq(taskDelegations.id, delegationId))
+    .limit(1);
+  return edge ? { reason: edge.reason, endedAt: edge.endedAt ? edge.endedAt.toISOString() : null, endedByOrgName: edge.endedByOrgName } : null;
 }

@@ -7,6 +7,7 @@ import { eq, asc, inArray, and, sql } from "drizzle-orm";
 import { pickDefaultBacklogColumn, pickDefaultDoneColumn } from "@/lib/tasks/completion";
 import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
+import { standardBoardCondition } from "@/lib/boards/board-kind";
 
 const CreateBoardSchema = z.object({
   name: z.string().min(1, "Board name is required").max(100, "Board name too long"),
@@ -39,9 +40,10 @@ export async function GET(req: NextRequest) {
             select 1 from ${tasks} t
             where t.board_id = ${boards.id}
               and exists (select 1 from ${taskAssignees} ta where ta.task_id = t.id and ta.user_id = ${user.id}::uuid)
-          )`
+          )`,
+          standardBoardCondition()
         )
-      : eq(boards.workspaceId, ctx.activeWorkspace.id);
+      : and(eq(boards.workspaceId, ctx.activeWorkspace.id), standardBoardCondition());
 
     const result = await db
       .select({ id: boards.id, name: boards.name, createdAt: boards.createdAt })
