@@ -24,6 +24,7 @@ vi.mock("@/lib/chat/server", () => ({
   getThreadForSend: vi.fn(),
   getThreadForUser: vi.fn(),
   listMessages: vi.fn(),
+  searchMessages: vi.fn(),
   markThreadRead: vi.fn(),
   postMessage: vi.fn(),
   setThreadArchived: vi.fn(),
@@ -64,6 +65,7 @@ import {
   hideThreadForUser,
   listInboxForUser,
   listMessages,
+  searchMessages,
   listPortalCustomerOrgs,
   listVisibleOnlineUserIds,
   resolveThreadAccess,
@@ -193,7 +195,9 @@ describe("GET /api/chat/threads/[id]/messages", () => {
     vi.mocked(listMessages).mockResolvedValue({
       messages: [],
       hasMore: false,
+      hasNewer: false,
       deliveries: {},
+      hydrations: {},
     });
     const res = await getMessages(
       req("/api/chat/threads/thread-1/messages"),
@@ -202,9 +206,80 @@ describe("GET /api/chat/threads/[id]/messages", () => {
     expect(res.status).toBe(200);
     expect(listMessages).toHaveBeenCalledWith("thread-1", {
       before: undefined,
+      around: undefined,
       viewerId: "user-1",
+      orgId: "org-1",
       extraMessageIds: undefined,
+      hydrateIds: undefined,
     });
+  });
+
+  it("searches messages when q param is provided", async () => {
+    vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
+    vi.mocked(resolveThreadAccess).mockResolvedValue({
+      status: "ok",
+      archived: false,
+      thread: { id: "thread-1", orgId: "org-1", kind: "dm", title: null },
+    } as never);
+    vi.mocked(searchMessages).mockResolvedValue([
+      {
+        id: "msg-old-1",
+        threadId: "thread-1",
+        authorUserId: "user-2",
+        body: "Please check invoice #42",
+        createdAt: "2026-09-01T10:00:00.000Z",
+        displayName: "Alex",
+        avatarUrl: null,
+      },
+    ]);
+    const res = await getMessages(
+      req("/api/chat/threads/thread-1/messages?q=invoice"),
+      ctx
+    );
+    expect(res.status).toBe(200);
+    expect(searchMessages).toHaveBeenCalledWith("thread-1", "invoice");
+    expect(listMessages).not.toHaveBeenCalled();
+    const body = (await res.json()) as {
+      ok: boolean;
+      query: string;
+      results: Array<{ id: string }>;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.query).toBe("invoice");
+    expect(body.results).toHaveLength(1);
+    expect(body.results[0]!.id).toBe("msg-old-1");
+  });
+
+  it("forwards around param and surfaces hasNewer", async () => {
+    vi.mocked(getServerUser).mockResolvedValue({ id: "user-1" } as never);
+    vi.mocked(resolveThreadAccess).mockResolvedValue({
+      status: "ok",
+      archived: false,
+      thread: { id: "thread-1", orgId: "org-1", kind: "dm", title: null },
+    } as never);
+    vi.mocked(listMessages).mockResolvedValue({
+      messages: [],
+      hasMore: true,
+      hasNewer: true,
+      deliveries: {},
+      hydrations: {},
+    });
+    const res = await getMessages(
+      req("/api/chat/threads/thread-1/messages?around=msg-42"),
+      ctx
+    );
+    expect(res.status).toBe(200);
+    expect(listMessages).toHaveBeenCalledWith(
+      "thread-1",
+      expect.objectContaining({
+        around: "msg-42",
+        orgId: "org-1",
+        viewerId: "user-1",
+      })
+    );
+    const body = (await res.json()) as { hasMore: boolean; hasNewer?: boolean };
+    expect(body.hasMore).toBe(true);
+    expect(body.hasNewer).toBe(true);
   });
 
   it("forwards receiptIds as extraMessageIds (capped)", async () => {

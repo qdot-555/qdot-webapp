@@ -73,21 +73,28 @@ export async function GET(req: NextRequest) {
     activeOrgId = ctx?.activeWorkspace?.orgId ?? null;
   }
 
-  const threads = await listInboxForUser(user.id, {
-    orgId: portalMode ? undefined : activeOrgId ?? undefined,
-    kind: portalMode ? "customer" : kind,
-    archived,
-    portalOrgIds: portalMode ? portalOrgs.map((o) => o.orgId) : undefined,
-  });
+  const [threads, staffMembership] = await Promise.all([
+    listInboxForUser(user.id, {
+      orgId: portalMode ? undefined : activeOrgId ?? undefined,
+      kind: portalMode ? "customer" : kind,
+      archived,
+      portalOrgIds: portalMode ? portalOrgs.map((o) => o.orgId) : undefined,
+    }),
+    !portalMode && activeOrgId
+      ? getOrgMembership(user.id, activeOrgId)
+      : Promise.resolve(null),
+  ]);
 
   // Portal presence/inbox Realtime need an org: prefer first inbox thread, else first linked org.
   if (portalMode) {
     activeOrgId = threads[0]?.orgId ?? portalOrgs[0]?.orgId ?? null;
   }
 
-  const membership = activeOrgId
-    ? await getOrgMembership(user.id, activeOrgId)
-    : null;
+  const membership = portalMode
+    ? activeOrgId
+      ? await getOrgMembership(user.id, activeOrgId)
+      : null
+    : staffMembership;
   const isStaff = !!membership;
 
   return NextResponse.json({

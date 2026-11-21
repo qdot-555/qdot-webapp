@@ -15,6 +15,7 @@ import {
   markThreadRead,
   postMessage,
   resolveThreadAccess,
+  searchMessages,
 } from "@/lib/chat/server";
 
 const POST_RATE: RateLimitOptions = { limit: 60, windowMs: 60_000 };
@@ -44,7 +45,19 @@ export async function GET(req: NextRequest, context: Ctx) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
+  const q = req.nextUrl.searchParams.get("q");
+  if (q !== null) {
+    const trimmed = q.trim();
+    const results = trimmed ? await searchMessages(id, trimmed) : [];
+    return NextResponse.json({
+      ok: true,
+      query: trimmed,
+      results,
+    });
+  }
+
   const before = req.nextUrl.searchParams.get("before") ?? undefined;
+  const around = req.nextUrl.searchParams.get("around") ?? undefined;
   const markRead = req.nextUrl.searchParams.get("markRead") === "1";
   const receiptIdsRaw = req.nextUrl.searchParams.get("receiptIds");
   const hydrateIdsRaw = req.nextUrl.searchParams.get("hydrateIds");
@@ -62,20 +75,26 @@ export async function GET(req: NextRequest, context: Ctx) {
         .filter(Boolean)
         .slice(0, MAX_RECEIPT_IDS)
     : undefined;
-  if (markRead) {
-    await markThreadRead(id, user.id);
-  }
+
+  const [listed] = await Promise.all([
+    listMessages(id, {
+      before,
+      around,
+      viewerId: user.id,
+      orgId: access.thread.orgId,
+      extraMessageIds,
+      hydrateIds,
+    }),
+    markRead ? markThreadRead(id, user.id) : Promise.resolve(),
+  ]);
+
   const {
     messages,
     hasMore,
+    hasNewer = false,
     deliveries = {},
     hydrations = {},
-  } = await listMessages(id, {
-    before,
-    viewerId: user.id,
-    extraMessageIds,
-    hydrateIds,
-  });
+  } = listed;
 
   return NextResponse.json({
     ok: true,
@@ -88,6 +107,7 @@ export async function GET(req: NextRequest, context: Ctx) {
     },
     messages,
     hasMore,
+    ...(hasNewer ? { hasNewer: true } : {}),
     ...(Object.keys(deliveries).length > 0 ? { deliveries } : {}),
     ...(Object.keys(hydrations).length > 0 ? { hydrations } : {}),
   });
@@ -129,7 +149,9 @@ export async function POST(req: NextRequest, context: Ctx) {
   }
 
   try {
-    const { message, delivery } = await postMessage(id, user.id, parsed.data.body);
+    const { message, delivery } = await postMessage(id, user.id, parsed.data.body, {
+      orgId: send.thread.orgId,
+    });
     return NextResponse.json({
       ok: true,
       message: {

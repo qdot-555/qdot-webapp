@@ -6,6 +6,7 @@
  */
 
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -17,15 +18,19 @@ import {
 import { useHydrated } from "@/lib/use-hydrated";
 import {
   Archive,
+  ArrowDown,
   ArrowLeft,
   Check,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Headphones,
   Inbox,
   MessageCircle,
   MoreVertical,
   PanelRight,
   Plus,
+  Search,
   SendHorizontal,
   Trash2,
   Users,
@@ -51,7 +56,9 @@ import type { ChatKind, InboxThread, MessageDelivery } from "@/lib/chat/types";
 import {
   DELETED_MESSAGE_LABEL,
   deliveryTooltip,
+  MAX_MESSAGES_PAGE,
   MAX_RECEIPT_IDS,
+  MAX_THREADS,
   presenceLabel,
   presenceStatus,
   visibleInboxThreads,
@@ -113,6 +120,53 @@ interface MessageRow {
   delivery?: MessageDelivery | null;
 }
 
+interface SearchMessageHit {
+  id: string;
+  authorUserId: string;
+  body: string;
+  createdAt: string;
+  displayName: string | null;
+  avatarUrl?: string | null;
+}
+
+type ScrollIntent =
+  | null
+  | "instant"
+  | "smooth"
+  | { preserveTop: { scrollHeight: number; scrollTop: number } }
+  | { focusMessageId: string };
+
+function renderHighlightedText(text: string, query: string) {
+  const needle = query.trim();
+  if (!needle) return text;
+  const lowerText = text.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  let matchIdx = lowerText.indexOf(lowerNeedle, cursor);
+  if (matchIdx === -1) return text;
+  while (matchIdx !== -1) {
+    if (matchIdx > cursor) {
+      nodes.push(text.slice(cursor, matchIdx));
+    }
+    const end = matchIdx + needle.length;
+    nodes.push(
+      <mark
+        key={matchIdx}
+        className="rounded bg-amber-300/70 px-0.5 text-inherit dark:bg-amber-400/40"
+      >
+        {text.slice(matchIdx, end)}
+      </mark>
+    );
+    cursor = end;
+    matchIdx = lowerText.indexOf(lowerNeedle, cursor);
+  }
+  if (cursor < text.length) {
+    nodes.push(text.slice(cursor));
+  }
+  return nodes;
+}
+
 type InboxTab = "active" | "archived";
 type ConfirmKind = null | "hide" | "archive" | "unarchive" | { deleteMessage: string };
 
@@ -126,6 +180,8 @@ interface ChatHubPanelProps {
   isPortal: boolean;
   currentUserId: string;
   initialThreadId?: string | null;
+  /** Bootstrapped active inbox threads from host so opening the hub is instant. */
+  initialThreads?: InboxThread[];
   members: MemberOption[];
   /** Stable — load teammates only when compose needs them / cache miss. */
   onNeedMembers: (force?: boolean) => Promise<boolean>;
@@ -475,9 +531,13 @@ function applyHydrations(
 }
 
 function heldHydrateIds(rows: MessageRow[]): string[] {
+  if (rows.length <= MAX_MESSAGES_PAGE) return [];
+  const olderCount = rows.length - MAX_MESSAGES_PAGE;
   const ids: string[] = [];
-  for (const m of rows) {
-    ids.push(m.id);
+  for (let i = 0; i < olderCount; i++) {
+    const id = rows[i]!.id;
+    if (id.startsWith("optimistic-")) continue;
+    ids.push(id);
     if (ids.length >= MAX_RECEIPT_IDS) break;
   }
   return ids;
@@ -492,6 +552,7 @@ function ownReceiptIds(
   const ids: string[] = [];
   for (const m of rows) {
     if (m.authorUserId !== userId) continue;
+    if (m.id.startsWith("optimistic-")) continue;
     if (pageIds?.has(m.id)) continue;
     if (m.delivery?.status === "read") continue;
     ids.push(m.id);
@@ -525,6 +586,7 @@ export default function ChatHubPanel({
   isPortal,
   currentUserId,
   initialThreadId,
+  initialThreads,
   members,
   onNeedMembers,
   membersError = null,
@@ -538,7 +600,9 @@ export default function ChatHubPanel({
   const [confirm, setConfirm] = useState<ConfirmKind>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const [activeThreads, setActiveThreads] = useState<InboxThread[]>([]);
+  const [activeThreads, setActiveThreads] = useState<InboxThread[]>(
+    () => initialThreads ?? []
+  );
   const [archivedThreads, setArchivedThreads] = useState<InboxThread[]>([]);
   const [kindLists, setKindLists] = useState<{
     active: Partial<Record<ChatKind, InboxThread[]>>;
@@ -564,9 +628,20 @@ export default function ChatHubPanel({
   const [modeLabel, setModeLabel] = useState<string | null>(null);
   const [bannerHidden, setBannerHidden] = useState(false);
   const [switchingTitle, setSwitchingTitle] = useState<string | null>(null);
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [unseenBelowCount, setUnseenBelowCount] = useState(0);
+  const [detachedFromLatest, setDetachedFromLatest] = useState(false);
+  const [threadSearchOpen, setThreadSearchOpen] = useState(false);
+  const [threadSearchQuery, setThreadSearchQuery] = useState("");
+  const [threadSearchResults, setThreadSearchResults] = useState<SearchMessageHit[]>([]);
+  const [threadSearchLoading, setThreadSearchLoading] = useState(false);
+  const [threadSearchIndex, setThreadSearchIndex] = useState(0);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const modeTimer = useRef<number | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const threadSearchInputRef = useRef<HTMLInputElement>(null);
+  const threadSearchAbort = useRef<AbortController | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const drafts = useRef<Record<string, string>>({});
   const messagesCache = useRef<Record<string, MessageRow[]>>({});
@@ -578,6 +653,9 @@ export default function ChatHubPanel({
   const activeIdRef = useRef<string | null>(null);
   const messagesRef = useRef<MessageRow[]>([]);
   const openRef = useRef(open);
+  const isAtBottomRef = useRef(true);
+  const detachedFromLatestRef = useRef(false);
+  const scrollIntentRef = useRef<ScrollIntent>(null);
   const loadInboxRef = useRef<(opts?: { silent?: boolean }) => Promise<void>>(
     async () => undefined
   );
@@ -595,9 +673,17 @@ export default function ChatHubPanel({
     activeIdRef.current = activeId;
     messagesRef.current = messages;
     openRef.current = open;
+    detachedFromLatestRef.current = detachedFromLatest;
   });
+  // Seed activeThreads from host bootstrap once when it resolves before open.
+  const [seededFromHost, setSeededFromHost] = useState(false);
+  if (!seededFromHost && initialThreads?.length && activeThreads.length === 0) {
+    setSeededFromHost(true);
+    setActiveThreads(initialThreads);
+  }
   const inputId = useId();
   const searchId = useId();
+  const threadSearchId = useId();
   const peopleSearchId = useId();
   const titleId = useId();
 
@@ -634,27 +720,27 @@ export default function ChatHubPanel({
         const next = data.threads ?? [];
         // Kind-filtered caches go stale when the all-inbox list refreshes.
         setKindLists({ active: {}, archived: {} });
-        if (tab === "archived") setArchivedThreads(next);
-        else setActiveThreads(next);
-        // FAB unread must stay accurate even while viewing Archived.
-        try {
-          const uqs = new URLSearchParams();
-          if (isPortal) uqs.set("portal", "1");
-          else if (orgId) uqs.set("orgId", orgId);
-          const uq = uqs.toString();
-          const ures = await fetch(`/api/chat/unread${uq ? `?${uq}` : ""}`, {
-            signal: ac.signal,
-          });
-          if (ures.ok && !ac.signal.aborted) {
-            const udata = (await ures.json()) as { count?: number };
-            onUnreadChangeRef.current?.(udata.count ?? 0);
-          } else if (tab === "active") {
-            onUnreadChangeRef.current?.(next.filter((t) => t.unread).length);
+        if (tab === "archived") {
+          setArchivedThreads(next);
+          // FAB unread must stay accurate even while viewing Archived.
+          try {
+            const uqs = new URLSearchParams();
+            if (isPortal) uqs.set("portal", "1");
+            else if (orgId) uqs.set("orgId", orgId);
+            const uq = uqs.toString();
+            const ures = await fetch(`/api/chat/unread${uq ? `?${uq}` : ""}`, {
+              signal: ac.signal,
+            });
+            if (ures.ok && !ac.signal.aborted) {
+              const udata = (await ures.json()) as { count?: number };
+              onUnreadChangeRef.current?.(udata.count ?? 0);
+            }
+          } catch {
+            /* keep previous badge */
           }
-        } catch {
-          if (tab === "active" && !ac.signal.aborted) {
-            onUnreadChangeRef.current?.(next.filter((t) => t.unread).length);
-          }
+        } else {
+          setActiveThreads(next);
+          onUnreadChangeRef.current?.(next.filter((t) => t.unread).length);
         }
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
@@ -794,31 +880,56 @@ export default function ChatHubPanel({
         return;
       }
       const next = data.messages ?? [];
-      setMessages((prev) => {
-        // Bail inside updater — activeId can change between check and commit.
-        if (activeIdRef.current !== threadId) return prev;
-        const merged = applyHydrations(
-          applyDeliveries(mergeMessages(prev, next), data.deliveries),
+      const newInboundCount = next.filter(
+        (m) =>
+          m.authorUserId !== currentUserId &&
+          !prevIds.has(m.id) &&
+          !m.deletedAt
+      ).length;
+      const hasNewMessages = next.some((m) => !prevIds.has(m.id));
+
+      // While viewing an older search-result window, keep latest cache warm
+      // without clobbering the user's position in history.
+      if (detachedFromLatestRef.current && opts?.silent) {
+        const cached = messagesCache.current[threadId] ?? [];
+        messagesCache.current[threadId] = applyHydrations(
+          applyDeliveries(mergeMessages(cached, next), data.deliveries),
           data.hydrations
         );
-        messagesCache.current[threadId] = merged;
-        return merged;
-      });
+        if (newInboundCount > 0) {
+          setUnseenBelowCount((c) => c + newInboundCount);
+        }
+      } else {
+        if (opts?.initial) {
+          scrollIntentRef.current = "instant";
+        } else if (hasNewMessages) {
+          if (isAtBottomRef.current) {
+            scrollIntentRef.current = "smooth";
+          } else if (newInboundCount > 0) {
+            setUnseenBelowCount((c) => c + newInboundCount);
+          }
+        }
+        setMessages((prev) => {
+          // Bail inside updater — activeId can change between check and commit.
+          if (activeIdRef.current !== threadId) return prev;
+          const merged = applyHydrations(
+            applyDeliveries(mergeMessages(prev, next), data.deliveries),
+            data.hydrations
+          );
+          messagesCache.current[threadId] = merged;
+          return merged;
+        });
+      }
       // Silent refresh only covers the newest page — don't clobber hasMore
       // after the user loaded earlier pages (extras in merge).
       if (!opts?.silent && activeIdRef.current === threadId) {
         setHasMore(!!data.hasMore);
+        setDetachedFromLatest(false);
       }
       if (shouldMarkRead) {
         markLocalThreadRead(threadId);
       } else if (opts?.silent && stillOpen) {
-        const hasNewInbound = next.some(
-          (m) =>
-            m.authorUserId !== currentUserId &&
-            !prevIds.has(m.id) &&
-            !m.deletedAt
-        );
-        if (hasNewInbound) {
+        if (newInboundCount > 0) {
           markLocalThreadRead(threadId);
           void fetch(`/api/chat/threads/${threadId}/read`, {
             method: "POST",
@@ -894,12 +1005,17 @@ export default function ChatHubPanel({
       : (kindLists[inboxTab][filter] ??
         visibleInboxThreads(tabThreads, inboxTab, filter));
 
-  // History: one REST load on open. Live updates: Realtime socket.
-  // Poll only if the socket is down (fallback), plus refresh on window focus.
+  // History: one REST load on open (silent if already hydrated from host).
+  // Live updates: Realtime socket. Poll only if the socket is down (fallback).
   useEffect(() => {
     if (!open || noOrg) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- REST fetch on open; loadInbox flags loading before the request
-    void loadInbox();
+    const hasWarmList =
+      inboxTab === "archived"
+        ? archivedThreads.length > 0
+        : activeThreads.length > 0;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- REST fetch on open; loadInbox flags loading only when list is empty
+    void loadInbox({ silent: hasWarmList });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run when open/org/tab changes, not on every list update
   }, [open, loadInbox, noOrg]);
 
   useEffect(() => {
@@ -921,36 +1037,59 @@ export default function ChatHubPanel({
     };
   }, [open, noOrg, inboxLive]);
 
+  // Only fetch kind-specific inbox if the full inbox hit MAX_THREADS truncation;
+  // otherwise client-side filtering over tabThreads is already complete & instant.
   useEffect(() => {
     if (!open || noOrg || filter === "all") return;
+    if (tabThreads.length < MAX_THREADS) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: loadKindInbox only sets state after its fetch resolves
     void loadKindInbox(filter, inboxTab);
-  }, [open, noOrg, filter, inboxTab, loadKindInbox]);
+  }, [open, noOrg, filter, inboxTab, tabThreads.length, loadKindInbox]);
 
   useEffect(() => {
     if (initialThreadId && open) {
       markLocalThreadRead(initialThreadId);
-      void fetch(`/api/chat/threads/${initialThreadId}/read`, {
-        method: "POST",
-      }).catch(() => undefined);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- deep link: pairs with the mark-read POST above; draft comes from the drafts ref
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- deep link initialization; loadMessages handles markRead=1
       setCompose(null);
       setPeopleQuery("");
       setConfirm(null);
-      setMessages([]);
+      const cached = messagesCache.current[initialThreadId];
+      if (cached?.length) {
+        setMessages(cached);
+        setMessagesLoading(false);
+      } else {
+        setMessages([]);
+        setMessagesLoading(true);
+      }
       setHasMore(false);
-      setMessagesLoading(true);
+      setDetachedFromLatest(false);
+      setUnseenBelowCount(0);
+      isAtBottomRef.current = true;
+      setIsAtBottom(true);
+      scrollIntentRef.current = "instant";
       setDraft(drafts.current[initialThreadId] ?? "");
       setActiveId(initialThreadId);
     }
   }, [initialThreadId, open, markLocalThreadRead]);
 
   // Recorded transcript from REST when opening/switching a thread.
-  // Keep cached messages on screen so reopen doesn't flash empty for ~2s.
+  // Keep cached messages on screen so reopen doesn't flash empty.
   useEffect(() => {
     if (!open || !activeId) return;
     const threadId = activeId;
     const cached = messagesCache.current[threadId];
+    scrollIntentRef.current = "instant";
+    isAtBottomRef.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronize UI state on thread switch
+    setIsAtBottom(true);
+    setUnseenBelowCount(0);
+    setDetachedFromLatest(false);
+    setThreadSearchOpen(false);
+    setThreadSearchQuery("");
+    setThreadSearchResults([]);
+    setThreadSearchIndex(0);
+    setHighlightedMessageId(null);
+    threadSearchAbort.current?.abort();
     if (cached?.length) {
       setMessages(cached);
       setMessagesLoading(false);
@@ -996,22 +1135,103 @@ export default function ChatHubPanel({
     return () => {
       if (inboxSignalTimer.current) window.clearTimeout(inboxSignalTimer.current);
       if (threadSignalTimer.current) window.clearTimeout(threadSignalTimer.current);
+      threadSearchAbort.current?.abort();
     };
   }, []);
 
+  // Debounced server-backed search across all old messages in the active thread.
   useEffect(() => {
-    const el = transcript.current;
-    if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-    if (nearBottom || messagesLoading) {
-      el.scrollTop = el.scrollHeight;
+    threadSearchAbort.current?.abort();
+    if (!threadSearchOpen || !activeId) return;
+    const q = threadSearchQuery.trim();
+    if (!q) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset search results when query clears
+      setThreadSearchResults([]);
+      setThreadSearchLoading(false);
+      setThreadSearchIndex(0);
+      setHighlightedMessageId(null);
+      return;
     }
-  }, [messages, activeId, messagesLoading]);
+    setThreadSearchLoading(true);
+    const ac = new AbortController();
+    threadSearchAbort.current = ac;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/chat/threads/${activeId}/messages?q=${encodeURIComponent(q)}`,
+          { signal: ac.signal }
+        );
+        if (ac.signal.aborted) return;
+        if (!res.ok) {
+          setThreadSearchResults([]);
+          return;
+        }
+        const data = (await res.json()) as { results?: SearchMessageHit[] };
+        if (ac.signal.aborted) return;
+        setThreadSearchResults(data.results ?? []);
+        setThreadSearchIndex(0);
+      } catch (e) {
+        if ((e as Error).name !== "AbortError") {
+          setThreadSearchResults([]);
+        }
+      } finally {
+        if (!ac.signal.aborted) {
+          setThreadSearchLoading(false);
+        }
+      }
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [threadSearchOpen, threadSearchQuery, activeId]);
+
+  // Execute scroll intent synchronously after DOM commit so newly sent/received
+  // messages are always in view and loading earlier history never jumps.
+  useLayoutEffect(() => {
+    const el = transcript.current;
+    const intent = scrollIntentRef.current;
+    if (!el || !intent) return;
+    scrollIntentRef.current = null;
+
+    if (intent === "instant") {
+      el.scrollTop = el.scrollHeight;
+      isAtBottomRef.current = true;
+      setIsAtBottom(true);
+      return;
+    }
+    if (intent === "smooth") {
+      if (typeof el.scrollTo === "function") {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+      isAtBottomRef.current = true;
+      setIsAtBottom(true);
+      return;
+    }
+    if ("preserveTop" in intent) {
+      const delta = el.scrollHeight - intent.preserveTop.scrollHeight;
+      el.scrollTop = intent.preserveTop.scrollTop + delta;
+      return;
+    }
+    if ("focusMessageId" in intent) {
+      const target = el.querySelector<HTMLElement>(
+        `[data-message-id="${intent.focusMessageId}"]`
+      );
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+  }, [messages, activeId, open]);
 
   useEffect(() => {
     if (!open || confirm) return;
     const t = window.setTimeout(() => {
-      if (activeId && !compose) {
+      if (threadSearchOpen) {
+        threadSearchInputRef.current?.focus();
+      } else if (activeId && !compose) {
         composerRef.current?.focus();
         grow(composerRef.current);
       } else {
@@ -1021,7 +1241,7 @@ export default function ChatHubPanel({
       }
     }, 50);
     return () => window.clearTimeout(t);
-  }, [open, activeId, compose, confirm]);
+  }, [open, activeId, compose, confirm, threadSearchOpen]);
 
   useEffect(() => {
     if (!open) return;
@@ -1030,6 +1250,13 @@ export default function ChatHubPanel({
       e.preventDefault();
       if (confirm) {
         setConfirm(null);
+        return;
+      }
+      if (threadSearchOpen) {
+        setThreadSearchOpen(false);
+        setThreadSearchQuery("");
+        setThreadSearchResults([]);
+        setHighlightedMessageId(null);
         return;
       }
       if (activeId || compose) {
@@ -1046,7 +1273,7 @@ export default function ChatHubPanel({
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose, activeId, compose, confirm]);
+  }, [open, onClose, activeId, compose, confirm, threadSearchOpen]);
 
   useEffect(() => {
     if (!open || confirm || !panelRef.current) return;
@@ -1184,12 +1411,198 @@ export default function ChatHubPanel({
     return groups;
   }, [messages]);
 
+  function handleTranscriptScroll() {
+    const el = transcript.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distanceFromBottom < 96;
+    isAtBottomRef.current = near;
+    setIsAtBottom((prev) => (prev === near ? prev : near));
+    if (near && !detachedFromLatestRef.current) {
+      setUnseenBelowCount(0);
+    }
+  }
+
+  function jumpToLatest() {
+    const threadId = activeId;
+    setUnseenBelowCount(0);
+    setHighlightedMessageId(null);
+    if (detachedFromLatest && threadId) {
+      setDetachedFromLatest(false);
+      isAtBottomRef.current = true;
+      setIsAtBottom(true);
+      scrollIntentRef.current = "instant";
+      const cached = messagesCache.current[threadId];
+      if (cached?.length) {
+        setMessages(cached);
+        void loadMessages(threadId, { silent: true });
+      } else {
+        void loadMessages(threadId, { initial: true });
+      }
+      return;
+    }
+    const el = transcript.current;
+    if (el) {
+      if (typeof el.scrollTo === "function") {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+    }
+    isAtBottomRef.current = true;
+    setIsAtBottom(true);
+  }
+
+  function closeThreadSearch() {
+    threadSearchAbort.current?.abort();
+    setThreadSearchOpen(false);
+    setThreadSearchQuery("");
+    setThreadSearchResults([]);
+    setThreadSearchLoading(false);
+    setThreadSearchIndex(0);
+    setHighlightedMessageId(null);
+  }
+
+  async function jumpToSearchResult(hit: SearchMessageHit, index: number) {
+    const threadId = activeId;
+    if (!threadId) return;
+    setThreadSearchIndex(index);
+    setHighlightedMessageId(hit.id);
+
+    // Fast path: message is already loaded in the current transcript.
+    if (messagesRef.current.some((m) => m.id === hit.id)) {
+      const target = transcript.current?.querySelector<HTMLElement>(
+        `[data-message-id="${hit.id}"]`
+      );
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+    }
+
+    // Older message outside loaded window: load a window centered around it.
+    setMessagesLoading(true);
+    try {
+      const res = await fetch(
+        `/api/chat/threads/${threadId}/messages?around=${encodeURIComponent(hit.id)}`
+      );
+      if (!res.ok || activeIdRef.current !== threadId) return;
+      const data = (await res.json()) as {
+        messages?: MessageRow[];
+        hasMore?: boolean;
+        hasNewer?: boolean;
+      };
+      if (activeIdRef.current !== threadId) return;
+      const aroundRows = data.messages ?? [];
+      scrollIntentRef.current = { focusMessageId: hit.id };
+      setMessages(aroundRows);
+      setHasMore(!!data.hasMore);
+      const isDetached = !!data.hasNewer;
+      setDetachedFromLatest(isDetached);
+      if (isDetached) {
+        isAtBottomRef.current = false;
+        setIsAtBottom(false);
+      }
+    } finally {
+      if (activeIdRef.current === threadId) {
+        setMessagesLoading(false);
+      }
+    }
+  }
+
+  function stepSearchResult(delta: -1 | 1) {
+    if (threadSearchResults.length === 0) return;
+    const nextIdx =
+      (threadSearchIndex + delta + threadSearchResults.length) %
+      threadSearchResults.length;
+    const hit = threadSearchResults[nextIdx];
+    if (hit) void jumpToSearchResult(hit, nextIdx);
+  }
+
+  function bumpAllThreadPreviews(
+    threadId: string,
+    preview: string,
+    createdAt: string
+  ) {
+    setActiveThreads((prev) =>
+      bumpThreadPreview(prev, threadId, preview, createdAt)
+    );
+    setArchivedThreads((prev) =>
+      bumpThreadPreview(prev, threadId, preview, createdAt)
+    );
+    setKindLists((prev) => ({
+      active: {
+        dm: prev.active.dm
+          ? bumpThreadPreview(prev.active.dm, threadId, preview, createdAt)
+          : prev.active.dm,
+        group: prev.active.group
+          ? bumpThreadPreview(prev.active.group, threadId, preview, createdAt)
+          : prev.active.group,
+        customer: prev.active.customer
+          ? bumpThreadPreview(prev.active.customer, threadId, preview, createdAt)
+          : prev.active.customer,
+      },
+      archived: {
+        dm: prev.archived.dm
+          ? bumpThreadPreview(prev.archived.dm, threadId, preview, createdAt)
+          : prev.archived.dm,
+        group: prev.archived.group
+          ? bumpThreadPreview(prev.archived.group, threadId, preview, createdAt)
+          : prev.archived.group,
+        customer: prev.archived.customer
+          ? bumpThreadPreview(prev.archived.customer, threadId, preview, createdAt)
+          : prev.archived.customer,
+      },
+    }));
+  }
+
   async function send() {
     if (!activeId || !draft.trim() || sending) return;
     const threadId = activeId;
     const body = draft.trim();
+    const optimisticId = `optimistic-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const nowIso = new Date().toISOString();
+    const me =
+      threads.find((t) => t.id === threadId)?.participants.find(
+        (p) => p.userId === currentUserId
+      ) ?? members.find((m) => m.userId === currentUserId);
+    const optimisticRow: MessageRow = {
+      id: optimisticId,
+      authorUserId: currentUserId,
+      body,
+      createdAt: nowIso,
+      deletedAt: null,
+      displayName: me?.displayName ?? null,
+      avatarUrl: me?.avatarUrl ?? undefined,
+      delivery: { status: "sent", deliveredAt: null, readAt: null },
+    };
+
+    // Optimistic UI: clear input, append message, and scroll straight into view immediately.
     setSending(true);
     setError(null);
+    setDraft("");
+    drafts.current[threadId] = "";
+    if (composerRef.current) {
+      composerRef.current.style.height = "auto";
+    }
+    isAtBottomRef.current = true;
+    setIsAtBottom(true);
+    setUnseenBelowCount(0);
+    scrollIntentRef.current = "instant";
+
+    const wasDetached = detachedFromLatestRef.current;
+    if (wasDetached) {
+      setDetachedFromLatest(false);
+    }
+    setMessages((prev) => {
+      if (activeIdRef.current !== threadId) return prev;
+      const base = wasDetached ? (messagesCache.current[threadId] ?? []) : prev;
+      const next = [...base, optimisticRow];
+      messagesCache.current[threadId] = next;
+      return next;
+    });
+    bumpAllThreadPreviews(threadId, body, nowIso);
+
     try {
       const res = await fetch(`/api/chat/threads/${threadId}/messages`, {
         method: "POST",
@@ -1198,7 +1611,7 @@ export default function ChatHubPanel({
       });
       if (res.status === 401) {
         setError("Your session expired. Sign in again.");
-        return;
+        throw new Error("unauthorized");
       }
       if (!res.ok) throw new Error("send failed");
       const data = (await res.json()) as {
@@ -1211,13 +1624,7 @@ export default function ChatHubPanel({
           delivery?: MessageDelivery | null;
         };
       };
-      setDraft("");
-      drafts.current[threadId] = "";
       if (data.message) {
-        const me =
-          threads.find((t) => t.id === threadId)?.participants.find(
-            (p) => p.userId === currentUserId
-          ) ?? members.find((m) => m.userId === currentUserId);
         const row: MessageRow = {
           id: data.message.id,
           authorUserId: data.message.authorUserId,
@@ -1230,65 +1637,32 @@ export default function ChatHubPanel({
         };
         setMessages((prev) => {
           if (activeIdRef.current !== threadId) return prev;
-          const next = prev.some((m) => m.id === row.id) ? prev : [...prev, row];
+          const withoutOptimistic = prev.filter((m) => m.id !== optimisticId);
+          const next = withoutOptimistic.some((m) => m.id === row.id)
+            ? withoutOptimistic.map((m) => (m.id === row.id ? row : m))
+            : [...withoutOptimistic, row];
           messagesCache.current[threadId] = next;
           return next;
         });
-        setActiveThreads((prev) =>
-          bumpThreadPreview(prev, threadId, row.body, row.createdAt)
-        );
-        setArchivedThreads((prev) =>
-          bumpThreadPreview(prev, threadId, row.body, row.createdAt)
-        );
-        setKindLists((prev) => ({
-          active: {
-            dm: prev.active.dm
-              ? bumpThreadPreview(prev.active.dm, threadId, row.body, row.createdAt)
-              : prev.active.dm,
-            group: prev.active.group
-              ? bumpThreadPreview(prev.active.group, threadId, row.body, row.createdAt)
-              : prev.active.group,
-            customer: prev.active.customer
-              ? bumpThreadPreview(
-                  prev.active.customer,
-                  threadId,
-                  row.body,
-                  row.createdAt
-                )
-              : prev.active.customer,
-          },
-          archived: {
-            dm: prev.archived.dm
-              ? bumpThreadPreview(
-                  prev.archived.dm,
-                  threadId,
-                  row.body,
-                  row.createdAt
-                )
-              : prev.archived.dm,
-            group: prev.archived.group
-              ? bumpThreadPreview(
-                  prev.archived.group,
-                  threadId,
-                  row.body,
-                  row.createdAt
-                )
-              : prev.archived.group,
-            customer: prev.archived.customer
-              ? bumpThreadPreview(
-                  prev.archived.customer,
-                  threadId,
-                  row.body,
-                  row.createdAt
-                )
-              : prev.archived.customer,
-          },
-        }));
+        bumpAllThreadPreviews(threadId, row.body, row.createdAt);
       } else {
         void loadMessages(threadId, { silent: true });
       }
-    } catch {
-      setError("Couldn’t send");
+    } catch (err) {
+      // Roll back optimistic bubble and restore draft so the user never loses text.
+      setMessages((prev) => {
+        if (activeIdRef.current !== threadId) return prev;
+        const next = prev.filter((m) => m.id !== optimisticId);
+        messagesCache.current[threadId] = next;
+        return next;
+      });
+      if (activeIdRef.current === threadId) {
+        setDraft((cur) => (cur ? cur : body));
+        drafts.current[threadId] = drafts.current[threadId] || body;
+      }
+      if ((err as Error).message !== "unauthorized") {
+        setError("Couldn’t send");
+      }
     } finally {
       setSending(false);
     }
@@ -1306,22 +1680,30 @@ export default function ChatHubPanel({
 
   function openThread(threadId: string) {
     markLocalThreadRead(threadId);
-    // Durable mark-read — not tied to messagesAbort (switch/abort safe).
-    void fetch(`/api/chat/threads/${threadId}/read`, { method: "POST" }).catch(
-      () => undefined
-    );
     setCompose(null);
     setPeopleQuery("");
     setError(null);
     setConfirm(null);
     if (threadId !== activeId) {
-      const next =
-        activeThreads.find((t) => t.id === threadId) ??
-        archivedThreads.find((t) => t.id === threadId);
-      setSwitchingTitle(next ? threadTitle(next, currentUserId) : "chat");
-      setMessages([]);
+      const cached = messagesCache.current[threadId];
+      if (cached?.length) {
+        setSwitchingTitle(null);
+        setMessages(cached);
+        setMessagesLoading(false);
+      } else {
+        const next =
+          activeThreads.find((t) => t.id === threadId) ??
+          archivedThreads.find((t) => t.id === threadId);
+        setSwitchingTitle(next ? threadTitle(next, currentUserId) : "chat");
+        setMessages([]);
+        setMessagesLoading(true);
+      }
       setHasMore(false);
-      setMessagesLoading(true);
+      setDetachedFromLatest(false);
+      setUnseenBelowCount(0);
+      isAtBottomRef.current = true;
+      setIsAtBottom(true);
+      scrollIntentRef.current = "instant";
       setDraft(drafts.current[threadId] ?? "");
     }
     setActiveId(threadId);
@@ -1447,15 +1829,18 @@ export default function ChatHubPanel({
 
   function goBack() {
     messagesAbort.current?.abort();
+    closeThreadSearch();
     setActiveId(null);
     setCompose(null);
     setMessages([]);
     setHasMore(false);
+    setDetachedFromLatest(false);
+    setUnseenBelowCount(0);
     setMessagesLoading(false);
     setPeopleQuery("");
     setError(null);
     setConfirm(null);
-    void loadInbox();
+    void loadInbox({ silent: true });
   }
 
   async function loadEarlier() {
@@ -1474,11 +1859,21 @@ export default function ChatHubPanel({
       };
       if (activeIdRef.current !== threadId) return;
       const older = data.messages ?? [];
+      if (older.length > 0 && transcript.current) {
+        scrollIntentRef.current = {
+          preserveTop: {
+            scrollHeight: transcript.current.scrollHeight,
+            scrollTop: transcript.current.scrollTop,
+          },
+        };
+      }
       setMessages((prev) => {
         if (activeIdRef.current !== threadId) return prev;
         const seen = new Set(prev.map((m) => m.id));
         const next = [...older.filter((m) => !seen.has(m.id)), ...prev];
-        messagesCache.current[threadId] = next;
+        if (!detachedFromLatestRef.current) {
+          messagesCache.current[threadId] = next;
+        }
         return next;
       });
       if (activeIdRef.current === threadId) {
@@ -1753,6 +2148,26 @@ export default function ChatHubPanel({
             >
               <Plus className="h-4 w-4" />
               New chat
+            </Button>
+          )}
+          {inThread && !split && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className={cn(
+                "h-9 w-9 text-muted-foreground hover:text-foreground",
+                threadSearchOpen && "bg-primary/10 text-primary hover:text-primary"
+              )}
+              aria-label="Search messages"
+              aria-pressed={threadSearchOpen}
+              title="Search messages"
+              onClick={() => {
+                if (threadSearchOpen) closeThreadSearch();
+                else setThreadSearchOpen(true);
+              }}
+            >
+              <Search className="h-4 w-4" />
             </Button>
           )}
           {inThread && (
@@ -2093,6 +2508,25 @@ export default function ChatHubPanel({
                 {headerSubtitle}
               </p>
             </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={cn(
+                "h-8 shrink-0 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground",
+                threadSearchOpen && "bg-primary/10 text-primary hover:text-primary"
+              )}
+              aria-label="Search messages"
+              aria-pressed={threadSearchOpen}
+              title="Search old messages in this chat"
+              onClick={() => {
+                if (threadSearchOpen) closeThreadSearch();
+                else setThreadSearchOpen(true);
+              }}
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Search</span>
+            </Button>
           </div>
         )}
         {split && !inThread && !inCompose && (
@@ -2386,8 +2820,158 @@ export default function ChatHubPanel({
 
         {inThread && (
           <div className="flex min-h-0 flex-1 flex-col">
+            {threadSearchOpen && (
+              <div className="shrink-0 border-b border-border/70 bg-card/95 px-3 py-2">
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor={threadSearchId} className="sr-only">
+                    Search messages in this chat
+                  </label>
+                  <div
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/40",
+                      FIELD_CLASS,
+                      "focus-visible:ring-0"
+                    )}
+                  >
+                    <Search
+                      className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                    <input
+                      ref={threadSearchInputRef}
+                      id={threadSearchId}
+                      value={threadSearchQuery}
+                      onChange={(e) => setThreadSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          if (threadSearchResults.length > 0) {
+                            const hit =
+                              threadSearchResults[threadSearchIndex] ??
+                              threadSearchResults[0];
+                            if (hit) {
+                              void jumpToSearchResult(
+                                hit,
+                                threadSearchIndex < threadSearchResults.length
+                                  ? threadSearchIndex
+                                  : 0
+                              );
+                            }
+                          }
+                        }
+                      }}
+                      placeholder="Search old messages…"
+                      className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                    />
+                    {threadSearchLoading && <LoadingSpinner size="sm" />}
+                    {threadSearchQuery && !threadSearchLoading && (
+                      <button
+                        type="button"
+                        aria-label="Clear search"
+                        onClick={() => {
+                          setThreadSearchQuery("");
+                          setThreadSearchResults([]);
+                          setHighlightedMessageId(null);
+                          threadSearchInputRef.current?.focus();
+                        }}
+                        className="rounded-full p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  {threadSearchQuery.trim().length > 0 && !threadSearchLoading && (
+                    <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                      {threadSearchResults.length > 0
+                        ? `${threadSearchIndex + 1} / ${threadSearchResults.length}`
+                        : "0 matches"}
+                    </span>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 shrink-0"
+                    aria-label="Older match"
+                    title="Older match"
+                    disabled={threadSearchResults.length === 0}
+                    onClick={() => stepSearchResult(1)}
+                  >
+                    <ChevronUp className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 shrink-0"
+                    aria-label="Newer match"
+                    title="Newer match"
+                    disabled={threadSearchResults.length === 0}
+                    onClick={() => stepSearchResult(-1)}
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
+                    aria-label="Close message search"
+                    onClick={closeThreadSearch}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+                {threadSearchQuery.trim().length > 0 &&
+                  !threadSearchLoading &&
+                  threadSearchResults.length > 0 && (
+                    <ul
+                      className="mt-2 max-h-40 space-y-1 overflow-y-auto overscroll-contain border-t border-border/60 pt-2"
+                      aria-label="Search results"
+                    >
+                      {threadSearchResults.map((hit, idx) => {
+                        const active =
+                          highlightedMessageId === hit.id ||
+                          idx === threadSearchIndex;
+                        return (
+                          <li key={hit.id}>
+                            <button
+                              type="button"
+                              onClick={() => void jumpToSearchResult(hit, idx)}
+                              className={cn(
+                                "flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent/70",
+                                active && "bg-primary/10 ring-1 ring-primary/25"
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                                <span className="truncate font-medium text-foreground">
+                                  {hit.authorUserId === currentUserId
+                                    ? "You"
+                                    : hit.displayName || "Member"}
+                                </span>
+                                <span className="shrink-0 tabular-nums">
+                                  {formatListTime(hit.createdAt)}
+                                </span>
+                              </div>
+                              <p className="line-clamp-2 break-words text-xs text-muted-foreground">
+                                {renderHighlightedText(
+                                  hit.body,
+                                  threadSearchQuery
+                                )}
+                              </p>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+              </div>
+            )}
+
+            <div className="relative flex min-h-0 flex-1 flex-col">
             <div
               ref={transcript}
+              onScroll={handleTranscriptScroll}
               className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-4 py-4"
             >
               {hasMore && messages.length > 0 && (
@@ -2419,12 +3003,16 @@ export default function ChatHubPanel({
                   {group.items.map((m) => {
                     const mine = m.authorUserId === currentUserId;
                     const deleted = !!m.deletedAt;
+                    const isOptimistic = m.id.startsWith("optimistic-");
+                    const isHighlighted = highlightedMessageId === m.id;
                     return (
                       <div
                         key={m.id}
+                        data-message-id={m.id}
                         className={cn(
-                          "mb-3 flex items-end gap-2",
-                          mine ? "justify-end" : "justify-start"
+                          "mb-3 flex items-end gap-2 rounded-2xl transition-colors",
+                          mine ? "justify-end" : "justify-start",
+                          isHighlighted && "bg-amber-400/15 p-1 ring-1 ring-amber-400/50"
                         )}
                       >
                         {!mine && (
@@ -2455,7 +3043,11 @@ export default function ChatHubPanel({
                               deleted && "italic opacity-80"
                             )}
                           >
-                            {deleted ? DELETED_MESSAGE_LABEL : m.body}
+                            {deleted
+                              ? DELETED_MESSAGE_LABEL
+                              : threadSearchOpen && threadSearchQuery.trim()
+                                ? renderHighlightedText(m.body, threadSearchQuery)
+                                : m.body}
                           </p>
                           {mine && (
                             <div
@@ -2464,7 +3056,7 @@ export default function ChatHubPanel({
                                 deleted ? "opacity-70" : "text-primary-foreground/80"
                               )}
                             >
-                              {!deleted && (
+                              {!deleted && !isOptimistic && (
                                 <button
                                   type="button"
                                   className="rounded-md p-0.5 opacity-80 hover:bg-primary-foreground/15 hover:opacity-100"
@@ -2492,6 +3084,23 @@ export default function ChatHubPanel({
                   })}
                 </div>
               ))}
+            </div>
+
+            {(!isAtBottom || detachedFromLatest) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={jumpToLatest}
+                aria-label="Jump to latest messages"
+                className="absolute bottom-3 right-4 z-20 h-8 gap-1.5 rounded-full border border-border/80 bg-card/95 px-3 text-xs font-medium text-foreground shadow-md backdrop-blur hover:bg-accent"
+              >
+                <ArrowDown className="h-3.5 w-3.5" />
+                {unseenBelowCount > 0
+                  ? `${unseenBelowCount} new`
+                  : "Latest"}
+              </Button>
+            )}
             </div>
 
             <form

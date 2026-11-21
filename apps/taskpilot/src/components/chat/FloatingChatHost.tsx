@@ -23,6 +23,7 @@ import ChatFab from "@/components/chat/ChatFab";
 import ChatHubPanel from "@/components/chat/ChatHubPanel";
 import { cn } from "@/lib/utils";
 import { API } from "@/lib/api-paths";
+import type { InboxThread } from "@/lib/chat/types";
 
 interface FloatingChatHostProps {
   mode: "staff" | "portal";
@@ -64,6 +65,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
   const [portalOrgIds, setPortalOrgIds] = useState<string[] | null>(null);
   const [members, setMembers] = useState<MemberOption[]>([]);
   const [membersError, setMembersError] = useState<string | null>(null);
+  const [bootstrappedThreads, setBootstrappedThreads] = useState<InboxThread[]>([]);
   const [showTip, setShowTip] = useState(false);
 
   const membersLoadedFor = useRef<string | null>(null);
@@ -155,7 +157,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
             activeOrgId?: string | null;
             portalOrgIds?: string[];
           };
-          threads?: { unread?: boolean; orgId?: string }[];
+          threads?: InboxThread[];
         };
         // Portal bootstrap: meta.activeOrgId from API; fall back to first inbox thread.
         const active =
@@ -173,7 +175,9 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
           setPortalOrgIds(ids);
         }
         setCanCreate(!!data.meta?.canCreate && mode === "staff");
-        setUnread((data.threads ?? []).filter((t) => t.unread).length);
+        const nextThreads = data.threads ?? [];
+        setBootstrappedThreads(nextThreads);
+        setUnread(nextThreads.filter((t) => t.unread).length);
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
       }
@@ -183,9 +187,8 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
   }, [mode, orgId]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- false positive: refreshUnread only sets state after its fetch resolves
-    void refreshUnread();
-    // Paused while the tab is hidden; caught up as soon as it is visible again.
+    // Bootstrap GET /api/chat/threads already populates unread on mount.
+    // Poll every 30s while closed & visible, and catch up on tab visibility.
     const t = window.setInterval(() => {
       if (!openRef.current && document.visibilityState === "visible") void refreshUnread();
     }, UNREAD_POLL_MS);
@@ -309,6 +312,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
           mode === "portal" ? handleActiveThreadOrgChange : undefined
         }
         portalOrgIds={mode === "portal" ? portalOrgIds : null}
+        initialThreads={bootstrappedThreads}
         noOrg={!hasOrgContext && mode === "staff"}
       />
     </>

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import {
   customers,
@@ -116,6 +116,70 @@ async function isEligibleParticipant(opts: {
   }
   const membership = await getOrgMembership(opts.userId, opts.orgId);
   return !!membership;
+}
+
+/** Batch-check participant eligibility in at most 2 parallel queries (no N+1). */
+async function batchEligibleParticipantIds(
+  orgId: string,
+  participants: Array<{
+    userId: string;
+    participantKind: string;
+    customerId: string | null;
+  }>
+): Promise<Set<string>> {
+  if (participants.length === 0) return new Set();
+  const memberUserIds: string[] = [];
+  const customerChecks: Array<{ userId: string; customerId: string }> = [];
+
+  for (const p of participants) {
+    if (p.participantKind === "customer") {
+      if (p.customerId) {
+        customerChecks.push({ userId: p.userId, customerId: p.customerId });
+      }
+    } else {
+      memberUserIds.push(p.userId);
+    }
+  }
+
+  const [activeMembers, activeCustomers] = await Promise.all([
+    memberUserIds.length > 0
+      ? db
+          .select({ userId: memberships.userId })
+          .from(memberships)
+          .where(
+            and(
+              eq(memberships.orgId, orgId),
+              eq(memberships.status, "active"),
+              inArray(memberships.userId, memberUserIds)
+            )
+          )
+      : Promise.resolve([] as { userId: string }[]),
+    customerChecks.length > 0
+      ? db
+          .select({ id: customers.id, userId: customers.userId })
+          .from(customers)
+          .where(
+            and(
+              eq(customers.orgId, orgId),
+              isNull(customers.removedAt),
+              inArray(
+                customers.id,
+                customerChecks.map((c) => c.customerId)
+              )
+            )
+          )
+      : Promise.resolve([] as { id: string; userId: string | null }[]),
+  ]);
+
+  const eligible = new Set<string>();
+  for (const m of activeMembers) eligible.add(m.userId);
+  const customerUserById = new Map(activeCustomers.map((c) => [c.id, c.userId]));
+  for (const c of customerChecks) {
+    if (customerUserById.get(c.customerId) === c.userId) {
+      eligible.add(c.userId);
+    }
+  }
+  return eligible;
 }
 
 export async function resolveThreadAccess(
@@ -608,7 +672,11 @@ const messageSelect = {
 
 export type ListMessagesOpts = {
   before?: string;
+  /** Load a chronological window centered around a target message id. */
+  around?: string;
   viewerId?: string;
+  /** Known thread orgId — skips redundant org_chat_threads lookup. */
+  orgId?: string;
   /** Own-message ids outside the page that still need delivery ticks. */
   extraMessageIds?: string[];
   /** Any held message ids to refresh body/deletedAt (tombstones outside newest page). */
@@ -625,16 +693,11 @@ async function touchThreadUpdatedAt(threadId: string) {
 /** Peer user ids still eligible to count toward delivery / read ticks. */
 async function listEligiblePeerUserIds(
   threadId: string,
-  excludeUserId: string
+  excludeUserId: string,
+  knownOrgId?: string
 ): Promise<Set<string>> {
-  const [thread] = await db
-    .select({ orgId: orgChatThreads.orgId })
-    .from(orgChatThreads)
-    .where(eq(orgChatThreads.id, threadId))
-    .limit(1);
-  if (!thread) return new Set();
-
-  const peers = await db
+  let orgId = knownOrgId;
+  const peersPromise = db
     .select({
       userId: orgChatParticipants.userId,
       participantKind: orgChatParticipants.participantKind,
@@ -648,19 +711,22 @@ async function listEligiblePeerUserIds(
       )
     );
 
-  const eligible = new Set<string>();
-  await Promise.all(
-    peers.map(async (p) => {
-      const ok = await isEligibleParticipant({
-        userId: p.userId,
-        orgId: thread.orgId,
-        participantKind: p.participantKind,
-        customerId: p.customerId,
-      });
-      if (ok) eligible.add(p.userId);
-    })
-  );
-  return eligible;
+  const [peers, threadRow] = await Promise.all([
+    peersPromise,
+    orgId
+      ? Promise.resolve(null)
+      : db
+          .select({ orgId: orgChatThreads.orgId })
+          .from(orgChatThreads)
+          .where(eq(orgChatThreads.id, threadId))
+          .limit(1)
+          .then((rows) => rows[0] ?? null),
+  ]);
+
+  if (!orgId) orgId = threadRow?.orgId;
+  if (!orgId || peers.length === 0) return new Set();
+
+  return batchEligibleParticipantIds(orgId, peers);
 }
 
 /**
@@ -672,7 +738,8 @@ async function deliveriesForOwnMessages(
   threadId: string,
   viewerId: string,
   pageOwnIds: string[],
-  extraMessageIds?: string[]
+  extraMessageIds?: string[],
+  orgId?: string
 ): Promise<{
   deliveryByMessage: Map<string, MessageDelivery>;
   extraDeliveries: Record<string, MessageDelivery | null>;
@@ -719,7 +786,7 @@ async function deliveriesForOwnMessages(
       })
       .from(orgChatMessageReceipts)
       .where(inArray(orgChatMessageReceipts.messageId, ids)),
-    listEligiblePeerUserIds(threadId, viewerId),
+    listEligiblePeerUserIds(threadId, viewerId, orgId),
   ]);
 
   const byMessage = new Map<string, typeof receipts>();
@@ -785,14 +852,19 @@ export async function listMessages(
   opts?: ListMessagesOpts
 ) {
   const before = opts?.before;
+  const around = opts?.around;
   const viewerId = opts?.viewerId;
-  const base = db
-    .select(messageSelect)
-    .from(orgChatMessages)
-    .leftJoin(profiles, eq(profiles.userId, orgChatMessages.authorUserId));
+  const base = () =>
+    db
+      .select(messageSelect)
+      .from(orgChatMessages)
+      .leftJoin(profiles, eq(profiles.userId, orgChatMessages.authorUserId));
 
-  let newestFirst;
-  if (before) {
+  let rows: Awaited<ReturnType<ReturnType<typeof base>["limit"]>> | undefined;
+  let hasMore = false;
+  let hasNewer = false;
+
+  if (around) {
     const [anchor] = await db
       .select({
         id: orgChatMessages.id,
@@ -800,36 +872,95 @@ export async function listMessages(
         createdAt: orgChatMessages.createdAt,
       })
       .from(orgChatMessages)
-      .where(eq(orgChatMessages.id, before))
+      .where(eq(orgChatMessages.id, around))
       .limit(1);
 
     if (anchor && anchor.threadId === threadId) {
-      newestFirst = await base
-        .where(
-          and(
-            eq(orgChatMessages.threadId, threadId),
-            or(
-              lt(orgChatMessages.createdAt, anchor.createdAt),
-              and(
-                eq(orgChatMessages.createdAt, anchor.createdAt),
-                lt(orgChatMessages.id, anchor.id)
+      const half = Math.floor(MAX_MESSAGES_PAGE / 2);
+      const [olderInclusive, newerStrict] = await Promise.all([
+        base()
+          .where(
+            and(
+              eq(orgChatMessages.threadId, threadId),
+              or(
+                lt(orgChatMessages.createdAt, anchor.createdAt),
+                and(
+                  eq(orgChatMessages.createdAt, anchor.createdAt),
+                  lte(orgChatMessages.id, anchor.id)
+                )
               )
             )
           )
-        )
-        .orderBy(desc(orgChatMessages.createdAt), desc(orgChatMessages.id))
-        .limit(MAX_MESSAGES_PAGE);
+          .orderBy(desc(orgChatMessages.createdAt), desc(orgChatMessages.id))
+          .limit(half + 1),
+        base()
+          .where(
+            and(
+              eq(orgChatMessages.threadId, threadId),
+              or(
+                gt(orgChatMessages.createdAt, anchor.createdAt),
+                and(
+                  eq(orgChatMessages.createdAt, anchor.createdAt),
+                  gt(orgChatMessages.id, anchor.id)
+                )
+              )
+            )
+          )
+          .orderBy(asc(orgChatMessages.createdAt), asc(orgChatMessages.id))
+          .limit(half + 1),
+      ]);
+
+      hasMore = olderInclusive.length > half;
+      hasNewer = newerStrict.length > half;
+      const olderPage = chronologicalPage(olderInclusive.slice(0, half));
+      const newerPage = newerStrict.slice(0, half);
+      rows = [...olderPage, ...newerPage];
     }
   }
 
-  if (!newestFirst) {
-    newestFirst = await base
-      .where(eq(orgChatMessages.threadId, threadId))
-      .orderBy(desc(orgChatMessages.createdAt), desc(orgChatMessages.id))
-      .limit(MAX_MESSAGES_PAGE);
+  if (!rows) {
+    let newestFirst;
+    if (before) {
+      const [anchor] = await db
+        .select({
+          id: orgChatMessages.id,
+          threadId: orgChatMessages.threadId,
+          createdAt: orgChatMessages.createdAt,
+        })
+        .from(orgChatMessages)
+        .where(eq(orgChatMessages.id, before))
+        .limit(1);
+
+      if (anchor && anchor.threadId === threadId) {
+        newestFirst = await base()
+          .where(
+            and(
+              eq(orgChatMessages.threadId, threadId),
+              or(
+                lt(orgChatMessages.createdAt, anchor.createdAt),
+                and(
+                  eq(orgChatMessages.createdAt, anchor.createdAt),
+                  lt(orgChatMessages.id, anchor.id)
+                )
+              )
+            )
+          )
+          .orderBy(desc(orgChatMessages.createdAt), desc(orgChatMessages.id))
+          .limit(MAX_MESSAGES_PAGE);
+      }
+    }
+
+    if (!newestFirst) {
+      newestFirst = await base()
+        .where(eq(orgChatMessages.threadId, threadId))
+        .orderBy(desc(orgChatMessages.createdAt), desc(orgChatMessages.id))
+        .limit(MAX_MESSAGES_PAGE);
+    }
+
+    rows = chronologicalPage(newestFirst);
+    hasMore = newestFirst.length === MAX_MESSAGES_PAGE;
   }
 
-  const rows = chronologicalPage(newestFirst);
   const pageOwnIds = viewerId
     ? rows.filter((r) => r.authorUserId === viewerId).map((r) => r.id)
     : [];
@@ -844,7 +975,8 @@ export async function listMessages(
             threadId,
             viewerId,
             pageOwnIds,
-            opts?.extraMessageIds
+            opts?.extraMessageIds,
+            opts?.orgId
           )
         : Promise.resolve({
             deliveryByMessage: new Map<string, MessageDelivery>(),
@@ -865,16 +997,57 @@ export async function listMessages(
       avatarUrl: r.avatarUrl,
       delivery: deliveryByMessage.get(r.id) ?? null,
     })),
-    hasMore: newestFirst.length === MAX_MESSAGES_PAGE,
+    hasMore,
+    hasNewer,
     deliveries: extraDeliveries,
     hydrations,
   };
 }
 
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+export async function searchMessages(
+  threadId: string,
+  query: string,
+  opts?: { limit?: number }
+) {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 100);
+  const pattern = `%${escapeLikePattern(trimmed)}%`;
+
+  const rows = await db
+    .select(messageSelect)
+    .from(orgChatMessages)
+    .leftJoin(profiles, eq(profiles.userId, orgChatMessages.authorUserId))
+    .where(
+      and(
+        eq(orgChatMessages.threadId, threadId),
+        isNull(orgChatMessages.deletedAt),
+        ilike(orgChatMessages.body, pattern)
+      )
+    )
+    .orderBy(desc(orgChatMessages.createdAt), desc(orgChatMessages.id))
+    .limit(limit);
+
+  return rows.map((r) => ({
+    id: r.id,
+    threadId: r.threadId,
+    authorUserId: r.authorUserId,
+    body: r.body,
+    createdAt: r.createdAt.toISOString(),
+    displayName: r.displayName,
+    avatarUrl: r.avatarUrl,
+  }));
+}
+
 export async function postMessage(
   threadId: string,
   authorUserId: string,
-  body: string
+  body: string,
+  opts?: { orgId?: string }
 ) {
   const trimmed = body.trim();
   if (!trimmed) throw new ChatError("Message cannot be empty", 400);
@@ -882,8 +1055,14 @@ export async function postMessage(
     throw new ChatError("Message is too long", 400);
   }
 
-  const { message, delivery, recipients: others } = await db.transaction(
-    async (tx) => {
+  // Fetch author displayName in parallel with the write transaction.
+  const authorProfilePromise = db
+    .select({ displayName: profiles.displayName })
+    .from(profiles)
+    .where(eq(profiles.userId, authorUserId))
+    .limit(1);
+
+  const txResult = await db.transaction(async (tx) => {
     const [inserted] = await tx
       .insert(orgChatMessages)
       .values({
@@ -911,17 +1090,22 @@ export async function postMessage(
         )
       );
 
-    const [threadRow] = await tx
-      .select({ orgId: orgChatThreads.orgId })
-      .from(orgChatThreads)
-      .where(eq(orgChatThreads.id, threadId))
-      .limit(1);
+    let orgId = opts?.orgId;
+    if (!orgId) {
+      const [threadRow] = await tx
+        .select({ orgId: orgChatThreads.orgId })
+        .from(orgChatThreads)
+        .where(eq(orgChatThreads.id, threadId))
+        .limit(1);
+      orgId = threadRow?.orgId;
+    }
 
     const recipientRows = await tx
       .select({
         userId: orgChatParticipants.userId,
         participantKind: orgChatParticipants.participantKind,
         customerId: orgChatParticipants.customerId,
+        hiddenAt: orgChatParticipants.hiddenAt,
       })
       .from(orgChatParticipants)
       .where(
@@ -931,33 +1115,24 @@ export async function postMessage(
         )
       );
 
-    // Skip revoked members / unlinked customers — they must not get receipts
-    // that permanently block author read ticks.
-    const recipients: typeof recipientRows = [];
-    if (threadRow) {
-      for (const r of recipientRows) {
-        const ok = await isEligibleParticipant({
-          userId: r.userId,
-          orgId: threadRow.orgId,
-          participantKind: r.participantKind,
-          customerId: r.customerId,
-        });
-        if (ok) recipients.push(r);
-      }
-    }
+    // Skip revoked members / unlinked customers — batched (no N+1 inside tx).
+    const eligibleIds = orgId
+      ? await batchEligibleParticipantIds(orgId, recipientRows)
+      : new Set<string>();
+    const recipients = recipientRows.filter((r) => eligibleIds.has(r.userId));
 
-    // Inbound unhides eligible recipients only (they keep archive).
-    if (recipients.length > 0) {
+    // Inbound unhides eligible recipients only when actually hidden (they keep archive).
+    const hiddenRecipientIds = recipients
+      .filter((r) => r.hiddenAt !== null)
+      .map((r) => r.userId);
+    if (hiddenRecipientIds.length > 0) {
       await tx
         .update(orgChatParticipants)
         .set({ hiddenAt: null })
         .where(
           and(
             eq(orgChatParticipants.threadId, threadId),
-            inArray(
-              orgChatParticipants.userId,
-              recipients.map((r) => r.userId)
-            )
+            inArray(orgChatParticipants.userId, hiddenRecipientIds)
           )
         );
     }
@@ -989,12 +1164,8 @@ export async function postMessage(
     };
   });
 
-  const [authorProfile] = await db
-    .select({ displayName: profiles.displayName })
-    .from(profiles)
-    .where(eq(profiles.userId, authorUserId))
-    .limit(1);
-
+  const { message, delivery, recipients: others } = txResult;
+  const [authorProfile] = await authorProfilePromise;
   const who = authorProfile?.displayName?.trim() || "Someone";
 
   if (others.length > 0) {
@@ -1022,53 +1193,55 @@ export async function postMessage(
 export async function markThreadRead(threadId: string, userId: string) {
   const now = new Date();
 
-  const [participant] = await db
-    .select({
-      lastReadAt: orgChatParticipants.lastReadAt,
-    })
-    .from(orgChatParticipants)
-    .where(
-      and(
-        eq(orgChatParticipants.threadId, threadId),
-        eq(orgChatParticipants.userId, userId)
+  const [[participant], [thread]] = await Promise.all([
+    db
+      .select({
+        lastReadAt: orgChatParticipants.lastReadAt,
+      })
+      .from(orgChatParticipants)
+      .where(
+        and(
+          eq(orgChatParticipants.threadId, threadId),
+          eq(orgChatParticipants.userId, userId)
+        )
       )
-    )
-    .limit(1);
-
-  const [thread] = await db
-    .select({ lastMessageAt: orgChatThreads.lastMessageAt })
-    .from(orgChatThreads)
-    .where(eq(orgChatThreads.id, threadId))
-    .limit(1);
+      .limit(1),
+    db
+      .select({ lastMessageAt: orgChatThreads.lastMessageAt })
+      .from(orgChatThreads)
+      .where(eq(orgChatThreads.id, threadId))
+      .limit(1),
+  ]);
 
   const alreadyCaughtUp =
     !!participant?.lastReadAt &&
     !!thread?.lastMessageAt &&
     participant.lastReadAt.getTime() >= thread.lastMessageAt.getTime();
 
-  const stamped = await db
-    .update(orgChatMessageReceipts)
-    .set({ readAt: now })
-    .where(
-      and(
-        eq(orgChatMessageReceipts.threadId, threadId),
-        eq(orgChatMessageReceipts.userId, userId),
-        isNull(orgChatMessageReceipts.readAt)
-      )
-    )
-    .returning({ messageId: orgChatMessageReceipts.messageId });
-
-  if (!alreadyCaughtUp) {
-    await db
-      .update(orgChatParticipants)
-      .set({ lastReadAt: now })
+  const [stamped] = await Promise.all([
+    db
+      .update(orgChatMessageReceipts)
+      .set({ readAt: now })
       .where(
         and(
-          eq(orgChatParticipants.threadId, threadId),
-          eq(orgChatParticipants.userId, userId)
+          eq(orgChatMessageReceipts.threadId, threadId),
+          eq(orgChatMessageReceipts.userId, userId),
+          isNull(orgChatMessageReceipts.readAt)
         )
-      );
-  }
+      )
+      .returning({ messageId: orgChatMessageReceipts.messageId }),
+    !alreadyCaughtUp
+      ? db
+          .update(orgChatParticipants)
+          .set({ lastReadAt: now })
+          .where(
+            and(
+              eq(orgChatParticipants.threadId, threadId),
+              eq(orgChatParticipants.userId, userId)
+            )
+          )
+      : Promise.resolve(),
+  ]);
 
   // Only bump threads (inbox Realtime) when read state actually changed.
   // Re-marking an already-read open thread must not refetch forever.
@@ -1176,13 +1349,88 @@ export async function countUnreadForUser(
   userId: string,
   opts?: { orgId?: string; portalOrgIds?: string[] }
 ): Promise<number> {
-  const inbox = await listInboxForUser(userId, {
-    archived: false,
-    orgId: opts?.portalOrgIds ? undefined : opts?.orgId,
-    kind: opts?.portalOrgIds ? "customer" : undefined,
-    portalOrgIds: opts?.portalOrgIds,
-  });
-  return inbox.filter((t) => t.unread).length;
+  const staffOrgId =
+    opts?.orgId && !opts?.portalOrgIds ? opts.orgId : undefined;
+
+  if (staffOrgId) {
+    const membership = await getOrgMembership(userId, staffOrgId);
+    if (!membership) return 0;
+  }
+
+  const conditions = [
+    eq(orgChatParticipants.userId, userId),
+    isNull(orgChatParticipants.hiddenAt),
+    isNull(orgChatParticipants.archivedAt),
+    isNotNull(orgChatThreads.lastMessageAt),
+    or(
+      isNull(orgChatParticipants.lastReadAt),
+      gt(orgChatThreads.lastMessageAt, orgChatParticipants.lastReadAt)
+    ),
+  ];
+  if (staffOrgId) conditions.push(eq(orgChatThreads.orgId, staffOrgId));
+  if (opts?.portalOrgIds) {
+    if (opts.portalOrgIds.length === 0) return 0;
+    conditions.push(eq(orgChatThreads.kind, "customer"));
+    conditions.push(inArray(orgChatThreads.orgId, opts.portalOrgIds));
+  }
+
+  const rows = await db
+    .select({
+      orgId: orgChatThreads.orgId,
+      myKind: orgChatParticipants.participantKind,
+      myCustomerId: orgChatParticipants.customerId,
+    })
+    .from(orgChatParticipants)
+    .innerJoin(
+      orgChatThreads,
+      eq(orgChatThreads.id, orgChatParticipants.threadId)
+    )
+    .where(and(...conditions))
+    .limit(MAX_THREADS);
+
+  if (rows.length === 0) return 0;
+
+  const needsPortalCheck = rows.some((r) => r.myKind === "customer");
+  const needsMemberOrgs =
+    !staffOrgId &&
+    !opts?.portalOrgIds &&
+    rows.some((r) => r.myKind === "member");
+
+  if (!needsPortalCheck && !needsMemberOrgs) {
+    return staffOrgId ? rows.length : 0;
+  }
+
+  const [portalCustomers, memberOrgs] = await Promise.all([
+    needsPortalCheck ? listPortalCustomerOrgs(userId) : Promise.resolve([]),
+    needsMemberOrgs
+      ? db
+          .select({ orgId: memberships.orgId })
+          .from(memberships)
+          .where(
+            and(eq(memberships.userId, userId), eq(memberships.status, "active"))
+          )
+      : Promise.resolve([] as { orgId: string }[]),
+  ]);
+  const linkedCustomerIds = new Set(
+    opts?.portalOrgIds
+      ? portalCustomers
+          .filter((c) => opts.portalOrgIds!.includes(c.orgId))
+          .map((c) => c.customerId)
+      : portalCustomers.map((c) => c.customerId)
+  );
+  const memberOrgSet = new Set(memberOrgs.map((r) => r.orgId));
+
+  let count = 0;
+  for (const r of rows) {
+    if (r.myKind === "customer") {
+      if (r.myCustomerId && linkedCustomerIds.has(r.myCustomerId)) count += 1;
+    } else if (staffOrgId) {
+      count += 1;
+    } else if (!opts?.portalOrgIds && memberOrgSet.has(r.orgId)) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export async function assertOrgChatPresenceAccess(
@@ -1216,7 +1464,7 @@ export async function listVisibleOnlineUserIds(
   portal: boolean
 ): Promise<string[]> {
   const since = new Date(Date.now() - PRESENCE_TTL_MS);
-  const online = await db
+  const onlinePromise = db
     .select({ userId: orgChatPresence.userId })
     .from(orgChatPresence)
     .where(
@@ -1225,26 +1473,72 @@ export async function listVisibleOnlineUserIds(
         gt(orgChatPresence.lastSeenAt, since)
       )
     );
-  const onlineIds = online.map((r) => r.userId);
 
-  let allowed: string[];
-  if (portal) {
-    const inbox = await listInboxForUser(viewerId, {
-      orgId,
-      kind: "customer",
-      portalOrgIds: [orgId],
-    });
-    allowed = inbox.flatMap((t) => t.participants.map((p) => p.userId));
-  } else {
-    const members = await db
-      .select({ userId: memberships.userId })
-      .from(memberships)
-      .where(
-        and(eq(memberships.orgId, orgId), eq(memberships.status, "active"))
-      );
-    allowed = members.map((m) => m.userId);
+  if (!portal) {
+    const [online, members] = await Promise.all([
+      onlinePromise,
+      db
+        .select({ userId: memberships.userId })
+        .from(memberships)
+        .where(
+          and(eq(memberships.orgId, orgId), eq(memberships.status, "active"))
+        ),
+    ]);
+    return intersectIds(
+      online.map((r) => r.userId),
+      members.map((m) => m.userId)
+    );
   }
-  return intersectIds(onlineIds, allowed);
+
+  // Portal: fetch online users + viewer's linked customer threads in parallel
+  // (avoids listInboxForUser's profile joins and DISTINCT ON message previews).
+  const [online, portalCustomers, myThreadRows] = await Promise.all([
+    onlinePromise,
+    listPortalCustomerOrgs(viewerId),
+    db
+      .select({
+        threadId: orgChatParticipants.threadId,
+        customerId: orgChatParticipants.customerId,
+      })
+      .from(orgChatParticipants)
+      .innerJoin(
+        orgChatThreads,
+        eq(orgChatThreads.id, orgChatParticipants.threadId)
+      )
+      .where(
+        and(
+          eq(orgChatParticipants.userId, viewerId),
+          eq(orgChatParticipants.participantKind, "customer"),
+          isNull(orgChatParticipants.hiddenAt),
+          eq(orgChatThreads.orgId, orgId),
+          eq(orgChatThreads.kind, "customer")
+        )
+      )
+      .limit(MAX_THREADS),
+  ]);
+
+  const onlineIds = online.map((r) => r.userId);
+  if (onlineIds.length === 0) return [];
+
+  const linkedIds = new Set(
+    portalCustomers
+      .filter((c) => c.orgId === orgId)
+      .map((c) => c.customerId)
+  );
+  const validThreadIds = myThreadRows
+    .filter((r) => r.customerId && linkedIds.has(r.customerId))
+    .map((r) => r.threadId);
+  if (validThreadIds.length === 0) return [];
+
+  const threadParticipants = await db
+    .select({ userId: orgChatParticipants.userId })
+    .from(orgChatParticipants)
+    .where(inArray(orgChatParticipants.threadId, validThreadIds));
+
+  return intersectIds(
+    onlineIds,
+    threadParticipants.map((p) => p.userId)
+  );
 }
 
 /** Ensure all user ids are active org members. */

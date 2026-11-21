@@ -58,9 +58,13 @@ export function useOrgChatPresence(opts: {
       }
     }
 
-    void heartbeat().then(() => refresh());
-    const beat = window.setInterval(() => void heartbeat(), HEARTBEAT_MS);
-    const poll = window.setInterval(() => void refresh(), POLL_MS);
+    void Promise.all([heartbeat(), refresh()]);
+    const beat = window.setInterval(() => {
+      if (document.visibilityState === "visible") void heartbeat();
+    }, HEARTBEAT_MS);
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, POLL_MS);
 
     return () => {
       cancelled = true;
