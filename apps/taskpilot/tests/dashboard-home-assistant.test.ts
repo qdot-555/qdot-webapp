@@ -4,6 +4,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import HomeAssistant from "@/components/dashboard/HomeAssistant";
+import { clearExchanges } from "@/lib/help/use-help-assistant";
+
+// Saving the chat is tested on its own (help-assistant-store.test.ts). Here it
+// is out of the way, so every request counted below is the box answering or
+// acting, as before chats were saved.
+vi.mock("@/lib/help/chat-api", () => ({
+  createChat: async () => null,
+  saveExchange: async () => null,
+  listChats: async () => [],
+  loadChat: async () => null,
+  removeChat: async () => true,
+  claimPlan: async () => ({ ok: false, status: 0 }),
+  completePlan: async () => undefined,
+  cancelSavedPlan: async () => undefined,
+}));
 import { HELP_TOPICS } from "@/lib/help/registry";
 import type { HelpTopic } from "@/lib/help/types";
 
@@ -43,6 +58,9 @@ async function ask(question: string) {
 describe("the ask box on the dashboard", () => {
   beforeEach(() => {
     reply({ answer: null, topics: [] });
+    // The conversation is shared by every ask box and outlives a render, so
+    // each test starts from an empty one.
+    clearExchanges();
   });
 
   afterEach(() => {
@@ -404,7 +422,7 @@ describe("the ask box on the dashboard", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("empties the box after asking, and clears the answers on request", async () => {
+  it("empties the box after asking, and starts a new chat on request", async () => {
     const user = userEvent.setup();
     render(createElement(HomeAssistant));
     await ask("how do i add a task");
@@ -417,8 +435,10 @@ describe("the ask box on the dashboard", () => {
       ).value
     ).toBe("");
 
-    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await user.click(screen.getByRole("button", { name: "New chat" }));
     expect(screen.queryByText("how do i add a task")).toBeNull();
+    // The starters come back with the empty chat.
+    expect(screen.getByRole("button", { name: "Create a board" })).toBeTruthy();
   });
 
   it("puts the newest answer above the older ones", async () => {

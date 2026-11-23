@@ -1,0 +1,505 @@
+"use client";
+
+/**
+ * The ask box's conversation, shared by every place the box is shown, and kept
+ * as chats the person can go back to.
+ *
+ * The dashboard has the box on the page, and every other signed-in page has it
+ * behind the Ask button. They are one assistant, not two: a question asked on
+ * Billing is still there on the dashboard, and an invoice planned on one page can
+ * be confirmed from another. So the conversation lives here, in the module,
+ * rather than in a component — the pages have different layouts, and a
+ * component's state goes with its layout when the person moves between them. An
+ * answer that arrives after the page has changed still lands, because nothing it
+ * writes to was unmounted.
+ *
+ * Each conversation is a chat saved to the person's account
+ * (`/api/assistant/conversations`, the `assistant_conversations` and
+ * `assistant_messages` tables): the first question starts one, every answer is
+ * written to it as it settles, and History lists them to reopen or delete. A
+ * chat is only created once something is asked, so opening the box and closing
+ * it again leaves nothing behind. Only what was shown is saved — the question,
+ * the answer and its cards — never the attached files, which are named only.
+ *
+ * Confirm goes through the server when the plan was saved: it claims the plan
+ * first, and a plan can be claimed once, so a reopened chat in two tabs cannot
+ * create the same invoice twice, a plan made in another workspace is refused,
+ * and one left for over an hour has to be asked for again. If saving failed the
+ * plan still works from the page, guarded as before by the latch below.
+ *
+ * How a message is answered — greeting, "what can you do", billing figures, shop
+ * orders, an instruction to plan and confirm, or the help index through Gemini —
+ * is described on `HomeAssistant`.
+ */
+
+import { useSyncExternalStore } from "react";
+import { searchHelp } from "@/lib/help/search";
+import { greetingReply, isGreeting } from "@/lib/help/greeting";
+import { capabilities, isCapabilityQuestion, type Capabilities } from "@/lib/help/capabilities";
+import { answerAboutOrders, type DataAnswer } from "@/lib/help/order-answer";
+import { parseAction } from "@/lib/help/actions";
+import { parseInvoiceRequest } from "@/lib/help/invoice-parse";
+import { answerBilling, billingQuestion } from "@/lib/help/billing-answer";
+import { isProblem, planAction, runPlan, type ActionPlan, type ActionResult } from "@/lib/help/run-action";
+import { readOrders } from "@/app/marketplace/shop/orders-store";
+import { toPayload, type Attachment } from "@/lib/help/attachments";
+import { parseAssistantPayload, type AssistantPayload } from "@/lib/assistant/payload";
+import {
+  cancelSavedPlan,
+  claimPlan,
+  completePlan,
+  createChat,
+  listChats,
+  loadChat,
+  removeChat,
+  saveExchange,
+  type SavedChat,
+  type SavedMessage,
+} from "@/lib/help/chat-api";
+import type { HelpTopic } from "@/lib/help/types";
+
+export interface Exchange {
+  /** Also the exchange's id on the server, so a retried save is not stored twice. */
+  id: string;
+  question: string;
+  /** True while the answer is still on its way. */
+  pending: boolean;
+  /** Prose from the model. Null when the answer is the index's own wording. */
+  answer: string | null;
+  topics: HelpTopic[];
+  /** The asker's own figures, when the question was about their own data. */
+  data?: DataAnswer;
+  /** What was asked for, waiting on Confirm. Cleared once it has been run. */
+  plan?: ActionPlan;
+  /** True while the write is in flight, so Confirm cannot be pressed twice. */
+  running?: boolean;
+  /** What happened, once it has. */
+  result?: ActionResult;
+  /** What this box can do, when that is what was asked. */
+  can?: Capabilities;
+  /** Names of the files sent with the question, kept only to show them back. */
+  fileNames?: string[];
+  /** True when a file was sent and nothing could read it. */
+  unread?: boolean;
+  /** The saved chat and answer, once written. */
+  chatId?: string;
+  messageId?: string;
+  /** True when it could not be saved: shown here, missing from History. */
+  unsaved?: boolean;
+}
+
+/** A saved chat, as History lists it. */
+export type ChatSummary = SavedChat;
+
+export interface AssistantState {
+  /** The open chat, newest exchange first. */
+  exchanges: Exchange[];
+  /** The open chat's id, or null until its first question is saved. */
+  chatId: string | null;
+  /** Saved chats, newest first; null until History is first opened. */
+  chats: ChatSummary[] | null;
+  /** True while History or a chat is loading. */
+  loading: boolean;
+  /** What went wrong loading History or a chat, said in a line. */
+  problem: string | null;
+}
+
+interface AskResponse {
+  ok?: boolean;
+  answer?: string | null;
+  topics?: HelpTopic[];
+  readFiles?: boolean;
+}
+
+const EMPTY: AssistantState = { exchanges: [], chatId: null, chats: null, loading: false, problem: null };
+
+let state: AssistantState = EMPTY;
+const listeners = new Set<() => void>();
+
+/**
+ * Bumped whenever another chat is opened or a new one started, so a chat being
+ * created or loaded for the one before does not take over the one now open.
+ */
+let session = 0;
+/** The open chat being created by its first question, shared by any question asked meanwhile. */
+let creating: Promise<string | null> | null = null;
+/** Saves still on their way, so Confirm can wait for the plan's message id. */
+const saving = new Map<string, Promise<void>>();
+
+/**
+ * Plans already sent to be run, latched the moment Confirm is pressed.
+ *
+ * `running` disables the button, but two clicks in the same frame both read the
+ * state from before the re-render, so on its own it does not stop a double
+ * write. This has to be true *synchronously* — the second click has to see it.
+ * Every write lands in the workspace the whole team shares, and an invitation
+ * puts real mail in somebody's inbox, so twice is not a cosmetic problem.
+ */
+const confirmed = new Set<string>();
+
+function set(changes: Partial<AssistantState>) {
+  state = { ...state, ...changes };
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function update(id: string, changes: Partial<Exchange>) {
+  set({ exchanges: state.exchanges.map((exchange) => (exchange.id === id ? { ...exchange, ...changes } : exchange)) });
+}
+
+const find = (id: string) => state.exchanges.find((exchange) => exchange.id === id);
+
+/** The assistant: the open chat, History, and whether either is loading. */
+export function useHelpAssistant(): AssistantState {
+  return useSyncExternalStore(subscribe, () => state, () => EMPTY);
+}
+
+/** The open chat's exchanges, newest first. */
+export function useHelpExchanges(): Exchange[] {
+  return useHelpAssistant().exchanges;
+}
+
+// ---------------------------------------------------------------------------
+// Saving
+// ---------------------------------------------------------------------------
+
+/** What is stored with an answer, so it can be drawn again exactly. */
+function payloadOf(exchange: Exchange): AssistantPayload {
+  return {
+    ...(exchange.topics.length ? { topics: exchange.topics } : {}),
+    ...(exchange.plan ? { plan: exchange.plan } : {}),
+    ...(exchange.result ? { result: exchange.result } : {}),
+    ...(exchange.can ? { can: exchange.can } : {}),
+    ...(exchange.data ? { data: exchange.data } : {}),
+    ...(exchange.fileNames ? { fileNames: exchange.fileNames } : {}),
+    ...(exchange.unread ? { unread: true } : {}),
+  };
+}
+
+/**
+ * The answer as text. Prose is stored as written; a card is stored as its title,
+ * so the row reads sensibly in the table, and is drawn again from the payload.
+ */
+function bodyOf(exchange: Exchange): string {
+  return (
+    exchange.answer ??
+    exchange.result?.message ??
+    exchange.plan?.title ??
+    exchange.data?.title ??
+    exchange.can?.lead ??
+    ""
+  ).slice(0, 8000);
+}
+
+function statusOf(exchange: Exchange): string {
+  if (exchange.result) return exchange.result.ok ? "completed" : "failed";
+  return exchange.plan ? "pending_plan" : "final";
+}
+
+/** The open chat's id, creating the chat on its first question. */
+function currentChat(): Promise<string | null> {
+  if (state.chatId) return Promise.resolve(state.chatId);
+  if (creating) return creating;
+  const mine = session;
+  creating = (async () => {
+    const chat = await createChat();
+    if (session === mine) {
+      creating = null;
+      if (chat) {
+        set({
+          chatId: chat.id,
+          chats: state.chats && [{ id: chat.id, title: chat.title, updatedAt: chat.updatedAt }, ...state.chats],
+        });
+      }
+    }
+    return chat?.id ?? null;
+  })();
+  return creating;
+}
+
+/**
+ * Writes a settled exchange to its chat, and keeps History's order and title
+ * right. Given the exchange rather than reading it back from the screen: if
+ * another chat was opened while the answer was on its way, the answer is gone
+ * from view but still belongs in the chat it was asked in.
+ */
+function save(exchange: Exchange, chat: Promise<string | null>) {
+  const { id } = exchange;
+  const done = (async () => {
+    const chatId = await chat;
+    if (!chatId) {
+      update(id, { unsaved: true });
+      return;
+    }
+    const messageId = await saveExchange(chatId, {
+      clientExchangeId: exchange.id,
+      userBody: exchange.question,
+      assistantBody: bodyOf(exchange),
+      payload: payloadOf(exchange),
+      status: statusOf(exchange),
+    });
+    if (!messageId) {
+      update(id, { chatId, unsaved: true });
+      return;
+    }
+    update(id, { chatId, messageId, unsaved: false });
+    if (state.chats) {
+      // To the top of History, titled by its first question as the server does.
+      const listed = state.chats.find((c) => c.id === chatId);
+      const title = listed?.title ?? exchange.question.slice(0, 80);
+      const updatedAt = new Date().toISOString();
+      set({ chats: [{ id: chatId, title, updatedAt }, ...state.chats.filter((c) => c.id !== chatId)] });
+    }
+  })().finally(() => saving.delete(id));
+  saving.set(id, done);
+}
+
+// ---------------------------------------------------------------------------
+// Asking
+// ---------------------------------------------------------------------------
+
+/** Asks one question, with any files attached to it. */
+export async function askAssistant(
+  question: string,
+  { files = [], name }: { files?: Attachment[]; name?: string } = {}
+): Promise<void> {
+  const trimmed = question.trim();
+  if (!trimmed) return;
+
+  const id = crypto.randomUUID();
+  // Started now, so the answer goes to the chat it was asked in even if another
+  // is opened before it arrives.
+  const chat = currentChat();
+  // A file is something to be read, so an attached question goes straight to
+  // the route — a greeting, an order lookup or an instruction would all ignore
+  // what was attached.
+  const hasFiles = files.length > 0;
+  // A hello is said back straight away: no request, no spinner, no waiting.
+  const hello = !hasFiles && isGreeting(trimmed) ? greetingReply(name) : null;
+  // "What can you do?" is about this box, so this box answers it.
+  const can = !hasFiles && !hello && isCapabilityQuestion(trimmed) ? capabilities() : undefined;
+  // Billing first: "create invoice for …" and "how much is to collect?" are
+  // about this workspace's billing, not the buyer's own shop orders.
+  const invoice = hasFiles || hello || can ? null : parseInvoiceRequest(trimmed);
+  const billing = hasFiles || hello || can || invoice ? null : billingQuestion(trimmed);
+  // "What did I order?" is read off the order, not phrased by a model.
+  const data =
+    hasFiles || hello || can || invoice || billing
+      ? undefined
+      : answerAboutOrders(trimmed, readOrders()) ?? undefined;
+  // "Make a board called Site Work" is an instruction: worked out, shown back,
+  // and only carried out once confirmed.
+  const wanted = invoice ?? (hasFiles || hello || can || data || billing ? null : parseAction(trimmed));
+  const settled = !!hello || !!can || !!data;
+
+  // Newest first, so the answer to what was just asked is the thing under the
+  // box rather than something to scroll for.
+  const asked: Exchange = {
+    id,
+    question: trimmed,
+    pending: !settled,
+    answer: hello,
+    topics: [],
+    can,
+    data,
+    ...(hasFiles ? { fileNames: files.map((file) => file.name) } : {}),
+  };
+  set({ problem: null, exchanges: [asked, ...state.exchanges] });
+
+  /** The answer is in: show it, then write it to the chat. */
+  const settle = (changes: Partial<Exchange>) => {
+    update(id, { pending: false, ...changes });
+    save({ ...asked, pending: false, ...changes }, chat);
+  };
+
+  if (settled) return settle({});
+
+  if (billing) return settle({ data: await answerBilling(billing) });
+
+  if (wanted) {
+    const planned = await planAction(wanted);
+    return settle(
+      isProblem(planned)
+        ? { result: { ok: false, message: planned.problem, href: planned.href, linkLabel: planned.linkLabel } }
+        : { plan: planned }
+    );
+  }
+
+  try {
+    const response = await fetch("/api/help/ask", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ question: trimmed, ...(hasFiles ? { attachments: toPayload(files) } : {}) }),
+    });
+    if (!response.ok) throw new Error(String(response.status));
+    const reply = (await response.json()) as AskResponse;
+    settle({ answer: reply.answer ?? null, topics: reply.topics ?? [], unread: reply.readFiles === false });
+  } catch {
+    // Offline, signed out, or the route is unhappy: the index is right here.
+    // It cannot open a file, though, so an attached question says so.
+    settle({ answer: null, topics: searchHelp(trimmed), unread: hasFiles });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Confirm and cancel
+// ---------------------------------------------------------------------------
+
+/** Why the server would not hand the plan over, as the person should hear it. */
+function refused(status: number, error?: string, message?: string): ActionResult | null {
+  if (error === "workspace_mismatch") {
+    return { ok: false, message: message ?? "This plan was made in a different workspace. Switch back or ask again." };
+  }
+  if (status === 410) return { ok: false, message: "This plan expired. Ask again if you still want it done." };
+  if (status === 409) return { ok: false, message: "This was already confirmed or cancelled — nothing more was done." };
+  return null;
+}
+
+/** Confirmed: do it, then say what happened. */
+export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
+  if (confirmed.has(id)) return;
+  confirmed.add(id);
+  update(id, { running: true });
+
+  // A plan just asked for may still be on its way to the chat.
+  await saving.get(id);
+  const exchange = find(id);
+
+  if (exchange?.chatId && exchange.messageId) {
+    const claim = await claimPlan(exchange.chatId, exchange.messageId);
+    if (!claim.ok) {
+      const result = refused(claim.status, claim.error, claim.message);
+      if (result) {
+        update(id, { running: false, plan: undefined, result });
+      } else {
+        // Not reached, or the server had a problem: pressing again is safe,
+        // because if the claim did land the server refuses a second one.
+        confirmed.delete(id);
+        update(id, { running: false });
+      }
+      return;
+    }
+    const result = await runPlan(plan);
+    // Done either way, so the result is shown even if recording it fails.
+    update(id, { running: false, plan: undefined, result });
+    await completePlan(exchange.chatId, exchange.messageId, result);
+    return;
+  }
+
+  // Not saved, so there is nothing to claim: the latch is the guard.
+  const result = await runPlan(plan);
+  // The plan goes when the result arrives, so nothing on screen still claims to
+  // be pending. runPlan reports a failure rather than throwing, so the latch is
+  // never left holding a card that could not be run.
+  update(id, { running: false, plan: undefined, result });
+}
+
+export async function cancelPlan(id: string): Promise<void> {
+  update(id, { plan: undefined, result: { ok: true, message: "Left alone — nothing was created." } });
+  await saving.get(id);
+  const exchange = find(id);
+  if (exchange?.chatId && exchange.messageId) await cancelSavedPlan(exchange.chatId, exchange.messageId);
+}
+
+// ---------------------------------------------------------------------------
+// Chats
+// ---------------------------------------------------------------------------
+
+/** A saved chat's messages as exchanges, newest first, as the box shows them. */
+export function exchangesFromSaved(messages: SavedMessage[], chatId: string): Exchange[] {
+  const pairs = new Map<string, { user?: SavedMessage; assistant?: SavedMessage }>();
+  for (const message of messages) {
+    const pair = pairs.get(message.clientExchangeId) ?? {};
+    if (message.role === "user") pair.user = message;
+    else if (message.role === "assistant") pair.assistant = message;
+    pairs.set(message.clientExchangeId, pair);
+  }
+
+  const out: Exchange[] = [];
+  for (const [id, { user, assistant }] of pairs) {
+    if (!user) continue;
+    const payload = (assistant && parseAssistantPayload(assistant.payload)) || {};
+    const status = assistant?.status ?? "final";
+    // A plan is only offered again while it is still waiting; once it has run,
+    // been cancelled or expired, what happened is shown instead.
+    const plan = (status === "pending_plan" || status === "running") && payload.plan ? (payload.plan as ActionPlan) : undefined;
+    const result: ActionResult | undefined =
+      payload.result ??
+      (status === "cancelled" ? { ok: true, message: "Left alone — nothing was created." } : undefined) ??
+      (status === "failed" ? { ok: false, message: "This could not be done. Ask again if you still want it." } : undefined);
+    const card = !!(plan || result || payload.can || payload.data);
+    out.push({
+      id,
+      question: user.body,
+      pending: false,
+      answer: !card && assistant?.body ? assistant.body : null,
+      topics: (payload.topics as HelpTopic[] | undefined) ?? [],
+      data: payload.data,
+      plan: result ? undefined : plan,
+      running: status === "running" ? true : undefined,
+      result,
+      can: payload.can,
+      fileNames: payload.fileNames,
+      unread: payload.unread,
+      chatId,
+      messageId: assistant?.id,
+    });
+  }
+  return out.reverse();
+}
+
+/** Starts a new chat. The one that was open stays in History. */
+export function newChat() {
+  session += 1;
+  creating = null;
+  set({ exchanges: [], chatId: null, problem: null });
+}
+
+/** Kept for the callers that cleared the box; a cleared box is a new chat. */
+export const clearExchanges = newChat;
+
+/** Loads History. */
+export async function loadChats(): Promise<void> {
+  set({ loading: true, problem: null });
+  const chats = await listChats();
+  set(
+    chats
+      ? { loading: false, chats }
+      : { loading: false, problem: "Couldn't load your chats. Check the connection and try again." }
+  );
+}
+
+/** Opens a saved chat in the box. */
+export async function openChat(id: string): Promise<boolean> {
+  if (id === state.chatId) return true;
+  session += 1;
+  creating = null;
+  const mine = session;
+  set({ loading: true, problem: null });
+  const messages = await loadChat(id);
+  if (session !== mine) return false;
+  if (messages === "gone") {
+    set({ loading: false, problem: "That chat was deleted.", chats: state.chats?.filter((chat) => chat.id !== id) ?? null });
+    return false;
+  }
+  if (!messages) {
+    set({ loading: false, problem: "Couldn't open that chat. Try again." });
+    return false;
+  }
+  set({ loading: false, chatId: id, exchanges: exchangesFromSaved(messages, id) });
+  return true;
+}
+
+/** Deletes a saved chat. If it is the one open, the box starts a new chat. */
+export async function deleteChat(id: string): Promise<void> {
+  const before = state.chats;
+  set({ chats: before?.filter((chat) => chat.id !== id) ?? null, problem: null });
+  if (state.chatId === id) newChat();
+  if (!(await removeChat(id))) set({ chats: before, problem: "Couldn't delete that chat. Try again." });
+}

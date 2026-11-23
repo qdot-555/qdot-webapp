@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, lt, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { assistantConversations, assistantMessages } from "@/db/schema";
 import {
@@ -151,11 +151,14 @@ export async function listMessages(
     }
   }
 
+  // The newest page, read newest first and turned back round below: oldest first
+  // with a limit would reopen a long chat at its beginning and leave out the
+  // questions asked last. `before` pages further back from there.
   const rows = await db
     .select()
     .from(assistantMessages)
     .where(and(...conditions))
-    .orderBy(asc(assistantMessages.createdAt), asc(assistantMessages.id))
+    .orderBy(desc(assistantMessages.createdAt), desc(assistantMessages.id))
     .limit(limit);
 
   // Reclaim orphaned running claims before returning
@@ -193,10 +196,10 @@ export async function listMessages(
     .select()
     .from(assistantMessages)
     .where(and(...conditions))
-    .orderBy(asc(assistantMessages.createdAt), asc(assistantMessages.id))
+    .orderBy(desc(assistantMessages.createdAt), desc(assistantMessages.id))
     .limit(limit);
 
-  return refreshed.map(mapMessage);
+  return refreshed.reverse().map(mapMessage);
 }
 
 export interface AppendExchangeInput {

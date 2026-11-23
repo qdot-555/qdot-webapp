@@ -28,6 +28,11 @@ const FloatingChatHost = dynamic(
   { ssr: false }
 );
 
+// The ask box, on every page but the dashboard (which has it on the page).
+const AskAnywhere = dynamic(() => import("@/components/assistant/AskAnywhere"), {
+  ssr: false,
+});
+
 interface SettingsLayoutClientProps {
   children: React.ReactNode;
   shell: SettingsShell;
@@ -177,6 +182,7 @@ export default function SettingsLayoutClient({
         </main>
       </div>
       <FloatingChatHost mode="staff" userId={userId} />
+      <AskAnywhere userId={userId} userName={userName} />
     </div>
   );
 }

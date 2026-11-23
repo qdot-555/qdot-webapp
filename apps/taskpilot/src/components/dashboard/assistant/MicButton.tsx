@@ -1,0 +1,173 @@
+"use client";
+
+/**
+ * The ask box's microphone.
+ *
+ * Press to start speaking, press again to stop. The clip goes to
+ * `/api/help/transcribe`, where Gemini writes it down as the English line the
+ * person would have typed — in whatever language they spoke — and that line is
+ * put in the box. It is not sent: the person reads it and presses Ask, so a
+ * mishearing is caught before anything is planned or created.
+ *
+ * Hidden where the browser cannot record.
+ */
+
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Mic, Square } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { recordingToWav } from "@/lib/help/wav";
+
+/** Long enough for a full invoice said aloud, short enough to stay one request. */
+const MAX_SECONDS = 60;
+
+/** The types the server takes, in the order browsers are asked for them. */
+const RECORD_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
+
+const canRecord = () =>
+  typeof window !== "undefined" && typeof window.MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+const noSubscribe = () => () => {};
+
+type Stage = "idle" | "recording" | "working";
+
+export function MicButton({
+  onText,
+  onProblem,
+  disabled,
+}: {
+  /** The written line, to put in the box. */
+  onText: (text: string) => void;
+  /** A message to show under the box, or null to clear it. */
+  onProblem: (message: string | null) => void;
+  disabled?: boolean;
+}) {
+  const supported = useSyncExternalStore(noSubscribe, canRecord, () => false);
+  const [stage, setStage] = useState<Stage>("idle");
+  const [seconds, setSeconds] = useState(0);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Leaving the page mid-recording lets go of the microphone.
+  useEffect(
+    () => () => {
+      if (timer.current) clearInterval(timer.current);
+      const active = recorder.current;
+      if (active && active.state !== "inactive") {
+        active.onstop = null;
+        active.stop();
+      }
+      active?.stream.getTracks().forEach((track) => track.stop());
+    },
+    []
+  );
+
+  if (!supported) return null;
+
+  const send = async (clip: Blob) => {
+    setStage("working");
+    try {
+      // Gemini reads WAV, not the webm or mp4 the browser records.
+      const wav = await recordingToWav(clip).catch(() => null);
+      if (!wav) {
+        onProblem("Couldn't read the recording. Try again, or type it.");
+        return;
+      }
+      const response = await fetch("/api/help/transcribe", {
+        method: "POST",
+        headers: { "content-type": "audio/wav" },
+        body: wav,
+      });
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; text?: string | null; error?: string } | null;
+      if (!response.ok || !data?.ok) {
+        onProblem(data?.error ?? "Couldn't make out the recording. Try again, or type it.");
+      } else if (!data.text) {
+        onProblem("Didn't catch that. Try again a little closer to the microphone.");
+      } else {
+        onText(data.text);
+      }
+    } catch {
+      onProblem("Couldn't reach the server. Check the connection and try again.");
+    } finally {
+      setStage("idle");
+    }
+  };
+
+  const start = async () => {
+    onProblem(null);
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      onProblem("The microphone is blocked. Allow it from the icon in the address bar, then try again.");
+      return;
+    }
+    const mimeType = RECORD_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
+    const active = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    const chunks: Blob[] = [];
+    active.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data);
+    };
+    active.onstop = () => {
+      if (timer.current) clearInterval(timer.current);
+      stream.getTracks().forEach((track) => track.stop());
+      recorder.current = null;
+      void send(new Blob(chunks, { type: active.mimeType || mimeType || "audio/webm" }));
+    };
+    recorder.current = active;
+    active.start();
+    setSeconds(0);
+    setStage("recording");
+    let elapsed = 0;
+    timer.current = setInterval(() => {
+      elapsed += 1;
+      setSeconds(elapsed);
+      // Stops itself at the limit, so a forgotten microphone does not run on.
+      if (elapsed >= MAX_SECONDS && active.state === "recording") active.stop();
+    }, 1000);
+  };
+
+  const stop = () => {
+    if (recorder.current?.state === "recording") recorder.current.stop();
+  };
+
+  const recording = stage === "recording";
+  const label = recording ? "Stop and write it down" : stage === "working" ? "Writing down what you said" : "Speak instead of typing";
+
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={
+          recording
+            ? "h-9 w-9 rounded-full bg-destructive text-white hover:bg-destructive/90 hover:text-white"
+            : "h-9 w-9 rounded-full bg-muted text-foreground/80 hover:bg-muted/70 hover:text-foreground"
+        }
+        onClick={recording ? stop : start}
+        disabled={disabled || stage === "working"}
+        aria-label={label}
+        aria-pressed={recording}
+        title={label}
+      >
+        {stage === "working" ? (
+          <LoadingSpinner size="sm" />
+        ) : recording ? (
+          <Square className="h-4 w-4 fill-current" aria-hidden />
+        ) : (
+          <Mic className="h-5 w-5" aria-hidden />
+        )}
+      </Button>
+      {recording && (
+        <span role="status" className="text-xs tabular-nums text-muted-foreground">
+          Listening… 0:{String(seconds).padStart(2, "0")}
+        </span>
+      )}
+      {stage === "working" && (
+        <span role="status" className="text-xs text-muted-foreground">
+          Writing it down…
+        </span>
+      )}
+    </div>
+  );
+}

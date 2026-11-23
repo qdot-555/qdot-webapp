@@ -1,0 +1,228 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const runPlan = vi.fn();
+const PLAN = { kind: "create-board", name: "Site Work", title: "Make a board", rows: [], note: "", confirmLabel: "Create" };
+vi.mock("@/lib/help/run-action", () => ({
+  isProblem: (value: unknown) => !!(value as { problem?: string }).problem,
+  planAction: vi.fn(async () => PLAN),
+  runPlan: (...args: unknown[]) => runPlan(...args),
+}));
+vi.mock("@/app/marketplace/shop/orders-store", () => ({ readOrders: () => [] }));
+
+// The hook read outside React: the store's current state.
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
+  useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
+}));
+
+const store = await import("@/lib/help/use-help-assistant");
+const read = () => store.useHelpAssistant();
+
+/** A stand-in for the conversation routes, recording what was sent. */
+type Call = { method: string; url: string; body?: unknown };
+let calls: Call[] = [];
+let failCreate = false;
+let claimReply: { status: number; body: unknown } = { status: 200, body: { ok: true } };
+let savedMessages: unknown[] = [];
+let created = 0;
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+function fakeServer(url: string, init?: RequestInit): Promise<Response> {
+  const method = init?.method ?? "GET";
+  const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+  calls.push({ method, url, body });
+  if (url === "/api/assistant/conversations" && method === "POST") {
+    if (failCreate) return Promise.resolve(json({ ok: false }, 500));
+    created += 1;
+    return Promise.resolve(json({ conversation: { id: `chat-${created}`, title: null, updatedAt: "2026-11-23T10:00:00Z" } }));
+  }
+  if (url === "/api/assistant/conversations" && method === "GET") {
+    return Promise.resolve(json({ conversations: [{ id: "old", title: "Who owes me", updatedAt: "2026-11-20T10:00:00Z", workspaceId: "w" }] }));
+  }
+  if (/\/messages$/.test(url) && method === "POST") {
+    return Promise.resolve(json({ assistantMessage: { id: `msg-${body.clientExchangeId}` } }));
+  }
+  if (/\/messages$/.test(url) && method === "GET") {
+    return Promise.resolve(url.includes("/gone/") ? json({ ok: false }, 404) : json({ messages: savedMessages }));
+  }
+  if (/\/confirm$/.test(url)) {
+    return Promise.resolve(body ? json({ ok: true }) : json(claimReply.body, claimReply.status));
+  }
+  if (url === "/api/help/ask" && slowAnswer) return slowAnswer.promise;
+  return Promise.resolve(json({ ok: true }));
+}
+
+/** An answer from the model that arrives when the test says so. */
+let slowAnswer: { promise: Promise<Response>; arrive: (answer: string) => void } | null = null;
+function holdAnswer() {
+  let arrive!: (answer: string) => void;
+  const promise = new Promise<Response>((resolve) => {
+    arrive = (answer) => resolve(json({ ok: true, answer, topics: [] }));
+  });
+  slowAnswer = { promise, arrive };
+  return slowAnswer;
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("the shared ask conversation", () => {
+  beforeEach(() => {
+    calls = [];
+    failCreate = false;
+    claimReply = { status: 200, body: { ok: true } };
+    created = 0;
+    vi.stubGlobal("fetch", vi.fn(fakeServer));
+    store.newChat();
+    runPlan.mockReset();
+    runPlan.mockResolvedValue({ ok: true, message: "Made Site Work." });
+  });
+
+  it("says hello back by name, at once, newest first", async () => {
+    await store.askAssistant("hi", { name: "Shashi Kumar" });
+    await store.askAssistant("hello");
+    const [newest, first] = read().exchanges;
+    expect(first.answer).toMatch(/^Hey Shashi!/);
+    expect(newest.answer).toMatch(/^Hey!/);
+    expect(newest.pending).toBe(false);
+  });
+
+  it("ignores an empty question, and makes no chat for it", async () => {
+    await store.askAssistant("   ");
+    expect(read().exchanges).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("starts one saved chat on the first question and writes every answer to it", async () => {
+    await Promise.all([store.askAssistant("hi"), store.askAssistant("hello")]);
+    await settle();
+    expect(calls.filter((c) => c.url === "/api/assistant/conversations" && c.method === "POST")).toHaveLength(1);
+    const saves = calls.filter((c) => c.url === "/api/assistant/conversations/chat-1/messages");
+    expect(saves).toHaveLength(2);
+    expect(saves[0].body).toMatchObject({ userBody: "hi", status: "final" });
+    expect(read().chatId).toBe("chat-1");
+    expect(read().exchanges.every((e) => e.messageId && !e.unsaved)).toBe(true);
+  });
+
+  it("saves a plan as waiting, and Confirm claims it on the server before running it once", async () => {
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    expect(calls.find((c) => c.url.endsWith("/messages"))?.body).toMatchObject({ status: "pending_plan" });
+
+    await Promise.all([store.confirmPlan(planned.id, planned.plan!), store.confirmPlan(planned.id, planned.plan!)]);
+    expect(runPlan).toHaveBeenCalledTimes(1);
+    const confirms = calls.filter((c) => c.url.endsWith("/confirm"));
+    expect(confirms.map((c) => c.body)).toEqual([undefined, { result: { ok: true, message: "Made Site Work." } }]);
+    expect(read().exchanges[0]).toMatchObject({ plan: undefined, running: false, result: { ok: true } });
+  });
+
+  it("does not run a plan the server refuses, and says why", async () => {
+    claimReply = { status: 409, body: { ok: false, error: "workspace_mismatch", message: "Made in another workspace." } };
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).not.toHaveBeenCalled();
+    expect(read().exchanges[0].result).toEqual({ ok: false, message: "Made in another workspace." });
+  });
+
+  it("says an expired plan has to be asked for again", async () => {
+    claimReply = { status: 410, body: { ok: false, error: "expired" } };
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).not.toHaveBeenCalled();
+    expect(read().exchanges[0].result?.message).toMatch(/expired/);
+  });
+
+  it("still answers, and still runs a plan once, when saving fails", async () => {
+    failCreate = true;
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    expect(planned.unsaved).toBe(true);
+    await Promise.all([store.confirmPlan(planned.id, planned.plan!), store.confirmPlan(planned.id, planned.plan!)]);
+    expect(runPlan).toHaveBeenCalledTimes(1);
+    expect(calls.some((c) => c.url.endsWith("/confirm"))).toBe(false);
+  });
+
+  it("records a cancel on the server", async () => {
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    await store.cancelPlan(read().exchanges[0].id);
+    expect(read().exchanges[0].result?.message).toMatch(/nothing was created/);
+    expect(calls.some((c) => c.url.endsWith("/cancel") && c.method === "POST")).toBe(true);
+    expect(runPlan).not.toHaveBeenCalled();
+  });
+
+  it("lists saved chats and reopens one as it was, newest first", async () => {
+    await store.loadChats();
+    expect(read().chats).toEqual([{ id: "old", title: "Who owes me", updatedAt: "2026-11-20T10:00:00Z" }]);
+
+    savedMessages = [
+      { id: "u1", role: "user", body: "how do I add a task", payload: null, status: "final", clientExchangeId: "e1" },
+      { id: "a1", role: "assistant", body: "Open a board and press Add task.", payload: {}, status: "final", clientExchangeId: "e1" },
+      { id: "u2", role: "user", body: "make a board called Site Work", payload: null, status: "final", clientExchangeId: "e2" },
+      { id: "a2", role: "assistant", body: "Make a board", payload: { plan: PLAN }, status: "pending_plan", clientExchangeId: "e2" },
+      { id: "u3", role: "user", body: "make a board called Yard", payload: null, status: "final", clientExchangeId: "e3" },
+      { id: "a3", role: "assistant", body: "", payload: {}, status: "cancelled", clientExchangeId: "e3" },
+    ];
+    expect(await store.openChat("old")).toBe(true);
+    const { chatId, exchanges } = read();
+    expect(chatId).toBe("old");
+    expect(exchanges.map((e) => e.question)).toEqual([
+      "make a board called Yard",
+      "make a board called Site Work",
+      "how do I add a task",
+    ]);
+    expect(exchanges[2].answer).toBe("Open a board and press Add task.");
+    expect(exchanges[1]).toMatchObject({ plan: PLAN, answer: null, messageId: "a2", chatId: "old" });
+    expect(exchanges[0]).toMatchObject({ plan: undefined, result: { ok: true } });
+  });
+
+  it("keeps asking in a reopened chat rather than starting another", async () => {
+    savedMessages = [];
+    await store.openChat("old");
+    await store.askAssistant("hi");
+    await settle();
+    expect(calls.some((c) => c.url === "/api/assistant/conversations" && c.method === "POST")).toBe(false);
+    expect(calls.some((c) => c.url === "/api/assistant/conversations/old/messages" && c.method === "POST")).toBe(true);
+  });
+
+  it("drops a deleted chat from History when it cannot be opened", async () => {
+    await store.loadChats();
+    await store.deleteChat("old");
+    expect(read().chats).toEqual([]);
+    expect(await store.openChat("gone")).toBe(false);
+    expect(read().problem).toMatch(/deleted/);
+  });
+
+  it("saves an answer to the chat it was asked in, even after a new chat is started", async () => {
+    const held = holdAnswer();
+    const asking = store.askAssistant("is there a dark mode");
+    await settle();
+    store.newChat();
+    held.arrive("Yes — switch it in Settings.");
+    await asking;
+    await settle();
+    slowAnswer = null;
+
+    expect(read().exchanges).toEqual([]);
+    const saved = calls.find((c) => c.url === "/api/assistant/conversations/chat-1/messages" && c.method === "POST");
+    expect(saved?.body).toMatchObject({
+      userBody: "is there a dark mode",
+      assistantBody: "Yes — switch it in Settings.",
+      status: "final",
+    });
+  });
+
+  it("starts a new chat when the open one is deleted", async () => {
+    await store.askAssistant("hi");
+    await settle();
+    await store.deleteChat("chat-1");
+    expect(read()).toMatchObject({ chatId: null, exchanges: [] });
+  });
+});

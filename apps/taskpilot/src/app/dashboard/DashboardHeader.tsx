@@ -17,6 +17,11 @@ const FloatingChatHost = dynamic(
   { ssr: false }
 );
 
+// The ask box, on every page but the dashboard (which has it on the page).
+const AskAnywhere = dynamic(() => import("@/components/assistant/AskAnywhere"), {
+  ssr: false,
+});
+
 interface DashboardHeaderProps {
   userId: string;
   userName: string;
@@ -94,6 +99,7 @@ export default function DashboardHeader({
         </div>
       </header>
       <FloatingChatHost mode="staff" userId={userId} />
+      <AskAnywhere userId={userId} userName={userName} />
     </>
   );
 }
