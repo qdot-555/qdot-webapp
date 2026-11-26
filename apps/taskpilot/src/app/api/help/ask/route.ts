@@ -16,6 +16,7 @@ import { askGemini, geminiConfigured } from "@/lib/help/gemini";
 import { HELP_TOPICS } from "@/lib/help/registry";
 import { searchHelp } from "@/lib/help/search";
 import type { HelpTopic } from "@/lib/help/types";
+import { readBoundedBytes } from "@/lib/read-bounded";
 
 const ASK_RATE: RateLimitOptions = { limit: 30, windowMs: 60_000 };
 
@@ -66,29 +67,8 @@ const MAX_REQUEST_BYTES = MAX_FILES * MAX_BASE64_LENGTH + 8 * 1024;
  * that means anything.
  */
 async function readBounded(request: NextRequest): Promise<string | null> {
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_REQUEST_BYTES) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-
-  const body = new Uint8Array(total);
-  let at = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return new TextDecoder().decode(body);
+  const body = await readBoundedBytes(request, MAX_REQUEST_BYTES);
+  return body === null ? null : new TextDecoder().decode(body);
 }
 
 /** What the browser gets: prose, plus the real pages behind it. */

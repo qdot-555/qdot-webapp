@@ -3,6 +3,7 @@ import { getServerUser } from "@/lib/auth";
 import { rateLimit, rateLimitHeaders, type RateLimitOptions } from "@/lib/auth/rate-limit";
 import { speechType, transcribeSpeech } from "@/lib/help/transcribe";
 import { geminiConfigured } from "@/lib/help/gemini-call";
+import { readBoundedBytes } from "@/lib/read-bounded";
 
 const SPEECH_RATE: RateLimitOptions = { limit: 20, windowMs: 60_000 };
 
@@ -46,7 +47,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "That recording cannot be read here." }, { status: 415 });
   }
 
-  const audio = await readBounded(request);
+  // Counted as it arrives: `content-length` is the sender's claim and can be missing.
+  const audio = await readBoundedBytes(request, MAX_SPEECH_BYTES);
   if (audio === null) {
     return NextResponse.json({ ok: false, error: "That recording is too long. Keep it under a minute." }, { status: 413 });
   }
@@ -65,32 +67,4 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error }, { status: result.status });
   }
   return NextResponse.json({ ok: true, text: result.text });
-}
-
-/**
- * The body, or null when it is bigger than the limit. Counted as it arrives:
- * `content-length` is the sender's claim and can be missing.
- */
-async function readBounded(request: NextRequest): Promise<Uint8Array | null> {
-  const reader = request.body?.getReader();
-  if (!reader) return new Uint8Array(0);
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_SPEECH_BYTES) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(total);
-  let at = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return body;
 }

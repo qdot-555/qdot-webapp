@@ -468,21 +468,168 @@ describe("the shared ask conversation", () => {
     expect(read().exchanges.every((e) => e.unsaved === "full")).toBe(true);
   });
 
-  it("says a plan cannot be confirmed when its chat was deleted elsewhere", async () => {
+  it.each([
+    [404, "its chat was deleted elsewhere"],
+    [400, "the server would not take the plan"],
+  ])("still runs a plan once when its save is refused with %i (%s), as an unsaved plan does", async (status) => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
         /\/messages$/.test(url) && init?.method === "POST"
-          ? Promise.resolve(json({ ok: false, error: "Not found" }, 404))
+          ? Promise.resolve(json({ ok: false, error: "refused" }, status))
           : fakeServer(url, init)
       )
     );
     await store.askAssistant("make a board called Site Work");
     await settle();
     const [planned] = read().exchanges;
+    await Promise.all([store.confirmPlan(planned.id, planned.plan!), store.confirmPlan(planned.id, planned.plan!)]);
+    expect(runPlan).toHaveBeenCalledTimes(1);
+    expect(calls.some((c) => c.url.endsWith("/confirm"))).toBe(false);
+    expect(read().exchanges[0]).toMatchObject({ plan: undefined, result: { ok: true }, unsaved: true });
+  });
+
+  it("does not run a plan when the workspace was switched in another tab", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        /\/messages$/.test(url) && init?.method === "POST"
+          ? Promise.resolve(json({ ok: false, error: "workspace_mismatch" }, 409))
+          : fakeServer(url, init)
+      )
+    );
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    expect(planned.unsaved).toBe("workspace");
     await store.confirmPlan(planned.id, planned.plan!);
     expect(runPlan).not.toHaveBeenCalled();
-    expect(read().exchanges[0]).toMatchObject({ plan: undefined, result: { ok: false, message: expect.stringMatching(/deleted/) } });
+    expect(read().exchanges[0].result?.message).toMatch(/switched in another tab/);
+  });
+
+  it("lets a plan refused for its workspace be confirmed again once reopened", async () => {
+    claimReply = { status: 409, body: { ok: false, error: "workspace_mismatch" } };
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(read().exchanges[0].result?.message).toMatch(/different workspace/);
+
+    // Back in the right workspace, the same plan reopened from History.
+    claimReply = { status: 200, body: { ok: true } };
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings a cancelled plan back when the cancel did not reach the server", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        url.endsWith("/cancel") ? Promise.reject(new Error("offline")) : fakeServer(url, init)
+      )
+    );
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    await store.cancelPlan(read().exchanges[0].id);
+    expect(read().exchanges[0]).toMatchObject({ plan: PLAN, result: undefined, notice: expect.stringMatching(/wasn't cancelled/) });
+  });
+
+  it("keeps the open chat on screen when deleting it fails", async () => {
+    await store.askAssistant("hi");
+    await settle();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        init?.method === "DELETE" ? Promise.resolve(json({ ok: false }, 500)) : fakeServer(url, init)
+      )
+    );
+    await store.deleteChat("chat-1");
+    expect(read()).toMatchObject({ chatId: "chat-1", problem: expect.stringMatching(/Couldn't delete/) });
+    expect(read().exchanges).toHaveLength(1);
+  });
+
+  it("keeps one chat when another is clicked in History while the first is still being created", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/assistant/conversations" && init?.method === "POST") await gate;
+        return fakeServer(url, init);
+      })
+    );
+    const first = store.askAssistant("hi");
+    const opening = store.openChat("old");
+    const second = store.askAssistant("hello");
+    release();
+    await Promise.all([first, opening, second]);
+    await settle();
+    expect(calls.filter((c) => c.url === "/api/assistant/conversations" && c.method === "POST")).toHaveLength(1);
+    expect(read().chatId).toBe("chat-1");
+  });
+
+  it("shows a long chat's newest page first, then adds the earlier ones behind it", async () => {
+    const message = (n: number) => ({
+      id: `m${n}`,
+      role: n % 2 ? "assistant" : "user",
+      body: n % 2 ? `answer ${n}` : `question ${n}`,
+      payload: n % 2 ? {} : null,
+      status: "final",
+      clientExchangeId: `e${Math.floor(n / 2)}`,
+    });
+    const all = Array.from({ length: 70 }, (_, n) => message(n));
+    let seenFirstPage: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/assistant/conversations/long/messages")) {
+          const before = new URL(url, "http://x").searchParams.get("before");
+          // By the time an earlier page is asked for, the newest is on screen.
+          if (before) seenFirstPage = read().exchanges.map((e) => e.question);
+          const end = before ? all.findIndex((m) => m.id === before) : all.length;
+          return json({ messages: all.slice(Math.max(0, end - 50), end) });
+        }
+        return fakeServer(url, init);
+      })
+    );
+    expect(await store.openChat("long")).toBe(true);
+    expect(seenFirstPage).toHaveLength(25);
+    expect(seenFirstPage[0]).toBe("question 68");
+    expect(read().exchanges).toHaveLength(35);
+    expect(read().exchanges.at(-1)?.question).toBe("question 0");
+  });
+
+  it("keeps a result it could not record, and sends it when the next page loads", async () => {
+    vi.useFakeTimers();
+    try {
+      const stored = new Map<string, string>();
+      vi.stubGlobal("localStorage", {
+        getItem: (k: string) => stored.get(k) ?? null,
+        setItem: (k: string, v: string) => void stored.set(k, v),
+        removeItem: (k: string) => void stored.delete(k),
+      });
+      (fakeWindow as unknown as { localStorage: unknown }).localStorage = globalThis.localStorage;
+      let recordable = false;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url: string, init?: RequestInit) =>
+          url.endsWith("/confirm") && init?.body && !recordable ? Promise.reject(new Error("offline")) : fakeServer(url, init)
+        )
+      );
+      await store.askAssistant("make a board called Site Work");
+      await vi.runAllTimersAsync();
+      const [planned] = read().exchanges;
+      const confirming = store.confirmPlan(planned.id, planned.plan!);
+      await vi.runAllTimersAsync();
+      await confirming;
+      expect(stored.get("taskpilot:assistant-unrecorded")).toContain(planned.messageId!);
+
+      recordable = true;
+      await store.flushUnrecordedResults();
+      expect(stored.has("taskpilot:assistant-unrecorded")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows a plan still running when the chat was read, and reads it again on reopening", async () => {

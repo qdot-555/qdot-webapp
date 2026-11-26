@@ -11,6 +11,7 @@ import { Suspense } from "react";
 import WorkspaceSwitcher from "@/components/workspace/WorkspaceSwitcher";
 import { resolveBackFallback } from "@/lib/back-navigation";
 import { cn } from "@/lib/utils";
+import { askAnywhereEnabled } from "@/lib/help/ask-enabled";
 
 const FloatingChatHost = dynamic(
   () => import("@/components/chat/FloatingChatHost"),
@@ -99,7 +100,7 @@ export default function DashboardHeader({
         </div>
       </header>
       <FloatingChatHost mode="staff" userId={userId} />
-      <AskAnywhere userId={userId} userName={userName} />
+      {askAnywhereEnabled() && <AskAnywhere userId={userId} userName={userName} />}
     </>
   );
 }

@@ -6,7 +6,7 @@ import { apiClient } from "@/lib/api-client";
 import { API } from "@/lib/api-paths";
 import { API_ERRORS } from "@/lib/constants";
 import { customerKeys } from "@/lib/hooks/useCustomers";
-import { WORKSPACE_SWITCHED_EVENT } from "@/lib/workspace-events";
+import { announceWorkspaceSwitch } from "@/lib/workspace-events";
 
 // ============================================================================
 // Types
@@ -139,7 +139,7 @@ export function useSwitchWorkspace() {
       // than invalidate, so screens show loading instead of the old org's data.
       queryClient.resetQueries({ queryKey: BILLING_QUERY_ROOT });
       // Stores outside react-query (the catalogue) reload on this.
-      window.dispatchEvent(new Event(WORKSPACE_SWITCHED_EVENT));
+      announceWorkspaceSwitch();
       toast.success("Workspace switched");
     },
     onError: (error: Error) => {

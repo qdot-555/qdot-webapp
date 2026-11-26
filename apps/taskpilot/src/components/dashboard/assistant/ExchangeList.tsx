@@ -129,7 +129,9 @@ export function ExchangeList({
                 <p className="text-xs text-muted-foreground">
                   {exchange.unsaved === "full"
                     ? "Not saved: History is full. Delete a few old chats there to save new ones."
-                    : "Not saved to History."}
+                    : exchange.unsaved === "workspace"
+                      ? "Not saved: the workspace was switched in another tab. Reload to continue there."
+                      : "Not saved to History."}
                 </p>
               )}
             </div>

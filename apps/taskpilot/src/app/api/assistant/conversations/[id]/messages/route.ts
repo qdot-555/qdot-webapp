@@ -87,6 +87,15 @@ export async function POST(req: NextRequest, context: Ctx) {
   if (!owned) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
+  // A chat belongs to the workspace it was started in. A tab that missed a
+  // switch made in another tab would otherwise save answers and plans worked
+  // out in the new workspace into the old one's chat.
+  if (owned.workspaceId !== user.activeWorkspace?.id) {
+    return NextResponse.json(
+      { ok: false, error: "workspace_mismatch", message: "The workspace was switched in another tab." },
+      { status: 409 }
+    );
+  }
 
   let body: unknown;
   try {

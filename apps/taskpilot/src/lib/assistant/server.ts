@@ -59,31 +59,15 @@ function mapMessage(row: typeof assistantMessages.$inferSelect): AssistantMessag
 }
 
 /**
- * A user's chats, most recently used first, a page at a time. `workspaceId`
- * keeps the list to one workspace, since a chat's plans can only be confirmed
- * in the workspace it was started in; `before` is the last chat of the page
- * already shown.
+ * A user's chats in one workspace, most recently used first — since a chat's
+ * plans can only be confirmed in the workspace it was started in. The limit is
+ * as many as a workspace may keep, so this is all of them.
  */
-export async function listConversations(
-  userId: string,
-  opts?: { workspaceId?: string; before?: string }
-): Promise<AssistantConversationRow[]> {
-  const conditions = [eq(assistantConversations.userId, userId)];
-  if (opts?.workspaceId) conditions.push(eq(assistantConversations.workspaceId, opts.workspaceId));
-  if (opts?.before) {
-    // Compared inside the database: a JavaScript Date keeps milliseconds and
-    // the column keeps microseconds, so a round trip would misplace the anchor.
-    // A cursor for a chat since deleted is ignored, and the first page read
-    // again (the caller drops what it already has), rather than matching nothing.
-    conditions.push(
-      sql`(not exists (select 1 from assistant_conversations c where c.id = ${opts.before} and c.user_id = ${userId})
-        or (${assistantConversations.updatedAt}, ${assistantConversations.id}) < (select c.updated_at, c.id from assistant_conversations c where c.id = ${opts.before} and c.user_id = ${userId}))`
-    );
-  }
+export async function listConversations(userId: string, workspaceId: string): Promise<AssistantConversationRow[]> {
   const rows = await db
     .select()
     .from(assistantConversations)
-    .where(and(...conditions))
+    .where(and(eq(assistantConversations.userId, userId), eq(assistantConversations.workspaceId, workspaceId)))
     .orderBy(desc(assistantConversations.updatedAt), desc(assistantConversations.id))
     .limit(MAX_CONVERSATIONS_LIST);
   return rows;
@@ -156,6 +140,10 @@ export async function deleteConversation(
   return deleted.length > 0;
 }
 
+/** What a claimed plan whose result never arrived says, since it may have run. */
+export const UNKNOWN_OUTCOME =
+  "This may or may not have been done — the result never came back. Check before asking again.";
+
 export async function listMessages(
   conversationId: string,
   opts?: { before?: string; limit?: number }
@@ -201,9 +189,12 @@ export async function listMessages(
           status: "failed",
           payload: {
             ...(typeof row.payload === "object" && row.payload ? row.payload : {}),
+            // A claim with no result recorded may have run and lost only its
+            // report (a closed tab, a dropped connection), so it is not called
+            // a failure: asking again could make a second invoice or invite.
             result: {
               ok: false,
-              message: "This action timed out. Ask again if you still want it done.",
+              message: UNKNOWN_OUTCOME,
             },
             plan: undefined,
           },
@@ -390,10 +381,18 @@ export async function claimPendingPlan(
     ) {
       return { ok: false, reason: "not_pending", message: mapMessage(row) };
     }
-    // Reclaim orphan
+    // Reclaim orphan — said as unknown, not failed, for the reason above.
     await db
       .update(assistantMessages)
-      .set({ status: "failed", updatedAt: new Date() })
+      .set({
+        status: "failed",
+        payload: {
+          ...(typeof row.payload === "object" && row.payload ? row.payload : {}),
+          plan: undefined,
+          result: { ok: false, message: UNKNOWN_OUTCOME },
+        },
+        updatedAt: new Date(),
+      })
       .where(eq(assistantMessages.id, messageId));
     return { ok: false, reason: "not_pending" };
   }

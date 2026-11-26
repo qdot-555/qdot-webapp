@@ -16,8 +16,8 @@ vi.mock("@/lib/help/chat-api", () => ({
   loadChat: async () => null,
   removeChat: async () => true,
   claimPlan: async () => ({ ok: false, status: 0 }),
-  completePlan: async () => undefined,
-  cancelSavedPlan: async () => undefined,
+  completePlan: async () => 200,
+  cancelSavedPlan: async () => 200,
 }));
 import { HELP_TOPICS } from "@/lib/help/registry";
 import type { HelpTopic } from "@/lib/help/types";

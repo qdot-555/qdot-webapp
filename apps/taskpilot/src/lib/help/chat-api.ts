@@ -8,7 +8,6 @@
 
 import {
   HISTORY_FULL,
-  MAX_CONVERSATIONS_LIST,
   MAX_MESSAGES_PAGE,
   type AssistantPayload,
 } from "@/lib/assistant/payload";
@@ -81,27 +80,16 @@ export async function saveExchange(
 const MAX_PAGES = 20;
 
 /**
- * The person's chats in this workspace, most recently used first. Every page
- * is read, so History can show, search and delete all of them, not only the
- * newest page. Null when they could not be read.
+ * The person's chats in this workspace, most recently used first. One request
+ * holds all of them — the server lists as many as a workspace may keep — so
+ * History can show, search and delete every one. Null when they could not be
+ * read.
  */
 export async function listChats(): Promise<SavedChat[] | null> {
-  let all: SavedChat[] = [];
-  let before: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const response = await call(before ? `${BASE}?before=${encodeURIComponent(before)}` : BASE);
-    if (!response?.ok) return page === 0 ? null : all;
-    const chats = (await body<{ conversations?: SavedChat[] }>(response))?.conversations ?? [];
-    const seen = new Set(all.map((chat) => chat.id));
-    const fresh = chats.filter((chat) => !seen.has(chat.id)).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
-    all = [...all, ...fresh];
-    // A page with nothing new is the end — or a re-read after the cursor's
-    // chat was deleted, which would only repeat itself.
-    if (chats.length < MAX_CONVERSATIONS_LIST || fresh.length === 0) break;
-    // From the oldest chat read so far, which still exists if the last did not.
-    before = all[all.length - 1].id;
-  }
-  return all;
+  const response = await call(BASE);
+  if (!response?.ok) return null;
+  const chats = (await body<{ conversations?: SavedChat[] }>(response))?.conversations ?? [];
+  return chats.map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
 }
 
 /**
@@ -109,15 +97,20 @@ export async function listChats(): Promise<SavedChat[] | null> {
  * sends the newest page first, so earlier pages are fetched until the start —
  * a long chat reopened, or shared, is the whole chat.
  */
-export async function loadChat(chatId: string): Promise<SavedMessage[] | "gone" | null> {
+export async function loadChat(
+  chatId: string,
+  /** Called with the newest page as soon as it arrives, before the rest are read. */
+  onNewest?: (messages: SavedMessage[]) => void
+): Promise<SavedMessage[] | "gone" | null> {
   let all: SavedMessage[] = [];
   let before: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const query = before ? `?before=${encodeURIComponent(before)}` : "";
     const response = await call(`${BASE}/${chatId}/messages${query}`);
-    if (response?.status === 404) return "gone";
+    if (response?.status === 404) return page === 0 ? "gone" : all;
     if (!response?.ok) return page === 0 ? null : all;
     const messages = (await body<{ messages?: SavedMessage[] }>(response))?.messages ?? [];
+    if (page === 0) onNewest?.(messages);
     const seen = new Set(all.map((message) => message.id));
     const fresh = messages.filter((message) => !seen.has(message.id));
     all = [...fresh, ...all];
@@ -157,9 +150,10 @@ export async function completePlan(
   chatId: string,
   messageId: string,
   result: { ok: boolean; message: string; href?: string; linkLabel?: string }
-): Promise<boolean> {
+): Promise<number> {
   const response = await call(`${BASE}/${chatId}/messages/${messageId}/confirm`, post({ result }));
-  return !!response?.ok;
+  // The status, or 0 when the server was not reached.
+  return response?.status ?? 0;
 }
 
 /** Records a cancel. The HTTP status, or 0 when the server was not reached. */

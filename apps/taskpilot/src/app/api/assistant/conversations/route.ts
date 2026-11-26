@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserContext } from "@/lib/auth";
-import { isUuid } from "@/lib/files/http";
 import { HISTORY_FULL } from "@/lib/assistant/payload";
 import {
   rateLimit,
@@ -16,11 +15,11 @@ import {
 const CREATE_RATE: RateLimitOptions = { limit: 20, windowMs: 60_000 };
 
 /**
- * GET /api/assistant/conversations — the current user's threads in the active
- * workspace, a page at a time (`?before=<id of the last one shown>`).
+ * GET /api/assistant/conversations — all of the current user's threads in the
+ * active workspace (as many as one may keep, so one response holds them).
  * POST /api/assistant/conversations — create a new empty thread.
  */
-export async function GET(req: NextRequest) {
+export async function GET() {
   const ctx = await getUserContext();
   if (!ctx) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
@@ -30,11 +29,7 @@ export async function GET(req: NextRequest) {
   // active there is no History to show — not every workspace's mixed together.
   if (!ctx.activeWorkspace) return NextResponse.json({ ok: true, conversations: [] });
 
-  const cursor = req.nextUrl.searchParams.get("before");
-  const conversations = await listConversations(ctx.id, {
-    workspaceId: ctx.activeWorkspace.id,
-    before: isUuid(cursor) ? cursor : undefined,
-  });
+  const conversations = await listConversations(ctx.id, ctx.activeWorkspace.id);
   return NextResponse.json({
     ok: true,
     conversations: conversations.map((c) => ({

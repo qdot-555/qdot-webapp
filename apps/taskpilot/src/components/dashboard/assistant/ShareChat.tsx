@@ -28,15 +28,12 @@ import {
   type ShareTargets,
 } from "@/lib/help/share-chat";
 import { cn } from "@/lib/utils";
+// The circles Messages draws, so a teammate looks the same in both.
+import { initials } from "@/components/chat/chat-ui";
 
 const canNativeShare = () => typeof navigator !== "undefined" && typeof navigator.share === "function";
 const noSubscribe = () => () => {};
 
-/** "Ravi Traders" → "RT", for a teammate's circle. */
-function initials(label: string): string {
-  const words = label.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
-  return ((words[0]?.[0] ?? "?") + (words[1]?.[0] ?? "")).toUpperCase();
-}
 
 /** One app to share to: a coloured circle with its name under it. */
 function Tile({
@@ -290,7 +287,7 @@ export function ShareChat({ me, onDone, className }: { me?: string; onDone: () =
                             group ? "bg-violet-500/15 text-violet-600 dark:text-violet-300" : "bg-primary/10 text-primary"
                           )}
                         >
-                          {group ? <Users className="h-4 w-4" /> : initials(target.label)}
+                          {group ? <Users className="h-4 w-4" /> : initials(target.label.replace(/@.*/, ""))}
                         </span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium">{target.label}</span>
