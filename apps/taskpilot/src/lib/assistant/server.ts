@@ -73,8 +73,11 @@ export async function listConversations(
   if (opts?.before) {
     // Compared inside the database: a JavaScript Date keeps milliseconds and
     // the column keeps microseconds, so a round trip would misplace the anchor.
+    // A cursor for a chat since deleted is ignored, and the first page read
+    // again (the caller drops what it already has), rather than matching nothing.
     conditions.push(
-      sql`(${assistantConversations.updatedAt}, ${assistantConversations.id}) < (select c.updated_at, c.id from assistant_conversations c where c.id = ${opts.before} and c.user_id = ${userId})`
+      sql`(not exists (select 1 from assistant_conversations c where c.id = ${opts.before} and c.user_id = ${userId})
+        or (${assistantConversations.updatedAt}, ${assistantConversations.id}) < (select c.updated_at, c.id from assistant_conversations c where c.id = ${opts.before} and c.user_id = ${userId}))`
     );
   }
   const rows = await db
@@ -166,8 +169,11 @@ export async function listMessages(
     // "older" alone drops whichever of the pair a page ended before. Compared
     // inside the database, because a JavaScript Date drops the column's
     // microseconds and would misplace the anchor.
+    // A cursor that is not a message of this chat is ignored, and the newest
+    // page read, rather than matching nothing.
     conditions.push(
-      sql`(${assistantMessages.createdAt}, ${assistantMessages.id}) < (select m.created_at, m.id from assistant_messages m where m.id = ${opts.before} and m.conversation_id = ${conversationId})`
+      sql`(not exists (select 1 from assistant_messages m where m.id = ${opts.before} and m.conversation_id = ${conversationId})
+        or (${assistantMessages.createdAt}, ${assistantMessages.id}) < (select m.created_at, m.id from assistant_messages m where m.id = ${opts.before} and m.conversation_id = ${conversationId}))`
     );
   }
 

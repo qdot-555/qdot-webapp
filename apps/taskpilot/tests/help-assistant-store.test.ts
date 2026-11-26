@@ -364,18 +364,33 @@ describe("the shared ask conversation", () => {
   it("does not put one workspace's History into another's", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
+    let lists = 1; // the first listing below is not held back
+    const chat = (id: string) => ({ id, title: id, updatedAt: "2026-11-20T10:00:00Z" });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
-        if (url.startsWith("/api/assistant/conversations") && (init?.method ?? "GET") === "GET") await gate;
+        if (url === "/api/assistant/conversations" && (init?.method ?? "GET") === "GET") {
+          lists += 1;
+          // The old workspace's list is slow and arrives last.
+          if (lists === 1) {
+            await gate;
+            return json({ conversations: [chat("from-a")] });
+          }
+          return json({ conversations: [chat("from-b")] });
+        }
         return fakeServer(url, init);
       })
     );
+    await store.loadChats(); // History on screen, so a switch reads it again
+    lists = 0;
     const listing = store.loadChats();
     fakeWindow.dispatchEvent(new Event("taskpilot:workspace-switched"));
+    await settle();
     release();
     await listing;
-    expect(read()).toMatchObject({ chats: null, loading: false });
+    await settle();
+    expect(read().chats?.map((c) => c.id)).toEqual(["from-b"]);
+    expect(read().loading).toBe(false);
   });
 
   it("records a cancel on the server even when the save's reply was lost", async () => {
@@ -397,6 +412,83 @@ describe("the shared ask conversation", () => {
     await store.cancelPlan(read().exchanges[0].id);
     expect(calls.filter((c) => /\/messages$/.test(c.url) && c.method === "POST")).toHaveLength(2);
     expect(calls.some((c) => c.url.endsWith("/cancel"))).toBe(true);
+  });
+
+  it("does not say a plan was done or not done when an earlier Confirm's answer was lost", async () => {
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    claimReply = { status: 0, body: null };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        url.endsWith("/confirm") && claimReply.status === 0 ? Promise.reject(new Error("offline")) : fakeServer(url, init)
+      )
+    );
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(read().exchanges[0].notice).toMatch(/try again/);
+
+    // It had landed: the server now says the plan is no longer waiting.
+    claimReply = { status: 409, body: { ok: false, error: "not_pending" } };
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).not.toHaveBeenCalled();
+    expect(read().exchanges[0].result?.message).toMatch(/may not have been done/);
+  });
+
+  it("says so when a cancel comes after the plan was confirmed elsewhere", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        url.endsWith("/cancel") ? Promise.resolve(json({ ok: false, error: "not_pending" }, 409)) : fakeServer(url, init)
+      )
+    );
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    await store.cancelPlan(read().exchanges[0].id);
+    expect(read().exchanges[0].result).toMatchObject({ ok: false, message: expect.stringMatching(/already confirmed/) });
+  });
+
+  it("asks for a chat only once while History is full", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === "/api/assistant/conversations" && init?.method === "POST") {
+          calls.push({ method: "POST", url });
+          return Promise.resolve(json({ ok: false, error: "Conversation limit of 200 reached" }, 400));
+        }
+        return fakeServer(url, init);
+      })
+    );
+    await store.askAssistant("hi");
+    await settle();
+    await store.askAssistant("hello");
+    await store.askAssistant("hey");
+    await settle();
+    expect(calls.filter((c) => c.url === "/api/assistant/conversations" && c.method === "POST")).toHaveLength(1);
+    expect(read().exchanges.every((e) => e.unsaved === "full")).toBe(true);
+  });
+
+  it("shows a plan still running when the chat was read, and reads it again on reopening", async () => {
+    savedMessages = [
+      { id: "u1", role: "user", body: "make a board called Site Work", payload: null, status: "final", clientExchangeId: "e1" },
+      { id: "a1", role: "assistant", body: "Make a board", payload: { plan: PLAN }, status: "running", clientExchangeId: "e1" },
+    ];
+    await store.openChat("old");
+    expect(read().exchanges[0]).toMatchObject({ running: true, notice: expect.stringMatching(/couple of minutes/) });
+
+    savedMessages = [
+      savedMessages[0],
+      { id: "a1", role: "assistant", body: "", payload: {}, status: "failed", clientExchangeId: "e1" },
+    ];
+    expect(await store.openChat("old")).toBe(true);
+    expect(read().exchanges[0]).toMatchObject({ running: undefined, result: { ok: false } });
+  });
+
+  it("reads History again after a workspace switch if it was showing", async () => {
+    await store.loadChats();
+    fakeWindow.dispatchEvent(new Event("taskpilot:workspace-switched"));
+    await settle();
+    expect(read().chats).toEqual([{ id: "old", title: "Who owes me", updatedAt: "2026-11-20T10:00:00Z" }]);
   });
 
   it("starts a new chat when the open one is deleted", async () => {

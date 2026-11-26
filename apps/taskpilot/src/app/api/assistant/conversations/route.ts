@@ -39,7 +39,6 @@ export async function GET(req: NextRequest) {
       createdAt: c.createdAt.toISOString(),
       updatedAt: c.updatedAt.toISOString(),
     })),
-    latestId: conversations[0]?.id ?? null,
   });
 }
 

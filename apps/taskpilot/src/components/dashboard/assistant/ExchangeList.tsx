@@ -61,7 +61,7 @@ function Answer({ exchange }: { exchange: Exchange }) {
           onConfirm={() => confirmPlan(exchange.id, exchange.plan!)}
           onCancel={() => cancelPlan(exchange.id)}
         />
-        {exchange.notice && !exchange.running && (
+        {exchange.notice && (
           <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-400">
             {exchange.notice}
           </p>

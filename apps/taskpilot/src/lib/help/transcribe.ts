@@ -79,8 +79,10 @@ export async function transcribeSpeech(audio: { mimeType: string; data: string }
     generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
   });
 
-  const reply = await callGemini(body, { timeoutMs: TIMEOUT_MS, label: "speech" });
-  if (reply.ok) return { ok: true, text: readTranscript(reply.json) };
+  const reply = await callGemini(body, { timeoutMs: TIMEOUT_MS, label: "speech", retryUnreadable: false });
+  // A reply that could not be read is the line's fault, not the speaker's: it
+  // is reported as a failure, not as "nothing was heard".
+  if (reply.ok) return reply.json === null ? { ok: false, status: 502 } : { ok: true, text: readTranscript(reply.json) };
   // Out of quota, and no answer in time, are said as they are; anything else
   // is the model's trouble rather than the request's.
   return { ok: false, status: reply.status === 429 || reply.status === 504 ? reply.status : 502 };

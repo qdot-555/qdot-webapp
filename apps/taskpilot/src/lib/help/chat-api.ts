@@ -86,9 +86,13 @@ export async function listChats(): Promise<SavedChat[] | null> {
     if (!response?.ok) return page === 0 ? null : all;
     const chats = (await body<{ conversations?: SavedChat[] }>(response))?.conversations ?? [];
     const seen = new Set(all.map((chat) => chat.id));
-    all = [...all, ...chats.filter((chat) => !seen.has(chat.id)).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }))];
-    if (chats.length < MAX_CONVERSATIONS_LIST) break;
-    before = chats[chats.length - 1].id;
+    const fresh = chats.filter((chat) => !seen.has(chat.id)).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
+    all = [...all, ...fresh];
+    // A page with nothing new is the end — or a re-read after the cursor's
+    // chat was deleted, which would only repeat itself.
+    if (chats.length < MAX_CONVERSATIONS_LIST || fresh.length === 0) break;
+    // From the oldest chat read so far, which still exists if the last did not.
+    before = all[all.length - 1].id;
   }
   return all;
 }
@@ -108,9 +112,10 @@ export async function loadChat(chatId: string): Promise<SavedMessage[] | "gone" 
     if (!response?.ok) return page === 0 ? null : all;
     const messages = (await body<{ messages?: SavedMessage[] }>(response))?.messages ?? [];
     const seen = new Set(all.map((message) => message.id));
-    all = [...messages.filter((message) => !seen.has(message.id)), ...all];
-    if (messages.length < MAX_MESSAGES_PAGE) break;
-    before = messages[0].id;
+    const fresh = messages.filter((message) => !seen.has(message.id));
+    all = [...fresh, ...all];
+    if (messages.length < MAX_MESSAGES_PAGE || fresh.length === 0) break;
+    before = all[0].id;
   }
   return all;
 }
@@ -150,6 +155,8 @@ export async function completePlan(
   return !!response?.ok;
 }
 
-export async function cancelSavedPlan(chatId: string, messageId: string): Promise<void> {
-  await call(`${BASE}/${chatId}/messages/${messageId}/cancel`, post());
+/** Records a cancel. The HTTP status, or 0 when the server was not reached. */
+export async function cancelSavedPlan(chatId: string, messageId: string): Promise<number> {
+  const response = await call(`${BASE}/${chatId}/messages/${messageId}/cancel`, post());
+  return response?.status ?? 0;
 }

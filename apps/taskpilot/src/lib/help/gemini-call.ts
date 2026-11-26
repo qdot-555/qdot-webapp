@@ -47,7 +47,23 @@ export type GeminiReply = { ok: true; json: unknown } | { ok: false; status: num
  * or a dropped connection. `label` names the feature in the server log; only the
  * status is logged, because the body can echo the request.
  */
-export async function callGemini(body: string, { timeoutMs, label }: { timeoutMs: number; label: string }): Promise<GeminiReply> {
+export async function callGemini(
+  body: string,
+  {
+    timeoutMs,
+    label,
+    retryUnreadable = true,
+  }: {
+    timeoutMs: number;
+    label: string;
+    /**
+     * Whether a 200 whose body cannot be read is sent again. Worth it for a
+     * short text question; not for a clip of audio, where a second paid upload
+     * costs more than asking the person to say it again.
+     */
+    retryUnreadable?: boolean;
+  }
+): Promise<GeminiReply> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return { ok: false, status: 503 };
 
@@ -63,8 +79,12 @@ export async function callGemini(body: string, { timeoutMs, label }: { timeoutMs
         cache: "no-store",
       });
       // A reply cut off on its way (a proxy dropping the connection) does not
-      // parse; it is treated like a dropped connection and tried again.
-      if (response.ok) return { ok: true, json: await response.json() };
+      // parse; it is treated like a dropped connection and, if allowed, tried
+      // again.
+      if (response.ok) {
+        if (!retryUnreadable) return { ok: true, json: await response.json().catch(() => null) };
+        return { ok: true, json: await response.json() };
+      }
       console.error(`Gemini ${label} request failed: ${response.status}`);
       failed = { ok: false, status: response.status };
       if (!RETRY_ON.has(response.status)) return failed;

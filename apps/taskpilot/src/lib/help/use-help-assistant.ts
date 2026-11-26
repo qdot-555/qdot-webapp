@@ -32,7 +32,7 @@
  * is described on `HomeAssistant`.
  */
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { searchHelp } from "@/lib/help/search";
 import { greetingReply, isGreeting } from "@/lib/help/greeting";
 import { capabilities, isCapabilityQuestion, type Capabilities } from "@/lib/help/capabilities";
@@ -156,6 +156,8 @@ let openCalls = 0;
  * puts real mail in somebody's inbox, so twice is not a cosmetic problem.
  */
 const confirmed = new Set<string>();
+/** Plans whose last claim may have landed although its answer never came back. */
+const unsure = new Set<string>();
 
 function set(changes: Partial<AssistantState>) {
   state = { ...state, ...changes };
@@ -168,8 +170,11 @@ if (typeof window !== "undefined") {
   // History is read again, since it lists one workspace's chats.
   window.addEventListener(WORKSPACE_SWITCHED_EVENT, () => {
     scope += 1;
+    const shown = state.chats !== null;
     newChat();
     set({ chats: null });
+    // History may be open on screen; it is read again rather than left blank.
+    if (shown) void loadChats();
   });
 }
 
@@ -214,9 +219,20 @@ export function useHelpAssistant(): AssistantState {
   return useSyncExternalStore(subscribe, () => state, () => EMPTY);
 }
 
-/** The open chat's exchanges, newest first. */
-export function useHelpExchanges(): Exchange[] {
-  return useHelpAssistant().exchanges;
+/**
+ * The assistant as `userId` may see it, for a place that hosts the chat (the
+ * dashboard box, the Ask panel). It ties the store to that person, and until
+ * it has — the moment after another account signs in on the same tab — `mine`
+ * is false and nothing of the last person's chat or History is handed out. A
+ * host draws its New chat, History and Share only when `mine`.
+ */
+export function useOwnHelpAssistant(userId: string | undefined): AssistantState & { mine: boolean } {
+  const assistant = useHelpAssistant();
+  useEffect(() => {
+    if (userId) bindAssistantUser(userId);
+  }, [userId]);
+  const mine = isMine(assistant, userId);
+  return mine ? { ...assistant, mine } : { ...EMPTY, owner: assistant.owner, mine };
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +279,9 @@ let historyFull = false;
 function currentChat(): Promise<string | null> {
   if (state.chatId) return Promise.resolve(state.chatId);
   if (creating) return creating;
+  // Already refused for being full: asking again would only be refused again,
+  // and spend the rate limit that keeps the "full" reason readable.
+  if (historyFull) return Promise.resolve(null);
   const mine = session;
   creating = (async () => {
     const created = await createChat();
@@ -458,8 +477,21 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
   if (exchange) {
     const claim = await claimPlan(exchange.chatId, exchange.messageId);
     if (!claim.ok) {
-      const result = refused(claim.status, claim.error, claim.message);
+      // After a Confirm whose answer was lost, "not pending" may be that very
+      // Confirm, which landed on the server — yet nothing ran here, because the
+      // plan only runs once this tab holds the claim. Neither "done" nor
+      // "nothing was done" is known, so neither is said.
+      const result =
+        claim.status === 409 && !claim.error?.includes("workspace") && unsure.has(id)
+          ? {
+              ok: false,
+              message:
+                "The earlier Confirm reached the server but its answer was lost, so this may not have been done. Check, and ask again if it's missing.",
+            }
+          : refused(claim.status, claim.error, claim.message);
+      if (claim.status === 0 || claim.status >= 500) unsure.add(id);
       if (result) {
+        unsure.delete(id);
         update(id, { running: false, plan: undefined, result });
       } else {
         // Not reached, or the server had a problem: pressing again is safe,
@@ -470,11 +502,12 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
           notice:
             claim.status === 404
               ? "This chat was deleted, so this can't be confirmed from it. Ask again in a new chat."
-              : "Couldn't reach the server, so nothing was done. Press Confirm to try again.",
+              : "Couldn't get an answer from the server. Press Confirm to try again.",
         });
       }
       return;
     }
+    unsure.delete(id);
     const result = await runPlan(plan);
     // Done either way, so the result is shown even if recording it fails.
     update(id, { running: false, plan: undefined, result });
@@ -504,7 +537,17 @@ export async function cancelPlan(id: string): Promise<void> {
   // Saved, but the reply with its id was lost: written again to get it, as
   // Confirm does, so the plan is not left waiting in History to be confirmed.
   if (chatId && !messageId && shown?.plan) messageId = await writeExchange(chatId, shown);
-  if (chatId && messageId) await cancelSavedPlan(chatId, messageId);
+  if (!chatId || !messageId) return;
+  // Confirmed from another tab or window first: it was not left alone, and
+  // the screen must not say it was.
+  if ((await cancelSavedPlan(chatId, messageId)) === 409) {
+    update(id, {
+      result: {
+        ok: false,
+        message: "This was already confirmed somewhere else, so it couldn't be cancelled. Open the chat again to see how it went.",
+      },
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -543,6 +586,12 @@ export function exchangesFromSaved(messages: SavedMessage[], chatId: string): Ex
       data: payload.data,
       plan: result ? undefined : plan,
       running: status === "running" ? true : undefined,
+      // Being carried out elsewhere, or cut off when a tab closed: either way
+      // it settles within minutes, and opening the chat again shows how.
+      notice:
+        status === "running" && !result
+          ? "This is being done, or was interrupted. Open the chat again in a couple of minutes to see how it went."
+          : undefined,
       result,
       can: payload.can,
       fileNames: payload.fileNames,
@@ -558,6 +607,8 @@ export function exchangesFromSaved(messages: SavedMessage[], chatId: string): Ex
 export function newChat() {
   session += 1;
   creating = null;
+  // A new chat is a fresh try at saving, in case History has room again.
+  historyFull = false;
   set({ exchanges: [], chatId: null, problem: null });
 }
 
@@ -576,7 +627,9 @@ export function bindAssistantUser(userId: string) {
   session += 1;
   scope += 1;
   creating = null;
+  historyFull = false;
   confirmed.clear();
+  unsure.clear();
   saving.clear();
   set({ ...EMPTY, owner: userId });
 }
@@ -612,7 +665,11 @@ export async function loadChats(): Promise<void> {
 
 /** Opens a saved chat in the box. */
 export async function openChat(id: string): Promise<boolean> {
-  if (id === state.chatId) return true;
+  // Already open, so nothing to fetch — unless a plan in it was still being
+  // carried out when it was read, when opening it again is how to see how it
+  // went. One being confirmed in this tab is left to finish here.
+  const waiting = state.exchanges.some((exchange) => exchange.running && !confirmed.has(exchange.id));
+  if (id === state.chatId && !waiting) return true;
   session += 1;
   creating = null;
   opening += 1;
@@ -646,4 +703,6 @@ export async function deleteChat(id: string): Promise<void> {
   set({ chats: before?.filter((chat) => chat.id !== id) ?? null, problem: null });
   if (state.chatId === id) newChat();
   if (!(await removeChat(id))) set({ chats: before, problem: "Couldn't delete that chat. Try again." });
+  // One fewer chat: the next question may be saved again.
+  else historyFull = false;
 }

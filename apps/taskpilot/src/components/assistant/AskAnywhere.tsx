@@ -45,7 +45,7 @@ import { ChatHistory } from "@/components/dashboard/assistant/ChatHistory";
 import { ChatActions, ICON_BUTTON, type ChatView } from "@/components/dashboard/assistant/ChatActions";
 import { ShareChat } from "@/components/dashboard/assistant/ShareChat";
 import { useAssistantChromeHidden, useMessagesHubOpen } from "@/lib/assistant/use-chrome-hidden";
-import { askAssistant, bindAssistantUser, isMine, useHelpAssistant } from "@/lib/help/use-help-assistant";
+import { askAssistant, useOwnHelpAssistant } from "@/lib/help/use-help-assistant";
 import { pageName, startersFor, type StarterIcon } from "@/lib/help/page-starters";
 import { cn } from "@/lib/utils";
 
@@ -70,14 +70,8 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
   const pathname = usePathname();
   const panelId = useId();
   const titleId = useId();
-  const assistant = useHelpAssistant();
-  // Someone else's conversation is still in memory until the effect below has
-  // run; nothing of it is drawn meanwhile.
-  const mine = isMine(assistant, userId);
-  const exchanges = mine ? assistant.exchanges : [];
-  useEffect(() => {
-    if (userId) bindAssistantUser(userId);
-  }, [userId]);
+  // Nothing of another account's chat, left in the tab by switching, is drawn.
+  const { mine, exchanges } = useOwnHelpAssistant(userId);
   // The header passes the email when there is no display name, and "Hey
   // shashi@…!" is not a greeting.
   const name = userName?.includes("@") ? undefined : userName;
@@ -206,16 +200,20 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
             </button>
           </header>
 
-          {view === "history" ? (
+          {view === "history" && (
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
               <ChatHistory onDone={() => setView("chat")} />
             </div>
-          ) : view === "share" ? (
+          )}
+          {view === "share" && (
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
               <ShareChat me={userId} onDone={() => setView("chat")} />
             </div>
-          ) : (
-            <>
+          )}
+          {/* Hidden rather than removed while History or Share is open, so what
+              was typed, attached or is being recorded is still there on the way
+              back — as on the dashboard, where the box never goes away. */}
+          <div className={view === "chat" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
               <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
                 {exchanges.length === 0 ? (
                   <div className="flex min-h-full flex-col justify-end">
@@ -275,8 +273,7 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
                   Enter to send · Shift+Enter for a new line · changes need your Confirm
                 </p>
               </footer>
-            </>
-          )}
+          </div>
         </section>
       )}
     </>
