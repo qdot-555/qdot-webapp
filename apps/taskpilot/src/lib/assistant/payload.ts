@@ -127,6 +127,8 @@ export const MAX_CONVERSATIONS_PER_USER = 200;
  * be found and deleted. A row is a title and two dates, so 200 is small.
  */
 export const MAX_CONVERSATIONS_LIST = MAX_CONVERSATIONS_PER_USER;
+/** The `code` the create route answers with when that limit is reached. */
+export const HISTORY_FULL = "history_full";
 export const PLAN_TTL_MS = 60 * 60 * 1000;
 export const RUNNING_RECLAIM_MS = 2 * 60 * 1000;
 

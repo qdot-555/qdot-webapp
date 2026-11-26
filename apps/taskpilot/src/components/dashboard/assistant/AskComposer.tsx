@@ -127,6 +127,9 @@ export function AskComposer({
           onKeyDown={(event) => {
             // Enter sends and Shift+Enter starts a line, the pair every other
             // message box uses — so a habit from elsewhere does the right thing.
+            // Not while a word is still being composed: on a Hindi, Kannada or
+            // Tamil keyboard, Enter there picks the word rather than sending.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
               send();

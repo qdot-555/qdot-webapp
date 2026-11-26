@@ -104,8 +104,13 @@ export interface AssistantState {
   chatId: string | null;
   /** Saved chats, newest first; null until History is first opened. */
   chats: ChatSummary[] | null;
-  /** True while History or a chat is loading. */
+  /** True while a chat picked from History is loading. */
   loading: boolean;
+  /**
+   * True while History's list is loading. Kept apart from `loading`, so the
+   * list arriving does not make its rows clickable while a chat still opens.
+   */
+  listing: boolean;
   /** What went wrong loading History or a chat, said in a line. */
   problem: string | null;
   /** Whose conversation this is; null until a page says who is signed in. */
@@ -119,7 +124,15 @@ interface AskResponse {
   readFiles?: boolean;
 }
 
-const EMPTY: AssistantState = { exchanges: [], chatId: null, chats: null, loading: false, problem: null, owner: null };
+const EMPTY: AssistantState = {
+  exchanges: [],
+  chatId: null,
+  chats: null,
+  loading: false,
+  listing: false,
+  problem: null,
+  owner: null,
+};
 
 let state: AssistantState = EMPTY;
 const listeners = new Set<() => void>();
@@ -137,7 +150,8 @@ let creating: Promise<string | null> | null = null;
  * exchange has left the screen (New chat, another chat opened) meanwhile.
  */
 const saving = new Map<string, Promise<SavedAt | null>>();
-type SavedAt = { chatId: string; messageId: string | null };
+/** `refused`: the status the save was turned away with, when it was. */
+type SavedAt = { chatId: string; messageId: string | null; refused?: number };
 /**
  * Bumped by each `openChat`, and by each question asked: a chat still loading
  * does not replace a question asked after it was clicked.
@@ -145,6 +159,8 @@ type SavedAt = { chatId: string; messageId: string | null };
 let opening = 0;
 /** `openChat` calls alone, so only the newest one stops the spinner. */
 let openCalls = 0;
+/** `loadChats` calls, so only the newest one stops History's spinner. */
+let listCalls = 0;
 
 /**
  * Plans already sent to be run, latched the moment Confirm is pressed.
@@ -316,11 +332,12 @@ function save(exchange: Exchange, chat: Promise<string | null>) {
       update(id, { unsaved: historyFull ? "full" : true });
       return null;
     }
-    const messageId = await writeExchange(chatId, exchange);
-    if (!messageId) {
+    const written = await writeExchange(chatId, exchange);
+    if (!("id" in written)) {
       update(id, { chatId, unsaved: true });
-      return { chatId, messageId: null };
+      return { chatId, messageId: null, refused: written.status };
     }
+    const messageId = written.id;
     update(id, { chatId, messageId, unsaved: false });
     if (state.chats && scope === askedIn) {
       // To the top of History, titled by its first question as the server does.
@@ -338,7 +355,7 @@ function save(exchange: Exchange, chat: Promise<string | null>) {
  * One exchange written to a chat. The server keys it by the exchange's id, so
  * writing it again returns the row already there rather than a second one.
  */
-function writeExchange(chatId: string, exchange: Exchange): Promise<string | null> {
+function writeExchange(chatId: string, exchange: Exchange): Promise<{ id: string } | { status: number }> {
   return saveExchange(chatId, {
     clientExchangeId: exchange.id,
     userBody: exchange.question,
@@ -466,10 +483,37 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
   let messageId = saved?.messageId ?? shown?.messageId ?? null;
   // Saved, but the reply with its id was lost: written again, which returns
   // the same row, so the plan is claimed rather than run unguarded.
-  if (chatId && !messageId && shown) messageId = await writeExchange(chatId, { ...shown, plan });
+  let refusedWith = saved?.refused;
+  if (chatId && !messageId && shown) {
+    const written = await writeExchange(chatId, { ...shown, plan });
+    if ("id" in written) messageId = written.id;
+    else refusedWith = written.status;
+  }
   if (chatId && !messageId) {
     confirmed.delete(id);
-    update(id, { running: false, notice: "Couldn't reach the server, so nothing was done. Press Confirm to try again." });
+    // Why it could not be saved decides what to say: pressing again only
+    // helps when the server was not reached, or was busy.
+    if (refusedWith === 404 || refusedWith === 400) {
+      update(id, {
+        running: false,
+        plan: undefined,
+        result: {
+          ok: false,
+          message:
+            refusedWith === 404
+              ? "This chat was deleted in another tab or window, so this can't be confirmed from it. Ask again in a new chat."
+              : "This plan couldn't be saved, so it can't be confirmed. Ask again.",
+        },
+      });
+    } else {
+      update(id, {
+        running: false,
+        notice:
+          refusedWith === 429
+            ? "Too many requests just now. Wait a minute, then press Confirm again."
+            : "Couldn't reach the server, so nothing was done. Press Confirm to try again.",
+      });
+    }
     return;
   }
   const exchange = chatId && messageId ? { chatId, messageId } : null;
@@ -536,7 +580,10 @@ export async function cancelPlan(id: string): Promise<void> {
   let messageId = saved?.messageId ?? shown?.messageId ?? null;
   // Saved, but the reply with its id was lost: written again to get it, as
   // Confirm does, so the plan is not left waiting in History to be confirmed.
-  if (chatId && !messageId && shown?.plan) messageId = await writeExchange(chatId, shown);
+  if (chatId && !messageId && shown?.plan) {
+    const written = await writeExchange(chatId, shown);
+    if ("id" in written) messageId = written.id;
+  }
   if (!chatId || !messageId) return;
   // Confirmed from another tab or window first: it was not left alone, and
   // the screen must not say it was.
@@ -649,17 +696,20 @@ export const clearExchanges = newChat;
 /** Loads History. */
 export async function loadChats(): Promise<void> {
   const listing = scope;
-  set({ loading: true, problem: null });
+  listCalls += 1;
+  const call = listCalls;
+  set({ listing: true, problem: null });
   const chats = await listChats();
   // Another workspace or person since it was asked for: not their History.
+  // The spinner stays while a newer list is still on its way.
   if (scope !== listing) {
-    set({ loading: false });
+    if (listCalls === call) set({ listing: false });
     return;
   }
   set(
     chats
-      ? { loading: false, chats }
-      : { loading: false, problem: "Couldn't load your chats. Check the connection and try again." }
+      ? { listing: false, chats }
+      : { listing: false, problem: "Couldn't load your chats. Check the connection and try again." }
   );
 }
 

@@ -19,6 +19,7 @@ import { useHelpAssistant } from "@/lib/help/use-help-assistant";
 import {
   chatFileName,
   chatTranscript,
+  linkTranscript,
   emailLink,
   loadShareTargets,
   sendShare,
@@ -93,6 +94,9 @@ export function ShareChat({ me, onDone, className }: { me?: string; onDone: () =
 
   const title = chats?.find((chat) => chat.id === chatId)?.title ?? exchanges.at(-1)?.question ?? null;
   const text = useMemo(() => chatTranscript(exchanges, title), [exchanges, title]);
+  // Shorter for WhatsApp and email, whose links break past a couple of
+  // thousand characters; Copy and Download keep the whole chat.
+  const linkText = useMemo(() => linkTranscript(exchanges, title), [exchanges, title]);
   const subject = `Ask TaskPilot: ${title ?? "chat"}`.slice(0, 120);
   const questions = exchanges.filter((exchange) => !exchange.pending).length;
 
@@ -206,14 +210,14 @@ export function ShareChat({ me, onDone, className }: { me?: string; onDone: () =
         <div className={cn("grid gap-1", nativeShare ? "grid-cols-5" : "grid-cols-4")}>
           <Tile
             label="WhatsApp"
-            href={whatsappLink(text)}
+            href={whatsappLink(linkText)}
             newTab
             tone="bg-[#25D366] text-white"
             icon={<MessageCircle className="h-5 w-5" aria-hidden />}
           />
           <Tile
             label="Email"
-            href={emailLink(subject, text)}
+            href={emailLink(subject, linkText)}
             tone="bg-sky-500 text-white"
             icon={<Mail className="h-5 w-5" aria-hidden />}
           />

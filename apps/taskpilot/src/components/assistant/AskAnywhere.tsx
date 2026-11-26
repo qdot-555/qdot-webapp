@@ -93,7 +93,8 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
   }
 
   useEffect(() => {
-    if (!open) return;
+    // Escape belongs to Messages while it covers the panel.
+    if (!open || messagesOpen) return;
     const onKey = (event: KeyboardEvent) => {
       // A dialog opened from the panel (a file preview) closes first.
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -104,7 +105,7 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, messagesOpen]);
 
   // The newest message in view, as a messaging app keeps it: on opening, on a
   // new question, and when its answer arrives.
@@ -158,15 +159,19 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
         </button>
       )}
 
-      {open && !messagesOpen && (
+      {/* Hidden, not closed, while Messages is open: a draft, its files and a
+          recording in progress are all still there when Messages closes. */}
+      {open && (
         <section
           id={panelId}
           role="dialog"
           aria-modal="false"
           aria-labelledby={titleId}
+          aria-hidden={messagesOpen || undefined}
           className={cn(
+            messagesOpen ? "hidden" : "flex",
             // Above the Messages button, so neither covers the other.
-            "fixed bottom-[92px] left-3 right-3 top-16 z-40 flex flex-col overflow-hidden sm:left-auto sm:right-5 sm:top-auto",
+            "fixed bottom-[92px] left-3 right-3 top-16 z-40 flex-col overflow-hidden sm:left-auto sm:right-5 sm:top-auto",
             "sm:h-[min(680px,calc(100vh-170px))] sm:w-[440px]",
             "rounded-3xl border border-border/70 bg-background shadow-2xl shadow-black/15",
             "animate-in fade-in-0 slide-in-from-bottom-3 duration-200"

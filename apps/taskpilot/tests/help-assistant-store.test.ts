@@ -269,7 +269,7 @@ describe("the shared ask conversation", () => {
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
         url === "/api/assistant/conversations" && init?.method === "POST"
-          ? Promise.resolve(json({ ok: false, error: "Conversation limit of 200 reached" }, 400))
+          ? Promise.resolve(json({ ok: false, error: "Conversation limit of 200 reached", code: "history_full" }, 400))
           : fakeServer(url, init)
       )
     );
@@ -390,7 +390,7 @@ describe("the shared ask conversation", () => {
     await listing;
     await settle();
     expect(read().chats?.map((c) => c.id)).toEqual(["from-b"]);
-    expect(read().loading).toBe(false);
+    expect(read().listing).toBe(false);
   });
 
   it("records a cancel on the server even when the save's reply was lost", async () => {
@@ -454,7 +454,7 @@ describe("the shared ask conversation", () => {
       vi.fn((url: string, init?: RequestInit) => {
         if (url === "/api/assistant/conversations" && init?.method === "POST") {
           calls.push({ method: "POST", url });
-          return Promise.resolve(json({ ok: false, error: "Conversation limit of 200 reached" }, 400));
+          return Promise.resolve(json({ ok: false, error: "Conversation limit of 200 reached", code: "history_full" }, 400));
         }
         return fakeServer(url, init);
       })
@@ -466,6 +466,23 @@ describe("the shared ask conversation", () => {
     await settle();
     expect(calls.filter((c) => c.url === "/api/assistant/conversations" && c.method === "POST")).toHaveLength(1);
     expect(read().exchanges.every((e) => e.unsaved === "full")).toBe(true);
+  });
+
+  it("says a plan cannot be confirmed when its chat was deleted elsewhere", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        /\/messages$/.test(url) && init?.method === "POST"
+          ? Promise.resolve(json({ ok: false, error: "Not found" }, 404))
+          : fakeServer(url, init)
+      )
+    );
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).not.toHaveBeenCalled();
+    expect(read().exchanges[0]).toMatchObject({ plan: undefined, result: { ok: false, message: expect.stringMatching(/deleted/) } });
   });
 
   it("shows a plan still running when the chat was read, and reads it again on reopening", async () => {

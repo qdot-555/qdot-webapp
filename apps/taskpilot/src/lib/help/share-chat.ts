@@ -198,6 +198,28 @@ export async function sendShare(orgId: string, target: ShareTarget, text: string
 // ---------------------------------------------------------------------------
 
 /**
+ * How long a share link's text may be once encoded. Mail apps on Windows stop
+ * reading a mailto: link at about 2,000 characters, and wa.me is no more
+ * reliable, while ₹ and Indian scripts take nine encoded characters each.
+ */
+export const LINK_BUDGET = 1800;
+
+/**
+ * The transcript for a WhatsApp or email link: the newest questions that fit
+ * the link once encoded, with the earlier ones counted as left out. The full
+ * chat is what Copy and Download give.
+ */
+export function linkTranscript(exchanges: Exchange[], title: string | null, budget = LINK_BUDGET): string {
+  let max = MAX_SHARE_LENGTH;
+  let text = chatTranscript(exchanges, title, max);
+  while (encodeURIComponent(text).length > budget && max > 100) {
+    max = Math.floor(max * 0.8);
+    text = chatTranscript(exchanges, title, max);
+  }
+  return text;
+}
+
+/**
  * WhatsApp's own share link: opens the app on a phone or desktop, or WhatsApp
  * Web, with the text ready and the person choosing who it goes to.
  */

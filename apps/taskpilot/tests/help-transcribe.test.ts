@@ -62,6 +62,16 @@ describe("asking Gemini", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("does not send the clip again after a timeout or a server error", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("timeout"));
+    expect(await transcribeSpeech({ mimeType: "audio/wav", data: "AAAA" })).toEqual({ ok: false, status: 504 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockReset().mockResolvedValue(new Response("oops", { status: 500 }));
+    expect(await transcribeSpeech({ mimeType: "audio/wav", data: "AAAA" })).toEqual({ ok: false, status: 502 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("does not retry a spent quota, and says so", async () => {
     fetchMock.mockResolvedValue(new Response("quota", { status: 429 }));
     expect(await transcribeSpeech({ mimeType: "audio/webm", data: "AAAA" })).toEqual({ ok: false, status: 429 });

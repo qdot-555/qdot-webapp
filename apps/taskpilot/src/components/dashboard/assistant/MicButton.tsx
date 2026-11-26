@@ -164,7 +164,8 @@ export function MicButton({
     const startedAt = Date.now();
     timer.current = setInterval(() => {
       const elapsed = Math.floor((Date.now() - startedAt) / 1000);
-      setSeconds(elapsed);
+      // Never shown past the limit, even when a late tick finds it passed.
+      setSeconds(Math.min(elapsed, MAX_SECONDS));
       // Stops itself at the limit, so a forgotten microphone does not run on.
       if (elapsed >= MAX_SECONDS && active.state === "recording") active.stop();
     }, 1000);
@@ -204,7 +205,7 @@ export function MicButton({
       </Button>
       {recording && (
         <span role="status" className="text-xs tabular-nums text-muted-foreground">
-          Listening… 0:{String(seconds).padStart(2, "0")}
+          Listening… {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
         </span>
       )}
       {stage === "working" && (

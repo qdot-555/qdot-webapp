@@ -52,16 +52,18 @@ export async function callGemini(
   {
     timeoutMs,
     label,
-    retryUnreadable = true,
+    onlyWhenBusy = false,
   }: {
     timeoutMs: number;
     label: string;
     /**
-     * Whether a 200 whose body cannot be read is sent again. Worth it for a
-     * short text question; not for a clip of audio, where a second paid upload
-     * costs more than asking the person to say it again.
+     * Retries only a 503 "busy", which the model turned away unread. A timeout,
+     * another 5xx or an unreadable reply may have been read — and billed — so
+     * it is not sent again. For a clip of audio, where a second upload costs
+     * more than asking the person to say it again; a short text question is
+     * cheap enough to retry on any of them.
      */
-    retryUnreadable?: boolean;
+    onlyWhenBusy?: boolean;
   }
 ): Promise<GeminiReply> {
   const key = process.env.GEMINI_API_KEY;
@@ -69,6 +71,7 @@ export async function callGemini(
 
   let failed: { ok: false; status: number } = { ok: false, status: 504 };
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0 && onlyWhenBusy && failed.status !== 503) break;
     if (attempt > 0) await wait(RETRY_DELAY_MS);
     try {
       const response = await fetch(`${ENDPOINT}/${MODEL}:generateContent`, {
@@ -82,7 +85,7 @@ export async function callGemini(
       // parse; it is treated like a dropped connection and, if allowed, tried
       // again.
       if (response.ok) {
-        if (!retryUnreadable) return { ok: true, json: await response.json().catch(() => null) };
+        if (onlyWhenBusy) return { ok: true, json: await response.json().catch(() => null) };
         return { ok: true, json: await response.json() };
       }
       console.error(`Gemini ${label} request failed: ${response.status}`);

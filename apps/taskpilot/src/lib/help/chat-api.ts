@@ -7,6 +7,7 @@
  */
 
 import {
+  HISTORY_FULL,
   MAX_CONVERSATIONS_LIST,
   MAX_MESSAGES_PAGE,
   type AssistantPayload,
@@ -53,21 +54,27 @@ const post = (data?: unknown): RequestInit =>
 export async function createChat(): Promise<SavedChat | "full" | null> {
   const response = await call(BASE, post());
   if (response?.status === 400) {
-    const reply = await body<{ error?: string }>(response);
-    if (/limit/i.test(reply?.error ?? "")) return "full";
+    const reply = await body<{ code?: string }>(response);
+    if (reply?.code === HISTORY_FULL) return "full";
   }
   if (!response?.ok) return null;
   return (await body<{ conversation?: SavedChat }>(response))?.conversation ?? null;
 }
 
-/** Writes one question and its answer. Returns the answer's message id. */
+/**
+ * Writes one question and its answer: the answer's message id, or the HTTP
+ * status it was refused with (0 when the server was not reached), so a caller
+ * can tell a deleted chat (404) from a dropped connection.
+ */
 export async function saveExchange(
   chatId: string,
   exchange: { clientExchangeId: string; userBody: string; assistantBody: string; payload: AssistantPayload; status: string }
-): Promise<string | null> {
+): Promise<{ id: string } | { status: number }> {
   const response = await call(`${BASE}/${chatId}/messages`, post(exchange));
-  if (!response?.ok) return null;
-  return (await body<{ assistantMessage?: { id: string } }>(response))?.assistantMessage?.id ?? null;
+  if (!response) return { status: 0 };
+  if (!response.ok) return { status: response.status };
+  const id = (await body<{ assistantMessage?: { id: string } }>(response))?.assistantMessage?.id;
+  return id ? { id } : { status: 0 };
 }
 
 /** Enough for any chat a person would scroll through; stops a runaway loop. */

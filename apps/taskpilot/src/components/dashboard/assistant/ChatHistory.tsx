@@ -53,7 +53,7 @@ function group(days: number): string {
 }
 
 export function ChatHistory({ onDone, className }: { onDone: () => void; className?: string }) {
-  const { chats, chatId, loading, problem } = useHelpAssistant();
+  const { chats, chatId, loading, listing, problem } = useHelpAssistant();
   const [deleting, setDeleting] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   // Read once per opening, so "Today" does not shift under the person mid-read.
@@ -97,7 +97,7 @@ export function ChatHistory({ onDone, className }: { onDone: () => void; classNa
         </p>
       )}
 
-      {chats === null && loading ? (
+      {chats === null && listing ? (
         <p className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
           <LoadingSpinner size="sm" /> Loading your chats…
         </p>

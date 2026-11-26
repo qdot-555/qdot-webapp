@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chatFileName, chatTranscript, emailLink, loadShareTargets, sendShare, whatsappLink } from "@/lib/help/share-chat";
+import { chatFileName, chatTranscript, emailLink, LINK_BUDGET, linkTranscript, loadShareTargets, sendShare, whatsappLink } from "@/lib/help/share-chat";
 import type { Exchange } from "@/lib/help/use-help-assistant";
 
 const exchange = (id: string, question: string, rest: Partial<Exchange> = {}): Exchange => ({
@@ -116,6 +116,20 @@ describe("sharing outside TaskPilot", () => {
     const query = new URLSearchParams(link.slice("mailto:?".length));
     expect(query.get("subject")).toBe("Ask TaskPilot: who owes me?");
     expect(query.get("body")).toBe(text);
+  });
+
+  it("keeps a WhatsApp or email link short enough to open, newest questions first", () => {
+    const exchanges = Array.from({ length: 40 }, (_, n) => ({
+      id: `e${n}`,
+      question: `question ${n} about ₹ figures`,
+      pending: false,
+      answer: `Ravi Traders owes ₹${n},310 — ಬಾಕಿ ಮೊತ್ತ`,
+      topics: [],
+    })).reverse();
+    const text = linkTranscript(exchanges, "who owes me");
+    expect(encodeURIComponent(text).length).toBeLessThanOrEqual(LINK_BUDGET);
+    expect(text).toContain("question 39");
+    expect(text).toMatch(/earlier questions left out/);
   });
 
   it("names the file after the chat and the day", () => {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserContext } from "@/lib/auth";
 import { isUuid } from "@/lib/files/http";
+import { HISTORY_FULL } from "@/lib/assistant/payload";
 import {
   rateLimit,
   rateLimitHeaders,
@@ -25,9 +26,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
+  // Chats belong to a workspace and can only be made in one, so with none
+  // active there is no History to show — not every workspace's mixed together.
+  if (!ctx.activeWorkspace) return NextResponse.json({ ok: true, conversations: [] });
+
   const cursor = req.nextUrl.searchParams.get("before");
   const conversations = await listConversations(ctx.id, {
-    workspaceId: ctx.activeWorkspace?.id,
+    workspaceId: ctx.activeWorkspace.id,
     before: isUuid(cursor) ? cursor : undefined,
   });
   return NextResponse.json({
@@ -77,7 +82,8 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     if (e instanceof ConversationCapError) {
       return NextResponse.json(
-        { ok: false, error: e.message },
+        // `code` is what the client reads; the message is for people.
+        { ok: false, error: e.message, code: HISTORY_FULL },
         { status: 400 }
       );
     }

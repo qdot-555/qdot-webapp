@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth";
 import { rateLimit, rateLimitHeaders, type RateLimitOptions } from "@/lib/auth/rate-limit";
 import { speechType, transcribeSpeech } from "@/lib/help/transcribe";
+import { geminiConfigured } from "@/lib/help/gemini-call";
 
 const SPEECH_RATE: RateLimitOptions = { limit: 20, windowMs: 60_000 };
 
@@ -32,6 +33,12 @@ export async function POST(request: NextRequest) {
       { ok: false, error: "Too many voice messages. Wait a minute and try again." },
       { status: 429, headers: rateLimitHeaders(limited, SPEECH_RATE.limit) }
     );
+  }
+
+  // Said before the recording is read: without a key there is nothing to send
+  // it to, and up to 3 MB of audio would be buffered and encoded for nothing.
+  if (!geminiConfigured()) {
+    return NextResponse.json({ ok: false, error: "Voice input is not set up on this server." }, { status: 503 });
   }
 
   const mimeType = speechType(request.headers.get("content-type") ?? "");

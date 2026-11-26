@@ -79,7 +79,7 @@ export async function transcribeSpeech(audio: { mimeType: string; data: string }
     generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
   });
 
-  const reply = await callGemini(body, { timeoutMs: TIMEOUT_MS, label: "speech", retryUnreadable: false });
+  const reply = await callGemini(body, { timeoutMs: TIMEOUT_MS, label: "speech", onlyWhenBusy: true });
   // A reply that could not be read is the line's fault, not the speaker's: it
   // is reported as a failure, not as "nothing was heard".
   if (reply.ok) return reply.json === null ? { ok: false, status: 502 } : { ok: true, text: readTranscript(reply.json) };

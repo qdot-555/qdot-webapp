@@ -11,7 +11,7 @@ import { clearExchanges } from "@/lib/help/use-help-assistant";
 // acting, as before chats were saved.
 vi.mock("@/lib/help/chat-api", () => ({
   createChat: async () => null,
-  saveExchange: async () => null,
+  saveExchange: async () => ({ status: 0 }),
   listChats: async () => [],
   loadChat: async () => null,
   removeChat: async () => true,
