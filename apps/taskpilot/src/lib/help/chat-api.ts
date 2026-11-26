@@ -42,9 +42,16 @@ const post = (data?: unknown): RequestInit =>
     ? { method: "POST" }
     : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) };
 
-/** Starts a chat in the active workspace. */
-export async function createChat(): Promise<SavedChat | null> {
+/**
+ * Starts a chat in the active workspace. "full" when the person already has as
+ * many saved chats as the server keeps, so they can be told to delete some.
+ */
+export async function createChat(): Promise<SavedChat | "full" | null> {
   const response = await call(BASE, post());
+  if (response?.status === 400) {
+    const reply = await body<{ error?: string }>(response);
+    if (/limit/i.test(reply?.error ?? "")) return "full";
+  }
   if (!response?.ok) return null;
   return (await body<{ conversation?: SavedChat }>(response))?.conversation ?? null;
 }
@@ -67,12 +74,31 @@ export async function listChats(): Promise<SavedChat[] | null> {
   return chats.map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
 }
 
-/** A chat's messages, oldest first; "gone" when it no longer exists. */
+/** The server's page size for a chat's messages (`MAX_MESSAGES_PAGE`). */
+const PAGE = 50;
+/** Enough for any chat a person would scroll through; stops a runaway loop. */
+const MAX_PAGES = 20;
+
+/**
+ * A chat's messages, oldest first; "gone" when it no longer exists. The server
+ * sends the newest page first, so earlier pages are fetched until the start —
+ * a long chat reopened, or shared, is the whole chat.
+ */
 export async function loadChat(chatId: string): Promise<SavedMessage[] | "gone" | null> {
-  const response = await call(`${BASE}/${chatId}/messages`);
-  if (response?.status === 404) return "gone";
-  if (!response?.ok) return null;
-  return (await body<{ messages?: SavedMessage[] }>(response))?.messages ?? [];
+  let all: SavedMessage[] = [];
+  let before: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const query = before ? `?before=${encodeURIComponent(before)}` : "";
+    const response = await call(`${BASE}/${chatId}/messages${query}`);
+    if (response?.status === 404) return "gone";
+    if (!response?.ok) return page === 0 ? null : all;
+    const messages = (await body<{ messages?: SavedMessage[] }>(response))?.messages ?? [];
+    const seen = new Set(all.map((message) => message.id));
+    all = [...messages.filter((message) => !seen.has(message.id)), ...all];
+    if (messages.length < PAGE) break;
+    before = messages[0].id;
+  }
+  return all;
 }
 
 export async function removeChat(chatId: string): Promise<boolean> {
@@ -105,8 +131,9 @@ export async function completePlan(
   chatId: string,
   messageId: string,
   result: { ok: boolean; message: string; href?: string; linkLabel?: string }
-): Promise<void> {
-  await call(`${BASE}/${chatId}/messages/${messageId}/confirm`, post({ result }));
+): Promise<boolean> {
+  const response = await call(`${BASE}/${chatId}/messages/${messageId}/confirm`, post({ result }));
+  return !!response?.ok;
 }
 
 export async function cancelSavedPlan(chatId: string, messageId: string): Promise<void> {

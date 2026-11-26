@@ -46,6 +46,9 @@ export function MicButton({
   const [seconds, setSeconds] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // True from the click until recording starts: the browser's permission prompt
+  // can hold that open, and a second click must not open a second microphone.
+  const starting = useRef(false);
 
   // Leaving the page mid-recording lets go of the microphone.
   useEffect(
@@ -93,6 +96,16 @@ export function MicButton({
   };
 
   const start = async () => {
+    if (starting.current || recorder.current) return;
+    starting.current = true;
+    try {
+      await record();
+    } finally {
+      starting.current = false;
+    }
+  };
+
+  const record = async () => {
     onProblem(null);
     let stream: MediaStream;
     try {
@@ -102,7 +115,15 @@ export function MicButton({
       return;
     }
     const mimeType = RECORD_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
-    const active = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    let active: MediaRecorder;
+    try {
+      active = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    } catch {
+      // The microphone is open by now, so it is closed again before saying so.
+      stream.getTracks().forEach((track) => track.stop());
+      onProblem("This browser can't record here. Type it instead.");
+      return;
+    }
     const chunks: Blob[] = [];
     active.ondataavailable = (event) => {
       if (event.data.size > 0) chunks.push(event.data);
@@ -114,6 +135,7 @@ export function MicButton({
       void send(new Blob(chunks, { type: active.mimeType || mimeType || "audio/webm" }));
     };
     recorder.current = active;
+    if (timer.current) clearInterval(timer.current);
     active.start();
     setSeconds(0);
     setStage("recording");

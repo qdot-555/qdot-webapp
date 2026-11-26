@@ -75,6 +75,8 @@ export interface Exchange {
   running?: boolean;
   /** What happened, once it has. */
   result?: ActionResult;
+  /** Why the last Confirm did nothing, when pressing it again may work. */
+  notice?: string;
   /** What this box can do, when that is what was asked. */
   can?: Capabilities;
   /** Names of the files sent with the question, kept only to show them back. */
@@ -84,8 +86,11 @@ export interface Exchange {
   /** The saved chat and answer, once written. */
   chatId?: string;
   messageId?: string;
-  /** True when it could not be saved: shown here, missing from History. */
-  unsaved?: boolean;
+  /**
+   * Set when it could not be saved: shown here, missing from History. "full"
+   * when that is because History already holds as many chats as it keeps.
+   */
+  unsaved?: boolean | "full";
 }
 
 /** A saved chat, as History lists it. */
@@ -102,6 +107,8 @@ export interface AssistantState {
   loading: boolean;
   /** What went wrong loading History or a chat, said in a line. */
   problem: string | null;
+  /** Whose conversation this is; null until a page says who is signed in. */
+  owner: string | null;
 }
 
 interface AskResponse {
@@ -111,7 +118,7 @@ interface AskResponse {
   readFiles?: boolean;
 }
 
-const EMPTY: AssistantState = { exchanges: [], chatId: null, chats: null, loading: false, problem: null };
+const EMPTY: AssistantState = { exchanges: [], chatId: null, chats: null, loading: false, problem: null, owner: null };
 
 let state: AssistantState = EMPTY;
 const listeners = new Set<() => void>();
@@ -140,6 +147,13 @@ const confirmed = new Set<string>();
 function set(changes: Partial<AssistantState>) {
   state = { ...state, ...changes };
   listeners.forEach((listener) => listener());
+}
+
+if (typeof window !== "undefined") {
+  // A chat belongs to the workspace it was started in, and the server will not
+  // run a plan saved there from another. Switching starts a new chat; the old
+  // one stays in History. (The event is `WORKSPACE_SWITCHED_EVENT`.)
+  window.addEventListener("taskpilot:workspace-switched", () => newChat());
 }
 
 function subscribe(listener: () => void) {
@@ -202,15 +216,20 @@ function statusOf(exchange: Exchange): string {
   return exchange.plan ? "pending_plan" : "final";
 }
 
+/** True when the last chat could not be started because History is full. */
+let historyFull = false;
+
 /** The open chat's id, creating the chat on its first question. */
 function currentChat(): Promise<string | null> {
   if (state.chatId) return Promise.resolve(state.chatId);
   if (creating) return creating;
   const mine = session;
   creating = (async () => {
-    const chat = await createChat();
+    const created = await createChat();
+    const chat = created === "full" ? null : created;
     if (session === mine) {
       creating = null;
+      historyFull = created === "full";
       if (chat) {
         set({
           chatId: chat.id,
@@ -234,7 +253,7 @@ function save(exchange: Exchange, chat: Promise<string | null>) {
   const done = (async () => {
     const chatId = await chat;
     if (!chatId) {
-      update(id, { unsaved: true });
+      update(id, { unsaved: historyFull ? "full" : true });
       return;
     }
     const messageId = await saveExchange(chatId, {
@@ -365,7 +384,7 @@ function refused(status: number, error?: string, message?: string): ActionResult
 export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
   if (confirmed.has(id)) return;
   confirmed.add(id);
-  update(id, { running: true });
+  update(id, { running: true, notice: undefined });
 
   // A plan just asked for may still be on its way to the chat.
   await saving.get(id);
@@ -381,14 +400,25 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
         // Not reached, or the server had a problem: pressing again is safe,
         // because if the claim did land the server refuses a second one.
         confirmed.delete(id);
-        update(id, { running: false });
+        update(id, {
+          running: false,
+          notice:
+            claim.status === 404
+              ? "This chat was deleted, so this can't be confirmed from it. Ask again in a new chat."
+              : "Couldn't reach the server, so nothing was done. Press Confirm to try again.",
+        });
       }
       return;
     }
     const result = await runPlan(plan);
     // Done either way, so the result is shown even if recording it fails.
     update(id, { running: false, plan: undefined, result });
-    await completePlan(exchange.chatId, exchange.messageId, result);
+    // Recorded with a retry or two: an unrecorded claim is later written off as
+    // timed out, which would invite asking — and doing it — again.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (await completePlan(exchange.chatId, exchange.messageId, result)) break;
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+    }
     return;
   }
 
@@ -459,6 +489,34 @@ export function newChat() {
   session += 1;
   creating = null;
   set({ exchanges: [], chatId: null, problem: null });
+}
+
+/**
+ * Ties the conversation to the person signed in, and forgets it when that
+ * changes. The conversation outlives page changes, and switching accounts from
+ * an invitation signs out and in without reloading the tab — without this,
+ * the next person would see the last one's chat and History.
+ */
+export function bindAssistantUser(userId: string) {
+  if (state.owner === userId) return;
+  if (state.owner === null) {
+    set({ owner: userId });
+    return;
+  }
+  session += 1;
+  creating = null;
+  confirmed.clear();
+  saving.clear();
+  set({ ...EMPTY, owner: userId });
+}
+
+/**
+ * Whether `userId` may see what the assistant holds: not in the moment between
+ * a different person signing in and `bindAssistantUser` running. A store nobody
+ * has claimed yet holds nothing to hide.
+ */
+export function isMine(current: AssistantState, userId: string | undefined): boolean {
+  return !userId || current.owner === null || current.owner === userId;
 }
 
 /** Kept for the callers that cleared the box; a cleared box is a new chat. */

@@ -47,7 +47,7 @@ import { AssistantMark, ExchangeList } from "@/components/dashboard/assistant/Ex
 import { ChatHistory } from "@/components/dashboard/assistant/ChatHistory";
 import { ShareChat } from "@/components/dashboard/assistant/ShareChat";
 import { useAssistantChromeHidden, useMessagesHubOpen } from "@/lib/assistant/use-chrome-hidden";
-import { askAssistant, newChat, useHelpExchanges } from "@/lib/help/use-help-assistant";
+import { askAssistant, bindAssistantUser, isMine, newChat, useHelpAssistant } from "@/lib/help/use-help-assistant";
 import { pageName, startersFor, type StarterIcon } from "@/lib/help/page-starters";
 import { cn } from "@/lib/utils";
 
@@ -74,7 +74,14 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
   const pathname = usePathname();
   const panelId = useId();
   const titleId = useId();
-  const exchanges = useHelpExchanges();
+  const assistant = useHelpAssistant();
+  // Someone else's conversation is still in memory until the effect below has
+  // run; nothing of it is drawn meanwhile.
+  const mine = isMine(assistant, userId);
+  const exchanges = mine ? assistant.exchanges : [];
+  useEffect(() => {
+    if (userId) bindAssistantUser(userId);
+  }, [userId]);
   // The header passes the email when there is no display name, and "Hey
   // shashi@…!" is not a greeting.
   const name = userName?.includes("@") ? undefined : userName;
@@ -102,7 +109,8 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (document.querySelector('[data-slot="dialog-content"][data-state="open"]')) return;
       setOpen(false);
-      button.current?.focus();
+      // The Ask button is drawn again only once the panel has gone.
+      requestAnimationFrame(() => button.current?.focus());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -118,14 +126,14 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
     if (element) element.scrollTo({ top: element.scrollHeight, behavior: latestKey ? "smooth" : "auto" });
   }, [open, view, latestKey]);
 
-  if (pathname === "/dashboard") return null;
+  if (pathname === "/dashboard" || !mine) return null;
 
   const starters = startersFor(pathname);
   const where = pageName(pathname);
   const settled = exchanges.some((exchange) => !exchange.pending);
   const close = () => {
     setOpen(false);
-    button.current?.focus();
+    requestAnimationFrame(() => button.current?.focus());
   };
 
   return (

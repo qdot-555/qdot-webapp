@@ -15,6 +15,10 @@ vi.mock("react", async (original) => ({
   useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
 }));
 
+// Enough of a window for the store to hear a workspace switch.
+const fakeWindow = new EventTarget();
+vi.stubGlobal("window", fakeWindow);
+
 const store = await import("@/lib/help/use-help-assistant");
 const read = () => store.useHelpAssistant();
 
@@ -217,6 +221,86 @@ describe("the shared ask conversation", () => {
       assistantBody: "Yes — switch it in Settings.",
       status: "final",
     });
+  });
+
+  it("forgets one account's chat when another signs in on the same tab", async () => {
+    store.bindAssistantUser("user-a");
+    await store.askAssistant("hi");
+    await store.loadChats();
+    await settle();
+    expect(read().exchanges).toHaveLength(1);
+    expect(store.isMine(read(), "user-b")).toBe(false);
+
+    store.bindAssistantUser("user-a");
+    expect(read().exchanges).toHaveLength(1);
+
+    store.bindAssistantUser("user-b");
+    expect(read()).toMatchObject({ owner: "user-b", exchanges: [], chats: null, chatId: null });
+    expect(store.isMine(read(), "user-b")).toBe(true);
+  });
+
+  it("says why Confirm did nothing when the server could not be reached, and lets it be pressed again", async () => {
+    claimReply = { status: 503, body: { ok: false } };
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).not.toHaveBeenCalled();
+    expect(read().exchanges[0]).toMatchObject({ plan: PLAN, running: false });
+    expect(read().exchanges[0].notice).toMatch(/try again/);
+
+    claimReply = { status: 200, body: { ok: true } };
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).toHaveBeenCalledTimes(1);
+    expect(read().exchanges[0].notice).toBeUndefined();
+  });
+
+  it("starts a new chat when the workspace is switched", async () => {
+    await store.askAssistant("hi");
+    await settle();
+    expect(read().chatId).toBe("chat-1");
+    fakeWindow.dispatchEvent(new Event("taskpilot:workspace-switched"));
+    expect(read()).toMatchObject({ chatId: null, exchanges: [] });
+  });
+
+  it("says when a chat is not saved because History is full", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        url === "/api/assistant/conversations" && init?.method === "POST"
+          ? Promise.resolve(json({ ok: false, error: "Conversation limit of 200 reached" }, 400))
+          : fakeServer(url, init)
+      )
+    );
+    await store.askAssistant("hi");
+    await settle();
+    expect(read().exchanges[0].unsaved).toBe("full");
+  });
+
+  it("reopens a long chat in full, fetching earlier pages", async () => {
+    const message = (n: number) => ({
+      id: `m${n}`,
+      role: n % 2 ? "assistant" : "user",
+      body: n % 2 ? `answer ${n}` : `question ${n}`,
+      payload: n % 2 ? {} : null,
+      status: "final",
+      clientExchangeId: `e${Math.floor(n / 2)}`,
+    });
+    const all = Array.from({ length: 70 }, (_, n) => message(n));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/assistant/conversations/long/messages")) {
+          const before = new URL(url, "http://x").searchParams.get("before");
+          const end = before ? all.findIndex((m) => m.id === before) : all.length;
+          return Promise.resolve(json({ messages: all.slice(Math.max(0, end - 50), end) }));
+        }
+        return fakeServer(url, init);
+      })
+    );
+    expect(await store.openChat("long")).toBe(true);
+    expect(read().exchanges).toHaveLength(35);
+    expect(read().exchanges.at(-1)?.question).toBe("question 0");
   });
 
   it("starts a new chat when the open one is deleted", async () => {

@@ -61,14 +61,24 @@ export function AskComposer({
   // sending — the words themselves stay in state.
   const box = useRef<HTMLTextAreaElement>(null);
 
-  const place = (text: string) => {
-    setQuery(text.slice(0, MAX_QUESTION));
+  const settle = () =>
     requestAnimationFrame(() => {
       const element = box.current;
       grow(element);
       element?.focus();
       element?.setSelectionRange(element.value.length, element.value.length);
     });
+
+  const place = (text: string) => {
+    setQuery(text.slice(0, MAX_QUESTION));
+    settle();
+  };
+
+  // Spoken words join whatever is in the box when they arrive, including what
+  // was typed while the mic was listening.
+  const addSpoken = (text: string) => {
+    setQuery((current) => (current.trim() ? `${current.trim()} ${text}` : text).slice(0, MAX_QUESTION));
+    settle();
   };
 
   useImperativeHandle(ref, () => ({ fill: place, focus: () => box.current?.focus() }));
@@ -146,7 +156,7 @@ export function AskComposer({
           {/* Speech goes into the box, not straight to the assistant: the
               person reads what was heard and presses Ask. */}
           <MicButton
-            onText={(text) => place(query.trim() ? `${query.trim()} ${text}` : text)}
+            onText={addSpoken}
             onProblem={setProblem}
           />
           {/* Pushes the send button to the far end, so the things you can press

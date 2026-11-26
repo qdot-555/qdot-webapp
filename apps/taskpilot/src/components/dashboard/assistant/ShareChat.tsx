@@ -147,7 +147,8 @@ export function ShareChat({ me, onDone, className }: { me?: string; onDone: () =
     link.href = url;
     link.download = chatFileName(title);
     link.click();
-    URL.revokeObjectURL(url);
+    // Freed a moment later: revoking at once can cancel the download.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setOutcome({ ok: true, message: `Saved as ${link.download}.` });
   };
 

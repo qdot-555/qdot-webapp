@@ -54,12 +54,19 @@ function Answer({ exchange }: { exchange: Exchange }) {
   if (exchange.pending) return <Typing />;
   if (exchange.plan) {
     return (
-      <PlanCard
-        plan={exchange.plan}
-        running={!!exchange.running}
-        onConfirm={() => confirmPlan(exchange.id, exchange.plan!)}
-        onCancel={() => cancelPlan(exchange.id)}
-      />
+      <div>
+        <PlanCard
+          plan={exchange.plan}
+          running={!!exchange.running}
+          onConfirm={() => confirmPlan(exchange.id, exchange.plan!)}
+          onCancel={() => cancelPlan(exchange.id)}
+        />
+        {exchange.notice && !exchange.running && (
+          <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+            {exchange.notice}
+          </p>
+        )}
+      </div>
     );
   }
   if (exchange.result) return <ResultCard result={exchange.result} />;
@@ -119,7 +126,11 @@ export function ExchangeList({
               {/* Said quietly, under the answer it is about: it is still on
                   screen, it just will not be in History. */}
               {exchange.unsaved && !exchange.pending && (
-                <p className="text-xs text-muted-foreground">Not saved to History.</p>
+                <p className="text-xs text-muted-foreground">
+                  {exchange.unsaved === "full"
+                    ? "Not saved: History is full. Delete a few old chats there to save new ones."
+                    : "Not saved to History."}
+                </p>
               )}
             </div>
           </div>

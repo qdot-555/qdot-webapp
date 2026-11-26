@@ -49,8 +49,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { STARTER_QUESTIONS, type StarterQuestion } from "@/lib/help/registry";
-import { useState } from "react";
-import { askAssistant, useHelpExchanges } from "@/lib/help/use-help-assistant";
+import { useEffect, useState } from "react";
+import {
+  askAssistant,
+  bindAssistantUser,
+  isMine,
+  useHelpAssistant,
+} from "@/lib/help/use-help-assistant";
 import { AskComposer } from "@/components/dashboard/assistant/AskComposer";
 import { ExchangeList } from "@/components/dashboard/assistant/ExchangeList";
 import { ChatActions, type ChatView } from "@/components/dashboard/assistant/ChatActions";
@@ -69,8 +74,15 @@ const CHIP_ICONS: Record<StarterQuestion["icon"], LucideIcon> = {
 export default function HomeAssistant({ name, userId }: { name?: string; userId?: string }) {
   // Shared with the Ask panel on every other page: one conversation, wherever
   // it was started (`use-help-assistant.ts`).
-  const exchanges = useHelpExchanges();
+  const assistant = useHelpAssistant();
+  // Someone else's conversation, left in the tab by switching accounts, is not
+  // drawn while the effect below forgets it.
+  const mine = isMine(assistant, userId);
+  const exchanges = mine ? assistant.exchanges : [];
   const [view, setView] = useState<ChatView>("chat");
+  useEffect(() => {
+    if (userId) bindAssistantUser(userId);
+  }, [userId]);
 
   // Left-aligned inside a centred header: the greeting above it is a banner, but
   // everything from the box down is read a line at a time.
@@ -80,9 +92,9 @@ export default function HomeAssistant({ name, userId }: { name?: string; userId?
 
       {/* New chat, History and Share, out of the way at the right. Every chat is
           saved as it goes, so History is where an earlier one is picked up. */}
-      <ChatActions view={view} onView={setView} className="mt-4 justify-end" />
+      {mine && <ChatActions view={view} onView={setView} className="mt-4 justify-end" />}
 
-      {view === "history" ? (
+      {!mine ? null : view === "history" ? (
         <ChatHistory onDone={() => setView("chat")} className="mt-2 rounded-2xl border border-border/60 bg-card/60 p-3" />
       ) : view === "share" ? (
         <ShareChat me={userId} onDone={() => setView("chat")} className="mt-2 rounded-2xl border border-border/60 bg-card/60 p-3" />
