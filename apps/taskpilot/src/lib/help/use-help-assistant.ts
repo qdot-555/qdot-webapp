@@ -57,6 +57,7 @@ import {
   type SavedMessage,
 } from "@/lib/help/chat-api";
 import type { HelpTopic } from "@/lib/help/types";
+import { WORKSPACE_SWITCHED_EVENT } from "@/lib/workspace-events";
 
 export interface Exchange {
   /** Also the exchange's id on the server, so a retried save is not stored twice. */
@@ -130,8 +131,20 @@ const listeners = new Set<() => void>();
 let session = 0;
 /** The open chat being created by its first question, shared by any question asked meanwhile. */
 let creating: Promise<string | null> | null = null;
-/** Saves still on their way, so Confirm can wait for the plan's message id. */
-const saving = new Map<string, Promise<void>>();
+/**
+ * Saves still on their way, so Confirm can wait for the plan's message id. Each
+ * resolves to where the exchange was saved, so Confirm has it even if the
+ * exchange has left the screen (New chat, another chat opened) meanwhile.
+ */
+const saving = new Map<string, Promise<SavedAt | null>>();
+type SavedAt = { chatId: string; messageId: string | null };
+/**
+ * Bumped by each `openChat`, and by each question asked: a chat still loading
+ * does not replace a question asked after it was clicked.
+ */
+let opening = 0;
+/** `openChat` calls alone, so only the newest one stops the spinner. */
+let openCalls = 0;
 
 /**
  * Plans already sent to be run, latched the moment Confirm is pressed.
@@ -151,9 +164,28 @@ function set(changes: Partial<AssistantState>) {
 
 if (typeof window !== "undefined") {
   // A chat belongs to the workspace it was started in, and the server will not
-  // run a plan saved there from another. Switching starts a new chat; the old
-  // one stays in History. (The event is `WORKSPACE_SWITCHED_EVENT`.)
-  window.addEventListener("taskpilot:workspace-switched", () => newChat());
+  // run a plan saved there from another. Switching starts a new chat, and
+  // History is read again, since it lists one workspace's chats.
+  window.addEventListener(WORKSPACE_SWITCHED_EVENT, () => {
+    newChat();
+    set({ chats: null });
+  });
+}
+
+/**
+ * An id for a new exchange, in the UUID shape the server stores it as.
+ * `crypto.randomUUID` exists only on https and localhost; the app opened over
+ * plain http — a phone on the office network — still has `getRandomValues`.
+ */
+function newExchangeId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") crypto.getRandomValues(bytes);
+  else for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function subscribe(listener: () => void) {
@@ -250,22 +282,16 @@ function currentChat(): Promise<string | null> {
  */
 function save(exchange: Exchange, chat: Promise<string | null>) {
   const { id } = exchange;
-  const done = (async () => {
+  const done = (async (): Promise<SavedAt | null> => {
     const chatId = await chat;
     if (!chatId) {
       update(id, { unsaved: historyFull ? "full" : true });
-      return;
+      return null;
     }
-    const messageId = await saveExchange(chatId, {
-      clientExchangeId: exchange.id,
-      userBody: exchange.question,
-      assistantBody: bodyOf(exchange),
-      payload: payloadOf(exchange),
-      status: statusOf(exchange),
-    });
+    const messageId = await writeExchange(chatId, exchange);
     if (!messageId) {
       update(id, { chatId, unsaved: true });
-      return;
+      return { chatId, messageId: null };
     }
     update(id, { chatId, messageId, unsaved: false });
     if (state.chats) {
@@ -275,8 +301,23 @@ function save(exchange: Exchange, chat: Promise<string | null>) {
       const updatedAt = new Date().toISOString();
       set({ chats: [{ id: chatId, title, updatedAt }, ...state.chats.filter((c) => c.id !== chatId)] });
     }
+    return { chatId, messageId };
   })().finally(() => saving.delete(id));
   saving.set(id, done);
+}
+
+/**
+ * One exchange written to a chat. The server keys it by the exchange's id, so
+ * writing it again returns the row already there rather than a second one.
+ */
+function writeExchange(chatId: string, exchange: Exchange): Promise<string | null> {
+  return saveExchange(chatId, {
+    clientExchangeId: exchange.id,
+    userBody: exchange.question,
+    assistantBody: bodyOf(exchange),
+    payload: payloadOf(exchange),
+    status: statusOf(exchange),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +332,9 @@ export async function askAssistant(
   const trimmed = question.trim();
   if (!trimmed) return;
 
-  const id = crypto.randomUUID();
+  const id = newExchangeId();
+  // A chat still loading from History does not replace what is asked now.
+  opening += 1;
   // Started now, so the answer goes to the chat it was asked in even if another
   // is opened before it arrives.
   const chat = currentChat();
@@ -384,13 +427,26 @@ function refused(status: number, error?: string, message?: string): ActionResult
 export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
   if (confirmed.has(id)) return;
   confirmed.add(id);
+  // Read now, while it is on screen: by the time the save below lands, another
+  // chat may be open and this exchange gone from the state.
+  const shown = find(id);
   update(id, { running: true, notice: undefined });
 
   // A plan just asked for may still be on its way to the chat.
-  await saving.get(id);
-  const exchange = find(id);
+  const saved = await saving.get(id);
+  const chatId = saved?.chatId ?? shown?.chatId;
+  let messageId = saved?.messageId ?? shown?.messageId ?? null;
+  // Saved, but the reply with its id was lost: written again, which returns
+  // the same row, so the plan is claimed rather than run unguarded.
+  if (chatId && !messageId && shown) messageId = await writeExchange(chatId, { ...shown, plan });
+  if (chatId && !messageId) {
+    confirmed.delete(id);
+    update(id, { running: false, notice: "Couldn't reach the server, so nothing was done. Press Confirm to try again." });
+    return;
+  }
+  const exchange = chatId && messageId ? { chatId, messageId } : null;
 
-  if (exchange?.chatId && exchange.messageId) {
+  if (exchange) {
     const claim = await claimPlan(exchange.chatId, exchange.messageId);
     if (!claim.ok) {
       const result = refused(claim.status, claim.error, claim.message);
@@ -431,10 +487,12 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
 }
 
 export async function cancelPlan(id: string): Promise<void> {
+  const shown = find(id);
   update(id, { plan: undefined, result: { ok: true, message: "Left alone — nothing was created." } });
-  await saving.get(id);
-  const exchange = find(id);
-  if (exchange?.chatId && exchange.messageId) await cancelSavedPlan(exchange.chatId, exchange.messageId);
+  const saved = await saving.get(id);
+  const chatId = saved?.chatId ?? shown?.chatId;
+  const messageId = saved?.messageId ?? shown?.messageId;
+  if (chatId && messageId) await cancelSavedPlan(chatId, messageId);
 }
 
 // ---------------------------------------------------------------------------
@@ -538,10 +596,19 @@ export async function openChat(id: string): Promise<boolean> {
   if (id === state.chatId) return true;
   session += 1;
   creating = null;
+  opening += 1;
+  openCalls += 1;
   const mine = session;
+  const turn = opening;
+  const call = openCalls;
   set({ loading: true, problem: null });
   const messages = await loadChat(id);
-  if (session !== mine) return false;
+  if (session !== mine || opening !== turn) {
+    // Overtaken by a new chat, a question, or another chat opened. The
+    // spinner stops unless a newer open is still loading.
+    if (openCalls === call) set({ loading: false });
+    return false;
+  }
   if (messages === "gone") {
     set({ loading: false, problem: "That chat was deleted.", chats: state.chats?.filter((chat) => chat.id !== id) ?? null });
     return false;

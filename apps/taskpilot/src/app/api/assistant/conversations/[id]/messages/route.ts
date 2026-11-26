@@ -50,7 +50,10 @@ export async function GET(req: NextRequest, context: Ctx) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
-  const before = req.nextUrl.searchParams.get("before") ?? undefined;
+  // Ignored unless it is a message id, so a bad cursor reads the newest page
+  // rather than failing the query.
+  const cursor = req.nextUrl.searchParams.get("before");
+  const before = cursor && z.string().uuid().safeParse(cursor).success ? cursor : undefined;
   const messages = await listMessages(id, { before });
 
   return NextResponse.json({

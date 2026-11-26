@@ -6,7 +6,11 @@
  * Every call reports failure as a value and never throws.
  */
 
-import type { AssistantPayload } from "@/lib/assistant/payload";
+import {
+  MAX_CONVERSATIONS_LIST,
+  MAX_MESSAGES_PAGE,
+  type AssistantPayload,
+} from "@/lib/assistant/payload";
 
 const BASE = "/api/assistant/conversations";
 
@@ -66,18 +70,28 @@ export async function saveExchange(
   return (await body<{ assistantMessage?: { id: string } }>(response))?.assistantMessage?.id ?? null;
 }
 
-/** The person's chats, newest first. Null when they could not be read. */
-export async function listChats(): Promise<SavedChat[] | null> {
-  const response = await call(BASE);
-  if (!response?.ok) return null;
-  const chats = (await body<{ conversations?: SavedChat[] }>(response))?.conversations ?? [];
-  return chats.map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
-}
-
-/** The server's page size for a chat's messages (`MAX_MESSAGES_PAGE`). */
-const PAGE = 50;
 /** Enough for any chat a person would scroll through; stops a runaway loop. */
 const MAX_PAGES = 20;
+
+/**
+ * The person's chats in this workspace, most recently used first. Every page
+ * is read, so History can show, search and delete all of them, not only the
+ * newest page. Null when they could not be read.
+ */
+export async function listChats(): Promise<SavedChat[] | null> {
+  let all: SavedChat[] = [];
+  let before: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const response = await call(before ? `${BASE}?before=${encodeURIComponent(before)}` : BASE);
+    if (!response?.ok) return page === 0 ? null : all;
+    const chats = (await body<{ conversations?: SavedChat[] }>(response))?.conversations ?? [];
+    const seen = new Set(all.map((chat) => chat.id));
+    all = [...all, ...chats.filter((chat) => !seen.has(chat.id)).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }))];
+    if (chats.length < MAX_CONVERSATIONS_LIST) break;
+    before = chats[chats.length - 1].id;
+  }
+  return all;
+}
 
 /**
  * A chat's messages, oldest first; "gone" when it no longer exists. The server
@@ -95,7 +109,7 @@ export async function loadChat(chatId: string): Promise<SavedMessage[] | "gone" 
     const messages = (await body<{ messages?: SavedMessage[] }>(response))?.messages ?? [];
     const seen = new Set(all.map((message) => message.id));
     all = [...messages.filter((message) => !seen.has(message.id)), ...all];
-    if (messages.length < PAGE) break;
+    if (messages.length < MAX_MESSAGES_PAGE) break;
     before = messages[0].id;
   }
   return all;

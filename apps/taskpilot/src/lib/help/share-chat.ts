@@ -21,9 +21,10 @@
 
 import { API } from "@/lib/api-paths";
 import type { Exchange } from "@/lib/help/use-help-assistant";
+import { MAX_MESSAGE_BODY } from "@/lib/chat/rules";
 
 /** What a Messages message takes. */
-export const MAX_SHARE_LENGTH = 4000;
+export const MAX_SHARE_LENGTH = MAX_MESSAGE_BODY;
 
 /** One answer as plain text: prose as it was, a card as its title and lines. */
 function answerText(exchange: Exchange): string {

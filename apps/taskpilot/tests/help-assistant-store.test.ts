@@ -259,8 +259,9 @@ describe("the shared ask conversation", () => {
     await store.askAssistant("hi");
     await settle();
     expect(read().chatId).toBe("chat-1");
+    await store.loadChats();
     fakeWindow.dispatchEvent(new Event("taskpilot:workspace-switched"));
-    expect(read()).toMatchObject({ chatId: null, exchanges: [] });
+    expect(read()).toMatchObject({ chatId: null, exchanges: [], chats: null });
   });
 
   it("says when a chat is not saved because History is full", async () => {
@@ -301,6 +302,63 @@ describe("the shared ask conversation", () => {
     expect(await store.openChat("long")).toBe(true);
     expect(read().exchanges).toHaveLength(35);
     expect(read().exchanges.at(-1)?.question).toBe("question 0");
+  });
+
+  it("still claims a plan on the server when a new chat is started while it saves", async () => {
+    await store.askAssistant("make a board called Site Work");
+    const [planned] = read().exchanges;
+    const confirming = store.confirmPlan(planned.id, planned.plan!);
+    store.newChat();
+    await confirming;
+    expect(calls.some((c) => c.url.endsWith("/confirm") && c.body === undefined)).toBe(true);
+    expect(runPlan).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let a chat still loading replace a question asked after it was clicked", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/assistant/conversations/old/messages") && (init?.method ?? "GET") === "GET") await gate;
+        return fakeServer(url, init);
+      })
+    );
+    savedMessages = [];
+    const opening = store.openChat("old");
+    await store.askAssistant("hi");
+    release();
+    expect(await opening).toBe(false);
+    expect(read().exchanges.map((e) => e.question)).toEqual(["hi"]);
+    expect(read().loading).toBe(false);
+  });
+
+  it("stops the History spinner when a new chat overtakes a chat still loading", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/assistant/conversations/old/messages")) await gate;
+        return fakeServer(url, init);
+      })
+    );
+    const opening = store.openChat("old");
+    store.newChat();
+    release();
+    await opening;
+    expect(read().loading).toBe(false);
+  });
+
+  it("asks without crypto.randomUUID, as over plain http", async () => {
+    const original = crypto.randomUUID;
+    Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+    try {
+      await store.askAssistant("hi");
+    } finally {
+      Object.defineProperty(crypto, "randomUUID", { value: original, configurable: true });
+    }
+    expect(read().exchanges[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
   it("starts a new chat when the open one is deleted", async () => {

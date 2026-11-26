@@ -1,4 +1,4 @@
-import { and, count, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { assistantConversations, assistantMessages } from "@/db/schema";
 import {
@@ -58,14 +58,30 @@ function mapMessage(row: typeof assistantMessages.$inferSelect): AssistantMessag
   };
 }
 
+/**
+ * A user's chats, most recently used first, a page at a time. `workspaceId`
+ * keeps the list to one workspace, since a chat's plans can only be confirmed
+ * in the workspace it was started in; `before` is the last chat of the page
+ * already shown.
+ */
 export async function listConversations(
-  userId: string
+  userId: string,
+  opts?: { workspaceId?: string; before?: string }
 ): Promise<AssistantConversationRow[]> {
+  const conditions = [eq(assistantConversations.userId, userId)];
+  if (opts?.workspaceId) conditions.push(eq(assistantConversations.workspaceId, opts.workspaceId));
+  if (opts?.before) {
+    // Compared inside the database: a JavaScript Date keeps milliseconds and
+    // the column keeps microseconds, so a round trip would misplace the anchor.
+    conditions.push(
+      sql`(${assistantConversations.updatedAt}, ${assistantConversations.id}) < (select c.updated_at, c.id from assistant_conversations c where c.id = ${opts.before} and c.user_id = ${userId})`
+    );
+  }
   const rows = await db
     .select()
     .from(assistantConversations)
-    .where(eq(assistantConversations.userId, userId))
-    .orderBy(desc(assistantConversations.updatedAt))
+    .where(and(...conditions))
+    .orderBy(desc(assistantConversations.updatedAt), desc(assistantConversations.id))
     .limit(MAX_CONVERSATIONS_LIST);
   return rows;
 }
@@ -141,22 +157,14 @@ export async function listMessages(
   const conditions = [eq(assistantMessages.conversationId, conversationId)];
 
   if (opts?.before) {
-    const [anchor] = await db
-      .select()
-      .from(assistantMessages)
-      .where(eq(assistantMessages.id, opts.before))
-      .limit(1);
-    if (anchor) {
-      // After the anchor in the order below, not just older than it: a question
-      // and its answer are written in one transaction and share a timestamp, so
-      // "older" alone drops whichever of the pair a page ended before.
-      conditions.push(
-        or(
-          lt(assistantMessages.createdAt, anchor.createdAt),
-          and(eq(assistantMessages.createdAt, anchor.createdAt), lt(assistantMessages.id, anchor.id))
-        )!
-      );
-    }
+    // After the anchor in the order below, not just older than it: a question
+    // and its answer are written in one transaction and share a timestamp, so
+    // "older" alone drops whichever of the pair a page ended before. Compared
+    // inside the database, because a JavaScript Date drops the column's
+    // microseconds and would misplace the anchor.
+    conditions.push(
+      sql`(${assistantMessages.createdAt}, ${assistantMessages.id}) < (select m.created_at, m.id from assistant_messages m where m.id = ${opts.before} and m.conversation_id = ${conversationId})`
+    );
   }
 
   // The newest page, read newest first and turned back round below: oldest first

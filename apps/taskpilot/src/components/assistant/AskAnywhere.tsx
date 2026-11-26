@@ -28,14 +28,11 @@ import {
   Columns3,
   FileText,
   HelpCircle,
-  History,
   IndianRupee,
   LayoutGrid,
   Mail,
   Package,
-  Share2,
   Sparkles,
-  SquarePen,
   Store,
   TrendingUp,
   UserPlus,
@@ -45,13 +42,13 @@ import {
 import { AskComposer, type AskComposerHandle } from "@/components/dashboard/assistant/AskComposer";
 import { AssistantMark, ExchangeList } from "@/components/dashboard/assistant/ExchangeList";
 import { ChatHistory } from "@/components/dashboard/assistant/ChatHistory";
+import { ChatActions, ICON_BUTTON, type ChatView } from "@/components/dashboard/assistant/ChatActions";
 import { ShareChat } from "@/components/dashboard/assistant/ShareChat";
 import { useAssistantChromeHidden, useMessagesHubOpen } from "@/lib/assistant/use-chrome-hidden";
-import { askAssistant, bindAssistantUser, isMine, newChat, useHelpAssistant } from "@/lib/help/use-help-assistant";
+import { askAssistant, bindAssistantUser, isMine, useHelpAssistant } from "@/lib/help/use-help-assistant";
 import { pageName, startersFor, type StarterIcon } from "@/lib/help/page-starters";
 import { cn } from "@/lib/utils";
 
-type View = "chat" | "history" | "share";
 
 const STARTER_ICONS: Record<StarterIcon, LucideIcon> = {
   help: HelpCircle,
@@ -67,8 +64,7 @@ const STARTER_ICONS: Record<StarterIcon, LucideIcon> = {
   workload: Activity,
 };
 
-const HEADER_BUTTON =
-  "flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const HEADER_BUTTON = ICON_BUTTON;
 
 export default function AskAnywhere({ userId, userName }: { userId?: string; userName?: string }) {
   const pathname = usePathname();
@@ -89,7 +85,7 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
   const chromeHidden = useAssistantChromeHidden();
   const messagesOpen = useMessagesHubOpen();
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<View>("chat");
+  const [view, setView] = useState<ChatView>("chat");
   const composer = useRef<AskComposerHandle>(null);
   const button = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -130,7 +126,6 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
 
   const starters = startersFor(pathname);
   const where = pageName(pathname);
-  const settled = exchanges.some((exchange) => !exchange.pending);
   const close = () => {
     setOpen(false);
     requestAnimationFrame(() => button.current?.focus());
@@ -205,42 +200,7 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
                       : "Your assistant, on every page"}
               </p>
             </div>
-            {exchanges.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  newChat();
-                  setView("chat");
-                }}
-                aria-label="New chat"
-                title="New chat — this one stays in History"
-                className={HEADER_BUTTON}
-              >
-                <SquarePen className="h-4 w-4" aria-hidden />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setView(view === "history" ? "chat" : "history")}
-              aria-label="History"
-              aria-pressed={view === "history"}
-              title="Your saved chats"
-              className={HEADER_BUTTON}
-            >
-              <History className="h-4 w-4" aria-hidden />
-            </button>
-            {settled && (
-              <button
-                type="button"
-                onClick={() => setView(view === "share" ? "chat" : "share")}
-                aria-label="Share"
-                aria-pressed={view === "share"}
-                title="Share — WhatsApp, email, a teammate or a file"
-                className={HEADER_BUTTON}
-              >
-                <Share2 className="h-4 w-4" aria-hidden />
-              </button>
-            )}
+            <ChatActions view={view} onView={setView} compact className="gap-0.5" />
             <button type="button" onClick={close} aria-label="Close" title="Close (Esc)" className={HEADER_BUTTON}>
               <X className="h-4 w-4" aria-hidden />
             </button>

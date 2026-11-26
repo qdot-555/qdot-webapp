@@ -49,10 +49,15 @@ export function MicButton({
   // True from the click until recording starts: the browser's permission prompt
   // can hold that open, and a second click must not open a second microphone.
   const starting = useRef(false);
+  // False once the button has gone, so a permission prompt answered after that
+  // does not start a recording nothing can stop.
+  const mounted = useRef(false);
 
   // Leaving the page mid-recording lets go of the microphone.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       if (timer.current) clearInterval(timer.current);
       const active = recorder.current;
       if (active && active.state !== "inactive") {
@@ -60,9 +65,8 @@ export function MicButton({
         active.stop();
       }
       active?.stream.getTracks().forEach((track) => track.stop());
-    },
-    []
-  );
+    };
+  }, []);
 
   if (!supported) return null;
 
@@ -111,7 +115,13 @@ export function MicButton({
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      onProblem("The microphone is blocked. Allow it from the icon in the address bar, then try again.");
+      if (mounted.current) {
+        onProblem("The microphone is blocked. Allow it from the icon in the address bar, then try again.");
+      }
+      return;
+    }
+    if (!mounted.current) {
+      stream.getTracks().forEach((track) => track.stop());
       return;
     }
     const mimeType = RECORD_TYPES.find((type) => MediaRecorder.isTypeSupported(type));

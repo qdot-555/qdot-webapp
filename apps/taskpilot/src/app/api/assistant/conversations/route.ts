@@ -13,17 +13,24 @@ import {
 
 const CREATE_RATE: RateLimitOptions = { limit: 20, windowMs: 60_000 };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * GET /api/assistant/conversations — list current user's threads.
+ * GET /api/assistant/conversations — the current user's threads in the active
+ * workspace, a page at a time (`?before=<id of the last one shown>`).
  * POST /api/assistant/conversations — create a new empty thread.
  */
-export async function GET() {
+export async function GET(req: NextRequest) {
   const ctx = await getUserContext();
   if (!ctx) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const conversations = await listConversations(ctx.id);
+  const cursor = req.nextUrl.searchParams.get("before");
+  const conversations = await listConversations(ctx.id, {
+    workspaceId: ctx.activeWorkspace?.id,
+    before: cursor && UUID.test(cursor) ? cursor : undefined,
+  });
   return NextResponse.json({
     ok: true,
     conversations: conversations.map((c) => ({

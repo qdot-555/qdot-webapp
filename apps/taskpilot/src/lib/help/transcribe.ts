@@ -13,19 +13,10 @@
  * before anything is planned.
  */
 
-/** Overridable, as for the answers: model names move faster than releases do. */
-const MODEL = process.env.GEMINI_MODEL || "gemini-flash-latest";
-
-const ENDPOINT =
-  process.env.GEMINI_API_BASE_URL?.trim() ||
-  "https://generativelanguage.googleapis.com/v1beta/models";
+import { callGemini } from "@/lib/help/gemini-call";
 
 /** A minute of speech takes a few seconds to read; this leaves room for a slow one. */
 const TIMEOUT_MS = 25_000;
-
-/** One retry on the free tier's "high demand" answers, as for the answers. */
-const RETRY_ON = new Set([500, 502, 503, 504]);
-const RETRY_DELAY_MS = 600;
 
 /** The recordings browsers make: Chrome and Firefox webm/ogg, Safari mp4. */
 export const SPEECH_TYPES = ["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/aac"] as const;
@@ -60,8 +51,6 @@ const RESPONSE_SCHEMA = {
   required: ["text"],
 };
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /** The written line from the model's reply, or null when it heard nothing usable. */
 export function readTranscript(reply: unknown): string | null {
   const parts = (reply as { candidates?: { content?: { parts?: { text?: string }[] } }[] })?.candidates?.[0]?.content?.parts;
@@ -83,32 +72,16 @@ export type TranscribeResult = { ok: true; text: string | null } | { ok: false; 
 
 /** Sends the clip to Gemini and returns the line to put in the box. */
 export async function transcribeSpeech(audio: { mimeType: string; data: string }): Promise<TranscribeResult> {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) return { ok: false, status: 503 };
+  if (!process.env.GEMINI_API_KEY) return { ok: false, status: 503 };
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: SPEECH_INSTRUCTIONS }] },
     contents: [{ role: "user", parts: [{ inlineData: { mimeType: audio.mimeType, data: audio.data } }] }],
     generationConfig: { temperature: 0, responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
   });
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let response: Response;
-    try {
-      response = await fetch(`${ENDPOINT}/${MODEL}:generateContent`, {
-        method: "POST",
-        headers: { "x-goog-api-key": key, "content-type": "application/json" },
-        body,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-    } catch {
-      return { ok: false, status: 504 };
-    }
-    if (response.ok) return { ok: true, text: readTranscript(await response.json().catch(() => null)) };
-    if (attempt === 0 && RETRY_ON.has(response.status)) {
-      await wait(RETRY_DELAY_MS);
-      continue;
-    }
-    return { ok: false, status: response.status === 429 ? 429 : 502 };
-  }
-  return { ok: false, status: 502 };
+  const reply = await callGemini(body, { timeoutMs: TIMEOUT_MS, label: "speech" });
+  if (reply.ok) return { ok: true, text: readTranscript(reply.json) };
+  // Out of quota, and no answer in time, are said as they are; anything else
+  // is the model's trouble rather than the request's.
+  return { ok: false, status: reply.status === 429 || reply.status === 504 ? reply.status : 502 };
 }
