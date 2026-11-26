@@ -1,4 +1,4 @@
-import { and, count, desc, eq, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, lt, or, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { assistantConversations, assistantMessages } from "@/db/schema";
 import {
@@ -147,7 +147,15 @@ export async function listMessages(
       .where(eq(assistantMessages.id, opts.before))
       .limit(1);
     if (anchor) {
-      conditions.push(lt(assistantMessages.createdAt, anchor.createdAt));
+      // After the anchor in the order below, not just older than it: a question
+      // and its answer are written in one transaction and share a timestamp, so
+      // "older" alone drops whichever of the pair a page ended before.
+      conditions.push(
+        or(
+          lt(assistantMessages.createdAt, anchor.createdAt),
+          and(eq(assistantMessages.createdAt, anchor.createdAt), lt(assistantMessages.id, anchor.id))
+        )!
+      );
     }
   }
 
