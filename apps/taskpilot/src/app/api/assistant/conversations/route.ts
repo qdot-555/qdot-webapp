@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserContext } from "@/lib/auth";
+import { isUuid } from "@/lib/files/http";
 import {
   rateLimit,
   rateLimitHeaders,
@@ -12,8 +13,6 @@ import {
 } from "@/lib/assistant/server";
 
 const CREATE_RATE: RateLimitOptions = { limit: 20, windowMs: 60_000 };
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * GET /api/assistant/conversations — the current user's threads in the active
@@ -29,7 +28,7 @@ export async function GET(req: NextRequest) {
   const cursor = req.nextUrl.searchParams.get("before");
   const conversations = await listConversations(ctx.id, {
     workspaceId: ctx.activeWorkspace?.id,
-    before: cursor && UUID.test(cursor) ? cursor : undefined,
+    before: isUuid(cursor) ? cursor : undefined,
   });
   return NextResponse.json({
     ok: true,

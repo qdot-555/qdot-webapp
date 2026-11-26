@@ -120,8 +120,13 @@ export const MAX_PAYLOAD_BYTES = 64 * 1024;
 export const MAX_USER_BODY = 500;
 export const MAX_ASSISTANT_BODY = 8000;
 export const MAX_MESSAGES_PAGE = 50;
-export const MAX_CONVERSATIONS_LIST = 50;
+/** Chats a person may keep in one workspace. */
 export const MAX_CONVERSATIONS_PER_USER = 200;
+/**
+ * As many as may be kept, so History is one request and every chat in it can
+ * be found and deleted. A row is a title and two dates, so 200 is small.
+ */
+export const MAX_CONVERSATIONS_LIST = MAX_CONVERSATIONS_PER_USER;
 export const PLAN_TTL_MS = 60 * 60 * 1000;
 export const RUNNING_RECLAIM_MS = 2 * 60 * 1000;
 

@@ -361,6 +361,44 @@ describe("the shared ask conversation", () => {
     expect(read().exchanges[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
 
+  it("does not put one workspace's History into another's", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/assistant/conversations") && (init?.method ?? "GET") === "GET") await gate;
+        return fakeServer(url, init);
+      })
+    );
+    const listing = store.loadChats();
+    fakeWindow.dispatchEvent(new Event("taskpilot:workspace-switched"));
+    release();
+    await listing;
+    expect(read()).toMatchObject({ chats: null, loading: false });
+  });
+
+  it("records a cancel on the server even when the save's reply was lost", async () => {
+    let dropped = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const reply = await fakeServer(url, init);
+        // The first write lands, but its answer never arrives.
+        if (/\/messages$/.test(url) && init?.method === "POST" && !dropped) {
+          dropped = true;
+          return json({ ok: false }, 502);
+        }
+        return reply;
+      })
+    );
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    await store.cancelPlan(read().exchanges[0].id);
+    expect(calls.filter((c) => /\/messages$/.test(c.url) && c.method === "POST")).toHaveLength(2);
+    expect(calls.some((c) => c.url.endsWith("/cancel"))).toBe(true);
+  });
+
   it("starts a new chat when the open one is deleted", async () => {
     await store.askAssistant("hi");
     await settle();

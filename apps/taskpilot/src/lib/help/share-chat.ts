@@ -60,11 +60,18 @@ export function chatTranscript(exchanges: Exchange[], title: string | null, max 
     // Exchanges are held newest first; a transcript reads oldest first.
     .reverse();
 
-  let kept = blocks;
-  const build = (left: number) =>
-    [heading, ...(left ? [`(${left} earlier question${left === 1 ? "" : "s"} left out)`] : []), ...kept].join("\n\n");
-  while (kept.length > 1 && build(blocks.length - kept.length).length > max) kept = kept.slice(1);
-  const text = build(blocks.length - kept.length);
+  const SEP = "\n\n";
+  const note = (left: number) => (left ? `(${left} earlier question${left === 1 ? "" : "s"} left out)` : "");
+  // The length is kept as a running sum, so dropping the oldest block is a
+  // subtraction rather than building the whole text again.
+  let start = 0;
+  let body = blocks.reduce((sum, block) => sum + SEP.length + block.length, 0);
+  const length = () => heading.length + (start ? SEP.length + note(start).length : 0) + body;
+  while (blocks.length - start > 1 && length() > max) {
+    body -= SEP.length + blocks[start].length;
+    start += 1;
+  }
+  const text = [heading, ...(start ? [note(start)] : []), ...blocks.slice(start)].join(SEP);
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 

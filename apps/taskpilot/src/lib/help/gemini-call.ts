@@ -62,7 +62,9 @@ export async function callGemini(body: string, { timeoutMs, label }: { timeoutMs
         signal: AbortSignal.timeout(timeoutMs),
         cache: "no-store",
       });
-      if (response.ok) return { ok: true, json: await response.json().catch(() => null) };
+      // A reply cut off on its way (a proxy dropping the connection) does not
+      // parse; it is treated like a dropped connection and tried again.
+      if (response.ok) return { ok: true, json: await response.json() };
       console.error(`Gemini ${label} request failed: ${response.status}`);
       failed = { ok: false, status: response.status };
       if (!RETRY_ON.has(response.status)) return failed;

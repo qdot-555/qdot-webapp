@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getUserContext } from "@/lib/auth";
+import { isUuid } from "@/lib/files/http";
 import {
   rateLimit,
   rateLimitHeaders,
@@ -53,7 +54,7 @@ export async function GET(req: NextRequest, context: Ctx) {
   // Ignored unless it is a message id, so a bad cursor reads the newest page
   // rather than failing the query.
   const cursor = req.nextUrl.searchParams.get("before");
-  const before = cursor && z.string().uuid().safeParse(cursor).success ? cursor : undefined;
+  const before = isUuid(cursor) ? cursor : undefined;
   const messages = await listMessages(id, { before });
 
   return NextResponse.json({

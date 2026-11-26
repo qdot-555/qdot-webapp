@@ -52,12 +52,15 @@ export function MicButton({
   // False once the button has gone, so a permission prompt answered after that
   // does not start a recording nothing can stop.
   const mounted = useRef(false);
+  // The transcription on its way, stopped if the button goes before it lands.
+  const sending = useRef<AbortController | null>(null);
 
   // Leaving the page mid-recording lets go of the microphone.
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      sending.current?.abort();
       if (timer.current) clearInterval(timer.current);
       const active = recorder.current;
       if (active && active.state !== "inactive") {
@@ -72,9 +75,12 @@ export function MicButton({
 
   const send = async (clip: Blob) => {
     setStage("working");
+    const controller = new AbortController();
+    sending.current = controller;
     try {
       // Gemini reads WAV, not the webm or mp4 the browser records.
       const wav = await recordingToWav(clip).catch(() => null);
+      if (!mounted.current) return;
       if (!wav) {
         onProblem("Couldn't read the recording. Try again, or type it.");
         return;
@@ -83,8 +89,11 @@ export function MicButton({
         method: "POST",
         headers: { "content-type": "audio/wav" },
         body: wav,
+        signal: controller.signal,
       });
       const data = (await response.json().catch(() => null)) as { ok?: boolean; text?: string | null; error?: string } | null;
+      // The box it was for has closed: there is nowhere to put the words.
+      if (!mounted.current) return;
       if (!response.ok || !data?.ok) {
         onProblem(data?.error ?? "Couldn't make out the recording. Try again, or type it.");
       } else if (!data.text) {
@@ -93,9 +102,10 @@ export function MicButton({
         onText(data.text);
       }
     } catch {
-      onProblem("Couldn't reach the server. Check the connection and try again.");
+      if (mounted.current) onProblem("Couldn't reach the server. Check the connection and try again.");
     } finally {
-      setStage("idle");
+      if (sending.current === controller) sending.current = null;
+      if (mounted.current) setStage("idle");
     }
   };
 
@@ -149,9 +159,11 @@ export function MicButton({
     active.start();
     setSeconds(0);
     setStage("recording");
-    let elapsed = 0;
+    // Measured by the clock, not by counting ticks: a background tab runs its
+    // timers late, and a count would let the recording run past the limit.
+    const startedAt = Date.now();
     timer.current = setInterval(() => {
-      elapsed += 1;
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
       setSeconds(elapsed);
       // Stops itself at the limit, so a forgotten microphone does not run on.
       if (elapsed >= MAX_SECONDS && active.state === "recording") active.stop();

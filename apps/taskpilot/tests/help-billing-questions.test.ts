@@ -3,7 +3,7 @@
  * land in the assistant: the workspace's own figures, a create-invoice request,
  * or the help topic that answers it.
  *
- * The route mirrors the assistant's own order (see `use-assistant-chat.ts` and
+ * The route mirrors the assistant's own order (see `use-help-assistant.ts` and
  * `HomeAssistant.tsx`): invoice request, then billing figures, then shop orders,
  * then other actions, then the help index. Gemini answers from the same topics,
  * so a question that reaches the right topic here has the facts it needs there.

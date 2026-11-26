@@ -86,11 +86,15 @@ export async function listConversations(
   return rows;
 }
 
-export async function countConversations(userId: string): Promise<number> {
+/**
+ * A person's chats in one workspace — the same set History lists, so when the
+ * limit is reached every chat that counts toward it can be seen and deleted.
+ */
+export async function countConversations(userId: string, workspaceId: string): Promise<number> {
   const [row] = await db
     .select({ n: count() })
     .from(assistantConversations)
-    .where(eq(assistantConversations.userId, userId));
+    .where(and(eq(assistantConversations.userId, userId), eq(assistantConversations.workspaceId, workspaceId)));
   return Number(row?.n ?? 0);
 }
 
@@ -98,7 +102,7 @@ export async function createConversation(
   userId: string,
   workspaceId: string
 ): Promise<AssistantConversationRow> {
-  const total = await countConversations(userId);
+  const total = await countConversations(userId, workspaceId);
   if (total >= MAX_CONVERSATIONS_PER_USER) {
     throw new ConversationCapError();
   }

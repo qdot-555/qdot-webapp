@@ -167,10 +167,18 @@ if (typeof window !== "undefined") {
   // run a plan saved there from another. Switching starts a new chat, and
   // History is read again, since it lists one workspace's chats.
   window.addEventListener(WORKSPACE_SWITCHED_EVENT, () => {
+    scope += 1;
     newChat();
     set({ chats: null });
   });
 }
+
+/**
+ * Bumped when History stops being the same list: another workspace, or another
+ * person signed in. A list, or a save, still on its way for the old one is not
+ * put into the new one's History.
+ */
+let scope = 0;
 
 /**
  * An id for a new exchange, in the UUID shape the server stores it as.
@@ -282,6 +290,7 @@ function currentChat(): Promise<string | null> {
  */
 function save(exchange: Exchange, chat: Promise<string | null>) {
   const { id } = exchange;
+  const askedIn = scope;
   const done = (async (): Promise<SavedAt | null> => {
     const chatId = await chat;
     if (!chatId) {
@@ -294,7 +303,7 @@ function save(exchange: Exchange, chat: Promise<string | null>) {
       return { chatId, messageId: null };
     }
     update(id, { chatId, messageId, unsaved: false });
-    if (state.chats) {
+    if (state.chats && scope === askedIn) {
       // To the top of History, titled by its first question as the server does.
       const listed = state.chats.find((c) => c.id === chatId);
       const title = listed?.title ?? exchange.question.slice(0, 80);
@@ -491,7 +500,10 @@ export async function cancelPlan(id: string): Promise<void> {
   update(id, { plan: undefined, result: { ok: true, message: "Left alone — nothing was created." } });
   const saved = await saving.get(id);
   const chatId = saved?.chatId ?? shown?.chatId;
-  const messageId = saved?.messageId ?? shown?.messageId;
+  let messageId = saved?.messageId ?? shown?.messageId ?? null;
+  // Saved, but the reply with its id was lost: written again to get it, as
+  // Confirm does, so the plan is not left waiting in History to be confirmed.
+  if (chatId && !messageId && shown?.plan) messageId = await writeExchange(chatId, shown);
   if (chatId && messageId) await cancelSavedPlan(chatId, messageId);
 }
 
@@ -562,6 +574,7 @@ export function bindAssistantUser(userId: string) {
     return;
   }
   session += 1;
+  scope += 1;
   creating = null;
   confirmed.clear();
   saving.clear();
@@ -582,8 +595,14 @@ export const clearExchanges = newChat;
 
 /** Loads History. */
 export async function loadChats(): Promise<void> {
+  const listing = scope;
   set({ loading: true, problem: null });
   const chats = await listChats();
+  // Another workspace or person since it was asked for: not their History.
+  if (scope !== listing) {
+    set({ loading: false });
+    return;
+  }
   set(
     chats
       ? { loading: false, chats }
