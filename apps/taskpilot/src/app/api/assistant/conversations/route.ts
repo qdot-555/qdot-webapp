@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserContext } from "@/lib/auth";
-import { HISTORY_FULL } from "@/lib/assistant/payload";
+import { HISTORY_FULL, NO_WORKSPACE } from "@/lib/assistant/payload";
 import {
   rateLimit,
   rateLimitHeaders,
@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
   }
   if (!ctx.activeWorkspace) {
     return NextResponse.json(
-      { ok: false, error: "No active workspace" },
+      { ok: false, error: "No active workspace", code: NO_WORKSPACE },
       { status: 400 }
     );
   }

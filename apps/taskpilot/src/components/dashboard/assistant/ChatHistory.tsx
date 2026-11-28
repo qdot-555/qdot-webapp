@@ -101,6 +101,14 @@ export function ChatHistory({ onDone, className }: { onDone: () => void; classNa
         <p className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
           <LoadingSpinner size="sm" /> Loading your chats…
         </p>
+      ) : chats === null ? (
+        // Not loaded and not loading — it failed, or was dropped for a switch:
+        // never a blank panel.
+        <div className="flex justify-center py-8">
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadChats()}>
+            Load your chats
+          </Button>
+        </div>
       ) : chats && chats.length === 0 ? (
         <div className="flex flex-col items-center gap-2 py-10 text-center">
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary">

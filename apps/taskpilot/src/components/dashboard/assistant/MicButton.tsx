@@ -154,9 +154,19 @@ export function MicButton({
       recorder.current = null;
       void send(new Blob(chunks, { type: active.mimeType || mimeType || "audio/webm" }));
     };
-    recorder.current = active;
     if (timer.current) clearInterval(timer.current);
-    active.start();
+    try {
+      active.start();
+    } catch {
+      // Some browsers list a format as supported and then refuse to record
+      // it. The microphone is closed again, and the button left ready.
+      stream.getTracks().forEach((track) => track.stop());
+      onProblem("This browser can't record here. Type it instead.");
+      return;
+    }
+    // Only once it is recording: set earlier, a failed start would leave the
+    // button thinking a recording is under way and ignore every later tap.
+    recorder.current = active;
     setSeconds(0);
     setStage("recording");
     // Measured by the clock, not by counting ticks: a background tab runs its

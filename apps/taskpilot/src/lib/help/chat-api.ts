@@ -49,13 +49,15 @@ const post = (data?: unknown): RequestInit =>
 
 /**
  * Starts a chat in the active workspace. "full" when the person already has as
- * many saved chats as the server keeps, so they can be told to delete some.
+ * many saved chats as the server keeps, so they can be told to delete some;
+ * "no-workspace" when none is open, so there is nowhere to keep one.
  */
-export async function createChat(): Promise<SavedChat | "full" | null> {
+export async function createChat(): Promise<SavedChat | "full" | "no-workspace" | null> {
   const response = await call(BASE, post());
   if (response?.status === 400) {
     const reply = await body<{ code?: string }>(response);
     if (reply?.code === HISTORY_FULL) return "full";
+    if (reply?.code === NO_WORKSPACE) return "no-workspace";
   }
   if (!response?.ok) return null;
   return (await body<{ conversation?: SavedChat }>(response))?.conversation ?? null;
@@ -110,6 +112,7 @@ export async function loadChat(
 ): Promise<{ messages: SavedMessage[]; partial: boolean } | "gone" | null> {
   let all: SavedMessage[] = [];
   let before: string | undefined;
+  let reachedStart = false;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const query = before ? `?before=${encodeURIComponent(before)}` : "";
     const response = await call(`${BASE}/${chatId}/messages${query}`);
@@ -120,10 +123,14 @@ export async function loadChat(
     const seen = new Set(all.map((message) => message.id));
     const fresh = messages.filter((message) => !seen.has(message.id));
     all = [...fresh, ...all];
-    if (messages.length < MAX_MESSAGES_PAGE || fresh.length === 0) break;
+    if (messages.length < MAX_MESSAGES_PAGE || fresh.length === 0) {
+      reachedStart = true;
+      break;
+    }
     before = all[0].id;
   }
-  return { messages: all, partial: false };
+  // Stopped at the page cap with pages still to come: only the latest part.
+  return { messages: all, partial: !reachedStart };
 }
 
 export async function removeChat(chatId: string): Promise<boolean> {

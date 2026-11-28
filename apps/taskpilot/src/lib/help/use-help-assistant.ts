@@ -208,7 +208,8 @@ if (typeof window !== "undefined") {
   listenForWorkspaceSwitches();
   window.addEventListener(WORKSPACE_SWITCHED_EVENT, () => {
     scope += 1;
-    const shown = state.chats !== null;
+    // Shown, or still loading for the first time: either way History is open.
+    const shown = state.chats !== null || state.listing;
     newChat();
     set({ chats: null });
     // History may be open on screen; it is read again rather than left blank.
@@ -312,6 +313,8 @@ function statusOf(exchange: Exchange): string {
 
 /** True when the last chat could not be started because History is full. */
 let historyFull = false;
+/** True when it could not be started because no workspace is open. */
+let noWorkspaceOpen = false;
 
 /** The open chat's id, creating the chat on its first question. */
 function currentChat(): Promise<string | null> {
@@ -319,14 +322,15 @@ function currentChat(): Promise<string | null> {
   if (creating) return creating;
   // Already refused for being full: asking again would only be refused again,
   // and spend the rate limit that keeps the "full" reason readable.
-  if (historyFull) return Promise.resolve(null);
+  if (historyFull || noWorkspaceOpen) return Promise.resolve(null);
   const mine = session;
   creating = (async () => {
     const created = await createChat();
-    const chat = created === "full" ? null : created;
+    const chat = typeof created === "string" ? null : created;
     if (session === mine) {
       creating = null;
       historyFull = created === "full";
+      noWorkspaceOpen = created === "no-workspace";
       if (chat) {
         set({
           chatId: chat.id,
@@ -367,7 +371,7 @@ function save(exchange: Exchange, chat: Promise<string | null>) {
   const done = (async (): Promise<SavedAt | null> => {
     const chatId = await chat;
     if (!chatId) {
-      update(id, { unsaved: historyFull ? "full" : true });
+      update(id, { unsaved: historyFull ? "full" : noWorkspaceOpen ? "no-workspace" : true });
       return null;
     }
     const written = await writeExchange(chatId, exchange);
@@ -767,8 +771,10 @@ export function exchangesFromSaved(messages: SavedMessage[], chatId: string): Ex
 export function newChat() {
   session += 1;
   creating = null;
-  // A new chat is a fresh try at saving, in case History has room again.
+  // A new chat is a fresh try at saving, in case History has room again — or
+  // a workspace has been opened since.
   historyFull = false;
+  noWorkspaceOpen = false;
   set({ exchanges: [], chatId: null, problem: null, partial: false });
 }
 
@@ -791,6 +797,7 @@ export function bindAssistantUser(userId: string) {
   scope += 1;
   creating = null;
   historyFull = false;
+  noWorkspaceOpen = false;
   confirmed.clear();
   unsure.clear();
   saving.clear();
@@ -817,7 +824,9 @@ export async function loadChats(): Promise<void> {
   // Another workspace or person since it was asked for: not their History.
   // The spinner stays while a newer list is still on its way.
   if (scope !== listing) {
-    if (listCalls === call) set({ listing: false });
+    // Asked for by History, which is still waiting: read again for the
+    // workspace or person there is now, rather than leave it blank.
+    if (listCalls === call) await loadChats();
     return;
   }
   set(

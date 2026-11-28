@@ -845,4 +845,73 @@ describe("the shared ask conversation", () => {
     expect(runPlan).not.toHaveBeenCalled();
     expect(read().exchanges[0].result?.message).toMatch(/No workspace is open/);
   });
+
+  it("loads History for the new workspace when it is switched during History's first load", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let lists = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/assistant/conversations" && (init?.method ?? "GET") === "GET") {
+          lists += 1;
+          if (lists === 1) await gate;
+        }
+        return fakeServer(url, init);
+      })
+    );
+    store.newChat();
+    fakeWindow.dispatchEvent(new Event("taskpilot:workspace-switched"));
+    await settle();
+    const first = store.loadChats();
+    fakeWindow.dispatchEvent(new Event("taskpilot:workspace-switched"));
+    release();
+    await first;
+    await settle();
+    expect(read()).toMatchObject({ listing: false, chats: [{ id: "old" }] });
+  });
+
+  it("asks for a chat only once, and says why, when no workspace is open", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === "/api/assistant/conversations" && init?.method === "POST") {
+          calls.push({ method: "POST", url });
+          return Promise.resolve(json({ ok: false, error: "No active workspace", code: "no_workspace" }, 400));
+        }
+        return fakeServer(url, init);
+      })
+    );
+    await store.askAssistant("hi");
+    await settle();
+    await store.askAssistant("hello");
+    await settle();
+    expect(calls.filter((c) => c.url === "/api/assistant/conversations" && c.method === "POST")).toHaveLength(1);
+    expect(read().exchanges.every((e) => e.unsaved === "no-workspace")).toBe(true);
+  });
+
+  it("says a chat longer than it reads is only its latest part", async () => {
+    const all = Array.from({ length: 1100 }, (_, n) => ({
+      id: `m${String(n).padStart(4, "0")}`,
+      role: n % 2 ? "assistant" : "user",
+      body: n % 2 ? `answer ${n}` : `question ${n}`,
+      payload: n % 2 ? {} : null,
+      status: "final",
+      clientExchangeId: `e${Math.floor(n / 2)}`,
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/assistant/conversations/huge/messages")) {
+          const before = new URL(url, "http://x").searchParams.get("before");
+          const end = before ? all.findIndex((m) => m.id === before) : all.length;
+          return json({ messages: all.slice(Math.max(0, end - 50), end) });
+        }
+        return fakeServer(url, init);
+      })
+    );
+    expect(await store.openChat("huge")).toBe(true);
+    expect(read().exchanges).toHaveLength(500);
+    expect(read().partial).toBe(true);
+  });
 });
