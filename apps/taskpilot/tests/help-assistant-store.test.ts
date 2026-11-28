@@ -715,4 +715,134 @@ describe("the shared ask conversation", () => {
     await store.deleteChat("chat-1");
     expect(read()).toMatchObject({ chatId: null, exchanges: [] });
   });
+
+  it("keeps a question still being answered when the open chat is read again", async () => {
+    savedMessages = [
+      { id: "u1", role: "user", body: "make a board called Site Work", payload: null, status: "final", clientExchangeId: "e1" },
+      { id: "a1", role: "assistant", body: "Make a board", payload: { plan: PLAN }, status: "running", clientExchangeId: "e1" },
+    ];
+    await store.openChat("old");
+    const answer = holdAnswer();
+    const asking = store.askAssistant("how do i add a task");
+    await settle();
+    expect(read().exchanges[0].pending).toBe(true);
+
+    // Read again to see how the plan went, while the question is still out.
+    savedMessages = [
+      savedMessages[0],
+      { id: "a1", role: "assistant", body: "", payload: { result: { ok: true, message: "Made Site Work." } }, status: "completed", clientExchangeId: "e1" },
+    ];
+    // Asking bumped the open-chat turn, so this read is not overtaken by it.
+    expect(await store.openChat("old")).toBe(true);
+    expect(read().exchanges.map((e) => e.question)).toEqual(["how do i add a task", "make a board called Site Work"]);
+    expect(read().exchanges[1].result).toEqual({ ok: true, message: "Made Site Work." });
+
+    answer.arrive("Open a board and press Add task.");
+    await asking;
+    await settle();
+    expect(read().exchanges[0]).toMatchObject({ pending: false, answer: "Open a board and press Add task." });
+    slowAnswer = null;
+  });
+
+  it("shows a question whole when its answer was on the next page back", async () => {
+    const pair = (n: number) => [
+      { id: `u${n}`, role: "user", body: `question ${n}`, payload: null, status: "final", clientExchangeId: `e${n}` },
+      { id: `a${n}`, role: "assistant", body: `answer ${n}`, payload: {}, status: "final", clientExchangeId: `e${n}` },
+    ];
+    // 26 pairs, oldest first, with pair 1 split across the page boundary: its
+    // question on the newest page of 50, its answer on the page before.
+    const flat = Array.from({ length: 26 }, (_, n) => pair(n)).flat();
+    const all = [flat[0], flat[3], flat[1], flat[2], ...flat.slice(4)];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/assistant/conversations/split/messages")) {
+          const before = new URL(url, "http://x").searchParams.get("before");
+          const end = before ? all.findIndex((m) => m.id === before) : all.length;
+          return json({ messages: all.slice(Math.max(0, end - 50), end) });
+        }
+        return fakeServer(url, init);
+      })
+    );
+    expect(await store.openChat("split")).toBe(true);
+    const shown = read().exchanges;
+    expect(shown).toHaveLength(26);
+    expect(shown.every((e) => e.answer?.startsWith("answer"))).toBe(true);
+  });
+
+  it("keeps the chat when Confirm finds only the plan missing from it", async () => {
+    savedMessages = [];
+    await store.loadChats();
+    await store.openChat("old");
+    claimReply = { status: 404, body: { ok: false, error: "not_found" } };
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).not.toHaveBeenCalled();
+    expect(read().exchanges[0].result?.message).toMatch(/no longer in the chat/);
+    expect(read().chatId).toBe("old");
+    expect(read().chats?.some((c) => c.id === "old")).toBe(true);
+  });
+
+  it("says when the start of a long chat could not be loaded", async () => {
+    const message = (n: number) => ({
+      id: `m${n}`,
+      role: n % 2 ? "assistant" : "user",
+      body: n % 2 ? `answer ${n}` : `question ${n}`,
+      payload: n % 2 ? {} : null,
+      status: "final",
+      clientExchangeId: `e${Math.floor(n / 2)}`,
+    });
+    const all = Array.from({ length: 70 }, (_, n) => message(n));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.startsWith("/api/assistant/conversations/long/messages")) {
+          if (new URL(url, "http://x").searchParams.get("before")) return json({ ok: false }, 500);
+          return json({ messages: all.slice(-50) });
+        }
+        return fakeServer(url, init);
+      })
+    );
+    expect(await store.openChat("long")).toBe(true);
+    expect(read()).toMatchObject({ partial: true, problem: expect.stringMatching(/start of this chat/) });
+    store.newChat();
+    expect(read().partial).toBe(false);
+  });
+
+  it("does not bring back a chat deleted while History was loading", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === "/api/assistant/conversations" && (init?.method ?? "GET") === "GET") await gate;
+        return fakeServer(url, init);
+      })
+    );
+    const listing = store.loadChats();
+    await store.deleteChat("old");
+    release();
+    await listing;
+    expect(read().chats?.some((c) => c.id === "old")).toBe(false);
+  });
+
+  it("says no workspace is open, not that it is another one, when none is", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        /\/messages$/.test(url) && init?.method === "POST"
+          ? Promise.resolve(json({ ok: false, error: "workspace_mismatch", code: "no_workspace" }, 409))
+          : fakeServer(url, init)
+      )
+    );
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    expect(planned.unsaved).toBe("no-workspace");
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).not.toHaveBeenCalled();
+    expect(read().exchanges[0].result?.message).toMatch(/No workspace is open/);
+  });
 });

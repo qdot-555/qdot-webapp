@@ -131,7 +131,9 @@ export function ExchangeList({
                     ? "Not saved: History is full. Delete a few old chats there to save new ones."
                     : exchange.unsaved === "workspace"
                       ? "Not saved: this chat belongs to a different workspace than the one now open."
-                      : "Not saved to History."}
+                      : exchange.unsaved === "no-workspace"
+                        ? "Not saved: no workspace is open. Choose one to keep your chats."
+                        : "Not saved to History."}
                 </p>
               )}
             </div>

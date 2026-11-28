@@ -141,6 +141,8 @@ export function titleFromQuestion(question: string): string {
 }
 /** The `code` the create route answers with when that limit is reached. */
 export const HISTORY_FULL = "history_full";
+/** The `code` a chat route answers with when no workspace is open. */
+export const NO_WORKSPACE = "no_workspace";
 export const PLAN_TTL_MS = 60 * 60 * 1000;
 export const RUNNING_RECLAIM_MS = 2 * 60 * 1000;
 

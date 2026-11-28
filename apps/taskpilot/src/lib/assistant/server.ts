@@ -6,6 +6,7 @@ import {
   MAX_CONVERSATIONS_LIST,
   MAX_CONVERSATIONS_PER_WORKSPACE,
   MAX_MESSAGES_PAGE,
+  NO_WORKSPACE,
   PLAN_TTL_MS,
   RUNNING_RECLAIM_MS,
   parseAssistantPayload,
@@ -108,11 +109,12 @@ export async function createConversation(
 export function workspaceMismatch(
   chatWorkspaceId: string,
   activeWorkspaceId: string | undefined
-): { ok: false; error: "workspace_mismatch"; message: string } | null {
+): { ok: false; error: "workspace_mismatch"; code?: typeof NO_WORKSPACE; message: string } | null {
   if (activeWorkspaceId === chatWorkspaceId) return null;
   return {
     ok: false,
     error: "workspace_mismatch",
+    ...(activeWorkspaceId ? {} : { code: NO_WORKSPACE }),
     message: activeWorkspaceId
       ? "This chat belongs to a different workspace than the one now open. Switch back, or ask again here."
       : "No workspace is open. Choose one, then ask again.",

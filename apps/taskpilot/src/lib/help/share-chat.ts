@@ -49,8 +49,16 @@ function answerText(exchange: Exchange): string {
  * chat too long for one message keeps its latest questions and says how many
  * earlier ones were left out, because the end of a chat is usually its point.
  */
-export function chatTranscript(exchanges: Exchange[], title: string | null, max = MAX_SHARE_LENGTH): string {
-  const heading = `Ask TaskPilot chat${title?.trim() ? `: ${title.trim()}` : ""}`;
+export function chatTranscript(
+  exchanges: Exchange[],
+  title: string | null,
+  max = MAX_SHARE_LENGTH,
+  /** True when the chat's start could not be loaded, so the reader knows. */
+  incomplete = false
+): string {
+  const heading =
+    `Ask TaskPilot chat${title?.trim() ? `: ${title.trim()}` : ""}` +
+    (incomplete ? "\n(The start of this chat couldn't be loaded, so earlier questions are missing.)" : "");
   const blocks = exchanges
     .filter((exchange) => !exchange.pending)
     .map((exchange) => {
@@ -229,12 +237,17 @@ export const LINK_BUDGET = 1800;
  * the link once encoded, with the earlier ones counted as left out. The full
  * chat is what Copy and Download give.
  */
-export function linkTranscript(exchanges: Exchange[], title: string | null, budget = LINK_BUDGET): string {
+export function linkTranscript(
+  exchanges: Exchange[],
+  title: string | null,
+  budget = LINK_BUDGET,
+  incomplete = false
+): string {
   let max = MAX_SHARE_LENGTH;
-  let text = chatTranscript(exchanges, title, max);
+  let text = chatTranscript(exchanges, title, max, incomplete);
   while (encodeURIComponent(text).length > budget && max > 100) {
     max = Math.floor(max * 0.8);
-    text = chatTranscript(exchanges, title, max);
+    text = chatTranscript(exchanges, title, max, incomplete);
   }
   return text;
 }

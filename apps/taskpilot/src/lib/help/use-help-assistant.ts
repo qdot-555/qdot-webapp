@@ -47,7 +47,6 @@ import { CANCELLED_MESSAGE, parseAssistantPayload, titleFromQuestion, type Assis
 import {
   cancelSavedPlan,
   claimPlan,
-  completePlan,
   createChat,
   listChats,
   loadChat,
@@ -58,6 +57,7 @@ import {
   type SavedMessage,
 } from "@/lib/help/chat-api";
 import type { HelpTopic } from "@/lib/help/types";
+import { flushResults, recordResult, worthRetrying } from "@/lib/help/plan-results";
 import { listenForWorkspaceSwitches, WORKSPACE_SWITCHED_EVENT } from "@/lib/workspace-events";
 
 export interface Exchange {
@@ -91,9 +91,10 @@ export interface Exchange {
   /**
    * Set when it could not be saved: shown here, missing from History. "full"
    * when that is because History already holds as many chats as it keeps;
-   * "workspace" when the workspace was switched in another tab.
+   * "workspace" when the chat belongs to a workspace other than the one now
+   * open; "no-workspace" when none is open.
    */
-  unsaved?: boolean | "full" | "workspace";
+  unsaved?: boolean | "full" | "workspace" | "no-workspace";
 }
 
 /** A saved chat, as History lists it. */
@@ -115,6 +116,11 @@ export interface AssistantState {
   listing: boolean;
   /** What went wrong loading History or a chat, said in a line. */
   problem: string | null;
+  /**
+   * True when the open chat's start could not be loaded: what is on screen is
+   * its latest part only, and Share says so.
+   */
+  partial: boolean;
   /** Whose conversation this is; null until a page says who is signed in. */
   owner: string | null;
 }
@@ -133,6 +139,7 @@ const EMPTY: AssistantState = {
   loading: false,
   listing: false,
   problem: null,
+  partial: false,
   owner: null,
 };
 
@@ -152,8 +159,11 @@ let creating: Promise<string | null> | null = null;
  * exchange has left the screen (New chat, another chat opened) meanwhile.
  */
 const saving = new Map<string, Promise<SavedAt | null>>();
-/** `refused`: the status the save was turned away with, when it was. */
-type SavedAt = { chatId: string; messageId: string | null; refused?: number };
+/**
+ * `refused`: the status the save was turned away with, when it was;
+ * `noWorkspace`: refused because no workspace is open.
+ */
+type SavedAt = { chatId: string; messageId: string | null; refused?: number; noWorkspace?: boolean };
 /**
  * Bumped by each `openChat`, and by each question asked: a chat still loading
  * does not replace a question asked after it was clicked.
@@ -163,6 +173,13 @@ let opening = 0;
 let openCalls = 0;
 /** `loadChats` calls, so only the newest one stops History's spinner. */
 let listCalls = 0;
+/**
+ * Chats being deleted in this tab, and those deleted with the `loadChats` call
+ * that was newest when the delete landed: a list asked for before then may
+ * have been read before the delete and would otherwise bring them back.
+ */
+const deleting = new Set<string>();
+const deleted = new Map<string, number>();
 
 /**
  * Plans already sent to be run, latched the moment Confirm is pressed.
@@ -355,12 +372,15 @@ function save(exchange: Exchange, chat: Promise<string | null>) {
     }
     const written = await writeExchange(chatId, exchange);
     if (!("id" in written)) {
-      update(id, { chatId, unsaved: written.status === 409 ? "workspace" : true });
+      update(id, {
+        chatId,
+        unsaved: written.status === 409 ? (written.noWorkspace ? "no-workspace" : "workspace") : true,
+      });
       // Deleted (in another tab, say), or no longer in the open workspace: the
       // next question starts a new chat rather than being refused the same
       // way — and its plans are claimed again rather than run unguarded.
       if (written.status === 404 || written.status === 409) forgetChat(chatId, written.status === 404);
-      return { chatId, messageId: null, refused: written.status };
+      return { chatId, messageId: null, refused: written.status, noWorkspace: written.noWorkspace };
     }
     const messageId = written.id;
     update(id, { chatId, messageId, unsaved: false });
@@ -387,7 +407,10 @@ function save(exchange: Exchange, chat: Promise<string | null>) {
  * One exchange written to a chat. The server keys it by the exchange's id, so
  * writing it again returns the row already there rather than a second one.
  */
-function writeExchange(chatId: string, exchange: Exchange): Promise<{ id: string } | { status: number }> {
+function writeExchange(
+  chatId: string,
+  exchange: Exchange
+): Promise<{ id: string } | { status: number; noWorkspace?: boolean }> {
   return saveExchange(chatId, {
     clientExchangeId: exchange.id,
     userBody: exchange.question,
@@ -518,90 +541,9 @@ function claimedElsewhere(now: PlanNow | undefined, unsure: boolean): ActionResu
   return settledElsewhere(now.status, now.result, "confirmed");
 }
 
-/**
- * Results that could not be recorded, kept in this browser until they are.
- * One list per person, so one person's are never sent as another's when they
- * share a browser.
- */
-const UNRECORDED_PREFIX = "taskpilot:assistant-unrecorded:";
-type Unrecorded = { chatId: string; messageId: string; result: ActionResult };
-
-function readUnrecorded(owner: string): Unrecorded[] {
-  try {
-    const raw = window.localStorage.getItem(UNRECORDED_PREFIX + owner);
-    const list = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(list) ? (list as Unrecorded[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Changes the stored list in one synchronous read-and-write, so what another
- * tab stored meanwhile is kept rather than written over with an older copy.
- */
-function changeUnrecorded(owner: string, change: (list: Unrecorded[]) => Unrecorded[]) {
-  try {
-    const list = change(readUnrecorded(owner));
-    if (list.length) window.localStorage.setItem(UNRECORDED_PREFIX + owner, JSON.stringify(list.slice(-20)));
-    else window.localStorage.removeItem(UNRECORDED_PREFIX + owner);
-  } catch {
-    // Storage blocked: the server will say the outcome is unknown instead.
-  }
-}
-
-/**
- * Writes what a claimed plan did. Without it the server, after a couple of
- * minutes, says the outcome is unknown — true, but less use than the result.
- * Tried for about half a minute; if the tab is closing or the line is down
- * that long, kept in this browser and sent the next time a page loads.
- */
-async function recordResult(chatId: string, messageId: string, result: ActionResult): Promise<void> {
-  // Whose it is, read now: by the time the retries give up another person
-  // may have signed in on this tab.
-  const owner = state.owner;
-  const waits = [0, 1000, 2000, 4000, 8000, 15000];
-  for (const ms of waits) {
-    if (ms) await new Promise((resolve) => setTimeout(resolve, ms));
-    if (!worthRetrying(await completePlan(chatId, messageId, result))) return;
-  }
-  if (typeof window !== "undefined" && owner) {
-    changeUnrecorded(owner, (list) => [...list.filter((item) => item.messageId !== messageId), { chatId, messageId, result }]);
-  }
-}
-
-/** Flushes already under way, by person, so two calls do not send the same results twice. */
-const flushing = new Set<string>();
-
-/**
- * Sends the results kept for `owner` from an earlier page. Run when the store
- * learns who is signed in, so only that person's are sent, as them.
- */
-export async function flushUnrecordedResults(owner: string): Promise<void> {
-  if (typeof window === "undefined" || flushing.has(owner)) return;
-  const kept = readUnrecorded(owner);
-  if (!kept.length) return;
-  flushing.add(owner);
-  try {
-    for (const item of kept) {
-      // Signed out, or someone else signed in, meanwhile: theirs wait.
-      if (state.owner !== owner) return;
-      if (!worthRetrying(await completePlan(item.chatId, item.messageId, item.result))) {
-        changeUnrecorded(owner, (list) => list.filter((entry) => entry.messageId !== item.messageId));
-      }
-    }
-  } finally {
-    flushing.delete(owner);
-  }
-}
-
-/**
- * Recorded (2xx), or refused for good (4xx: the chat deleted, the row already
- * settled) — either way done. Only no answer, a rate limit or a server error
- * is retried.
- */
-function worthRetrying(status: number): boolean {
-  return status === 0 || status === 429 || status >= 500;
+/** Sends the results kept for `owner` from an earlier page, while they are still the one signed in. */
+export function flushUnrecordedResults(owner: string): Promise<void> {
+  return flushResults(owner, () => state.owner === owner);
 }
 
 /** Confirmed: do it, then say what happened. */
@@ -620,10 +562,14 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
   // Saved, but the reply with its id was lost: written again, which returns
   // the same row, so the plan is claimed rather than run unguarded.
   let refusedWith = saved?.refused;
+  let noWorkspace = saved?.noWorkspace;
   if (chatId && !messageId && shown) {
     const written = await writeExchange(chatId, { ...shown, plan });
     if ("id" in written) messageId = written.id;
-    else refusedWith = written.status;
+    else {
+      refusedWith = written.status;
+      noWorkspace = written.noWorkspace;
+    }
   }
   // Why it could not be saved decides what happens:
   // - The chat was deleted (404), or the server would not take the plan (400):
@@ -640,7 +586,9 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
         plan: undefined,
         result: {
           ok: false,
-          message: "This chat belongs to a different workspace than the one now open, so this wasn't done. Ask again here if you still want it.",
+          message: noWorkspace
+            ? "No workspace is open, so this wasn't done. Choose one, then ask again."
+            : "This chat belongs to a different workspace than the one now open, so this wasn't done. Ask again here if you still want it.",
         },
       });
       return;
@@ -668,7 +616,10 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
       const result =
         claim.status === 409 && !claim.error?.includes("workspace")
           ? claimedElsewhere(claim.now, unsure.has(id))
-          : refused(claim.status, claim.error, claim.message);
+          : claim.status === 404 && claim.error === "not_found"
+            ? // The chat is there; this plan is not in it.
+              { ok: false, message: "This plan is no longer in the chat, so nothing was done. Ask again if you still want it." }
+            : refused(claim.status, claim.error, claim.message);
       if (claim.status === 0 || claim.status >= 500) unsure.add(id);
       if (result) {
         unsure.delete(id);
@@ -696,7 +647,9 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
     const result = await runPlan(plan);
     // Done either way, so the result is shown even if recording it fails.
     update(id, { running: false, plan: undefined, result });
-    await recordResult(exchange.chatId, exchange.messageId, result);
+    // Whose it is, read now: by the time the retries give up another person
+    // may have signed in on this tab.
+    await recordResult(exchange.chatId, exchange.messageId, result, state.owner);
     return;
   }
 
@@ -816,7 +769,7 @@ export function newChat() {
   creating = null;
   // A new chat is a fresh try at saving, in case History has room again.
   historyFull = false;
-  set({ exchanges: [], chatId: null, problem: null });
+  set({ exchanges: [], chatId: null, problem: null, partial: false });
 }
 
 /**
@@ -869,7 +822,8 @@ export async function loadChats(): Promise<void> {
   }
   set(
     chats
-      ? { listing: false, chats }
+      ? // A list read before a delete landed still has that chat in it.
+        { listing: false, chats: chats.filter((chat) => !deleting.has(chat.id) && !(call <= (deleted.get(chat.id) ?? 0))) }
       : { listing: false, problem: "Couldn't load your chats. Check the connection and try again." }
   );
 }
@@ -897,10 +851,16 @@ export async function openChat(id: string): Promise<boolean> {
   const shown: { in: number | null } = { in: null };
   const messages = await loadChat(id, (newest) => {
     if (!current()) return;
+    const fresh = exchangesFromSaved(newest, id);
+    // The chat already open, read again to see how a plan went: what the
+    // server has replaces what is on screen, but nothing only this tab has —
+    // a question still being answered, one that could not be saved, a plan
+    // being confirmed here — is lost.
+    const exchanges = id === state.chatId ? mergeReloaded(state.exchanges, fresh) : fresh;
     session += 1;
     creating = null;
     shown.in = session;
-    set({ loading: false, chatId: id, exchanges: exchangesFromSaved(newest, id) });
+    set({ loading: false, chatId: id, exchanges, partial: false });
   });
 
   if (shown.in === null) {
@@ -920,19 +880,49 @@ export async function openChat(id: string): Promise<boolean> {
 
   // Earlier pages, behind what is on screen — including anything asked since
   // the newest page was shown — unless another chat has been opened.
-  if (Array.isArray(messages) && session === shown.in && state.chatId === id) {
+  if (messages && typeof messages === "object" && session === shown.in && state.chatId === id) {
+    const whole = exchangesFromSaved(messages.messages, id);
+    const full = new Map(whole.map((exchange) => [exchange.id, exchange]));
     const have = new Set(state.exchanges.map((exchange) => exchange.id));
-    const earlier = exchangesFromSaved(messages, id).filter((exchange) => !have.has(exchange.id));
-    if (earlier.length) set({ exchanges: [...state.exchanges, ...earlier] });
+    // A question whose answer was on the next page back showed with no
+    // answer; now that both are here, it is shown whole.
+    const mended = state.exchanges.map((exchange) => {
+      const complete = full.get(exchange.id);
+      return !exchange.messageId && !exchange.pending && complete?.messageId ? complete : exchange;
+    });
+    const earlier = whole.filter((exchange) => !have.has(exchange.id));
+    set({
+      exchanges: [...mended, ...earlier],
+      partial: messages.partial,
+      ...(messages.partial ? { problem: "Couldn't load the start of this chat. Open it again to see all of it." } : {}),
+    });
   }
   return true;
+}
+
+/**
+ * An open chat read again: the server's copy of each exchange, in place,
+ * except where this tab knows more — one being confirmed here, still being
+ * answered, or never saved. Exchanges new to this tab go on top.
+ */
+function mergeReloaded(local: Exchange[], fresh: Exchange[]): Exchange[] {
+  const byId = new Map(fresh.map((exchange) => [exchange.id, exchange]));
+  const mine = (exchange: Exchange) =>
+    confirmed.has(exchange.id) || exchange.pending || !exchange.messageId || !!exchange.unsaved;
+  const kept = local.map((exchange) => (!mine(exchange) && byId.get(exchange.id)) || exchange);
+  const onScreen = new Set(local.map((exchange) => exchange.id));
+  return [...fresh.filter((exchange) => !onScreen.has(exchange.id)), ...kept];
 }
 
 /** Deletes a saved chat. If it is the one open, the box starts a new chat. */
 export async function deleteChat(id: string): Promise<void> {
   const before = state.chats;
+  deleting.add(id);
   set({ chats: before?.filter((chat) => chat.id !== id) ?? null, problem: null });
-  if (!(await removeChat(id))) {
+  const removed = await removeChat(id);
+  deleting.delete(id);
+  if (removed) deleted.set(id, listCalls);
+  if (!removed) {
     // Still there, so the conversation on screen stays as it was too.
     set({ chats: before, problem: "Couldn't delete that chat. Try again." });
     return;

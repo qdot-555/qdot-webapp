@@ -78,7 +78,7 @@ function Tile({
 }
 
 export function ShareChat({ me, onDone, className }: { me?: string; onDone: () => void; className?: string }) {
-  const { exchanges, chats, chatId } = useHelpAssistant();
+  const { exchanges, chats, chatId, partial } = useHelpAssistant();
   const [targets, setTargets] = useState<ShareTargets | null>(null);
   const [query, setQuery] = useState("");
   const [sending, setSending] = useState<string | null>(null);
@@ -93,10 +93,10 @@ export function ShareChat({ me, onDone, className }: { me?: string; onDone: () =
   const messagesId = useId();
 
   const title = chats?.find((chat) => chat.id === chatId)?.title ?? exchanges.at(-1)?.question ?? null;
-  const text = useMemo(() => chatTranscript(exchanges, title), [exchanges, title]);
+  const text = useMemo(() => chatTranscript(exchanges, title, undefined, partial), [exchanges, title, partial]);
   // Shorter for WhatsApp and email, whose links break past a couple of
   // thousand characters; Copy and Download keep the whole chat.
-  const linkText = useMemo(() => linkTranscript(exchanges, title), [exchanges, title]);
+  const linkText = useMemo(() => linkTranscript(exchanges, title, undefined, partial), [exchanges, title, partial]);
   const subject = `Ask TaskPilot: ${title ?? "chat"}`.slice(0, 120);
   const questions = exchanges.filter((exchange) => !exchange.pending).length;
 

@@ -9,6 +9,7 @@
 import {
   HISTORY_FULL,
   MAX_MESSAGES_PAGE,
+  NO_WORKSPACE,
   type AssistantPayload,
 } from "@/lib/assistant/payload";
 
@@ -68,9 +69,13 @@ export async function createChat(): Promise<SavedChat | "full" | null> {
 export async function saveExchange(
   chatId: string,
   exchange: { clientExchangeId: string; userBody: string; assistantBody: string; payload: AssistantPayload; status: string }
-): Promise<{ id: string } | { status: number }> {
+): Promise<{ id: string } | { status: number; noWorkspace?: boolean }> {
   const response = await call(`${BASE}/${chatId}/messages`, post(exchange));
   if (!response) return { status: 0 };
+  if (response.status === 409) {
+    const reply = await body<{ code?: string }>(response);
+    return { status: 409, noWorkspace: reply?.code === NO_WORKSPACE };
+  }
   if (!response.ok) return { status: response.status };
   const id = (await body<{ assistantMessage?: { id: string } }>(response))?.assistantMessage?.id;
   return id ? { id } : { status: 0 };
@@ -95,20 +100,21 @@ export async function listChats(): Promise<SavedChat[] | null> {
 /**
  * A chat's messages, oldest first; "gone" when it no longer exists. The server
  * sends the newest page first, so earlier pages are fetched until the start —
- * a long chat reopened, or shared, is the whole chat.
+ * a long chat reopened, or shared, is the whole chat. `partial` when an earlier
+ * page could not be read, so what came back is only the chat's latest part.
  */
 export async function loadChat(
   chatId: string,
   /** Called with the newest page as soon as it arrives, before the rest are read. */
   onNewest?: (messages: SavedMessage[]) => void
-): Promise<SavedMessage[] | "gone" | null> {
+): Promise<{ messages: SavedMessage[]; partial: boolean } | "gone" | null> {
   let all: SavedMessage[] = [];
   let before: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const query = before ? `?before=${encodeURIComponent(before)}` : "";
     const response = await call(`${BASE}/${chatId}/messages${query}`);
-    if (response?.status === 404) return page === 0 ? "gone" : all;
-    if (!response?.ok) return page === 0 ? null : all;
+    if (response?.status === 404) return page === 0 ? "gone" : { messages: all, partial: true };
+    if (!response?.ok) return page === 0 ? null : { messages: all, partial: true };
     const messages = (await body<{ messages?: SavedMessage[] }>(response))?.messages ?? [];
     if (page === 0) onNewest?.(messages);
     const seen = new Set(all.map((message) => message.id));
@@ -117,7 +123,7 @@ export async function loadChat(
     if (messages.length < MAX_MESSAGES_PAGE || fresh.length === 0) break;
     before = all[0].id;
   }
-  return all;
+  return { messages: all, partial: false };
 }
 
 export async function removeChat(chatId: string): Promise<boolean> {

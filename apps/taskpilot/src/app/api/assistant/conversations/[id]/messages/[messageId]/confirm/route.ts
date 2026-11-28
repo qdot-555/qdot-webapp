@@ -42,7 +42,8 @@ export async function POST(req: NextRequest, context: Ctx) {
     return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
   }
 
-  const asRecord = body as { result?: unknown };
+  // `null`, a number or a string parse as JSON too; only an object can carry a result.
+  const asRecord = (body && typeof body === "object" ? body : {}) as { result?: unknown };
   if (asRecord.result) {
     const parsed = CompleteSchema.safeParse(body);
     if (!parsed.success) {
