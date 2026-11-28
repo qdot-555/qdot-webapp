@@ -455,6 +455,20 @@ describe("the shared ask conversation", () => {
     expect(read().exchanges[0].result).toEqual(shown);
   });
 
+  it.each([
+    ["failed", { ok: false, message: "This may or may not have been done — the result never came back. Check before asking again." }],
+    ["completed", { ok: true, message: "Made Site Work." }],
+    ["cancelled", { ok: true, message: "Left alone — nothing was created." }],
+  ])("shows what a plan became when Confirm finds it already %s", async (status, result) => {
+    claimReply = { status: 409, body: { ok: false, error: "not_pending", message: { id: "m", status, payload: { result } } } };
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(runPlan).not.toHaveBeenCalled();
+    expect(read().exchanges[0].result).toEqual(result);
+  });
+
   it("starts a new chat, and claims plans again, once the open chat was deleted elsewhere", async () => {
     await store.askAssistant("hi");
     await settle();

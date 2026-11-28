@@ -53,6 +53,7 @@ import {
   loadChat,
   removeChat,
   saveExchange,
+  type PlanNow,
   type SavedChat,
   type SavedMessage,
 } from "@/lib/help/chat-api";
@@ -500,6 +501,24 @@ function refused(status: number, error?: string, message?: string): ActionResult
 }
 
 /**
+ * Why Confirm found the plan no longer waiting, from what the server says it
+ * became. `unsure`: an earlier Confirm from here may have landed although its
+ * answer was lost — so a claim still running may be that one, which nothing
+ * here went on to run.
+ */
+function claimedElsewhere(now: PlanNow | undefined, unsure: boolean): ActionResult {
+  if (unsure && (!now || now.status === "running")) {
+    return {
+      ok: false,
+      message:
+        "The earlier Confirm reached the server but its answer was lost, so this may not have been done. Check, and ask again if it's missing.",
+    };
+  }
+  if (!now) return { ok: false, message: "This was already confirmed or cancelled — nothing more was done." };
+  return settledElsewhere(now.status, now.result, "confirmed");
+}
+
+/**
  * Results that could not be recorded, kept in this browser until they are.
  * One list per person, so one person's are never sent as another's when they
  * share a browser.
@@ -647,12 +666,8 @@ export async function confirmPlan(id: string, plan: ActionPlan): Promise<void> {
       // plan only runs once this tab holds the claim. Neither "done" nor
       // "nothing was done" is known, so neither is said.
       const result =
-        claim.status === 409 && !claim.error?.includes("workspace") && unsure.has(id)
-          ? {
-              ok: false,
-              message:
-                "The earlier Confirm reached the server but its answer was lost, so this may not have been done. Check, and ask again if it's missing.",
-            }
+        claim.status === 409 && !claim.error?.includes("workspace")
+          ? claimedElsewhere(claim.now, unsure.has(id))
           : refused(claim.status, claim.error, claim.message);
       if (claim.status === 0 || claim.status >= 500) unsure.add(id);
       if (result) {
@@ -710,7 +725,7 @@ export async function cancelPlan(id: string): Promise<void> {
   // No longer waiting on the server: say what it became there, not what this
   // tab assumed. Cancelled elsewhere already is still "left alone".
   if (status === 409 && now?.status !== "cancelled") {
-    update(id, { result: settledElsewhere(now?.status, now?.result) });
+    update(id, { result: settledElsewhere(now?.status, now?.result, "cancelled") });
   } else if (worthRetrying(status) && shown?.plan) {
     // Not recorded, so the plan is still waiting on the server and could be
     // confirmed from History: it comes back, with Cancel to press again.
@@ -727,15 +742,22 @@ export async function cancelPlan(id: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /** What a plan that could not be cancelled had already become, as the person should hear it. */
-function settledElsewhere(status: string | undefined, result: ActionResult | null | undefined): ActionResult {
+function settledElsewhere(
+  status: string | undefined,
+  result: ActionResult | null | undefined,
+  tried: "cancelled" | "confirmed"
+): ActionResult {
   if (status === "running") {
     return {
       ok: false,
-      message: "This was confirmed somewhere else and is being done, so it couldn't be cancelled. Open the chat again shortly to see how it went.",
+      message: `This was confirmed somewhere else and is being done, so it couldn't be ${tried} here. Open the chat again shortly to see how it went.`,
     };
   }
+  // What it was saved with — done, the unknown outcome of a lost claim, or
+  // left alone — is the truest thing to show.
   if (result && status !== "pending_plan") return result;
-  if (status === "completed") return { ok: true, message: "This was already confirmed somewhere else and done, so it couldn't be cancelled." };
+  if (status === "completed") return { ok: true, message: `This was already confirmed somewhere else and done, so it couldn't be ${tried} here.` };
+  if (status === "cancelled") return { ok: true, message: CANCELLED_MESSAGE };
   return { ok: false, message: "This plan had already expired or stopped, so nothing more was done. Ask again if you still want it." };
 }
 

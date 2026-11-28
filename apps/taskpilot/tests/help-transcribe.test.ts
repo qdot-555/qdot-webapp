@@ -64,24 +64,30 @@ describe("asking Gemini", () => {
 
   it("does not send the clip again after a timeout or a server error", async () => {
     fetchMock.mockRejectedValueOnce(new Error("timeout"));
-    expect(await transcribeSpeech({ mimeType: "audio/wav", data: "AAAA" })).toEqual({ ok: false, status: 504 });
+    expect(await transcribeSpeech({ mimeType: "audio/wav", data: "AAAA" })).toEqual({ ok: false, status: 504, reason: "timeout" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     fetchMock.mockReset().mockResolvedValue(new Response("oops", { status: 500 }));
-    expect(await transcribeSpeech({ mimeType: "audio/wav", data: "AAAA" })).toEqual({ ok: false, status: 502 });
+    expect(await transcribeSpeech({ mimeType: "audio/wav", data: "AAAA" })).toEqual({ ok: false, status: 502, reason: "unreadable" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not retry a spent quota, and says so", async () => {
     fetchMock.mockResolvedValue(new Response("quota", { status: 429 }));
-    expect(await transcribeSpeech({ mimeType: "audio/webm", data: "AAAA" })).toEqual({ ok: false, status: 429 });
+    expect(await transcribeSpeech({ mimeType: "audio/webm", data: "AAAA" })).toEqual({ ok: false, status: 429, reason: "quota" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("is not set up without a key, and calls nothing", async () => {
     vi.stubEnv("GEMINI_API_KEY", "");
-    expect(await transcribeSpeech({ mimeType: "audio/webm", data: "AAAA" })).toEqual({ ok: false, status: 503 });
+    expect(await transcribeSpeech({ mimeType: "audio/webm", data: "AAAA" })).toEqual({ ok: false, status: 503, reason: "unset" });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("says the model was busy, not that the clip was unclear, when it is turned away twice", async () => {
+    fetchMock.mockResolvedValue(new Response("busy", { status: 503 }));
+    expect(await transcribeSpeech({ mimeType: "audio/webm", data: "AAAA" })).toEqual({ ok: false, status: 503, reason: "busy" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("asks for typed English with digits, phone, email and commas", () => {

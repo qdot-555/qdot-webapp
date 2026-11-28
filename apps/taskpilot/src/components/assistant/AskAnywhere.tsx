@@ -42,7 +42,7 @@ import {
 import { AskComposer, type AskComposerHandle } from "@/components/dashboard/assistant/AskComposer";
 import { AssistantMark, ExchangeList } from "@/components/dashboard/assistant/ExchangeList";
 import { ChatHistory } from "@/components/dashboard/assistant/ChatHistory";
-import { ChatActions, ICON_BUTTON, type ChatView } from "@/components/dashboard/assistant/ChatActions";
+import { ChatActions, ICON_BUTTON, useChatView } from "@/components/dashboard/assistant/ChatActions";
 import { ShareChat } from "@/components/dashboard/assistant/ShareChat";
 import { useAssistantChromeHidden, useMessagesHubOpen } from "@/lib/assistant/use-chrome-hidden";
 import { askAssistant, useOwnHelpAssistant } from "@/lib/help/use-help-assistant";
@@ -78,7 +78,7 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
   const chromeHidden = useAssistantChromeHidden();
   const messagesOpen = useMessagesHubOpen();
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<ChatView>("chat");
+  const [view, setView] = useChatView(exchanges);
   const composer = useRef<AskComposerHandle>(null);
   const button = useRef<HTMLButtonElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -97,6 +97,9 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
     const onKey = (event: KeyboardEvent) => {
       // A dialog opened from the panel (a file preview) closes first.
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // Escape while an input method is composing (Hindi, Tamil, Kannada
+      // keyboards) drops the suggestion, not the panel and its draft.
+      if (event.isComposing || event.keyCode === 229) return;
       if (document.querySelector('[data-slot="dialog-content"][data-state="open"]')) return;
       setOpen(false);
       // The Ask button is drawn again only once the panel has gone.

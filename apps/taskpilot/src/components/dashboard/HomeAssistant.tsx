@@ -49,11 +49,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { STARTER_QUESTIONS, type StarterQuestion } from "@/lib/help/registry";
-import { useState } from "react";
 import { askAssistant, useOwnHelpAssistant } from "@/lib/help/use-help-assistant";
 import { AskComposer } from "@/components/dashboard/assistant/AskComposer";
 import { ExchangeList } from "@/components/dashboard/assistant/ExchangeList";
-import { ChatActions, type ChatView } from "@/components/dashboard/assistant/ChatActions";
+import { ChatActions, useChatView } from "@/components/dashboard/assistant/ChatActions";
 import { ChatHistory } from "@/components/dashboard/assistant/ChatHistory";
 import { ShareChat } from "@/components/dashboard/assistant/ShareChat";
 import HowItWorks from "@/components/dashboard/assistant/HowItWorks";
@@ -72,7 +71,7 @@ export default function HomeAssistant({ name, userId }: { name?: string; userId?
   // Someone else's conversation, left in the tab by switching accounts, is not
   // drawn while the store forgets it.
   const { mine, exchanges } = useOwnHelpAssistant(userId);
-  const [view, setView] = useState<ChatView>("chat");
+  const [view, setView] = useChatView(exchanges);
 
   // Left-aligned inside a centred header: the greeting above it is a banner, but
   // everything from the box down is read a line at a time.

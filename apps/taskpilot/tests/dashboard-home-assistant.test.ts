@@ -441,6 +441,18 @@ describe("the ask box on the dashboard", () => {
     expect(screen.getByRole("button", { name: "Create a board" })).toBeTruthy();
   });
 
+  it("goes back to the chat when a question is asked from History", async () => {
+    reply({ answer: "Open a board and press Add task.", topics: [] });
+    const user = userEvent.setup();
+    render(createElement(HomeAssistant));
+    await user.click(screen.getByRole("button", { name: "History" }));
+    expect(await screen.findByText("No saved chats yet")).toBeTruthy();
+
+    await ask("how do i add a task");
+    expect(await screen.findByText("Open a board and press Add task.")).toBeTruthy();
+    expect(screen.queryByText("No saved chats yet")).toBeNull();
+  });
+
   it("puts the newest answer above the older ones", async () => {
     render(createElement(HomeAssistant));
     await ask("how do i add a task");

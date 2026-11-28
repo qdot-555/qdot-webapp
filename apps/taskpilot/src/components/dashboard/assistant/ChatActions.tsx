@@ -8,9 +8,27 @@
 
 import { History, MessageSquarePlus, Share2, SquarePen, type LucideIcon } from "lucide-react";
 import { newChat, useHelpAssistant } from "@/lib/help/use-help-assistant";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 export type ChatView = "chat" | "history" | "share";
+
+/**
+ * Which of chat, History and Share a host shows. A new question brings the
+ * chat back, since its answer is what is wanted next; and Share closes once
+ * there is nothing left to share (New chat, a workspace switch).
+ */
+export function useChatView(exchanges: readonly { id: string }[]): [ChatView, (view: ChatView) => void] {
+  const [view, setView] = useState<ChatView>("chat");
+  const newest = exchanges[0]?.id;
+  const [seen, setSeen] = useState(newest);
+  if (seen !== newest) {
+    setSeen(newest);
+    if (newest && view !== "chat") setView("chat");
+  }
+  if (view === "share" && exchanges.length === 0) setView("chat");
+  return [view, setView];
+}
 
 const PILL =
   "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-foreground";

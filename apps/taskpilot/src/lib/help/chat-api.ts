@@ -132,18 +132,31 @@ export async function removeChat(chatId: string): Promise<boolean> {
 export async function claimPlan(
   chatId: string,
   messageId: string
-): Promise<{ ok: true } | { ok: false; status: number; error?: string; message?: string }> {
+): Promise<
+  | { ok: true }
+  | { ok: false; status: number; error?: string; message?: string; now?: PlanNow }
+> {
   const response = await call(`${BASE}/${chatId}/messages/${messageId}/confirm`, post());
   if (!response) return { ok: false, status: 0 };
   if (response.ok) return { ok: true };
   const reply = await body<{ error?: string; message?: unknown }>(response);
+  // A refusal says why in words (`message` a string), or, when the plan is no
+  // longer waiting, sends the row as it now is.
+  const row =
+    reply?.message && typeof reply.message === "object"
+      ? (reply.message as { status?: unknown; payload?: { result?: AssistantPayload["result"] } | null })
+      : null;
   return {
     ok: false,
     status: response.status,
     error: reply?.error,
     message: typeof reply?.message === "string" ? reply.message : undefined,
+    now: row ? { status: typeof row.status === "string" ? row.status : undefined, result: row.payload?.result ?? null } : undefined,
   };
 }
+
+/** What a plan had become on the server when it could not be confirmed or cancelled. */
+export type PlanNow = { status?: string; result?: AssistantPayload["result"] | null };
 
 /** Records what happened once a claimed plan has run. */
 export async function completePlan(
@@ -164,7 +177,7 @@ export async function completePlan(
 export async function cancelSavedPlan(
   chatId: string,
   messageId: string
-): Promise<{ status: number; now?: { status?: string; result?: AssistantPayload["result"] | null } }> {
+): Promise<{ status: number; now?: PlanNow }> {
   const response = await call(`${BASE}/${chatId}/messages/${messageId}/cancel`, post());
   if (!response) return { status: 0 };
   if (response.status !== 409) return { status: response.status };

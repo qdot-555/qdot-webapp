@@ -1,8 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth";
 import { rateLimit, rateLimitHeaders, type RateLimitOptions } from "@/lib/auth/rate-limit";
-import { speechType, transcribeSpeech } from "@/lib/help/transcribe";
+import { speechType, transcribeSpeech, type TranscribeFailure } from "@/lib/help/transcribe";
 import { geminiConfigured } from "@/lib/help/gemini-call";
+
+/** What the person is told for each reason a clip was not turned into text. */
+const SPEECH_FAILURES: Record<TranscribeFailure, string> = {
+  unset: "Voice input is not set up on this server.",
+  quota: "Voice input is busy right now. Try again in a minute, or type it.",
+  busy: "Voice input is busy right now. Try again in a moment, or type it.",
+  timeout: "Voice input took too long to answer. Try again in a moment, or type it.",
+  unreadable: "Couldn't make out the recording. Try again, or type it.",
+};
 import { readBoundedBytes } from "@/lib/read-bounded";
 
 const SPEECH_RATE: RateLimitOptions = { limit: 20, windowMs: 60_000 };
@@ -58,13 +67,7 @@ export async function POST(request: NextRequest) {
 
   const result = await transcribeSpeech({ mimeType, data: Buffer.from(audio).toString("base64") });
   if (!result.ok) {
-    const error =
-      result.status === 503
-        ? "Voice input is not set up on this server."
-        : result.status === 429
-          ? "Voice input is busy right now. Try again in a minute, or type it."
-          : "Couldn't make out the recording. Try again, or type it.";
-    return NextResponse.json({ ok: false, error }, { status: result.status });
+    return NextResponse.json({ ok: false, error: SPEECH_FAILURES[result.reason] }, { status: result.status });
   }
   return NextResponse.json({ ok: true, text: result.text });
 }

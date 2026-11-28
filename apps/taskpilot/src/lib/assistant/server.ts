@@ -1,4 +1,4 @@
-import { and, count, desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, lt, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { assistantConversations, assistantMessages } from "@/db/schema";
 import {
@@ -222,7 +222,9 @@ export async function listMessages(
         .where(
           and(
             eq(assistantMessages.id, row.id),
-            eq(assistantMessages.status, "running")
+            // Still the stale claim: a result recorded meanwhile is kept.
+            eq(assistantMessages.status, "running"),
+            lt(assistantMessages.updatedAt, new Date(now - RUNNING_RECLAIM_MS))
           )
         );
     }
@@ -401,7 +403,10 @@ export async function claimPendingPlan(
       return { ok: false, reason: "not_pending", message: mapMessage(row) };
     }
     // Reclaim orphan — said as unknown, not failed, for the reason above.
-    await db
+    // Only if it is still the same stale claim: the tab that holds it may
+    // record its real result between the read above and this write, and that
+    // result must not be replaced with "unknown".
+    const [reclaimed] = await db
       .update(assistantMessages)
       .set({
         status: "failed",
@@ -412,8 +417,16 @@ export async function claimPendingPlan(
         },
         updatedAt: new Date(),
       })
-      .where(eq(assistantMessages.id, messageId));
-    return { ok: false, reason: "not_pending" };
+      .where(
+        and(
+          eq(assistantMessages.id, messageId),
+          eq(assistantMessages.status, "running"),
+          lt(assistantMessages.updatedAt, new Date(Date.now() - RUNNING_RECLAIM_MS))
+        )
+      )
+      .returning();
+    const now = reclaimed ?? (await readMessage(messageId));
+    return { ok: false, reason: "not_pending", message: now ? mapMessage(now) : undefined };
   }
 
   if (row.status !== "pending_plan") {
@@ -461,10 +474,17 @@ export async function claimPendingPlan(
     .returning();
 
   if (!claimed) {
-    return { ok: false, reason: "not_pending" };
+    // Claimed or cancelled elsewhere between the read and the write.
+    const now = await readMessage(messageId);
+    return { ok: false, reason: "not_pending", message: now ? mapMessage(now) : undefined };
   }
 
   return { ok: true, message: mapMessage(claimed) };
+}
+
+async function readMessage(messageId: string) {
+  const [row] = await db.select().from(assistantMessages).where(eq(assistantMessages.id, messageId)).limit(1);
+  return row ?? null;
 }
 
 export async function completePlan(
@@ -551,11 +571,7 @@ export async function cancelPlan(
   if (updated) return { cancelled: mapMessage(updated) };
 
   // Confirmed or cancelled between the read and the write: what it is now.
-  const [after] = await db
-    .select()
-    .from(assistantMessages)
-    .where(eq(assistantMessages.id, messageId))
-    .limit(1);
+  const after = await readMessage(messageId);
   const settled = after ? mapMessage(after) : null;
   return { current: settled && { status: settled.status, result: settled.payload?.result ?? null } };
 }

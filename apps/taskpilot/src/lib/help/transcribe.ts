@@ -68,11 +68,19 @@ export function readTranscript(reply: unknown): string | null {
   return line || null;
 }
 
-export type TranscribeResult = { ok: true; text: string | null } | { ok: false; status: number };
+/**
+ * Why a clip was not turned into text: not set up here, out of quota, the
+ * model too busy (turned away twice) or too slow, or a reply that could not be
+ * read. Only the last is anything like "couldn't make it out"; the others are
+ * worth trying again shortly with the same clip.
+ */
+export type TranscribeFailure = "unset" | "quota" | "busy" | "timeout" | "unreadable";
+
+export type TranscribeResult = { ok: true; text: string | null } | { ok: false; status: number; reason: TranscribeFailure };
 
 /** Sends the clip to Gemini and returns the line to put in the box. */
 export async function transcribeSpeech(audio: { mimeType: string; data: string }): Promise<TranscribeResult> {
-  if (!process.env.GEMINI_API_KEY) return { ok: false, status: 503 };
+  if (!process.env.GEMINI_API_KEY) return { ok: false, status: 503, reason: "unset" };
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: SPEECH_INSTRUCTIONS }] },
     contents: [{ role: "user", parts: [{ inlineData: { mimeType: audio.mimeType, data: audio.data } }] }],
@@ -82,8 +90,15 @@ export async function transcribeSpeech(audio: { mimeType: string; data: string }
   const reply = await callGemini(body, { timeoutMs: TIMEOUT_MS, label: "speech", onlyWhenBusy: true });
   // A reply that could not be read is the line's fault, not the speaker's: it
   // is reported as a failure, not as "nothing was heard".
-  if (reply.ok) return reply.json === null ? { ok: false, status: 502 } : { ok: true, text: readTranscript(reply.json) };
-  // Out of quota, and no answer in time, are said as they are; anything else
-  // is the model's trouble rather than the request's.
-  return { ok: false, status: reply.status === 429 || reply.status === 504 ? reply.status : 502 };
+  if (reply.ok) {
+    return reply.json === null
+      ? { ok: false, status: 502, reason: "unreadable" }
+      : { ok: true, text: readTranscript(reply.json) };
+  }
+  // Out of quota, busy and no answer in time are said as they are; anything
+  // else is the model's trouble rather than the request's.
+  if (reply.status === 429) return { ok: false, status: 429, reason: "quota" };
+  if (reply.status === 503) return { ok: false, status: 503, reason: "busy" };
+  if (reply.status === 504) return { ok: false, status: 504, reason: "timeout" };
+  return { ok: false, status: 502, reason: "unreadable" };
 }
