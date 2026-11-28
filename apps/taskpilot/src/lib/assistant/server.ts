@@ -2,8 +2,9 @@ import { and, count, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import { assistantConversations, assistantMessages } from "@/db/schema";
 import {
+  CANCELLED_MESSAGE,
   MAX_CONVERSATIONS_LIST,
-  MAX_CONVERSATIONS_PER_USER,
+  MAX_CONVERSATIONS_PER_WORKSPACE,
   MAX_MESSAGES_PAGE,
   PLAN_TTL_MS,
   RUNNING_RECLAIM_MS,
@@ -90,7 +91,7 @@ export async function createConversation(
   workspaceId: string
 ): Promise<AssistantConversationRow> {
   const total = await countConversations(userId, workspaceId);
-  if (total >= MAX_CONVERSATIONS_PER_USER) {
+  if (total >= MAX_CONVERSATIONS_PER_WORKSPACE) {
     throw new ConversationCapError();
   }
   const [row] = await db
@@ -100,9 +101,27 @@ export async function createConversation(
   return row;
 }
 
+/**
+ * Why a chat may not be written to or have its plans claimed now: it belongs to
+ * a workspace other than the active one, or none is active. Null when it may.
+ */
+export function workspaceMismatch(
+  chatWorkspaceId: string,
+  activeWorkspaceId: string | undefined
+): { ok: false; error: "workspace_mismatch"; message: string } | null {
+  if (activeWorkspaceId === chatWorkspaceId) return null;
+  return {
+    ok: false,
+    error: "workspace_mismatch",
+    message: activeWorkspaceId
+      ? "This chat belongs to a different workspace than the one now open. Switch back, or ask again here."
+      : "No workspace is open. Choose one, then ask again.",
+  };
+}
+
 export class ConversationCapError extends Error {
   constructor() {
-    super(`Conversation limit of ${MAX_CONVERSATIONS_PER_USER} reached`);
+    super(`Conversation limit of ${MAX_CONVERSATIONS_PER_WORKSPACE} reached`);
     this.name = "ConversationCapError";
   }
 }
@@ -488,36 +507,37 @@ export async function completePlan(
   return updated ? mapMessage(updated) : null;
 }
 
+/**
+ * Cancels a plan still waiting on Confirm. When it is no longer waiting,
+ * `current` says what it became instead — cancelled already, confirmed, or
+ * failed or expired — so the screen can say that rather than guess; null when
+ * there is no such plan in this chat.
+ */
 export async function cancelPlan(
   messageId: string,
   conversationId: string
-): Promise<AssistantMessageRow | null> {
+): Promise<
+  | { cancelled: AssistantMessageRow }
+  | { current: { status: MessageStatus; result: AssistantPayload["result"] | null } | null }
+> {
   const [row] = await db
     .select()
     .from(assistantMessages)
-    .where(
-      and(
-        eq(assistantMessages.id, messageId),
-        eq(assistantMessages.conversationId, conversationId),
-        eq(assistantMessages.status, "pending_plan")
-      )
-    )
+    .where(and(eq(assistantMessages.id, messageId), eq(assistantMessages.conversationId, conversationId)))
     .limit(1);
-  if (!row) return null;
-
-  const prev =
-    typeof row.payload === "object" && row.payload
-      ? (row.payload as Record<string, unknown>)
-      : {};
+  const now = row ? mapMessage(row) : null;
+  if (!now || now.status !== "pending_plan") {
+    return { current: now && { status: now.status, result: now.payload?.result ?? null } };
+  }
 
   const [updated] = await db
     .update(assistantMessages)
     .set({
       status: "cancelled",
       payload: {
-        ...prev,
+        ...(now.payload ?? {}),
         plan: undefined,
-        result: { ok: true, message: "Left alone — nothing was created." },
+        result: { ok: true, message: CANCELLED_MESSAGE },
       },
       updatedAt: new Date(),
     })
@@ -528,24 +548,14 @@ export async function cancelPlan(
       )
     )
     .returning();
+  if (updated) return { cancelled: mapMessage(updated) };
 
-  return updated ? mapMessage(updated) : null;
-}
-
-export async function getLatestConversation(
-  userId: string
-): Promise<AssistantConversationRow | null> {
-  const [row] = await db
+  // Confirmed or cancelled between the read and the write: what it is now.
+  const [after] = await db
     .select()
-    .from(assistantConversations)
-    .where(eq(assistantConversations.userId, userId))
-    .orderBy(desc(assistantConversations.updatedAt))
+    .from(assistantMessages)
+    .where(eq(assistantMessages.id, messageId))
     .limit(1);
-  return row ?? null;
-}
-
-/** Truncate first question for conversation title. */
-export function titleFromQuestion(question: string): string {
-  const t = question.trim().replace(/\s+/g, " ");
-  return t.length <= 80 ? t : `${t.slice(0, 77)}…`;
+  const settled = after ? mapMessage(after) : null;
+  return { current: settled && { status: settled.status, result: settled.payload?.result ?? null } };
 }

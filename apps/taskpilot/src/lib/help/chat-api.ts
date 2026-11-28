@@ -156,8 +156,18 @@ export async function completePlan(
   return response?.status ?? 0;
 }
 
-/** Records a cancel. The HTTP status, or 0 when the server was not reached. */
-export async function cancelSavedPlan(chatId: string, messageId: string): Promise<number> {
+/**
+ * Records a cancel: the HTTP status (0 when the server was not reached), and
+ * when it was refused because the plan is no longer waiting, what it became —
+ * `status` and the result it was saved with, if any.
+ */
+export async function cancelSavedPlan(
+  chatId: string,
+  messageId: string
+): Promise<{ status: number; now?: { status?: string; result?: AssistantPayload["result"] | null } }> {
   const response = await call(`${BASE}/${chatId}/messages/${messageId}/cancel`, post());
-  return response?.status ?? 0;
+  if (!response) return { status: 0 };
+  if (response.status !== 409) return { status: response.status };
+  const reply = await body<{ status?: string; result?: AssistantPayload["result"] | null }>(response);
+  return { status: 409, now: { status: reply?.status, result: reply?.result } };
 }

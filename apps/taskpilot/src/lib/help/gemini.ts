@@ -119,8 +119,6 @@ export async function askGemini(
   topics: HelpTopic[],
   attachments: AttachmentPayload[] = []
 ): Promise<GroundedAnswer | null> {
-  if (!process.env.GEMINI_API_KEY) return null;
-
   const body = JSON.stringify({
     systemInstruction: {
       parts: [{ text: instructions(topics, attachments.length > 0) }],

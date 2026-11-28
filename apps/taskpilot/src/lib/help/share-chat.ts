@@ -142,18 +142,14 @@ export async function loadShareTargets(me: string): Promise<ShareTargets> {
       const inDm = new Set(
         threads.filter((thread) => thread.kind === "dm").flatMap((thread) => others(thread).map((p) => p.userId))
       );
-      const response = await fetch(`${API.ORG_MEMBERS(orgId)}?perPage=100`);
-      if (response.ok) {
-        const { members = [] } = (await response.json()) as { members?: Member[] };
-        for (const member of members) {
-          if (member.userId === me || inDm.has(member.userId) || (member.status && member.status !== "active")) continue;
-          targets.push({
-            key: `user:${member.userId}`,
-            label: member.displayName?.trim() || member.email || "Teammate",
-            detail: member.email && member.displayName ? member.email : "New message",
-            userId: member.userId,
-          });
-        }
+      for (const member of await allMembers(orgId)) {
+        if (member.userId === me || inDm.has(member.userId) || (member.status && member.status !== "active")) continue;
+        targets.push({
+          key: `user:${member.userId}`,
+          label: member.displayName?.trim() || member.email || "Teammate",
+          detail: member.email && member.displayName ? member.email : "New message",
+          userId: member.userId,
+        });
       }
     }
     return { ok: true, orgId, targets };
@@ -162,6 +158,30 @@ export async function loadShareTargets(me: string): Promise<ShareTargets> {
   }
 }
 
+/** The server's largest page of members. */
+const MEMBERS_PAGE = 100;
+/** Pages read at most: 2,000 teammates, enough for any org this is used in. */
+const MAX_MEMBER_PAGES = 20;
+
+/**
+ * Every member of the org, page by page — not just the first page, so in a
+ * large org nobody is left out of who the chat can be sent to. What was read
+ * before a page failed is kept.
+ */
+async function allMembers(orgId: string): Promise<Member[]> {
+  const all: Member[] = [];
+  for (let page = 1; page <= MAX_MEMBER_PAGES; page += 1) {
+    const response = await fetch(`${API.ORG_MEMBERS(orgId)}?perPage=${MEMBERS_PAGE}&page=${page}`);
+    if (!response.ok) break;
+    const { members = [], pagination } = (await response.json()) as {
+      members?: Member[];
+      pagination?: { totalPages?: number };
+    };
+    all.push(...members);
+    if (members.length < MEMBERS_PAGE || page >= (pagination?.totalPages ?? page)) break;
+  }
+  return all;
+}
 /** Sends the chat, starting a direct message first when there is none. */
 export async function sendShare(orgId: string, target: ShareTarget, text: string): Promise<{ ok: boolean; message: string }> {
   try {

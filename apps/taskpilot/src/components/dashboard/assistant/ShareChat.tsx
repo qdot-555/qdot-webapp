@@ -11,7 +11,7 @@
  * who it goes to and presses send there.
  */
 
-import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, Download, Mail, MessageCircle, Search, Send, Share, Users } from "lucide-react";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
@@ -82,6 +82,9 @@ export function ShareChat({ me, onDone, className }: { me?: string; onDone: () =
   const [targets, setTargets] = useState<ShareTargets | null>(null);
   const [query, setQuery] = useState("");
   const [sending, setSending] = useState<string | null>(null);
+  // Set synchronously, so a second click in the same frame — which still reads
+  // `sending` from before the re-render — does not post the chat twice.
+  const inFlight = useRef(false);
   const [sent, setSent] = useState<Set<string>>(() => new Set());
   const [copied, setCopied] = useState(false);
   const [outcome, setOutcome] = useState<{ ok: boolean; message: string } | null>(null);
@@ -123,10 +126,13 @@ export function ShareChat({ me, onDone, className }: { me?: string; onDone: () =
   }, [targets, query]);
 
   const send = async (target: ShareTarget) => {
-    if (!targets?.ok || sending) return;
+    if (!targets?.ok || inFlight.current) return;
+    inFlight.current = true;
     setSending(target.key);
     setOutcome(null);
-    const result = await sendShare(targets.orgId, target, text);
+    const result = await sendShare(targets.orgId, target, text).finally(() => {
+      inFlight.current = false;
+    });
     setSending(null);
     setOutcome(result);
     if (result.ok) setSent((current) => new Set(current).add(target.key));

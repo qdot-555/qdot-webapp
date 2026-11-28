@@ -1,6 +1,9 @@
 "use client";
 
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onSwitchInAnotherTab } from "@/lib/workspace-events";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { ThemeProvider } from "next-themes";
 import { ProductTourProvider } from "@/components/tour/ProductTourProvider";
@@ -37,11 +40,31 @@ function getQueryClient() {
   }
 }
 
+/**
+ * A workspace switched in another tab is this tab's switch too — the active
+ * workspace is the account's. Everything cached for the old one is dropped and
+ * the page's server data read again, so no screen keeps showing it beside
+ * stores (the catalogue, the Ask assistant) that have already moved.
+ */
+function WorkspaceSwitchSync({ queryClient }: { readonly queryClient: QueryClient }) {
+  const router = useRouter();
+  useEffect(
+    () =>
+      onSwitchInAnotherTab(() => {
+        void queryClient.resetQueries();
+        router.refresh();
+      }),
+    [queryClient, router]
+  );
+  return null;
+}
+
 export default function Providers({ children }: { readonly children: React.ReactNode }) {
   const queryClient = getQueryClient();
 
   return (
     <QueryClientProvider client={queryClient}>
+      <WorkspaceSwitchSync queryClient={queryClient} />
       <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
         <ThemeSync />
         <NavigationProgress />

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import HomeAssistant from "@/components/dashboard/HomeAssistant";
-import { clearExchanges } from "@/lib/help/use-help-assistant";
+import { newChat } from "@/lib/help/use-help-assistant";
 
 // Saving the chat is tested on its own (help-assistant-store.test.ts). Here it
 // is out of the way, so every request counted below is the box answering or
@@ -17,7 +17,7 @@ vi.mock("@/lib/help/chat-api", () => ({
   removeChat: async () => true,
   claimPlan: async () => ({ ok: false, status: 0 }),
   completePlan: async () => 200,
-  cancelSavedPlan: async () => 200,
+  cancelSavedPlan: async () => ({ status: 200 }),
 }));
 import { HELP_TOPICS } from "@/lib/help/registry";
 import type { HelpTopic } from "@/lib/help/types";
@@ -60,7 +60,7 @@ describe("the ask box on the dashboard", () => {
     reply({ answer: null, topics: [] });
     // The conversation is shared by every ask box and outlives a render, so
     // each test starts from an empty one.
-    clearExchanges();
+    newChat();
   });
 
   afterEach(() => {

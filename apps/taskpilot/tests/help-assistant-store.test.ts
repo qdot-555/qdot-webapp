@@ -435,17 +435,48 @@ describe("the shared ask conversation", () => {
     expect(read().exchanges[0].result?.message).toMatch(/may not have been done/);
   });
 
-  it("says so when a cancel comes after the plan was confirmed elsewhere", async () => {
+  it.each([
+    ["running", null, { ok: false, message: expect.stringMatching(/confirmed somewhere else and is being done/) }],
+    ["completed", { ok: true, message: "Made Site Work." }, { ok: true, message: "Made Site Work." }],
+    ["failed", null, { ok: false, message: expect.stringMatching(/expired or stopped/) }],
+    ["cancelled", { ok: true, message: "Left alone — nothing was created." }, { ok: true, message: "Left alone — nothing was created." }],
+  ])("says what a plan had become when Cancel finds it %s on the server", async (status, result, shown) => {
     vi.stubGlobal(
       "fetch",
       vi.fn((url: string, init?: RequestInit) =>
-        url.endsWith("/cancel") ? Promise.resolve(json({ ok: false, error: "not_pending" }, 409)) : fakeServer(url, init)
+        url.endsWith("/cancel")
+          ? Promise.resolve(json({ ok: false, error: "not_pending", status, result }, 409))
+          : fakeServer(url, init)
       )
     );
     await store.askAssistant("make a board called Site Work");
     await settle();
     await store.cancelPlan(read().exchanges[0].id);
-    expect(read().exchanges[0].result).toMatchObject({ ok: false, message: expect.stringMatching(/already confirmed/) });
+    expect(read().exchanges[0].result).toEqual(shown);
+  });
+
+  it("starts a new chat, and claims plans again, once the open chat was deleted elsewhere", async () => {
+    await store.askAssistant("hi");
+    await settle();
+    // Deleted in another tab: this chat's messages route now answers 404.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) =>
+        url.startsWith("/api/assistant/conversations/chat-1/") ? Promise.resolve(json({ ok: false }, 404)) : fakeServer(url, init)
+      )
+    );
+    await store.askAssistant("hello");
+    await settle();
+    expect(read().exchanges[0].unsaved).toBe(true);
+    expect(read().chatId).toBeNull();
+
+    await store.askAssistant("make a board called Site Work");
+    await settle();
+    const [planned] = read().exchanges;
+    expect(planned.chatId).toBe("chat-2");
+    await store.confirmPlan(planned.id, planned.plan!);
+    expect(calls.some((c) => c.url === `/api/assistant/conversations/chat-2/messages/${planned.messageId}/confirm`)).toBe(true);
+    expect(runPlan).toHaveBeenCalledTimes(1);
   });
 
   it("asks for a chat only once while History is full", async () => {
@@ -504,7 +535,7 @@ describe("the shared ask conversation", () => {
     expect(planned.unsaved).toBe("workspace");
     await store.confirmPlan(planned.id, planned.plan!);
     expect(runPlan).not.toHaveBeenCalled();
-    expect(read().exchanges[0].result?.message).toMatch(/switched in another tab/);
+    expect(read().exchanges[0].result?.message).toMatch(/different workspace/);
   });
 
   it("lets a plan refused for its workspace be confirmed again once reopened", async () => {
@@ -609,6 +640,7 @@ describe("the shared ask conversation", () => {
         removeItem: (k: string) => void stored.delete(k),
       });
       (fakeWindow as unknown as { localStorage: unknown }).localStorage = globalThis.localStorage;
+      store.bindAssistantUser("user-u");
       let recordable = false;
       vi.stubGlobal(
         "fetch",
@@ -622,11 +654,19 @@ describe("the shared ask conversation", () => {
       const confirming = store.confirmPlan(planned.id, planned.plan!);
       await vi.runAllTimersAsync();
       await confirming;
-      expect(stored.get("taskpilot:assistant-unrecorded")).toContain(planned.messageId!);
+      expect(stored.get("taskpilot:assistant-unrecorded:user-u")).toContain(planned.messageId!);
 
+      // Someone else signing in on this browser does not send them as theirs.
       recordable = true;
-      await store.flushUnrecordedResults();
-      expect(stored.has("taskpilot:assistant-unrecorded")).toBe(false);
+      store.bindAssistantUser("user-v");
+      await vi.runAllTimersAsync();
+      expect(stored.get("taskpilot:assistant-unrecorded:user-u")).toContain(planned.messageId!);
+      expect(calls.filter((c) => c.url.endsWith("/confirm") && c.body)).toHaveLength(0);
+
+      // Theirs are sent once they are signed in again.
+      store.bindAssistantUser("user-u");
+      await vi.runAllTimersAsync();
+      expect(stored.has("taskpilot:assistant-unrecorded:user-u")).toBe(false);
     } finally {
       vi.useRealTimers();
     }

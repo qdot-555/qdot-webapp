@@ -64,7 +64,6 @@ const STARTER_ICONS: Record<StarterIcon, LucideIcon> = {
   workload: Activity,
 };
 
-const HEADER_BUTTON = ICON_BUTTON;
 
 export default function AskAnywhere({ userId, userName }: { userId?: string; userName?: string }) {
   const pathname = usePathname();
@@ -181,7 +180,7 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
             {view === "chat" ? (
               <AssistantMark className="h-9 w-9" />
             ) : (
-              <button type="button" onClick={() => setView("chat")} aria-label="Back to the chat" className={HEADER_BUTTON}>
+              <button type="button" onClick={() => setView("chat")} aria-label="Back to the chat" className={ICON_BUTTON}>
                 <ArrowLeft className="h-4 w-4" aria-hidden />
               </button>
             )}
@@ -200,7 +199,7 @@ export default function AskAnywhere({ userId, userName }: { userId?: string; use
               </p>
             </div>
             <ChatActions view={view} onView={setView} compact className="gap-0.5" />
-            <button type="button" onClick={close} aria-label="Close" title="Close (Esc)" className={HEADER_BUTTON}>
+            <button type="button" onClick={close} aria-label="Close" title="Close (Esc)" className={ICON_BUTTON}>
               <X className="h-4 w-4" aria-hidden />
             </button>
           </header>
