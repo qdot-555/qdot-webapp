@@ -18,6 +18,7 @@ import GlobalSearch from "@/components/search/GlobalSearch";
 import { resolveBackFallback } from "@/lib/back-navigation";
 import { getSettingsPageMeta } from "@/lib/settings-page-meta";
 import { cn } from "@/lib/utils";
+import { askAnywhereEnabled } from "@/lib/help/ask-enabled";
 import type { SettingsShell } from "@/config/settings-navigation";
 import { APP_ROUTES } from "@/lib/app-routes";
 import { useOrganizationSettingsScopeOptional } from "@/components/settings/OrganizationSettingsScope";
@@ -27,6 +28,11 @@ const FloatingChatHost = dynamic(
   () => import("@/components/chat/FloatingChatHost"),
   { ssr: false }
 );
+
+// The ask box, on every page but the dashboard (which has it on the page).
+const AskAnywhere = dynamic(() => import("@/components/assistant/AskAnywhere"), {
+  ssr: false,
+});
 
 interface SettingsLayoutClientProps {
   children: React.ReactNode;
@@ -177,6 +183,7 @@ export default function SettingsLayoutClient({
         </main>
       </div>
       <FloatingChatHost mode="staff" userId={userId} />
+      {askAnywhereEnabled() && <AskAnywhere userId={userId} userName={userName} />}
     </div>
   );
 }

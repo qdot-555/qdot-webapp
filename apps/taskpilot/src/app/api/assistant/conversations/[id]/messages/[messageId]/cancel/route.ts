@@ -19,14 +19,19 @@ export async function POST(_req: NextRequest, context: Ctx) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
-  const cancelled = await cancelPlan(messageId, id);
-  if (!cancelled) {
+  const outcome = await cancelPlan(messageId, id);
+  if (!("cancelled" in outcome)) {
+    if (!outcome.current) {
+      return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+    }
+    // No longer waiting: what it became, so the screen can say so.
     return NextResponse.json(
-      { ok: false, error: "not_pending" },
+      { ok: false, error: "not_pending", status: outcome.current.status, result: outcome.current.result },
       { status: 409 }
     );
   }
 
+  const { cancelled } = outcome;
   return NextResponse.json({
     ok: true,
     message: {

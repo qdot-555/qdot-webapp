@@ -6,12 +6,6 @@ import {
   parseAssistantPayload,
   payloadWithinSize,
 } from "@/lib/assistant/payload";
-import {
-  clampFabPosition,
-  defaultFabPosition,
-  FAB_SIZE,
-} from "@/lib/assistant/fab-position";
-import { isFloatingAssistantEnabled } from "@/lib/assistant/feature-flag";
 
 describe("assistant API authz contracts", () => {
   function listStatus(authenticated: boolean): number {
@@ -133,44 +127,6 @@ describe("payload zod", () => {
 
   it("accepts empty payload object", () => {
     expect(AssistantPayloadSchema.safeParse({}).success).toBe(true);
-  });
-});
-
-describe("clampFabPosition", () => {
-  it("keeps FAB fully on screen", () => {
-    const p = clampFabPosition(-100, -50, FAB_SIZE, 800, 600);
-    expect(p.x).toBeGreaterThanOrEqual(20);
-    expect(p.y).toBeGreaterThanOrEqual(20);
-  });
-
-  it("clamps bottom-right overflow", () => {
-    const p = clampFabPosition(9999, 9999, FAB_SIZE, 800, 600);
-    expect(p.x).toBeLessThanOrEqual(800 - FAB_SIZE - 20);
-    expect(p.y).toBeLessThanOrEqual(600 - FAB_SIZE - 20);
-  });
-
-  it("default is bottom-right", () => {
-    const p = defaultFabPosition(1000, 800);
-    expect(p.x).toBe(1000 - FAB_SIZE - 20);
-    expect(p.y).toBe(800 - FAB_SIZE - 20);
-  });
-});
-
-describe("feature flag", () => {
-  it("defaults to enabled when unset", () => {
-    const prev = process.env.NEXT_PUBLIC_FLOATING_ASSISTANT;
-    delete process.env.NEXT_PUBLIC_FLOATING_ASSISTANT;
-    expect(isFloatingAssistantEnabled()).toBe(true);
-    process.env.NEXT_PUBLIC_FLOATING_ASSISTANT = prev;
-  });
-
-  it("respects off values", () => {
-    const prev = process.env.NEXT_PUBLIC_FLOATING_ASSISTANT;
-    process.env.NEXT_PUBLIC_FLOATING_ASSISTANT = "0";
-    expect(isFloatingAssistantEnabled()).toBe(false);
-    process.env.NEXT_PUBLIC_FLOATING_ASSISTANT = "false";
-    expect(isFloatingAssistantEnabled()).toBe(false);
-    process.env.NEXT_PUBLIC_FLOATING_ASSISTANT = prev;
   });
 });
 

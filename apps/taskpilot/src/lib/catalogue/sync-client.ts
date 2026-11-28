@@ -19,9 +19,10 @@
  */
 
 import { toast } from "sonner";
+import { WORKSPACE_SWITCHED_EVENT } from "@/lib/workspace-events";
 
 /** Fired by the workspace switcher; the catalogue belongs to a workspace. */
-export const WORKSPACE_SWITCHED_EVENT = "taskpilot:workspace-switched";
+export { WORKSPACE_SWITCHED_EVENT };
 
 /** The server's `code` for a save tagged with a workspace that is not active. */
 const WORKSPACE_MISMATCH = "workspace_mismatch";

@@ -480,3 +480,34 @@
     animation: none;
   }
 }
+
+/* Ask assistant: the three dots while an answer is on its way. */
+@keyframes ask-typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+.ask-typing-dot {
+  animation: ask-typing 1.2s ease-in-out infinite;
+}
+.ask-typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.ask-typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-typing-dot {
+    animation: none;
+    opacity: 0.6;
+  }
+}
