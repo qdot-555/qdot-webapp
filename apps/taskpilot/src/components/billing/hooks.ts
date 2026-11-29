@@ -82,6 +82,26 @@ export interface BillingItemOption {
 export interface PaymentRow extends BillingPayment {
   documentNumber: string;
   customerName: string;
+  currency?: string;
+  exchangeRate?: string;
+}
+
+export interface ExchangeRateLookup {
+  currency: string;
+  base: string;
+  quote: "INR";
+  rate: string;
+  date: string;
+  source: "fixed" | "fbil" | "frankfurter";
+}
+
+export async function fetchExchangeRate(currency: string, date?: string): Promise<ExchangeRateLookup> {
+  const qsParams = new URLSearchParams({ currency });
+  if (date) qsParams.set("date", date);
+  return apiClient.get<ExchangeRateLookup>(
+    `${API.BILLING_EXCHANGE_RATE}?${qsParams.toString()}`,
+    "Could not fetch exchange rate"
+  );
 }
 
 export interface BillingSummary {

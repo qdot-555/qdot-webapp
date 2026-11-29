@@ -29,9 +29,11 @@ export async function GET() {
     const inFy = sql`${billingDocuments.issueDate} >= ${fyStart} AND ${billingDocuments.issueDate} < ${fyEnd}`;
     const inMonth = sql`${billingDocuments.issueDate} >= ${monthStart} AND ${billingDocuments.issueDate} < (${monthStart}::date + interval '1 month')`;
 
-    // What an invoice comes to once its credit and debit notes are counted.
-    const payable = sql`(${billingDocuments.total} + ${billingDocuments.netAdjustment})`;
-    const owed = sql`GREATEST(${payable} - ${billingDocuments.amountPaid}, 0)`;
+    // What an invoice comes to once its credit and debit notes are counted, in
+    // document currency for payment comparison and converted to INR for totals.
+    const payableDoc = sql`(${billingDocuments.total} + ${billingDocuments.netAdjustment})`;
+    const payableInr = sql`(${payableDoc} * ${billingDocuments.exchangeRate})`;
+    const owedInr = sql`(GREATEST(${payableDoc} - ${billingDocuments.amountPaid}, 0) * ${billingDocuments.exchangeRate})`;
     const active = and(
       eq(billingDocuments.workspaceId, ctx.workspaceId),
       eq(billingDocuments.docType, "invoice"),
@@ -42,12 +44,12 @@ export async function GET() {
     const [[totals], [gst], [received], [openQuotes], [challans], recent] = await Promise.all([
       db
         .select({
-          salesFy: sql<string>`COALESCE(SUM(${payable}) FILTER (WHERE ${inFy}), 0)`,
-          salesMonth: sql<string>`COALESCE(SUM(${payable}) FILTER (WHERE ${inMonth}), 0)`,
+          salesFy: sql<string>`COALESCE(SUM(${payableInr}) FILTER (WHERE ${inFy}), 0)`,
+          salesMonth: sql<string>`COALESCE(SUM(${payableInr}) FILTER (WHERE ${inMonth}), 0)`,
           invoicesFy: sql<number>`COUNT(*) FILTER (WHERE ${inFy})::int`,
-          outstanding: sql<string>`COALESCE(SUM(${owed}), 0)`,
-          overdue: sql<string>`COALESCE(SUM(${owed}) FILTER (WHERE ${billingDocuments.dueDate} < ${today}), 0)`,
-          overdueCount: sql<number>`COUNT(*) FILTER (WHERE ${billingDocuments.dueDate} < ${today} AND ${billingDocuments.amountPaid} < ${payable})::int`,
+          outstanding: sql<string>`COALESCE(SUM(${owedInr}), 0)`,
+          overdue: sql<string>`COALESCE(SUM(${owedInr}) FILTER (WHERE ${billingDocuments.dueDate} < ${today}), 0)`,
+          overdueCount: sql<number>`COUNT(*) FILTER (WHERE ${billingDocuments.dueDate} < ${today} AND ${billingDocuments.amountPaid} < ${payableDoc})::int`,
         })
         .from(billingDocuments)
         .where(active),
@@ -55,7 +57,7 @@ export async function GET() {
       // tax is the buyer's to pay, so it is left out.
       db
         .select({
-          taxFy: sql<string>`COALESCE(SUM(CASE WHEN ${billingDocuments.docType} = 'credit_note' THEN -${billingDocuments.taxTotal} ELSE ${billingDocuments.taxTotal} END), 0)`,
+          taxFy: sql<string>`COALESCE(SUM(CASE WHEN ${billingDocuments.docType} = 'credit_note' THEN -${billingDocuments.taxTotal} * ${billingDocuments.exchangeRate} ELSE ${billingDocuments.taxTotal} * ${billingDocuments.exchangeRate} END), 0)`,
         })
         .from(billingDocuments)
         .where(
@@ -69,16 +71,17 @@ export async function GET() {
         ),
       db
         .select({
-          receivedFy: sql<string>`COALESCE(SUM(${billingPayments.amount}), 0)`,
+          receivedFy: sql<string>`COALESCE(SUM(${billingPayments.amount} * ${billingDocuments.exchangeRate}), 0)`,
         })
         .from(billingPayments)
+        .innerJoin(billingDocuments, eq(billingDocuments.id, billingPayments.documentId))
         .where(
           and(eq(billingPayments.workspaceId, ctx.workspaceId), gte(billingPayments.paidOn, fyStart))
         ),
       db
         .select({
           count: sql<number>`COUNT(*)::int`,
-          value: sql<string>`COALESCE(SUM(${billingDocuments.total}), 0)`,
+          value: sql<string>`COALESCE(SUM(${billingDocuments.total} * ${billingDocuments.exchangeRate}), 0)`,
         })
         .from(billingDocuments)
         .where(

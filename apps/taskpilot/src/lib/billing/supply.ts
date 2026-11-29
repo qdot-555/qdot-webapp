@@ -7,7 +7,7 @@
  * total the editor shows is the total that is saved.
  */
 
-import { computeDocument, type ChargeInput, type LineInput } from "./calc";
+import { computeDocument, type ChargeInput, type ExpenseInput, type LineInput } from "./calc";
 import { FOREIGN_COUNTRY } from "./gst-states";
 
 export const SUPPLY_TYPES = [
@@ -97,6 +97,7 @@ export function computeForSupply(
     interstate: boolean;
     roundOff: boolean;
     charges?: ChargeInput[];
+    expenses?: ExpenseInput[];
     extraDiscount?: string;
   }
 ) {
@@ -106,6 +107,7 @@ export function computeForSupply(
     interstate: isExport(supplyType) || options.interstate,
     roundOff: options.roundOff,
     charges: options.charges ? taxedAs(options.charges, supplyType) : undefined,
+    expenses: options.expenses,
     extraDiscount: options.extraDiscount,
     reverseCharge: supplyType === "reverse_charge",
   });

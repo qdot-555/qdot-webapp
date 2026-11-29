@@ -95,7 +95,7 @@ export function DocumentTable({
                   {formatDate(d.dueDate)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums">
-                  {formatCurrency(d.total)}
+                  {formatCurrency(d.total, d.currency)}
                 </td>
                 {isInvoice && (
                   <td
@@ -104,7 +104,7 @@ export function DocumentTable({
                       d.status === "cancelled" || draft ? "text-muted-foreground" : BALANCE_TONE[status]
                     )}
                   >
-                    {d.status === "cancelled" || draft ? "—" : formatCurrency(due)}
+                    {d.status === "cancelled" || draft ? "—" : formatCurrency(due, d.currency)}
                   </td>
                 )}
                 <td className="px-4 py-3 text-center">

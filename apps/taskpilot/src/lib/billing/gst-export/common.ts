@@ -7,12 +7,14 @@
  * and hand files out, so they can be tested without a server.
  */
 
-import { formatPaise, toPaise } from "../calc";
+import { formatPaise, scaleToInrPaise, toPaise } from "../calc";
+import { isForeignCurrency, normalizeCurrencyCode } from "../currencies";
 import { FOREIGN_COUNTRY, GSTIN_PATTERN, gstStateName, stateCodeFromGstin } from "../gst-states";
 import type { SupplyType } from "../supply";
 import type {
   BillingCharge,
   BillingDocType,
+  BillingExpense,
   BillingLine,
   PartySnapshot,
   SellerSnapshot,
@@ -50,6 +52,8 @@ export interface AdjustedInvoice {
   total: string;
   supplyType: SupplyType;
   isInterstate: boolean;
+  currency?: string;
+  exchangeRate?: string;
 }
 
 /** An issued invoice or note, as the GST exports need it. */
@@ -68,6 +72,8 @@ export interface ExportDocument {
   placeOfSupply: string | null;
   isInterstate: boolean;
   supplyType: SupplyType;
+  currency?: string;
+  exchangeRate?: string;
   total: string;
   roundOff: string;
   taxableTotal: string;
@@ -80,6 +86,7 @@ export interface ExportDocument {
   shipTo: ShipToDetails | null;
   transport: TransportDetails | null;
   charges: BillingCharge[];
+  expenses?: BillingExpense[];
   lines: ExportLine[];
   adjusts: AdjustedInvoice | null;
   /** On a delivery challan: why the goods moved, which decides its Table 13 row. */
@@ -142,6 +149,32 @@ export class GstExportError extends Error {
 }
 
 // --- Money -------------------------------------------------------------------------
+
+/** The exchange rate to INR for a document: "1" for INR, or the stored rate for foreign currencies. */
+export function docInrRate(doc: { currency?: string; exchangeRate?: string }): string {
+  return isForeignCurrency(doc.currency) ? doc.exchangeRate || "1" : "1";
+}
+
+/** Convert a stored decimal amount on a document into INR paise for GST reporting. */
+export function toInrPaise(
+  doc: { currency?: string; exchangeRate?: string },
+  value: string | null | undefined
+): number {
+  return scaleToInrPaise(toPaise(value), docInrRate(doc));
+}
+
+/** Add an informational note when a foreign-currency document is converted to INR for GST. */
+export function noteForeignConversion(
+  doc: Pick<ExportDocument, "number" | "currency" | "exchangeRate">,
+  issues: ExportIssues
+) {
+  if (!isForeignCurrency(doc.currency)) return;
+  const code = normalizeCurrencyCode(doc.currency);
+  issues.info(
+    `${doc.number} is billed in ${code} and converted to INR at 1 ${code} = ₹${doc.exchangeRate || "1"} for GST reporting.`,
+    doc.number
+  );
+}
 
 /** A stored amount as the plain number the GST JSON wants: 1234.5, never "1234.50". */
 export function amount(value: string | number | null | undefined): number {
@@ -395,6 +428,8 @@ function unitPriceExTax(line: ExportLine): number {
 export function taxRows(doc: ExportDocument, issues: ExportIssues): TaxRow[] {
   const rows: TaxRow[] = [];
   const where = doc.number;
+  const fxRateStr = docInrRate(doc);
+  const fxRate = num(fxRateStr) || 1;
 
   doc.lines.forEach((l, i) => {
     const hsn = cleanHsn(l.hsn);
@@ -419,8 +454,8 @@ export function taxRows(doc: ExportDocument, issues: ExportIssues): TaxRow[] {
     if (!isGstRate(rate)) issues.warn(`${label} is taxed at ${rate}%, which is not a GST rate.`, where);
 
     const quantity = round(num(l.quantity), 3);
-    const unitPrice = unitPriceExTax(l);
-    const taxable = toPaise(l.taxableValue);
+    const unitPrice = round(unitPriceExTax(l) * fxRate, 3);
+    const taxable = scaleToInrPaise(toPaise(l.taxableValue), fxRateStr);
     let gross = Math.round(quantity * unitPrice * 100);
     // A price backed out of a tax-inclusive one can come to a paisa under the
     // taxable value; the discount is never negative.
@@ -440,10 +475,10 @@ export function taxRows(doc: ExportDocument, issues: ExportIssues): TaxRow[] {
       taxable,
       rate,
       cessRate: num(l.cessRate),
-      cgst: toPaise(l.cgst),
-      sgst: toPaise(l.sgst),
-      igst: toPaise(l.igst),
-      cess: toPaise(l.cess),
+      cgst: scaleToInrPaise(toPaise(l.cgst), fxRateStr),
+      sgst: scaleToInrPaise(toPaise(l.sgst), fxRateStr),
+      igst: scaleToInrPaise(toPaise(l.igst), fxRateStr),
+      cess: scaleToInrPaise(toPaise(l.cess), fxRateStr),
     });
   });
 
@@ -451,8 +486,8 @@ export function taxRows(doc: ExportDocument, issues: ExportIssues): TaxRow[] {
   for (const c of doc.charges) {
     const hsn = cleanHsn(principal?.hsn);
     const service = isServiceHsn(hsn);
-    const amountPaise = toPaise(c.amount);
-    const taxable = toPaise(c.taxableValue ?? c.amount);
+    const amountPaise = scaleToInrPaise(toPaise(c.amount), fxRateStr);
+    const taxable = scaleToInrPaise(toPaise(c.taxableValue ?? c.amount), fxRateStr);
     if (hsn) {
       issues.info(
         `The "${c.name}" charge is reported under HSN/SAC ${hsn}, the main item's, as part of a composite supply. Change it in the file if it is billed as a separate supply.`,
@@ -472,15 +507,15 @@ export function taxRows(doc: ExportDocument, issues: ExportIssues): TaxRow[] {
       isService: true,
       uqc: "OTH",
       quantity: 1,
-      unitPrice: amount(c.amount),
+      unitPrice: rupees(amountPaise),
       gross: Math.max(amountPaise, taxable),
       discount: Math.max(amountPaise - taxable, 0),
       taxable,
       rate: num(c.taxRate),
       cessRate: 0,
-      cgst: toPaise(c.cgst),
-      sgst: toPaise(c.sgst),
-      igst: toPaise(c.igst),
+      cgst: scaleToInrPaise(toPaise(c.cgst), fxRateStr),
+      sgst: scaleToInrPaise(toPaise(c.sgst), fxRateStr),
+      igst: scaleToInrPaise(toPaise(c.igst), fxRateStr),
       cess: 0,
     });
   }

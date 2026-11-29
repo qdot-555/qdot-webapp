@@ -29,6 +29,8 @@ export async function GET(req: NextRequest) {
         payment: billingPayments,
         number: billingDocuments.number,
         customer: billingDocuments.customer,
+        currency: billingDocuments.currency,
+        exchangeRate: billingDocuments.exchangeRate,
       })
       .from(billingPayments)
       .innerJoin(billingDocuments, eq(billingDocuments.id, billingPayments.documentId))
@@ -42,6 +44,8 @@ export async function GET(req: NextRequest) {
         ...toPayment(r.payment),
         documentNumber: r.number,
         customerName: (r.customer as { name?: string } | null)?.name ?? "",
+        currency: r.currency || "INR",
+        exchangeRate: r.exchangeRate ? String(r.exchangeRate) : "1",
       })),
     });
   } catch (e) {

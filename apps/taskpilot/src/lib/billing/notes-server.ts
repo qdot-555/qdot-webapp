@@ -5,7 +5,9 @@
 
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { billingDocuments } from "@/db/schema";
+import { formatCurrency } from "@/lib/format-currency";
 import { formatPaise, toPaise } from "./calc";
+import { normalizeCurrencyCode } from "./currencies";
 import { keptSeller } from "./kept";
 import { creditRoom } from "./notes";
 import { BillingInputError, type Tx } from "./numbering";
@@ -19,7 +21,14 @@ export interface NoteBasis {
   invoice: DocumentRow;
   customer: PartySnapshot;
   seller: SellerSnapshot;
-  follows: { customerId: string | null; placeOfSupply: string | null; isInterstate: boolean; supplyType: SupplyType };
+  follows: {
+    customerId: string | null;
+    placeOfSupply: string | null;
+    isInterstate: boolean;
+    supplyType: SupplyType;
+    currency: string;
+    exchangeRate: string;
+  };
   registrationId: string | null;
 }
 
@@ -47,6 +56,8 @@ export async function noteBasis(executor: Pick<Tx, "select">, ctx: BillingContex
       placeOfSupply: invoice.placeOfSupply,
       isInterstate: invoice.isInterstate,
       supplyType: invoice.supplyType as SupplyType,
+      currency: normalizeCurrencyCode(invoice.currency),
+      exchangeRate: invoice.exchangeRate ? String(invoice.exchangeRate) : "1",
     },
     registrationId: invoice.gstRegistrationId,
   };
@@ -80,14 +91,15 @@ export async function checkCreditCap(
 ) {
   const room = creditRoom(invoice.total, await issuedNotesOn(tx, invoice.id, exceptId));
   const total = toPaise(note.total);
+  const currency = normalizeCurrencyCode(invoice.currency);
   if (note.docType === "credit_note" && total > room) {
     throw new BillingInputError(
-      `This credit note is ₹${formatPaise(total)}, more than the ₹${formatPaise(Math.max(room, 0))} left on ${invoice.number}.`
+      `This credit note is ${formatCurrency(formatPaise(total), currency)}, more than the ${formatCurrency(formatPaise(Math.max(room, 0)), currency)} left on ${invoice.number}.`
     );
   }
   if (note.docType === "debit_note" && room + total < 0) {
     throw new BillingInputError(
-      `At ₹${formatPaise(total)}, this debit note leaves the credit notes on ${invoice.number} worth more than the invoice. Cancel a credit note first.`
+      `At ${formatCurrency(formatPaise(total), currency)}, this debit note leaves the credit notes on ${invoice.number} worth more than the invoice. Cancel a credit note first.`
     );
   }
 }

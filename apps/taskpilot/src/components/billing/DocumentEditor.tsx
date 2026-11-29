@@ -14,6 +14,7 @@ import { useCustomers } from "@/lib/hooks/useCustomers";
 import { formatCurrency } from "@/lib/format-currency";
 import { formatPaise, keptRoundOff, parseScaled, toPaise } from "@/lib/billing/calc";
 import { CHALLAN_TYPE_INFO, defaultReturnBy, isChallanType, type ChallanType } from "@/lib/billing/challan";
+import { DEFAULT_CURRENCY, isForeignCurrency } from "@/lib/billing/currencies";
 import { valuesById } from "@/lib/billing/custom-fields";
 import { FOREIGN_COUNTRY, stateCodeFromGstin } from "@/lib/billing/gst-states";
 import { creditRoom, issuedNotesExcept } from "@/lib/billing/notes";
@@ -39,12 +40,16 @@ import { billingDocumentInputSchema } from "@/lib/billing/validation";
 import { CustomerPicker } from "./CustomerPicker";
 import {
   ChargesEditor,
+  ExpensesEditor,
   NumberField,
   TransportFields,
   chargesError,
   chargesForCalc,
   chargesFrom,
   cleanAmount,
+  expensesError,
+  expensesForCalc,
+  expensesFrom,
   extraDiscountAmount,
   extraDiscountError,
   transportFrom,
@@ -64,6 +69,7 @@ import {
   type EditorLine,
 } from "./editor-lines";
 import { ChallanFields } from "./editor/ChallanFields";
+import { CurrencyFields } from "./editor/CurrencyFields";
 import { CustomFieldInputs, activeFields, documentFieldDefaults } from "./editor/CustomFieldInputs";
 import { EditorLinesTable } from "./editor/EditorLinesTable";
 import { GstQuestion } from "./editor/GstQuestion";
@@ -73,7 +79,13 @@ import { BuyerSummary, CustomerSummary } from "./editor/PartySummary";
 import { PlaceOfSupplyField } from "./editor/PlaceOfSupplyField";
 import { ShipToFields } from "./editor/ShipToFields";
 import { SupplyFields } from "./editor/SupplyFields";
-import { useBillingSettings, useSaveDocument, type BillingItemOption } from "./hooks";
+import {
+  fetchExchangeRate,
+  useBillingSettings,
+  useSaveDocument,
+  type BillingItemOption,
+  type ExchangeRateLookup,
+} from "./hooks";
 
 const fieldClass =
   "h-9 w-full rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
@@ -130,6 +142,13 @@ export function DocumentEditor({
   const [issueDate, setIssueDate] = useState(existing?.issueDate ?? todayIst());
   const [dueDate, setDueDate] = useState(existing?.dueDate ?? "");
   const [placeOfSupply, setPlaceOfSupply] = useState(existing?.placeOfSupply ?? note?.placeOfSupply ?? "");
+  const [currency, setCurrency] = useState(existing?.currency ?? note?.currency ?? DEFAULT_CURRENCY);
+  const [exchangeRate, setExchangeRate] = useState(existing?.exchangeRate ?? note?.exchangeRate ?? "1");
+  const [rateInfo, setRateInfo] = useState<ExchangeRateLookup | null>(null);
+  const [rateError, setRateError] = useState<string | null>(null);
+  const [loadingRate, setLoadingRate] = useState(false);
+  const manualRate = useRef(!!existing && isForeignCurrency(existing.currency));
+  const rateFetchSeq = useRef(0);
   const [reference, setReference] = useState(existing?.reference ?? "");
   const [notes, setNotes] = useState(existing?.notes ?? "");
   const [terms, setTerms] = useState(existing?.terms ?? "");
@@ -155,6 +174,7 @@ export function DocumentEditor({
   const [discountAll, setDiscountAll] = useState("");
   const [customNumber, setCustomNumber] = useState(existing && !isDraftDoc ? existing.number : "");
   const [charges, setCharges] = useState(() => chargesFrom(existing));
+  const [expenses, setExpenses] = useState(() => (type === "invoice" ? expensesFrom(existing) : []));
   const [extra, setExtra] = useState<ExtraDiscountState>(() => ({
     mode: "amount",
     value: existing && Number(existing.extraDiscount) > 0 ? existing.extraDiscount : "",
@@ -233,6 +253,37 @@ export function DocumentEditor({
     setToSelf(self);
     if (self) setCustomerId("");
   };
+  const loadRate = async (nextCurrency: string, date: string) => {
+    const seq = ++rateFetchSeq.current;
+    if (!isForeignCurrency(nextCurrency)) {
+      setExchangeRate("1");
+      setRateInfo(null);
+      setRateError(null);
+      setLoadingRate(false);
+      return;
+    }
+    setLoadingRate(true);
+    setRateError(null);
+    try {
+      const res = await fetchExchangeRate(nextCurrency, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined);
+      if (rateFetchSeq.current !== seq) return;
+      setExchangeRate(res.rate);
+      setRateInfo(res);
+    } catch (e) {
+      if (rateFetchSeq.current !== seq) return;
+      setRateInfo(null);
+      setRateError(e instanceof Error ? e.message : "Could not fetch exchange rate.");
+    } finally {
+      if (rateFetchSeq.current === seq) setLoadingRate(false);
+    }
+  };
+
+  const chooseCurrency = (next: string) => {
+    manualRate.current = false;
+    setCurrency(next);
+    void loadRate(next, issueDate);
+  };
+
   const changeIssueDate = (next: string) => {
     if (
       defaultDays !== null &&
@@ -242,6 +293,9 @@ export function DocumentEditor({
       setDueDate(addDays(next, defaultDays));
     }
     setIssueDate(next);
+    if (isForeignCurrency(currency) && !manualRate.current && !note && /^\d{4}-\d{2}-\d{2}$/.test(next)) {
+      void loadRate(currency, next);
+    }
   };
 
   const customers = customersQuery.data ?? [];
@@ -271,13 +325,19 @@ export function DocumentEditor({
       ? keptRoundOff(note, settings?.roundOff ?? true)
       : (settings?.roundOff ?? true);
   const { computed, extraAmount } = useMemo(() => {
-    const opts = { supplyType, interstate, roundOff, charges: chargesForCalc(charges) };
+    const opts = {
+      supplyType,
+      interstate,
+      roundOff,
+      charges: chargesForCalc(charges),
+      expenses: type === "invoice" ? expensesForCalc(expenses) : [],
+    };
     // A percentage is of the taxable total before the discount (it comes off
     // before tax), so work that out first.
     const before = computeForSupply(lines.map(calcSafe), opts).totals;
     const amount = extraDiscountAmount(extra, before.taxableTotal);
     return { computed: computeForSupply(lines.map(calcSafe), { ...opts, extraDiscount: amount }), extraAmount: amount };
-  }, [lines, charges, extra, interstate, roundOff, supplyType]);
+  }, [lines, charges, expenses, type, extra, interstate, roundOff, supplyType]);
 
   // --- Numbering --------------------------------------------------------------
   const numberingRegistration = note ? (note.gstRegistrationId ?? null) : registrationId || null;
@@ -307,6 +367,13 @@ export function DocumentEditor({
 
   const addItem = (item: BillingItemOption, quantity: string) => {
     const line = lineFromItem(item, quantity, lineFieldDefaults(settings?.customFields));
+    if (isForeignCurrency(currency) && item.sellingPrice) {
+      const rateNum = Number(exchangeRate);
+      const inrNum = Number(item.sellingPrice);
+      if (Number.isFinite(rateNum) && rateNum > 0 && Number.isFinite(inrNum)) {
+        line.unitPrice = (inrNum / rateNum).toFixed(2);
+      }
+    }
     if (discountAll.trim() && validDiscount(discountAll.trim())) line.discountPercent = discountAll.trim();
     setLines((ls) => {
       // Replace a blank first line rather than leaving it behind.
@@ -340,6 +407,13 @@ export function DocumentEditor({
       setError(`${chargeError}.`);
       return;
     }
+    if (type === "invoice") {
+      const expenseErr = expensesError(expenses);
+      if (expenseErr) {
+        setError(`${expenseErr}.`);
+        return;
+      }
+    }
     const asDraft = mode === "draft";
     const payment = takesPayment && !asDraft ? inlinePaymentInput(pay, computed.totals.total) : null;
     const input = {
@@ -358,11 +432,14 @@ export function DocumentEditor({
       issueDate,
       dueDate: note || (challan && !returnable) ? null : dueDate || null,
       placeOfSupply: note ? (note.placeOfSupply ?? "") : placeOfSupply,
+      currency: note ? note.currency : currency,
+      exchangeRate: note ? note.exchangeRate : isForeignCurrency(currency) ? exchangeRate.trim() : "1",
       reference,
       notes,
       terms,
       lines: linesInput(lines, taxed),
       charges: charges.map((c) => ({ name: c.name, amount: cleanAmount(c.amount), taxRate: c.taxRate })),
+      expenses: type === "invoice" ? expenses.map((e) => ({ name: e.name, amount: cleanAmount(e.amount) })) : [],
       extraDiscount: extraAmount,
       transport: transportInput(transport),
       // A draft keeps no number; one typed for it is used when it is issued.
@@ -389,7 +466,15 @@ export function DocumentEditor({
       const issue = parsed.error.issues[0];
       const at = typeof issue.path[1] === "number" ? issue.path[1] + 1 : null;
       const chargeName = issue.path[0] === "charges" && at ? charges[at - 1]?.name.trim() || `Charge ${at}` : null;
-      const where = issue.path[0] === "lines" && at ? `Line ${at}: ` : chargeName ? `${chargeName}: ` : "";
+      const expenseName = issue.path[0] === "expenses" && at ? expenses.at(at - 1)?.name.trim() || `Expense ${at}` : null;
+      const where =
+        issue.path[0] === "lines" && at
+          ? `Line ${at}: `
+          : chargeName
+            ? `${chargeName}: `
+            : expenseName
+              ? `${expenseName}: `
+              : "";
       setError(`${where}${issue.message}`);
       return;
     }
@@ -402,12 +487,12 @@ export function DocumentEditor({
       return;
     }
     if (payment && toPaise(payment.amount) > toPaise(computed.totals.total)) {
-      setError(`The payment cannot be more than the total, ${formatCurrency(computed.totals.total)}.`);
+      setError(`The payment cannot be more than the total, ${formatCurrency(computed.totals.total, currency)}.`);
       return;
     }
     if (note && type === "credit_note" && !asDraft && toPaise(computed.totals.total) > roomPaise) {
       setError(
-        `This credit note is ${formatCurrency(computed.totals.total)}, more than the ${formatCurrency(formatPaise(Math.max(roomPaise, 0)))} left on ${note.number}.`
+        `This credit note is ${formatCurrency(computed.totals.total, currency)}, more than the ${formatCurrency(formatPaise(Math.max(roomPaise, 0)), currency)} left on ${note.number}.`
       );
       return;
     }
@@ -635,6 +720,25 @@ export function DocumentEditor({
             supplyType={supplyType}
             interstate={interstate}
           />
+          <CurrencyFields
+            currency={currency}
+            onCurrencyChange={chooseCurrency}
+            exchangeRate={exchangeRate}
+            onExchangeRateChange={(next) => {
+              manualRate.current = true;
+              setExchangeRate(next);
+            }}
+            rateInfo={rateInfo}
+            rateError={rateError}
+            loadingRate={loadingRate}
+            onRefreshRate={() => {
+              manualRate.current = false;
+              void loadRate(currency, issueDate);
+            }}
+            currencyLocked={issuedDoc || !!note}
+            rateLocked={!!note}
+            label={label}
+          />
           <label className="col-span-2 block text-sm font-medium">
             Reference{" "}
             <span className="font-normal text-muted-foreground">
@@ -690,6 +794,7 @@ export function DocumentEditor({
           showRate={challan && registered}
           lineFields={lineDefs}
           issued={issuedDoc}
+          currency={currency}
           onUpdate={update}
           onRemove={(key) => setLines((ls) => ls.filter((x) => x.key !== key))}
         />
@@ -699,12 +804,17 @@ export function DocumentEditor({
             <strong className="text-foreground tabular-nums">{Number(qtyTotal.toFixed(3))}</strong>
           </span>
           <span>
-            Total <strong className="text-foreground tabular-nums">{formatCurrency(t.total)}</strong>
+            Total <strong className="text-foreground tabular-nums">{formatCurrency(t.total, currency)}</strong>
           </span>
         </div>
         <div className="border-t px-4 py-3">
-          <ChargesEditor charges={charges} onChange={setCharges} computed={computed.charges} />
+          <ChargesEditor charges={charges} onChange={setCharges} computed={computed.charges} currency={currency} />
         </div>
+        {type === "invoice" && (
+          <div className="border-t px-4 py-3">
+            <ExpensesEditor expenses={expenses} onChange={setExpenses} currency={currency} />
+          </div>
+        )}
       </div>
 
       <div className="grid gap-4 md:grid-cols-[1fr_22rem]">
@@ -723,10 +833,13 @@ export function DocumentEditor({
           totals={t}
           charges={charges}
           chargeAmounts={computed.charges}
+          expenses={type === "invoice" ? expenses : []}
           interstate={taxInterstate}
           extra={extra}
           onExtraChange={setExtra}
           supplyType={supplyType}
+          currency={currency}
+          exchangeRate={exchangeRate}
         />
       </div>
 
@@ -738,11 +851,12 @@ export function DocumentEditor({
           open={transportOpen}
           onOpenChange={setTransportOpen}
           total={t.total}
+          exchangeRate={isForeignCurrency(currency) ? exchangeRate : "1"}
           hasGoods={lines.some((l) => l.name.trim() && !/^99/.test(l.hsn))}
         />
       )}
 
-      {takesPayment && <InlinePayment value={pay} onChange={setPay} total={t.total} />}
+      {takesPayment && <InlinePayment value={pay} onChange={setPay} total={t.total} currency={currency} />}
 
       {error && (
         <p role="alert" className="rounded-lg bg-destructive/10 px-4 py-2 text-sm text-destructive">
@@ -752,6 +866,7 @@ export function DocumentEditor({
 
       <EditorActionBar
         total={t.total}
+        currency={currency}
         label={label}
         isDraft={isDraftDoc}
         canDraft={!existing || isDraftDoc}

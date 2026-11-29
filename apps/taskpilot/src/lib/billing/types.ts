@@ -172,6 +172,12 @@ export interface BillingCharge {
   total: string;
 }
 
+/** A non-GST expense or fee paid on behalf of the customer (CGST Rule 33 disbursement). */
+export interface BillingExpense {
+  name: string;
+  amount: string;
+}
+
 /** How the goods travel, printed on the invoice for the e-way bill. */
 export interface TransportDetails {
   ewayBillNumber: string | null;
@@ -212,6 +218,8 @@ export interface BillingDocumentSummary {
   dueDate: string | null;
   customerId: string | null;
   customer: PartySnapshot;
+  currency: string;
+  exchangeRate: string;
   total: string;
   amountPaid: string;
   /** Debit notes less credit notes issued against an invoice: what it now comes to is total plus this. */
@@ -262,6 +270,8 @@ export interface BillingDocument extends BillingDocumentSummary {
   /** On a draft made from a shop order: that order and what it came to. */
   sourceOrder: { id: string; total: string } | null;
   charges: BillingCharge[];
+  /** Non-GST expenses / fees paid on behalf of the customer, added after tax. */
+  expenses: BillingExpense[];
   transport: TransportDetails | null;
   /** The signature printed above "Authorised signatory": the one kept on issue, or today's for a draft. */
   signatureUrl: string | null;

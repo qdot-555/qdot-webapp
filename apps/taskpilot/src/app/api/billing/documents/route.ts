@@ -139,13 +139,14 @@ export async function GET(req: NextRequest) {
       for (const r of rows) {
         const p = Number(r.total) + Number(r.netAdjustment ?? 0);
         const paid = Number(r.amountPaid);
-        if (p > paid) matchedDue += (p - paid);
+        const rate = Number(r.exchangeRate ?? 1) || 1;
+        if (p > paid) matchedDue += (p - paid) * rate;
       }
     } else {
       const [matched] = await db
         .select({
           count: sql<number>`COUNT(*)`,
-          due: sql<string>`COALESCE(SUM(GREATEST(${payable} - ${billingDocuments.amountPaid}, 0)), 0)`,
+          due: sql<string>`COALESCE(SUM(GREATEST(${payable} - ${billingDocuments.amountPaid}, 0) * ${billingDocuments.exchangeRate}), 0)`,
         })
         .from(billingDocuments)
         .where(and(...conditions));

@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
-import { formatPaise, toPaise } from "@/lib/billing/calc";
+import { formatPaise, scaleToInrPaise, toPaise } from "@/lib/billing/calc";
 import { PAYMENT_MODES, paymentModeLabel, todayIst } from "@/lib/billing/types";
 import {
   useBillingPayments,
@@ -40,8 +40,12 @@ export default function BillingPaymentsPage() {
     mode: mode || undefined,
   });
 
-  const monthTotal = formatPaise((monthPayments.data ?? []).reduce((acc, p) => acc + toPaise(p.amount), 0));
-  const listed = formatPaise((data ?? []).reduce((acc, p) => acc + toPaise(p.amount), 0));
+  const monthTotal = formatPaise(
+    (monthPayments.data ?? []).reduce((acc, p) => acc + scaleToInrPaise(toPaise(p.amount), p.exchangeRate), 0)
+  );
+  const listed = formatPaise(
+    (data ?? []).reduce((acc, p) => acc + scaleToInrPaise(toPaise(p.amount), p.exchangeRate), 0)
+  );
 
   return (
     <div className="space-y-5">
@@ -140,7 +144,7 @@ export default function BillingPaymentsPage() {
                       </td>
                       <td className="px-4 py-3">{paymentModeLabel(p.mode)}</td>
                       <td className="px-4 py-3 text-muted-foreground">{p.reference || "—"}</td>
-                      <td className="px-4 py-3 text-right font-medium tabular-nums">{formatCurrency(p.amount)}</td>
+                      <td className="px-4 py-3 text-right font-medium tabular-nums">{formatCurrency(p.amount, p.currency)}</td>
                       <td className="px-4 py-3 text-center">
                         <PaymentInvoiceDownloadButton
                           documentId={p.documentId}

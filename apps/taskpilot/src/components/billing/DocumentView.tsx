@@ -8,8 +8,9 @@ import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/format-currency";
-import { toPaise } from "@/lib/billing/calc";
+import { convertAmountToInr, scaleToInrPaise, toPaise } from "@/lib/billing/calc";
 import { challanInfo } from "@/lib/billing/challan";
+import { DEFAULT_CURRENCY, isForeignCurrency, normalizeCurrencyCode } from "@/lib/billing/currencies";
 import { gstStateLabel } from "@/lib/billing/gst-states";
 import { SUPPLY_TYPE_LABELS } from "@/lib/billing/supply";
 import {
@@ -153,9 +154,9 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
         <div className="flex flex-wrap items-center gap-2">
           {isInvoice && !draft && (
             <div className="mr-1 flex items-stretch overflow-hidden rounded-lg border bg-background text-sm">
-              <Figure label="Total" value={formatCurrency(doc.total)} />
-              <Figure label="Paid" value={formatCurrency(doc.amountPaid)} tone="text-emerald-600 dark:text-emerald-400" />
-              <Figure label="Balance due" value={formatCurrency(due)} tone="text-red-600 dark:text-red-400" />
+              <Figure label="Total" value={formatCurrency(doc.total, doc.currency)} />
+              <Figure label="Paid" value={formatCurrency(doc.amountPaid, doc.currency)} tone="text-emerald-600 dark:text-emerald-400" />
+              <Figure label="Balance due" value={formatCurrency(due, doc.currency)} tone="text-red-600 dark:text-red-400" />
             </div>
           )}
           {isInvoice && canEdit && doc.status === "active" && due > 0 && (
@@ -217,7 +218,7 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
           )}
           {isChallan && !draft && (
             <div className="mr-1 flex items-stretch overflow-hidden rounded-lg border bg-background text-sm">
-              <Figure label="Value of goods" value={formatCurrency(doc.total)} />
+              <Figure label="Value of goods" value={formatCurrency(doc.total, doc.currency)} />
             </div>
           )}
           {isChallan && canEdit && doc.status === "open" && (
@@ -341,7 +342,7 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
             pending={deletePayment.isPending}
             onRecord={() => setPayOpen(true)}
             onDelete={(id, amount) =>
-              confirmThen(`Delete the ${formatCurrency(amount)} payment?`, () => deletePayment.mutate(id))
+              confirmThen(`Delete the ${formatCurrency(amount, doc.currency)} payment?`, () => deletePayment.mutate(id))
             }
           />
           {!draft && <SupplyFacts doc={doc} />}
@@ -417,19 +418,29 @@ function Reconciliation({ doc, due }: { doc: BillingDocument; due: number }) {
   const payable = payablePaise(doc);
   const paid = Math.min(toPaise(doc.amountPaid), payable);
   const pct = payable > 0 ? Math.min(100, Math.round((paid / payable) * 1000) / 10) : 0;
+  const currency = normalizeCurrencyCode(doc.currency);
+  const foreign = isForeignCurrency(currency);
   return (
     <section className="rounded-xl border bg-card p-4">
       <div className="flex items-center justify-between border-b pb-3">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <Wallet className="h-4 w-4 text-primary" /> Reconciliation summary
         </h3>
-        <span className="text-[11px] text-muted-foreground">INR</span>
+        <span className="text-[11px] text-muted-foreground">{currency}</span>
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-        <Mini label="Invoice total" value={formatCurrency(doc.total)} />
-        <Mini label="Received" value={formatCurrency(doc.amountPaid)} tone="text-emerald-600 dark:text-emerald-400" />
-        <Mini label="Remaining" value={formatCurrency(due)} tone="text-red-600 dark:text-red-400" />
+        <Mini label="Invoice total" value={formatCurrency(doc.total, currency)} />
+        <Mini label="Received" value={formatCurrency(doc.amountPaid, currency)} tone="text-emerald-600 dark:text-emerald-400" />
+        <Mini label="Remaining" value={formatCurrency(due, currency)} tone="text-red-600 dark:text-red-400" />
       </div>
+      {foreign && (
+        <p className="mt-2.5 flex items-center justify-between text-xs text-muted-foreground">
+          <span>INR equivalent (1 {currency} = ₹{doc.exchangeRate})</span>
+          <span className="font-medium tabular-nums text-foreground">
+            {formatCurrency(convertAmountToInr(doc.total, doc.exchangeRate), DEFAULT_CURRENCY)}
+          </span>
+        </p>
+      )}
       <div className="mt-3">
         <div className="mb-1 flex justify-between text-[11px] text-muted-foreground">
           <span>Settlement</span>
@@ -482,7 +493,7 @@ function PaymentActivity({
                 <div>
                   <p className="text-sm font-semibold">
                     Payment received{" "}
-                    <span className="text-emerald-600 dark:text-emerald-400">{formatCurrency(p.amount)}</span>
+                    <span className="text-emerald-600 dark:text-emerald-400">{formatCurrency(p.amount, doc.currency)}</span>
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {paymentModeLabel(p.mode)}
@@ -517,10 +528,10 @@ function PaymentActivity({
 }
 
 function SupplyFacts({ doc }: { doc: BillingDocument }) {
-  const payable = payablePaise(doc);
+  const payableInr = scaleToInrPaise(payablePaise(doc), doc.exchangeRate);
   const eway = doc.transport?.ewayBillNumber
     ? doc.transport.ewayBillNumber
-    : payable >= EWAY_BILL_THRESHOLD * 100
+    : payableInr >= EWAY_BILL_THRESHOLD * 100
       ? "Required above ₹50,000"
       : "Not required under ₹50,000";
   const tax = doc.supplyType === "bill_of_supply" || doc.supplyType === "export_lut"
@@ -586,7 +597,7 @@ function NotesSection({ doc, canCreate }: { doc: BillingDocument; canCreate: boo
                 {a.status === "cancelled" && <span className="text-xs text-muted-foreground">Cancelled</span>}
                 <span className="tabular-nums">
                   {a.docType === "credit_note" ? "−" : "+"}
-                  {formatCurrency(a.total)}
+                  {formatCurrency(a.total, doc.currency)}
                 </span>
               </span>
             </li>

@@ -11,13 +11,13 @@
 import { toPaise } from "../calc";
 import { isExport } from "../supply";
 import {
-  amount,
   buyerGstin,
   cleanEmail,
   compact,
   einvoiceDate,
   ExportIssues,
   GstExportError,
+  noteForeignConversion,
   phoneDigits,
   round,
   rupees,
@@ -25,6 +25,7 @@ import {
   splitAddress,
   taxRows,
   text,
+  toInrPaise,
   validGstin,
   type ExportDocument,
   type ExportIssue,
@@ -253,6 +254,7 @@ export function buildEInvoice(doc: ExportDocument): { data: EInvoicePayload; iss
   }
 
   const rows = taxRows(doc, issues);
+  noteForeignConversion(doc, issues);
   const supTyp = einvoiceSupplyType(doc);
 
   const itemList: EInvoicePayload["ItemList"] = rows.map((r: TaxRow, index: number) => {
@@ -306,9 +308,10 @@ export function buildEInvoice(doc: ExportDocument): { data: EInvoicePayload; iss
   const sgstVal = round(itemList.reduce((sum, item) => sum + item.SgstAmt, 0), 2);
   const igstVal = round(itemList.reduce((sum, item) => sum + item.IgstAmt, 0), 2);
   const cesVal = round(itemList.reduce((sum, item) => sum + item.CesAmt, 0), 2);
-  const rndOffAmt = rupees(toPaise(doc.roundOff));
+  const othChrg = rupees((doc.expenses ?? []).reduce((sum, e) => sum + toInrPaise(doc, e.amount), 0));
+  const rndOffAmt = rupees(toInrPaise(doc, doc.roundOff));
   // IRP validation rule: TotInvVal = AssVal + CgstVal + SgstVal + IgstVal + CesVal + StCesVal + OthChrg - Discount + RndOffAmt
-  const totInvVal = round(assVal + cgstVal + sgstVal + igstVal + cesVal + rndOffAmt, 2);
+  const totInvVal = round(assVal + cgstVal + sgstVal + igstVal + cesVal + othChrg + rndOffAmt, 2);
 
   const valDtls: EInvoicePayload["ValDtls"] = {
     AssVal: assVal,
@@ -318,7 +321,7 @@ export function buildEInvoice(doc: ExportDocument): { data: EInvoicePayload; iss
     CesVal: cesVal,
     StCesVal: 0,
     Discount: 0,
-    OthChrg: 0,
+    OthChrg: othChrg,
     RndOffAmt: rndOffAmt,
     TotInvVal: totInvVal,
   };
@@ -379,8 +382,8 @@ export function buildEInvoice(doc: ExportDocument): { data: EInvoicePayload; iss
 
   let payDtls: EInvoicePayload["PayDtls"] | undefined;
   if (doc.seller.bank) {
-    const paidAmt = amount(doc.amountPaid);
-    const totalAmt = amount(doc.total);
+    const paidAmt = rupees(toInrPaise(doc, doc.amountPaid));
+    const totalAmt = totInvVal;
     payDtls = compact({
       Nm: text(doc.seller.bank.accountName, 100),
       AccDet: text(doc.seller.bank.accountNumber, 30),

@@ -36,8 +36,8 @@ export function NoteHeader({
         <div className="mt-2 font-medium">{invoice.customer.name}</div>
         {invoice.customer.gstin && <div className="text-xs text-muted-foreground">GSTIN: {invoice.customer.gstin}</div>}
         <div className="mt-2 text-xs text-muted-foreground">
-          Invoice total {formatCurrency(invoice.total)}.{" "}
-          {credit && <>Up to {formatCurrency(formatPaise(Math.max(roomPaise, 0)))} can still be credited.</>}
+          Invoice total {formatCurrency(invoice.total, invoice.currency)}.{" "}
+          {credit && <>Up to {formatCurrency(formatPaise(Math.max(roomPaise, 0)), invoice.currency)} can still be credited.</>}
         </div>
         <div className="mt-1 text-xs text-muted-foreground">
           The buyer, place of supply and tax follow the invoice.

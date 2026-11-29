@@ -24,6 +24,8 @@ export async function loadExportDocument(
         number: billingDocuments.number,
         issueDate: billingDocuments.issueDate,
         total: billingDocuments.total,
+        currency: billingDocuments.currency,
+        exchangeRate: billingDocuments.exchangeRate,
         supplyType: billingDocuments.supplyType,
         isInterstate: billingDocuments.isInterstate,
       })
@@ -36,6 +38,8 @@ export async function loadExportDocument(
         number: invRow.number,
         issueDate: invRow.issueDate,
         total: invRow.total,
+        currency: invRow.currency,
+        exchangeRate: String(invRow.exchangeRate ?? "1"),
         supplyType: (invRow.supplyType ?? "tax_invoice") as ExportDocument["supplyType"],
         isInterstate: invRow.isInterstate,
       };
@@ -73,6 +77,8 @@ export function billingDocToExportDoc(
     placeOfSupply: doc.placeOfSupply,
     isInterstate: doc.isInterstate,
     supplyType: doc.supplyType,
+    currency: doc.currency ?? "INR",
+    exchangeRate: doc.exchangeRate ?? "1",
     total: doc.total,
     roundOff: doc.roundOff,
     taxableTotal: doc.taxableTotal,
@@ -85,6 +91,7 @@ export function billingDocToExportDoc(
     shipTo: doc.shipTo,
     transport: doc.transport,
     charges: doc.charges ?? [],
+    expenses: doc.expenses ?? [],
     lines: (doc.lines ?? []).map((l) => ({
       name: l.name,
       description: l.description,

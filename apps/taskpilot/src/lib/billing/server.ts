@@ -27,6 +27,7 @@ import {
   type Tx,
 } from "./numbering";
 import { customerSnapshot, loadCompany, pickRegistration, sellerSnapshot, type CompanyContext } from "./company";
+import { normalizeCurrencyCode } from "./currencies";
 import { challanInfo, isChallanType, selfConsignee } from "./challan";
 import { draftCustomer, keptCustomer, keptSeller, requireCustomer } from "./kept";
 import { inputFromDocument } from "./document-input";
@@ -447,6 +448,12 @@ async function saveDocument(
         `${doc.number} has been issued, so its place of supply can't change. Cancel it and issue a new one.`
       );
     }
+    const docCurrency = normalizeCurrencyCode(doc.currency);
+    if (!wasDraft && !basis && normalizeCurrencyCode(input.currency) !== docCurrency) {
+      throw new BillingInputError(
+        `${doc.number} has been issued, so its currency can't change. Cancel it and issue a new one.`
+      );
+    }
     let kept: Kept | undefined;
     if (!wasDraft) {
       const lineRows = await tx
@@ -457,6 +464,7 @@ async function saveDocument(
       kept = {
         isInterstate: doc.isInterstate,
         supplyType: (doc.supplyType ?? "tax_invoice") as SupplyType,
+        currency: docCurrency,
         customFields: readCustomFieldValues(doc.customFields),
         lineFields: (Array.isArray(lineRows) ? lineRows : []).map((r) => readCustomFieldValues(r.customFields)),
         challanType: isChallanType(doc.challanType) ? doc.challanType : null,

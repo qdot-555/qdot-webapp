@@ -5,8 +5,10 @@
  * the bill. No React here; amounts are the stored ones, never recomputed.
  */
 
-import { amountInWords, computeLine, formatPaise, toPaise } from "@/lib/billing/calc";
+import { formatCurrency } from "@/lib/format-currency";
+import { amountInWords, computeLine, convertAmountToInr, formatPaise, toPaise } from "@/lib/billing/calc";
 import { CHALLAN_COPY_LABELS, challanInfo, transportDocLabel, transportModeLabel } from "@/lib/billing/challan";
+import { DEFAULT_CURRENCY, isForeignCurrency, normalizeCurrencyCode } from "@/lib/billing/currencies";
 import { printedValue } from "@/lib/billing/custom-fields";
 import { gstStateLabel } from "@/lib/billing/gst-states";
 import {
@@ -52,18 +54,30 @@ export function parseCopies(value: string | null | undefined): CopyKind[] {
   return (Object.keys(COPY_LABELS) as CopyKind[]).filter((k) => asked.has(k));
 }
 
-const decimals = (places: number) =>
-  new Intl.NumberFormat("en-IN", { minimumFractionDigits: places, maximumFractionDigits: places });
-const money = decimals(2);
+const decimalFormatters = new Map<string, Intl.NumberFormat>();
 
-/** An amount as it prints: "1,23,456.50". */
-export function amount(value: string | number): string {
-  const n = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(n) ? money.format(n) : String(value);
+function decimals(places: number, currency: string = DEFAULT_CURRENCY) {
+  const code = normalizeCurrencyCode(currency);
+  const key = `${code}:${places}`;
+  let fmt = decimalFormatters.get(key);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(code === DEFAULT_CURRENCY ? "en-IN" : "en-US", {
+      minimumFractionDigits: places,
+      maximumFractionDigits: places,
+    });
+    decimalFormatters.set(key, fmt);
+  }
+  return fmt;
 }
 
-function paise(p: number) {
-  return amount(formatPaise(p));
+/** An amount as it prints: "1,23,456.50" for INR, "123,456.50" for other currencies. */
+export function amount(value: string | number, currency: string = DEFAULT_CURRENCY): string {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? decimals(2, currency).format(n) : String(value);
+}
+
+function paise(p: number, currency: string = DEFAULT_CURRENCY) {
+  return amount(formatPaise(p), currency);
 }
 
 /** A label and value, for the meta grid and the custom fields. */
@@ -246,6 +260,9 @@ export function buildSheetModel(
   const interstate = doc.isInterstate || isExport(doc.supplyType);
   const showTax = !chargesNoTax(doc.supplyType);
   const hasCess = toPaise(doc.cessTotal) !== 0;
+  const currency = normalizeCurrencyCode(doc.currency);
+  const foreign = isForeignCurrency(currency);
+  const exchangeRate = doc.exchangeRate || "1";
   const due = balanceDue(doc);
   const t = doc.transport;
 
@@ -298,6 +315,9 @@ export function buildSheetModel(
     meta.push({ label: isInvoice ? "Due date" : "Valid till", value: formatDate(doc.dueDate) });
   }
   if (doc.placeOfSupply) meta.push({ label: "Place of supply", value: gstStateLabel(doc.placeOfSupply) });
+  if (foreign) {
+    meta.push({ label: "Currency", value: `${currency} (1 ${currency} = ₹${exchangeRate})` });
+  }
   if (doc.supplyType === "reverse_charge") meta.push({ label: "Reverse charge", value: "Yes" });
   if (doc.adjusts) {
     meta.push({ label: "Against invoice", value: `${doc.adjusts.number} dated ${formatDate(doc.adjusts.issueDate)}` });
@@ -353,7 +373,7 @@ export function buildSheetModel(
   columns.push({ id: "amount", label: labels.amount, align: "right" });
 
   // --- Lines ---------------------------------------------------------------
-  const priceFormat = decimals(display.priceDecimals);
+  const priceFormat = decimals(display.priceDecimals, currency);
   let lastSection: string | null = null;
   const lines: LineRowModel[] = doc.lines.map((l, i) => {
     const section = template.options.layout.sectionTitles && l.section && l.section !== lastSection ? l.section : null;
@@ -363,7 +383,7 @@ export function buildSheetModel(
     const discount = toPaise(l.discountAmount);
     const rateNotes = [
       l.priceIncludesTax && showTax ? "incl. tax" : "",
-      discountInline && discount > 0 ? `less ${paise(discount)}` : "",
+      discountInline && discount > 0 ? `less ${paise(discount, currency)}` : "",
     ].filter(Boolean);
     return {
       id: l.id,
@@ -378,12 +398,12 @@ export function buildSheetModel(
       qty: `${quantityText(l.quantity, display.quantityThreeDecimals)}${l.unit ? ` ${l.unit}` : ""}`,
       rate: priceFormat.format(Number(l.unitPrice)),
       rateNote: rateNotes.length ? rateNotes.join(" · ") : null,
-      discount: discount > 0 ? paise(discount) : "—",
-      taxable: amount(l.taxableValue),
-      taxableNote: share > 0 ? `after −${paise(share)} extra disc.` : null,
-      tax: paise(taxPaise),
+      discount: discount > 0 ? paise(discount, currency) : "—",
+      taxable: amount(l.taxableValue, currency),
+      taxableNote: share > 0 ? `after −${paise(share, currency)} extra disc.` : null,
+      tax: paise(taxPaise, currency),
       taxNote: toPaise(l.cess) > 0 ? `${l.taxRate}% + ${l.cessRate}% cess` : `${l.taxRate}%`,
-      total: amount(l.total),
+      total: amount(l.total, currency),
     };
   });
   const totalQty = doc.lines.reduce((acc, l) => acc + Math.round(Number(l.quantity) * 1000), 0) / 1000;
@@ -413,55 +433,66 @@ export function buildSheetModel(
             key,
             hsn,
             rate,
-            taxable: paise(r.taxable),
-            cgst: paise(r.cgst),
-            sgst: paise(r.sgst),
-            igst: paise(r.igst),
-            cess: paise(r.cess),
+            taxable: paise(r.taxable, currency),
+            cgst: paise(r.cgst, currency),
+            sgst: paise(r.sgst, currency),
+            igst: paise(r.igst, currency),
+            cess: paise(r.cess, currency),
           };
         })
       : [];
 
   // --- Totals --------------------------------------------------------------
-  const totals: SumRowModel[] = [{ label: "Subtotal", value: amount(doc.subtotal) }];
-  if (toPaise(doc.discountTotal) > 0) totals.push({ label: "Discount", value: amount(doc.discountTotal), negative: true });
+  const totals: SumRowModel[] = [{ label: "Subtotal", value: amount(doc.subtotal, currency) }];
+  if (toPaise(doc.discountTotal) > 0) totals.push({ label: "Discount", value: amount(doc.discountTotal, currency), negative: true });
   for (const c of doc.charges ?? []) {
-    totals.push({ label: showTax ? `${c.name} (${Number(c.taxRate)}% GST)` : c.name, value: amount(c.amount) });
+    totals.push({ label: showTax ? `${c.name} (${Number(c.taxRate)}% GST)` : c.name, value: amount(c.amount, currency) });
   }
   if (toPaise(doc.extraDiscount) > 0) {
-    totals.push({ label: "Extra discount", value: amount(doc.extraDiscount), negative: true });
+    totals.push({ label: "Extra discount", value: amount(doc.extraDiscount, currency), negative: true });
   }
-  if (showTax || doc.supplyType === "export_lut") totals.push({ label: "Taxable amount", value: amount(doc.taxableTotal) });
+  if (showTax || doc.supplyType === "export_lut") totals.push({ label: "Taxable amount", value: amount(doc.taxableTotal, currency) });
   if (showTax) {
-    if (interstate) totals.push({ label: "IGST", value: amount(doc.igstTotal) });
+    if (interstate) totals.push({ label: "IGST", value: amount(doc.igstTotal, currency) });
     else {
-      totals.push({ label: "CGST", value: amount(doc.cgstTotal) });
-      totals.push({ label: "SGST", value: amount(doc.sgstTotal) });
+      totals.push({ label: "CGST", value: amount(doc.cgstTotal, currency) });
+      totals.push({ label: "SGST", value: amount(doc.sgstTotal, currency) });
     }
-    if (hasCess) totals.push({ label: "Cess", value: amount(doc.cessTotal) });
+    if (hasCess) totals.push({ label: "Cess", value: amount(doc.cessTotal, currency) });
   }
   if (doc.supplyType === "reverse_charge") {
-    totals.push({ label: REVERSE_CHARGE_LINE, value: amount(doc.taxTotal) });
+    totals.push({ label: REVERSE_CHARGE_LINE, value: amount(doc.taxTotal, currency) });
+  }
+  for (const e of doc.expenses ?? []) {
+    if (toPaise(e.amount) > 0) {
+      totals.push({ label: `${e.name} (non-GST)`, value: amount(e.amount, currency) });
+    }
   }
   if (display.showRoundOff && toPaise(doc.roundOff) !== 0) {
-    totals.push({ label: "Round off", value: amount(doc.roundOff) });
+    totals.push({ label: "Round off", value: amount(doc.roundOff, currency) });
   }
-  totals.push({ label: challan ? "Total value" : "Total", value: `₹${amount(doc.total)}`, emphasis: "total" });
+  totals.push({ label: challan ? "Total value" : "Total", value: formatCurrency(doc.total, currency), emphasis: "total" });
+  if (foreign) {
+    totals.push({
+      label: "INR equivalent",
+      value: formatCurrency(convertAmountToInr(doc.total, exchangeRate), DEFAULT_CURRENCY),
+    });
+  }
 
   const payments: string[] = [];
   const issuedInvoice = isInvoice && doc.status === "active";
   const net = toPaise(doc.netAdjustment);
   if (issuedInvoice && net !== 0) {
-    totals.push({ label: "Credit and debit notes", value: paise(Math.abs(net)), negative: net < 0 });
+    totals.push({ label: "Credit and debit notes", value: paise(Math.abs(net), currency), negative: net < 0 });
   }
   if (isInvoice && display.showPayments && toPaise(doc.amountPaid) > 0) {
-    totals.push({ label: "Amount paid", value: amount(doc.amountPaid) });
+    totals.push({ label: "Amount paid", value: amount(doc.amountPaid, currency) });
     for (const p of doc.payments) {
-      payments.push(`₹${amount(p.amount)} paid via ${paymentModeLabel(p.mode)} on ${formatDate(p.paidOn)}`);
+      payments.push(`${formatCurrency(p.amount, currency)} paid via ${paymentModeLabel(p.mode)} on ${formatDate(p.paidOn)}`);
     }
   }
   if (issuedInvoice && display.showAmountDue && (toPaise(doc.amountPaid) > 0 || net !== 0)) {
-    totals.push({ label: "Total amount due", value: amount(due), emphasis: "due" });
+    totals.push({ label: "Total amount due", value: amount(due, currency), emphasis: "due" });
   }
 
   // --- Bank ----------------------------------------------------------------
@@ -479,7 +510,7 @@ export function buildSheetModel(
         .map(([label, value]) => ({ label, value }))
     : [];
   const upi =
-    isInvoice && bankDetails?.upiId && doc.status === "active" && Number(due) > 0
+    !foreign && isInvoice && bankDetails?.upiId && doc.status === "active" && Number(due) > 0
       ? upiLink(bankDetails.upiId, seller.name || "Payee", due, doc.number)
       : null;
   const bank =
@@ -529,7 +560,7 @@ export function buildSheetModel(
     hsnRows,
     totals,
     payments,
-    amountInWords: amountInWords(doc.total),
+    amountInWords: amountInWords(doc.total, currency),
     bank,
     notes: doc.notes,
     terms: doc.terms,

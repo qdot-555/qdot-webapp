@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TAX_RATE_VALUES } from "@/lib/tax-rates";
 import { CHALLAN_TYPES, TRANSPORT_MODES, type TransportMode } from "./challan";
+import { DEFAULT_CURRENCY, isSupportedCurrency, normalizeCurrencyCode } from "./currencies";
 import { customFieldValuesInputSchema } from "./custom-fields";
 import { isGstStateCode } from "./gst-states";
 import { MAX_DOCUMENT_NUMBER_LENGTH } from "./settings";
@@ -98,6 +99,11 @@ export const billingChargeSchema = z.object({
   taxRate: z.string().refine((v) => TAX_RATE_VALUES.includes(v), "Pick a tax rate"),
 });
 
+export const billingExpenseSchema = z.object({
+  name: z.string().trim().min(1, "Name the expense, like Govt. filing fee").max(60),
+  amount: amount.refine((v) => Number(v) > 0, "An expense must be more than zero"),
+});
+
 const optionalCode = (max: number, pattern: RegExp, message: string) =>
   optionalText(max).refine((v) => !v || pattern.test(v), message);
 
@@ -173,11 +179,27 @@ export const billingDocumentInputSchema = z
     issueDate: isoDate,
     dueDate: isoDate.optional().nullable(),
     placeOfSupply: z.string().refine(isGstStateCode, "Pick the place of supply"),
+    currency: z
+      .string()
+      .optional()
+      .default(DEFAULT_CURRENCY)
+      .transform((v) => normalizeCurrencyCode(v))
+      .refine(isSupportedCurrency, "Pick a valid currency"),
+    exchangeRate: z
+      .string()
+      .trim()
+      .optional()
+      .default("1")
+      .transform((v) => (v ? v : "1"))
+      .refine((v) => /^\d{1,8}(\.\d{1,6})?$/.test(v), "Exchange rate can have up to 6 decimals")
+      .refine((v) => Number(v) > 0, "Exchange rate must be more than zero"),
     reference: optionalText(100),
     notes: optionalText(1000),
     terms: optionalText(2000),
     lines: z.array(billingLineSchema).min(1, "Add at least one item").max(200),
     charges: z.array(billingChargeSchema).max(10, "Up to 10 additional charges").optional().default([]),
+    /** Non-GST expenses / fees paid on behalf of the customer (invoices only). */
+    expenses: z.array(billingExpenseSchema).max(20, "Up to 20 expenses").optional().default([]),
     /** An amount off the whole bill, taken off the taxable value before tax. */
     extraDiscount: amount.optional().default("0"),
     transport: transportSchema.optional().nullable(),

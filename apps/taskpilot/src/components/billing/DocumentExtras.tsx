@@ -7,8 +7,9 @@ import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TAX_RATE_OPTIONS } from "@/lib/tax-rates";
-import { formatPaise, parseScaled, toPaise, type ChargeAmounts } from "@/lib/billing/calc";
+import { formatPaise, parseScaled, scaleToInrPaise, toPaise, type ChargeAmounts } from "@/lib/billing/calc";
 import { TRANSPORT_MODES, transportDocLabel } from "@/lib/billing/challan";
+import { currencyMeta, DEFAULT_CURRENCY } from "@/lib/billing/currencies";
 import { MAX_DOCUMENT_NUMBER_LENGTH } from "@/lib/billing/settings";
 import { EWAY_BILL_THRESHOLD, type BillingDocument } from "@/lib/billing/types";
 
@@ -65,21 +66,142 @@ export function chargesForCalc(charges: EditorCharge[]) {
   }));
 }
 
+function amountItemsError(items: ReadonlyArray<{ name: string; amount: string }>, fallbackLabel: string): string | null {
+  const i = items.findIndex((item) => !isAmount(item.amount));
+  const item = i >= 0 ? items.at(i) : undefined;
+  if (!item) return null;
+  return `${item.name.trim() || `${fallbackLabel} ${i + 1}`}: ${AMOUNT_HINT}`;
+}
+
 /** The first charge whose amount cannot be saved, as a message naming it. */
 export function chargesError(charges: EditorCharge[]): string | null {
-  const i = charges.findIndex((c) => !isAmount(c.amount));
-  if (i < 0) return null;
-  return `${charges[i].name.trim() || `Charge ${i + 1}`}: ${AMOUNT_HINT}`;
+  return amountItemsError(charges, "Charge");
+}
+
+// --- Non-GST expenses / reimbursements ---------------------------------------
+
+export interface EditorExpense {
+  key: string;
+  name: string;
+  amount: string;
+}
+
+let expenseCounter = 0;
+const expenseKey = () => `expense-${++expenseCounter}`;
+
+export const EXPENSE_SUGGESTIONS = ["Govt. filing fee", "Stamp duty", "Registration fee", "Courier"];
+
+export function expensesFrom(existing?: BillingDocument): EditorExpense[] {
+  return (existing?.expenses ?? []).map((e) => ({
+    key: expenseKey(),
+    name: e.name,
+    amount: e.amount,
+  }));
+}
+
+export function expensesForCalc(expenses: EditorExpense[]) {
+  return expenses.map((e) => ({
+    name: e.name,
+    amount: isAmount(e.amount) ? cleanAmount(e.amount) : "0",
+  }));
+}
+
+export function expensesError(expenses: EditorExpense[]): string | null {
+  return amountItemsError(expenses, "Expense");
+}
+
+export function ExpensesEditor({
+  expenses,
+  onChange,
+  currency = DEFAULT_CURRENCY,
+}: {
+  expenses: EditorExpense[];
+  onChange: (next: EditorExpense[]) => void;
+  currency?: string;
+}) {
+  const update = (key: string, patch: Partial<EditorExpense>) =>
+    onChange(expenses.map((e) => (e.key === key ? { ...e, ...patch } : e)));
+  const add = (name = "") => onChange([...expenses, { key: expenseKey(), name, amount: "" }]);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-medium">Expenses paid on behalf of customer (non-GST)</div>
+          <p className="text-xs text-muted-foreground">
+            Fees or disbursements added after GST. Excluded from taxable value and GST.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {EXPENSE_SUGGESTIONS.filter((s) => !expenses.some((e) => e.name === s)).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => add(s)}
+              className="rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              + {s}
+            </button>
+          ))}
+          <Button type="button" variant="outline" size="sm" onClick={() => add()} disabled={expenses.length >= 20}>
+            <Plus className="mr-1 h-3.5 w-3.5" /> Expense
+          </Button>
+        </div>
+      </div>
+      {expenses.map((e, i) => {
+        const bad = e.amount.trim() !== "" && !isAmount(e.amount);
+        const amt = isAmount(e.amount) ? cleanAmount(e.amount) : "0";
+        return (
+          <div key={e.key} className="grid grid-cols-[1fr_7rem_6rem_6.5rem_auto] items-center gap-2">
+            <input
+              className={fieldClass}
+              placeholder="Expense or fee name"
+              maxLength={60}
+              value={e.name}
+              onChange={(ev) => update(e.key, { name: ev.target.value })}
+            />
+            <input
+              className={cn(fieldClass, bad && "border-destructive")}
+              inputMode="decimal"
+              placeholder="Amount"
+              aria-label="Expense amount"
+              aria-invalid={bad}
+              value={e.amount}
+              onChange={(ev) => update(e.key, { amount: ev.target.value })}
+            />
+            <span className="text-center text-xs text-muted-foreground">No GST</span>
+            <span className="text-right text-sm tabular-nums">{formatCurrency(amt, currency)}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove ${e.name || "expense"}`}
+              onClick={() => onChange(expenses.filter((x) => x.key !== e.key))}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+            {bad && (
+              <p className="col-span-full text-xs text-destructive">
+                {e.name.trim() || `Expense ${i + 1}`}: {AMOUNT_HINT}.
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function ChargesEditor({
   charges,
   onChange,
   computed,
+  currency = DEFAULT_CURRENCY,
 }: {
   charges: EditorCharge[];
   onChange: (next: EditorCharge[]) => void;
   computed: ChargeAmounts[];
+  currency?: string;
 }) {
   const update = (key: string, patch: Partial<EditorCharge>) =>
     onChange(charges.map((c) => (c.key === key ? { ...c, ...patch } : c)));
@@ -134,7 +256,7 @@ export function ChargesEditor({
             options={TAX_RATE_OPTIONS}
             searchPlaceholder="Rate…"
           />
-          <span className="text-right text-sm tabular-nums">{formatCurrency(computed[i]?.total ?? "0")}</span>
+          <span className="text-right text-sm tabular-nums">{formatCurrency(computed[i]?.total ?? "0", currency)}</span>
           <Button
             type="button"
             variant="ghost"
@@ -202,13 +324,16 @@ export function ExtraDiscountField({
   value,
   onChange,
   amount,
+  currency = DEFAULT_CURRENCY,
 }: {
   value: ExtraDiscountState;
   onChange: (next: ExtraDiscountState) => void;
   amount: string;
+  currency?: string;
 }) {
   const error = extraDiscountError(value);
   const percent = discountParts(value).percent;
+  const symbol = currencyMeta(currency).symbol;
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between gap-2 text-muted-foreground">
@@ -225,7 +350,7 @@ export function ExtraDiscountField({
                   value.mode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground"
                 )}
               >
-                {m === "amount" ? "₹" : "%"}
+                {m === "amount" ? symbol : "%"}
               </button>
             ))}
           </div>
@@ -239,7 +364,7 @@ export function ExtraDiscountField({
             onChange={(e) => onChange({ ...value, value: e.target.value })}
           />
           {percent && !error && Number(amount) > 0 && (
-            <span className="text-xs tabular-nums">−{formatCurrency(amount)}</span>
+            <span className="text-xs tabular-nums">−{formatCurrency(amount, currency)}</span>
           )}
         </div>
       </div>
@@ -287,6 +412,7 @@ export function TransportFields({
   open,
   onOpenChange,
   total,
+  exchangeRate = "1",
   hasGoods,
   interStateJobWork = false,
 }: {
@@ -295,14 +421,16 @@ export function TransportFields({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   total: string;
+  exchangeRate?: string;
   hasGoods: boolean;
   /** Job work to another State: Rule 138 asks for an e-way bill whatever the value. */
   interStateJobWork?: boolean;
 }) {
   const set = (k: keyof TransportState) => (e: { target: { value: string } }) =>
     onChange({ ...value, [k]: e.target.value });
+  const inrPaise = scaleToInrPaise(toPaise(total), exchangeRate);
   const needsEway =
-    hasGoods && (Number(total) > EWAY_BILL_THRESHOLD || interStateJobWork) && !value.ewayBillNumber.trim();
+    hasGoods && (inrPaise > EWAY_BILL_THRESHOLD * 100 || interStateJobWork) && !value.ewayBillNumber.trim();
 
   return (
     <div className="rounded-xl border bg-card p-4">

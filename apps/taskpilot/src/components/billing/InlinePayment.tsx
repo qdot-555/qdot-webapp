@@ -42,10 +42,12 @@ export function InlinePayment({
   value,
   onChange,
   total,
+  currency = "INR",
 }: {
   value: InlinePaymentState;
   onChange: (next: InlinePaymentState) => void;
   total: string;
+  currency?: string;
 }) {
   const set = (patch: Partial<InlinePaymentState>) => onChange({ ...value, ...patch });
   const typed = value.amount.trim() || "0";
@@ -84,7 +86,7 @@ export function InlinePayment({
             {pendingAfter !== null && (
               <span className="mt-1 block text-xs font-normal text-muted-foreground">
                 Pending after this{" "}
-                <span className="text-red-600">{formatCurrency(formatPaise(pendingAfter))}</span>
+                <span className="text-red-600">{formatCurrency(formatPaise(pendingAfter), currency)}</span>
               </span>
             )}
           </label>

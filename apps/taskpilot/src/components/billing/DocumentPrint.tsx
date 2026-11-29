@@ -1,6 +1,8 @@
 "use client";
 
 import { createPortal } from "react-dom";
+import { formatCurrency } from "@/lib/format-currency";
+import { isForeignCurrency } from "@/lib/billing/currencies";
 import { DOC_TYPE_LABEL, documentFileName, type BillingDocument } from "@/lib/billing/types";
 import { PrintSheets, type CopyKind } from "./PrintableDocument";
 
@@ -28,11 +30,13 @@ export function whatsappLink(doc: BillingDocument, balance: string) {
   const label = DOC_TYPE_LABEL[doc.docType];
   const lines = [
     `Hi ${doc.customer.contactName || doc.customer.name},`,
-    `${label} ${doc.number} from ${doc.seller.name} for ₹${Number(doc.total).toFixed(2)}.`,
+    `${label} ${doc.number} from ${doc.seller.name} for ${formatCurrency(doc.total, doc.currency)}.`,
   ];
   if (doc.docType === "invoice" && Number(balance) > 0) {
-    lines.push(`Amount due: ₹${Number(balance).toFixed(2)}.`);
-    if (doc.seller.bank?.upiId) lines.push(`Pay by UPI to ${doc.seller.bank.upiId}.`);
+    lines.push(`Amount due: ${formatCurrency(balance, doc.currency)}.`);
+    if (!isForeignCurrency(doc.currency) && doc.seller.bank?.upiId) {
+      lines.push(`Pay by UPI to ${doc.seller.bank.upiId}.`);
+    }
   }
   lines.push("Thank you!");
   return `https://wa.me/${phone}?text=${encodeURIComponent(lines.join("\n"))}`;
@@ -44,8 +48,8 @@ export function emailLink(doc: BillingDocument, balance: string) {
   const body = [
     `Dear ${doc.customer.contactName || doc.customer.name},`,
     "",
-    `Please find ${label.toLowerCase()} ${doc.number} dated ${doc.issueDate} for ₹${Number(doc.total).toFixed(2)}.`,
-    doc.docType === "invoice" && Number(balance) > 0 ? `Amount due: ₹${Number(balance).toFixed(2)}.` : "",
+    `Please find ${label.toLowerCase()} ${doc.number} dated ${doc.issueDate} for ${formatCurrency(doc.total, doc.currency)}.`,
+    doc.docType === "invoice" && Number(balance) > 0 ? `Amount due: ${formatCurrency(balance, doc.currency)}.` : "",
     "",
     "Regards,",
     doc.seller.name,

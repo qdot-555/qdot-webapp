@@ -110,6 +110,8 @@ export function sampleDocument(
       stateCode: "29",
     },
     total: t.total,
+    currency: "INR",
+    exchangeRate: "1",
     amountPaid: "0.00",
     netAdjustment: "0.00",
     taxTotal: t.taxTotal,
@@ -166,6 +168,7 @@ export function sampleDocument(
     adjustments: [],
     sourceOrder: null,
     charges: [],
+    expenses: [],
     transport: {
       ewayBillNumber: "381001234567",
       ewayBillDate: "2026-10-01",

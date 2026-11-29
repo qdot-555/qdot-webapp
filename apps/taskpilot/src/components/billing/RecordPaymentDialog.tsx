@@ -23,7 +23,7 @@ import { useRecordPayment } from "./hooks";
 type PayableDoc = Pick<
   BillingDocumentSummary,
   "id" | "number" | "issueDate" | "total" | "amountPaid" | "customer"
->;
+> & { currency?: string };
 
 /**
  * A side drawer for money received against one invoice.
@@ -40,6 +40,7 @@ export function RecordPaymentDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const currency = doc.currency || "INR";
   const due = balanceDue(doc);
   const [amount, setAmount] = useState(due);
   const [paidOn, setPaidOn] = useState(todayIst());
@@ -60,7 +61,7 @@ export function RecordPaymentDialog({
       return;
     }
     if (toPaise(parsed.data.amount) > toPaise(due)) {
-      setError(`The balance due is ${formatCurrency(due)}.`);
+      setError(`The balance due is ${formatCurrency(due, currency)}.`);
       return;
     }
     try {
@@ -80,13 +81,13 @@ export function RecordPaymentDialog({
           </SheetTitle>
           <SheetDescription className="flex items-center justify-between gap-2">
             <span className="truncate">Payment details · {doc.customer?.name}</span>
-            <span className="shrink-0 font-semibold text-red-600">Balance {formatCurrency(due)}</span>
+            <span className="shrink-0 font-semibold text-red-600">Balance {formatCurrency(due, currency)}</span>
           </SheetDescription>
         </SheetHeader>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
           <label className="block text-sm font-medium">
-            Amount to be recorded
+            Amount to be recorded ({currency})
             <Input
               className="mt-1 text-base"
               inputMode="decimal"
@@ -98,11 +99,11 @@ export function RecordPaymentDialog({
           <div className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-sm">
             <div>
               <div className="text-xs text-muted-foreground">Total amount</div>
-              <div className="font-medium tabular-nums">{formatCurrency(doc.total)}</div>
+              <div className="font-medium tabular-nums">{formatCurrency(doc.total, currency)}</div>
             </div>
             <div>
               <div className="text-xs text-muted-foreground">Pending after this</div>
-              <div className="font-medium tabular-nums text-red-600">{formatCurrency(pendingAfter)}</div>
+              <div className="font-medium tabular-nums text-red-600">{formatCurrency(pendingAfter, currency)}</div>
             </div>
           </div>
           <label className="block text-sm font-medium">

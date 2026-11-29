@@ -22,6 +22,7 @@ import type {
   BillingDocType,
   BillingDocument,
   BillingDocumentSummary,
+  BillingExpense,
   BillingLine,
   BillingPayment,
   PartySnapshot,
@@ -66,6 +67,8 @@ export const summaryColumns = {
   dueDate: billingDocuments.dueDate,
   customerId: billingDocuments.customerId,
   customer: billingDocuments.customer,
+  currency: billingDocuments.currency,
+  exchangeRate: billingDocuments.exchangeRate,
   total: billingDocuments.total,
   amountPaid: billingDocuments.amountPaid,
   netAdjustment: billingDocuments.netAdjustment,
@@ -78,6 +81,13 @@ export const summaryColumns = {
 
 export type SummaryRow = Pick<DocumentRow, keyof typeof summaryColumns>;
 
+function cleanRate(rate: string | null | undefined): string {
+  if (!rate) return "1";
+  const s = String(rate).trim();
+  if (!s) return "1";
+  return s.includes(".") ? s.replace(/\.?0+$/, "") || "1" : s;
+}
+
 export function toSummary(row: SummaryRow): BillingDocumentSummary {
   return {
     id: row.id,
@@ -89,6 +99,8 @@ export function toSummary(row: SummaryRow): BillingDocumentSummary {
     dueDate: row.dueDate,
     customerId: row.customerId,
     customer: row.customer as PartySnapshot,
+    currency: row.currency || "INR",
+    exchangeRate: cleanRate(row.exchangeRate),
     total: row.total,
     amountPaid: row.amountPaid,
     netAdjustment: row.netAdjustment ?? "0",
@@ -270,6 +282,7 @@ export async function loadDocument(ctx: ReadScope, id: string): Promise<BillingD
     adjustments,
     sourceOrder: row.sourceOrderId ? { id: row.sourceOrderId, total: row.sourceOrderTotal ?? "0" } : null,
     charges: Array.isArray(row.charges) ? (row.charges as BillingCharge[]) : [],
+    expenses: Array.isArray(row.expenses) ? (row.expenses as BillingExpense[]) : [],
     transport: (row.transport as TransportDetails | null) ?? null,
     signatureUrl: documentSignature(row, settings),
     lines: lines.map(

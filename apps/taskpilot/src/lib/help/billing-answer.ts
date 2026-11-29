@@ -256,19 +256,19 @@ function documentRows(doc: BillingDocumentSummary): DataAnswer["rows"] {
     const status = paymentStatus(doc);
     rows.push(
       { label: "Due date", value: doc.dueDate ?? "—" },
-      { label: "Total", value: formatCurrency(doc.total) },
+      { label: "Total", value: formatCurrency(doc.total, doc.currency) },
     );
     if (Number(doc.netAdjustment ?? 0) !== 0) {
-      rows.push({ label: "Credit / debit notes", value: formatCurrency(doc.netAdjustment) });
+      rows.push({ label: "Credit / debit notes", value: formatCurrency(doc.netAdjustment, doc.currency) });
     }
     rows.push(
-      { label: "Paid", value: formatCurrency(doc.amountPaid) },
-      { label: "Balance due", value: formatCurrency(balanceDue(doc)) },
+      { label: "Paid", value: formatCurrency(doc.amountPaid, doc.currency) },
+      { label: "Balance due", value: formatCurrency(balanceDue(doc), doc.currency) },
       { label: "Status", value: PAYMENT_STATUS_LABEL[status] },
     );
   } else {
     rows.push(
-      { label: "Total", value: formatCurrency(doc.total) },
+      { label: "Total", value: formatCurrency(doc.total, doc.currency) },
       { label: "Status", value: doc.status.charAt(0).toUpperCase() + doc.status.slice(1) },
     );
   }
@@ -316,7 +316,7 @@ const LISTED = 8;
 function owedRows(docs: BillingDocumentSummary[]) {
   return docs.slice(0, LISTED).map((d) => ({
     label: `${d.number} · ${d.customer?.name || "—"}`,
-    value: `${formatCurrency(balanceDue(d))} due${d.dueDate ? ` · by ${d.dueDate}` : ""}`,
+    value: `${formatCurrency(balanceDue(d), d.currency)} due${d.dueDate ? ` · by ${d.dueDate}` : ""}`,
   }));
 }
 

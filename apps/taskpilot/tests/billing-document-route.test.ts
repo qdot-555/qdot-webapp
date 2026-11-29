@@ -235,6 +235,15 @@ describe("PUT /api/billing/documents/[id]", () => {
       total: "1000.00",
     });
   });
+
+  it("refuses changing currency on an already-issued document", async () => {
+    signedIn("member");
+    queueGather({ stateCode: "29" });
+    fake.queue.push([{ ...issued, currency: "INR", exchangeRate: "1" }]);
+    const res = await put(body({ currency: "USD", exchangeRate: "90" }));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain("currency can't change");
+  });
 });
 
 describe("converting a quotation", () => {

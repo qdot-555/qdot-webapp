@@ -28,6 +28,7 @@ export function EditorLinesTable({
   showRate = false,
   lineFields,
   issued,
+  currency = "INR",
   onUpdate,
   onRemove,
 }: {
@@ -40,6 +41,7 @@ export function EditorLinesTable({
   lineFields: CustomFieldDefinition[];
   /** An issued document keeps dropdown values whose choice was removed since. */
   issued?: boolean;
+  currency?: string;
   onUpdate: (key: string, patch: Partial<EditorLine>) => void;
   onRemove: (key: string) => void;
 }) {
@@ -181,10 +183,10 @@ export function EditorLinesTable({
                     </td>
                   )}
                   <td className="px-2 py-2 pt-4 text-right tabular-nums">
-                    {formatCurrency(amounts[i]?.total ?? "0")}
+                    {formatCurrency(amounts[i]?.total ?? "0", currency)}
                     {taxed && (
                       <div className="text-xs text-muted-foreground">
-                        Taxable {formatCurrency(amounts[i]?.taxableValue ?? "0")}
+                        Taxable {formatCurrency(amounts[i]?.taxableValue ?? "0", currency)}
                       </div>
                     )}
                   </td>

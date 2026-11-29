@@ -92,6 +92,10 @@ export const billingDocuments = pgTable(
     /** Two-digit GST state code the supply is made to. */
     placeOfSupply: text("place_of_supply"),
     isInterstate: boolean("is_interstate").notNull().default(false),
+    /** ISO 4217 currency code the document is billed in (defaults to INR). */
+    currency: text("currency").notNull().default("INR"),
+    /** Conversion rate to INR at document creation/issue: 1 <currency> = X INR. */
+    exchangeRate: numeric("exchange_rate", { precision: 14, scale: 6 }).notNull().default("1"),
     reference: text("reference"),
     notes: text("notes"),
     terms: text("terms"),
@@ -137,6 +141,8 @@ export const billingDocuments = pgTable(
     /** On an invoice opened from a shop order: that order and the total the buyer saw. */
     sourceOrderId: text("source_order_id"),
     sourceOrderTotal: numeric("source_order_total", { precision: 14, scale: 2 }),
+    /** Non-GST expenses / fees paid on behalf of the customer (`BillingExpense[]`). */
+    expenses: jsonb("expenses").notNull().default([]),
     /** On a delivery challan: `ChallanType`, why the goods move (Rule 55). Null on every other type. */
     challanType: text("challan_type"),
     /** On a delivery challan: the goods are expected back, by `dueDate` when set. */
@@ -175,6 +181,8 @@ export const billingDocuments = pgTable(
       "billing_documents_challan_type_check",
       sql`(${t.docType} = 'delivery_challan') = (${t.challanType} IS NOT NULL)`
     ),
+    check("billing_documents_currency_check", sql`${t.currency} ~ '^[A-Z]{3}$'`),
+    check("billing_documents_exchange_rate_check", sql`${t.exchangeRate} > 0`),
   ]
 );
 

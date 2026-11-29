@@ -6,6 +6,7 @@
 
 import { challanInfo, type ChallanType } from "./challan";
 import type { CompanyContext } from "./company";
+import { DEFAULT_CURRENCY, normalizeCurrencyCode } from "./currencies";
 import { CustomFieldError, snapshotCustomFields, type CustomFieldValue } from "./custom-fields";
 import type { NoteBasis } from "./notes-server";
 import { BillingInputError } from "./numbering";
@@ -53,6 +54,7 @@ function needsSellerState(type: SupplyType) {
 export interface Kept {
   isInterstate: boolean;
   supplyType: SupplyType;
+  currency: string;
   customFields: CustomFieldValue[];
   lineFields: CustomFieldValue[][];
   /** A challan's purpose is fixed once issued: it decides how GSTR-1 counts it. */
@@ -97,11 +99,17 @@ export function prepare(a: PrepareArgs) {
   const supplyType = kept?.supplyType ?? follows?.supplyType ?? requested;
   const placeOfSupply = follows ? follows.placeOfSupply : input.placeOfSupply;
   const fixedInterstate = kept?.isInterstate ?? follows?.isInterstate;
+  const currency = kept?.currency ?? follows?.currency ?? normalizeCurrencyCode(input.currency);
+  const exchangeRate = currency === DEFAULT_CURRENCY ? "1" : (follows?.exchangeRate ?? input.exchangeRate ?? "1");
   const challan = isChallan(a.docType);
   const challanType = challan ? (kept?.challanType ?? input.challanType ?? null) : null;
   if (challan) {
     const problem = challanProblem({ challanType, customerId: input.customerId, shipTo: input.shipTo, supplyType });
     if (problem) throw new BillingInputError(problem);
+  }
+  const expenses = input.expenses ?? [];
+  if (a.docType !== "invoice" && expenses.length > 0) {
+    throw new BillingInputError("Only invoices can include non-GST expenses.");
   }
 
   if (a.issued && fixedInterstate === undefined && !seller.stateCode && needsSellerState(supplyType)) {
@@ -127,6 +135,7 @@ export function prepare(a: PrepareArgs) {
     interstate: isInterstate,
     roundOff: a.roundOff,
     charges: input.charges,
+    expenses: a.docType === "invoice" ? expenses : [],
     extraDiscount: input.extraDiscount,
   });
   if (computed.tooLarge) {
@@ -209,6 +218,8 @@ export function prepare(a: PrepareArgs) {
       seller,
       placeOfSupply,
       isInterstate,
+      currency,
+      exchangeRate,
       supplyType,
       gstRegistrationId: a.registration?.id ?? null,
       lutReference: supplyType === "export_lut" ? input.lutReference : null,
@@ -221,6 +232,7 @@ export function prepare(a: PrepareArgs) {
       challanType,
       returnable: challan ? !!input.returnable : false,
       charges: computed.charges,
+      expenses: computed.expenses,
       transport,
       subtotal: computed.totals.subtotal,
       discountTotal: computed.totals.discountTotal,

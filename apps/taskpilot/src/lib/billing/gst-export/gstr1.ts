@@ -27,15 +27,16 @@ import { DOC_TYPE_LABEL } from "../types";
 import {
   ExportIssues,
   GstExportError,
-  amount,
   buyerGstin,
   byRate,
   documentNumberProblem,
   gstr1Date,
+  noteForeignConversion,
   returnPeriodOf,
   rupees,
   sellerState,
   taxRows,
+  toInrPaise,
   type ExportDocument,
   type ExportIssue,
   type RateBucket,
@@ -58,13 +59,15 @@ export function invoiceSection(facts: {
   supplyType: ExportDocument["supplyType"];
   isInterstate: boolean;
   total: string;
+  currency?: string;
+  exchangeRate?: string;
   issueDate: string;
   registeredBuyer: boolean;
 }): InvoiceSection {
   if (facts.supplyType === "bill_of_supply") return "nil";
   if (isExport(facts.supplyType)) return "exp";
   if (facts.registeredBuyer) return "b2b";
-  if (facts.isInterstate && toPaise(facts.total) > b2clLimitPaise(facts.issueDate)) return "b2cl";
+  if (facts.isInterstate && toInrPaise(facts, facts.total) > b2clLimitPaise(facts.issueDate)) return "b2cl";
   return "b2cs";
 }
 
@@ -353,10 +356,12 @@ function addDocument(doc: ExportDocument, acc: Acc) {
   const hsn = original === "b2b" ? acc.hsnB2b : acc.hsnB2c;
 
   const rows = taxRows(doc, issues);
+  noteForeignConversion(doc, issues);
   const rowsTotal = rows.reduce((s, r) => s + r.taxable, 0);
-  if (Math.abs(rowsTotal - toPaise(doc.taxableTotal)) > 100) {
+  const docTaxableInr = toInrPaise(doc, doc.taxableTotal);
+  if (Math.abs(rowsTotal - docTaxableInr) > 100) {
     issues.warn(
-      `The items add up to a taxable value of ₹${rupees(rowsTotal)}, but the document says ₹${amount(doc.taxableTotal)}.`,
+      `The items add up to a taxable value of ₹${rupees(rowsTotal)}, but the document says ₹${rupees(docTaxableInr)}.`,
       where
     );
   }
@@ -437,7 +442,7 @@ function addDocument(doc: ExportDocument, acc: Acc) {
     receiverName: doc.customer.name,
     number: doc.number,
     issueDate: doc.issueDate,
-    value: toPaise(doc.total),
+    value: toInrPaise(doc, doc.total),
     pos,
     reverseCharge: doc.supplyType === "reverse_charge",
     subType:

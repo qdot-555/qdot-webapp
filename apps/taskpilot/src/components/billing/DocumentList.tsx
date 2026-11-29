@@ -19,7 +19,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
-import { toPaise, formatPaise } from "@/lib/billing/calc";
+import { toPaise, formatPaise, scaleToInrPaise } from "@/lib/billing/calc";
+import { DEFAULT_CURRENCY, normalizeCurrencyCode } from "@/lib/billing/currencies";
 import { currentIndianFyKey } from "@/lib/fy/indian";
 import { challanInfo } from "@/lib/billing/challan";
 import {
@@ -189,9 +190,15 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   const counts = data?.counts ?? {};
 
   const live = documents.filter((d) => d.status !== "cancelled" && d.status !== "draft");
-  const totalP = live.reduce((acc, d) => acc + toPaise(d.total), 0);
-  const paidP = live.reduce((acc, d) => acc + Math.min(toPaise(d.amountPaid), toPaise(d.total)), 0);
-  const pendingP = live.reduce((acc, d) => acc + toPaise(balanceDue(d)), 0);
+  const liveCurrencies = new Set(live.map((d) => normalizeCurrencyCode(d.currency)));
+  const summaryCurrency = liveCurrencies.size === 1 ? [...liveCurrencies][0] : DEFAULT_CURRENCY;
+  const convert = liveCurrencies.size === 1 ? (p: number) => p : scaleToInrPaise;
+  const totalP = live.reduce((acc, d) => acc + convert(toPaise(d.total), d.exchangeRate), 0);
+  const paidP = live.reduce(
+    (acc, d) => acc + convert(Math.min(toPaise(d.amountPaid), toPaise(d.total)), d.exchangeRate),
+    0
+  );
+  const pendingP = live.reduce((acc, d) => acc + convert(toPaise(balanceDue(d)), d.exchangeRate), 0);
 
   const pages = Math.max(1, Math.ceil(documents.length / PAGE_SIZE));
   // Rows can leave the list under a page (paid off, cancelled): stay on the
@@ -299,10 +306,10 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                 return (
                   <tr key={d.id} className="hover:bg-muted/30">
                     <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                      <div className="font-medium tabular-nums">{formatCurrency(d.total)}</div>
+                      <div className="font-medium tabular-nums">{formatCurrency(d.total, d.currency)}</div>
                       {isInvoice && d.status === "active" && Number(due) > 0 && (
                         <div className="text-xs tabular-nums text-red-600 dark:text-red-400">
-                          {formatCurrency(due)} {paymentStatus(d) === "overdue" ? "overdue" : "pending"}
+                          {formatCurrency(due, d.currency)} {paymentStatus(d) === "overdue" ? "overdue" : "pending"}
                         </div>
                       )}
                       {draft && <div className="text-xs text-muted-foreground">Unposted draft</div>}
@@ -391,17 +398,17 @@ export function DocumentList({ type }: { type: BillingDocType }) {
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm">
             <div className="flex flex-wrap gap-6">
-              <LedgerStat label="Total" value={formatCurrency(formatPaise(totalP))} />
+              <LedgerStat label="Total" value={formatCurrency(formatPaise(totalP), summaryCurrency)} />
               {isInvoice && (
                 <>
                   <LedgerStat
                     label="Paid"
-                    value={formatCurrency(formatPaise(paidP))}
+                    value={formatCurrency(formatPaise(paidP), summaryCurrency)}
                     tone="text-emerald-700 dark:text-emerald-400"
                   />
                   <LedgerStat
                     label="Pending"
-                    value={formatCurrency(formatPaise(pendingP))}
+                    value={formatCurrency(formatPaise(pendingP), summaryCurrency)}
                     tone="text-red-600 dark:text-red-400"
                   />
                 </>

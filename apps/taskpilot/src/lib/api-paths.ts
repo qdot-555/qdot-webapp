@@ -21,6 +21,7 @@ export const API = {
   BILLING_ITEMS: "/api/billing/items",
   BILLING_SERIES: "/api/billing/series",
   BILLING_GST_ANSWER: "/api/billing/gst-answer",
+  BILLING_EXCHANGE_RATE: "/api/billing/exchange-rate",
   MARKETPLACE_ORDERS: "/api/marketplace/orders",
   MARKETPLACE_ORDER: (orderId: string) => `/api/marketplace/orders/${encodeURIComponent(orderId)}`,
   MARKETPLACE_ORDER_INVOICE: (orderId: string) => `/api/marketplace/orders/${encodeURIComponent(orderId)}/invoice`,

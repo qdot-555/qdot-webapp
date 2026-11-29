@@ -10,6 +10,8 @@
  * sent; the editor runs the same function so what it shows is what gets saved.
  */
 
+import { currencyMeta, DEFAULT_CURRENCY, normalizeCurrencyCode } from "./currencies";
+
 export interface LineInput {
   quantity: string;
   unitPrice: string;
@@ -45,6 +47,8 @@ export interface DocumentTotals {
   cessTotal: string;
   /** GST and cess together. */
   taxTotal: string;
+  /** Non-GST expenses / fees paid on behalf of the customer. */
+  expensesTotal: string;
   roundOff: string;
   extraDiscount: string;
   total: string;
@@ -55,6 +59,12 @@ export interface ChargeInput {
   name: string;
   amount: string;
   taxRate: string;
+}
+
+/** A non-GST expense / fee paid on behalf of the customer, added after tax. */
+export interface ExpenseInput {
+  name: string;
+  amount: string;
 }
 
 export interface ChargeAmounts {
@@ -111,6 +121,23 @@ function mulDiv(a: number, b: number, d: number): number {
   const absDen = den < BigInt(0) ? -den : den;
   const q = (absNum * BigInt(2) + absDen) / (absDen * BigInt(2));
   return Number(negative ? -q : q);
+}
+
+/**
+ * Convert an amount in minor units (paise/cents) of the document's currency
+ * into INR paise using the stored exchange rate (1 <CCY> = X INR, up to 6
+ * decimal places). Unreadable or non-positive rates fall back to 1:1.
+ */
+export function scaleToInrPaise(paise: number, exchangeRate: string | null | undefined): number {
+  if (!exchangeRate) return paise;
+  const rateMicros = parseScaled(exchangeRate, 6);
+  if (!rateMicros || rateMicros <= 0 || rateMicros === 1_000_000) return paise;
+  return mulDiv(paise, rateMicros, 1_000_000);
+}
+
+/** Convert a stored decimal string amount in document currency into an INR decimal string. */
+export function convertAmountToInr(value: string | null | undefined, exchangeRate: string | null | undefined): string {
+  return formatPaise(scaleToInrPaise(toPaise(value), exchangeRate));
 }
 
 interface LinePaise {
@@ -277,6 +304,8 @@ export function computeDocument(
     roundOff: boolean;
     /** Taxed like a line priced without tax, and part of the taxable value. */
     charges?: ChargeInput[];
+    /** Non-GST disbursements / fees paid on behalf of the customer, added after tax. */
+    expenses?: ExpenseInput[];
     /**
      * An amount off the whole bill. A discount shown on the invoice lowers the
      * taxable value (CGST s.15(3)(a)), so it is spread over the lines and
@@ -292,6 +321,7 @@ export function computeDocument(
 ): {
   lines: LineAmounts[];
   charges: ChargeAmounts[];
+  expenses: ExpenseInput[];
   totals: DocumentTotals;
   tooLarge: boolean;
   /** The extra discount is more than the taxable value; it was capped at that. */
@@ -299,6 +329,9 @@ export function computeDocument(
 } {
   const { interstate } = options;
   const charges = options.charges ?? [];
+  const expensesInput = options.expenses ?? [];
+  const expensesPaise = expensesInput.map((e) => parseScaled(e.amount, 2) ?? 0);
+  const expensesTotal = expensesPaise.reduce((acc, p) => acc + p, 0);
   const chargeBase = charges.map((c) =>
     linePaise(
       { quantity: "1", unitPrice: c.amount, priceIncludesTax: false, discountPercent: "0", taxRate: c.taxRate },
@@ -326,7 +359,9 @@ export function computeDocument(
   const cess = sum((p) => p.cess, all);
   const taxable = sum((p) => p.taxable, all);
   const tax = cgst + sgst + igst + cess;
-  const exact = options.reverseCharge ? taxable : taxable + tax;
+  const supplyTotal = options.reverseCharge ? taxable : taxable + tax;
+  // Non-GST expenses are added after tax so GST applies only to the supply excluding expenses.
+  const exact = supplyTotal + expensesTotal;
   // To the nearest rupee, as most Indian invoices are billed.
   const rounded = options.roundOff ? Math.round(exact / 100) * 100 : exact;
   // Without tax, so the summary reads subtotal − discount = taxable value on a
@@ -336,9 +371,10 @@ export function computeDocument(
   // Every amount that is stored, per line and in total. A 100% discount can
   // leave a tiny total under a subtotal far too big for the column.
   const tooLarge =
-    [subtotal, discountTotal, taxableBefore, cgst, sgst, igst, cess, exact, extraDiscount, rounded].some(
+    [subtotal, discountTotal, taxableBefore, cgst, sgst, igst, cess, expensesTotal, exact, extraDiscount, rounded].some(
       (v) => Math.abs(v) > MAX_AMOUNT_PAISE
     ) ||
+    expensesPaise.some((v) => v > MAX_AMOUNT_PAISE) ||
     base.some((p) => [p.gross, p.discount, p.taxable, p.total].some((v) => v > MAX_AMOUNT_PAISE));
 
   return {
@@ -355,6 +391,10 @@ export function computeDocument(
       igst: formatPaise(p.igst),
       total: formatPaise(p.total),
     })),
+    expenses: expensesInput.map((e, i) => ({
+      name: e.name,
+      amount: formatPaise(expensesPaise[i]),
+    })),
     totals: {
       subtotal: formatPaise(subtotal),
       discountTotal: formatPaise(discountTotal),
@@ -364,6 +404,7 @@ export function computeDocument(
       igstTotal: formatPaise(igst),
       cessTotal: formatPaise(cess),
       taxTotal: formatPaise(tax),
+      expensesTotal: formatPaise(expensesTotal),
       extraDiscount: formatPaise(extraDiscount),
       roundOff: formatPaise(rounded - exact),
       total: formatPaise(rounded),
@@ -388,11 +429,13 @@ export function keptRoundOff(
   return today;
 }
 
-/** Rupees in words, Indian style: "One Lakh Twenty Thousand Rupees and Fifty Paise Only". */
-export function amountInWords(amount: string): string {
-  const paise = Math.abs(toPaise(amount));
-  const rupees = Math.floor(paise / 100);
-  const rest = paise % 100;
+/** Amount in words: Indian Lakh/Crore style for INR, international Million/Billion for other currencies. */
+export function amountInWords(amount: string, currency: string = DEFAULT_CURRENCY): string {
+  const code = normalizeCurrencyCode(currency);
+  const meta = currencyMeta(code);
+  const minor = Math.abs(toPaise(amount));
+  const major = Math.floor(minor / 100);
+  const rest = minor % 100;
 
   const ones = [
     "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
@@ -409,14 +452,14 @@ export function amountInWords(amount: string): string {
     return [h ? `${ones[h]} Hundred` : "", r ? twoDigits(r) : ""].filter(Boolean).join(" ");
   };
 
-  const words = (n: number): string => {
+  const indianWords = (n: number): string => {
     if (n === 0) return "Zero";
     const crore = Math.floor(n / 10000000);
     const lakh = Math.floor((n % 10000000) / 100000);
     const thousand = Math.floor((n % 100000) / 1000);
     const rest3 = n % 1000;
     return [
-      crore ? `${words(crore)} Crore` : "",
+      crore ? `${indianWords(crore)} Crore` : "",
       lakh ? `${twoDigits(lakh)} Lakh` : "",
       thousand ? `${twoDigits(thousand)} Thousand` : "",
       rest3 ? threeDigits(rest3) : "",
@@ -425,6 +468,27 @@ export function amountInWords(amount: string): string {
       .join(" ");
   };
 
-  const rupeePart = `${words(rupees)} Rupees`;
-  return rest ? `${rupeePart} and ${twoDigits(rest)} Paise Only` : `${rupeePart} Only`;
+  const intlWords = (n: number): string => {
+    if (n === 0) return "Zero";
+    const scales = ["", "Thousand", "Million", "Billion", "Trillion"];
+    const parts: string[] = [];
+    let rem = n;
+    let idx = 0;
+    while (rem > 0 && idx < scales.length) {
+      const chunk = rem % 1000;
+      if (chunk > 0) {
+        const chunkText = threeDigits(chunk);
+        parts.unshift(scales[idx] ? `${chunkText} ${scales[idx]}` : chunkText);
+      }
+      rem = Math.floor(rem / 1000);
+      idx += 1;
+    }
+    return parts.join(" ");
+  };
+
+  const majorWords = code === DEFAULT_CURRENCY ? indianWords(major) : intlWords(major);
+  const majorLabel = major === 1 ? meta.majorSingular : meta.majorPlural;
+  const minorLabel = rest === 1 ? meta.minorSingular : meta.minorPlural;
+  const majorPart = `${majorWords} ${majorLabel}`;
+  return rest ? `${majorPart} and ${twoDigits(rest)} ${minorLabel} Only` : `${majorPart} Only`;
 }
