@@ -116,13 +116,17 @@ export async function copyTaskCustomers(
   }
 ): Promise<void> {
   const { taskMap, links } = args;
+  const rows: Array<{ taskId: string; customerId: string }> = [];
   for (const link of links) {
     const newTaskId = taskMap.get(link.taskId);
     if (!newTaskId) continue;
-    await tx.insert(taskCustomers).values({
+    rows.push({
       taskId: newTaskId,
       customerId: link.customerId,
     });
+  }
+  if (rows.length > 0) {
+    await tx.insert(taskCustomers).values(rows);
   }
 }
 

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth";
-import { requireOrgChat } from "@/lib/chat/guard";
+import { isUuid, rateLimitChatWrite, requireOrgChat } from "@/lib/chat/guard";
 import { getThreadForUser, markThreadRead } from "@/lib/chat/server";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -14,8 +14,13 @@ export async function POST(_req: NextRequest, context: Ctx) {
   if (!user) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
+  const limited = rateLimitChatWrite(user.id, "read");
+  if (limited) return limited;
 
   const { id } = await context.params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
   const thread = await getThreadForUser(id, user.id);
   if (!thread) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });

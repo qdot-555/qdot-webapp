@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
 import { taskLabels, tasks } from "@/db/schema";
 import type { DbExecutor } from "./db-executor";
@@ -71,33 +72,37 @@ export async function insertClonedTasks(
     };
   };
 
-  for (const t of pass1) {
-    const [row] = await tx
-      .insert(tasks)
-      .values({
+  if (pass1.length > 0) {
+    const pass1Values = pass1.map((t) => {
+      const id = randomUUID();
+      taskMap.set(t.id, id);
+      return {
+        id,
         ...buildBase(t),
         recurrenceTemplateId: null,
-      })
-      .returning({ id: tasks.id });
-    taskMap.set(t.id, row.id);
+      };
+    });
+    await tx.insert(tasks).values(pass1Values);
   }
 
-  for (const t of pass2) {
-    const mappedTemplate = t.recurrenceTemplateId
-      ? taskMap.get(t.recurrenceTemplateId)
-      : undefined;
-    const stripRecurrence = mappedTemplate == null;
-    const [row] = await tx
-      .insert(tasks)
-      .values({
+  if (pass2.length > 0) {
+    const pass2Values = pass2.map((t) => {
+      const id = randomUUID();
+      taskMap.set(t.id, id);
+      const mappedTemplate = t.recurrenceTemplateId
+        ? taskMap.get(t.recurrenceTemplateId)
+        : undefined;
+      const stripRecurrence = mappedTemplate == null;
+      return {
+        id,
         ...buildBase(t),
         recurrenceType: stripRecurrence ? null : t.recurrenceType,
         recurrenceConfig: stripRecurrence ? null : t.recurrenceConfig,
         recurrenceTemplateId: stripRecurrence ? null : mappedTemplate,
         recurrenceLastGeneratedAt: stripRecurrence ? null : t.recurrenceLastGeneratedAt,
-      })
-      .returning({ id: tasks.id });
-    taskMap.set(t.id, row.id);
+      };
+    });
+    await tx.insert(tasks).values(pass2Values);
   }
 
   return taskMap;
@@ -114,15 +119,19 @@ export async function copyTaskLabels(
   }
 ): Promise<void> {
   const { taskMap, labelMap, links } = args;
+  const rows: Array<{ taskId: string; labelId: string }> = [];
   for (const link of links) {
     const newTaskId = taskMap.get(link.taskId);
     if (!newTaskId) continue;
     const newLabelId = labelMap ? labelMap.get(link.labelId) ?? null : link.labelId;
     if (labelMap && newLabelId == null) continue;
-    await tx.insert(taskLabels).values({
+    rows.push({
       taskId: newTaskId,
       labelId: newLabelId as string,
     });
+  }
+  if (rows.length > 0) {
+    await tx.insert(taskLabels).values(rows);
   }
 }
 

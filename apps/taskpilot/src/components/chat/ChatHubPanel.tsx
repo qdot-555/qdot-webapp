@@ -1217,9 +1217,9 @@ export default function ChatHubPanel({
       return;
     }
     if ("focusMessageId" in intent) {
-      const target = el.querySelector<HTMLElement>(
-        `[data-message-id="${intent.focusMessageId}"]`
-      );
+      const target = Array.from(
+        el.querySelectorAll<HTMLElement>("[data-message-id]")
+      ).find((node) => node.dataset.messageId === intent.focusMessageId);
       if (target) {
         target.scrollIntoView({ behavior: "smooth", block: "center" });
       }
@@ -1471,9 +1471,11 @@ export default function ChatHubPanel({
 
     // Fast path: message is already loaded in the current transcript.
     if (messagesRef.current.some((m) => m.id === hit.id)) {
-      const target = transcript.current?.querySelector<HTMLElement>(
-        `[data-message-id="${hit.id}"]`
-      );
+      const target = transcript.current
+        ? Array.from(
+            transcript.current.querySelectorAll<HTMLElement>("[data-message-id]")
+          ).find((node) => node.dataset.messageId === hit.id)
+        : undefined;
       if (target) {
         target.scrollIntoView({ behavior: "smooth", block: "center" });
         return;

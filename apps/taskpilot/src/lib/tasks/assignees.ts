@@ -195,13 +195,17 @@ export async function copyTaskAssignees(
   }
 ): Promise<void> {
   const { taskMap, links } = args;
+  const rows: Array<{ taskId: string; userId: string }> = [];
   for (const link of links) {
     const newTaskId = taskMap.get(link.taskId);
     if (!newTaskId) continue;
-    await tx.insert(taskAssignees).values({
+    rows.push({
       taskId: newTaskId,
       userId: link.userId,
     });
+  }
+  if (rows.length > 0) {
+    await tx.insert(taskAssignees).values(rows);
   }
 }
 

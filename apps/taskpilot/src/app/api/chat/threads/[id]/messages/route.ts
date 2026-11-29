@@ -6,7 +6,12 @@ import {
   rateLimitHeaders,
   type RateLimitOptions,
 } from "@/lib/auth/rate-limit";
-import { requireOrgChat } from "@/lib/chat/guard";
+import {
+  isUuid,
+  MAX_SEARCH_QUERY,
+  rateLimitChatWrite,
+  requireOrgChat,
+} from "@/lib/chat/guard";
 import { MAX_RECEIPT_IDS } from "@/lib/chat/rules";
 import {
   ChatError,
@@ -40,6 +45,9 @@ export async function GET(req: NextRequest, context: Ctx) {
   }
 
   const { id } = await context.params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
   const access = await resolveThreadAccess(id, user.id);
   if (access.status !== "ok") {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
@@ -47,7 +55,9 @@ export async function GET(req: NextRequest, context: Ctx) {
 
   const q = req.nextUrl.searchParams.get("q");
   if (q !== null) {
-    const trimmed = q.trim();
+    const limited = rateLimitChatWrite(user.id, "search");
+    if (limited) return limited;
+    const trimmed = q.trim().slice(0, MAX_SEARCH_QUERY);
     const results = trimmed ? await searchMessages(id, trimmed) : [];
     return NextResponse.json({
       ok: true,
@@ -56,8 +66,18 @@ export async function GET(req: NextRequest, context: Ctx) {
     });
   }
 
-  const before = req.nextUrl.searchParams.get("before") ?? undefined;
-  const around = req.nextUrl.searchParams.get("around") ?? undefined;
+  const beforeRaw = req.nextUrl.searchParams.get("before");
+  if (beforeRaw !== null && !isUuid(beforeRaw)) {
+    return NextResponse.json({ ok: false, error: "Invalid before cursor" }, { status: 400 });
+  }
+  const before = beforeRaw ?? undefined;
+
+  const aroundRaw = req.nextUrl.searchParams.get("around");
+  if (aroundRaw !== null && !isUuid(aroundRaw)) {
+    return NextResponse.json({ ok: false, error: "Invalid around cursor" }, { status: 400 });
+  }
+  const around = aroundRaw ?? undefined;
+
   const markRead = req.nextUrl.searchParams.get("markRead") === "1";
   const receiptIdsRaw = req.nextUrl.searchParams.get("receiptIds");
   const hydrateIdsRaw = req.nextUrl.searchParams.get("hydrateIds");
@@ -65,14 +85,14 @@ export async function GET(req: NextRequest, context: Ctx) {
     ? receiptIdsRaw
         .split(",")
         .map((s) => s.trim())
-        .filter(Boolean)
+        .filter(isUuid)
         .slice(0, MAX_RECEIPT_IDS)
     : undefined;
   const hydrateIds = hydrateIdsRaw
     ? hydrateIdsRaw
         .split(",")
         .map((s) => s.trim())
-        .filter(Boolean)
+        .filter(isUuid)
         .slice(0, MAX_RECEIPT_IDS)
     : undefined;
 
@@ -131,6 +151,9 @@ export async function POST(req: NextRequest, context: Ctx) {
   }
 
   const { id } = await context.params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
   const send = await getThreadForSend(id, user.id);
   if (!send.ok) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });

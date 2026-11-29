@@ -31,12 +31,16 @@ async function validateBoardAccess(boardId: string) {
   if (!ctx?.activeWorkspace) return { error: "No active workspace" as const, status: 400 };
 
   const [board] = await db
-    .select({ id: boards.id })
+    .select({ id: boards.id, workspaceId: boards.workspaceId })
     .from(boards)
     .where(eq(boards.id, boardId))
     .limit(1);
 
   if (!board) return { error: "Board not found" as const, status: 404 };
+
+  if (board.workspaceId === ctx.activeWorkspace.id) {
+    return { board, ctx };
+  }
 
   if (ctx.activeWorkspace.role === "collaborator") {
     const userOrgs = await db
@@ -66,14 +70,7 @@ async function validateBoardAccess(boardId: string) {
     }
   }
 
-  const [boardInWs] = await db
-    .select({ id: boards.id })
-    .from(boards)
-    .where(and(eq(boards.id, boardId), eq(boards.workspaceId, ctx.activeWorkspace.id)))
-    .limit(1);
-
-  if (!boardInWs) return { error: "Board not found" as const, status: 404 };
-  return { board: boardInWs, ctx };
+  return { error: "Board not found" as const, status: 404 };
 }
 
 /**
@@ -89,35 +86,37 @@ export async function GET(_req: NextRequest, context: RouteContext) {
   }
 
   try {
-    const cols = await db
-      .select({
-        id: columns.id,
-        name: columns.name,
-        position: columns.position,
-        quickAddEnabled: columns.quickAddEnabled,
-        columnKind: columns.columnKind,
-      })
-      .from(columns)
-      .where(eq(columns.boardId, boardId))
-      .orderBy(asc(columns.position));
-
-    let transitions: { fromColumnId: string; toColumnId: string }[] = [];
-    try {
-      const rows = await db
+    const [cols, transitions] = await Promise.all([
+      db
+        .select({
+          id: columns.id,
+          name: columns.name,
+          position: columns.position,
+          quickAddEnabled: columns.quickAddEnabled,
+          columnKind: columns.columnKind,
+        })
+        .from(columns)
+        .where(eq(columns.boardId, boardId))
+        .orderBy(asc(columns.position)),
+      db
         .select({
           fromColumnId: columnTransitions.fromColumnId,
           toColumnId: columnTransitions.toColumnId,
         })
         .from(columnTransitions)
-        .where(eq(columnTransitions.boardId, boardId));
-      transitions = rows.map((t) => ({
-        fromColumnId: t.fromColumnId,
-        toColumnId: t.toColumnId,
-      }));
-    } catch (transitionsErr) {
-      // column_transitions table may not exist if migration not yet applied
-      console.warn("Workflow transitions query failed (table may not exist):", transitionsErr);
-    }
+        .where(eq(columnTransitions.boardId, boardId))
+        .then((rows) =>
+          rows.map((t) => ({
+            fromColumnId: t.fromColumnId,
+            toColumnId: t.toColumnId,
+          }))
+        )
+        .catch((transitionsErr) => {
+          // column_transitions table may not exist if migration not yet applied
+          console.warn("Workflow transitions query failed (table may not exist):", transitionsErr);
+          return [] as { fromColumnId: string; toColumnId: string }[];
+        }),
+    ]);
 
     return NextResponse.json({
       ok: true,
@@ -192,15 +191,23 @@ export async function PUT(req: NextRequest, context: RouteContext) {
 
       if (transitions.length > 0) {
         const seen = new Set<string>();
+        const uniqueRows: Array<{
+          boardId: string;
+          fromColumnId: string;
+          toColumnId: string;
+        }> = [];
         for (const t of transitions) {
           const key = `${t.fromColumnId}:${t.toColumnId}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          await tx.insert(columnTransitions).values({
+          uniqueRows.push({
             boardId,
             fromColumnId: t.fromColumnId,
             toColumnId: t.toColumnId,
           });
+        }
+        if (uniqueRows.length > 0) {
+          await tx.insert(columnTransitions).values(uniqueRows);
         }
       }
     });

@@ -22,24 +22,25 @@ export async function GET(req: NextRequest) {
 
     const archivedCondition = archived ? isNotNull(notifications.archivedAt) : isNull(notifications.archivedAt);
 
-    const list = await db
-      .select()
-      .from(notifications)
-      .where(and(eq(notifications.recipientUserId, user.id), archivedCondition))
-      .orderBy(desc(notifications.createdAt))
-      .limit(limit);
-
-    // Unread count: only non-archived notifications
-    const unreadResult = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(notifications)
-      .where(
-        and(
-          eq(notifications.recipientUserId, user.id),
-          isNull(notifications.archivedAt),
-          isNull(notifications.readAt)
-        )
-      );
+    const [list, unreadResult] = await Promise.all([
+      db
+        .select()
+        .from(notifications)
+        .where(and(eq(notifications.recipientUserId, user.id), archivedCondition))
+        .orderBy(desc(notifications.createdAt))
+        .limit(limit),
+      // Unread count: only non-archived notifications
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.recipientUserId, user.id),
+            isNull(notifications.archivedAt),
+            isNull(notifications.readAt)
+          )
+        ),
+    ]);
     const unreadCount = unreadResult[0]?.count ?? 0;
 
     return NextResponse.json({

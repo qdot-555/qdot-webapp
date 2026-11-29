@@ -50,61 +50,75 @@ export async function cloneBoard(
     taskAddMode: sourceBoard.taskAddMode,
   });
 
-  const sourceCols = await tx
-    .select()
-    .from(columns)
-    .where(eq(columns.boardId, sourceBoardId))
-    .orderBy(asc(columns.position));
+  const [sourceCols, sourceTransitions, sourceLabels] = await Promise.all([
+    tx
+      .select()
+      .from(columns)
+      .where(eq(columns.boardId, sourceBoardId))
+      .orderBy(asc(columns.position)),
+    tx
+      .select()
+      .from(columnTransitions)
+      .where(eq(columnTransitions.boardId, sourceBoardId)),
+    tx
+      .select()
+      .from(labels)
+      .where(eq(labels.boardId, sourceBoardId))
+      .orderBy(asc(labels.position)),
+  ]);
 
   const columnMap = new Map<string, string>();
   const columnKindByNewColumnId = new Map<string, string>();
-  for (const c of sourceCols) {
+  const newColRows = sourceCols.map((c) => {
     const newId = randomUUID();
     columnMap.set(c.id, newId);
     columnKindByNewColumnId.set(newId, c.columnKind);
-    await tx.insert(columns).values({
+    return {
       id: newId,
       boardId: newBoardId,
       name: c.name,
       columnKind: c.columnKind,
       position: c.position,
       quickAddEnabled: c.quickAddEnabled,
-    });
+    };
+  });
+  if (newColRows.length > 0) {
+    await tx.insert(columns).values(newColRows);
   }
 
-  const sourceTransitions = await tx
-    .select()
-    .from(columnTransitions)
-    .where(eq(columnTransitions.boardId, sourceBoardId));
-
+  const newTransitionRows: Array<{
+    boardId: string;
+    fromColumnId: string;
+    toColumnId: string;
+  }> = [];
   for (const t of sourceTransitions) {
     const fromId = columnMap.get(t.fromColumnId);
     const toId = columnMap.get(t.toColumnId);
     if (!fromId || !toId || fromId === toId) continue;
-    await tx.insert(columnTransitions).values({
+    newTransitionRows.push({
       boardId: newBoardId,
       fromColumnId: fromId,
       toColumnId: toId,
     });
   }
-
-  const sourceLabels = await tx
-    .select()
-    .from(labels)
-    .where(eq(labels.boardId, sourceBoardId))
-    .orderBy(asc(labels.position));
+  if (newTransitionRows.length > 0) {
+    await tx.insert(columnTransitions).values(newTransitionRows);
+  }
 
   const labelMap = new Map<string, string>();
-  for (const L of sourceLabels) {
+  const newLabelRows = sourceLabels.map((L) => {
     const newLabelId = randomUUID();
     labelMap.set(L.id, newLabelId);
-    await tx.insert(labels).values({
+    return {
       id: newLabelId,
       boardId: newBoardId,
       name: L.name,
       color: L.color,
       position: L.position,
-    });
+    };
+  });
+  if (newLabelRows.length > 0) {
+    await tx.insert(labels).values(newLabelRows);
   }
 
   if (includeTasks) {
@@ -126,10 +140,21 @@ export async function cloneBoard(
 
     const oldTaskIds = sourceTasks.map((t) => t.id);
     if (oldTaskIds.length > 0) {
-      const labelLinks = await tx
-        .select({ taskId: taskLabels.taskId, labelId: taskLabels.labelId })
-        .from(taskLabels)
-        .where(inArray(taskLabels.taskId, oldTaskIds));
+      const [labelLinks, customerLinks, assigneeLinks] = await Promise.all([
+        tx
+          .select({ taskId: taskLabels.taskId, labelId: taskLabels.labelId })
+          .from(taskLabels)
+          .where(inArray(taskLabels.taskId, oldTaskIds)),
+        tx
+          .select({ taskId: taskCustomers.taskId, customerId: taskCustomers.customerId })
+          .from(taskCustomers)
+          .where(inArray(taskCustomers.taskId, oldTaskIds)),
+        tx
+          .select({ taskId: taskAssignees.taskId, userId: taskAssignees.userId })
+          .from(taskAssignees)
+          // Only the owner org's own assignees: a delegate org's people belong to its delegation.
+          .where(and(inArray(taskAssignees.taskId, oldTaskIds), ownerScopedAssigneeCondition())),
+      ]);
 
       await copyTaskLabels(tx, {
         oldTaskIds,
@@ -138,21 +163,10 @@ export async function cloneBoard(
         links: labelLinks.map((r) => ({ taskId: r.taskId, labelId: r.labelId })),
       });
 
-      const customerLinks = await tx
-        .select({ taskId: taskCustomers.taskId, customerId: taskCustomers.customerId })
-        .from(taskCustomers)
-        .where(inArray(taskCustomers.taskId, oldTaskIds));
-
       await copyTaskCustomers(tx, {
         taskMap,
         links: customerLinks.map((r) => ({ taskId: r.taskId, customerId: r.customerId })),
       });
-
-      const assigneeLinks = await tx
-        .select({ taskId: taskAssignees.taskId, userId: taskAssignees.userId })
-        .from(taskAssignees)
-        // Only the owner org's own assignees: a delegate org's people belong to its delegation.
-        .where(and(inArray(taskAssignees.taskId, oldTaskIds), ownerScopedAssigneeCondition()));
 
       await copyTaskAssignees(tx, {
         taskMap,

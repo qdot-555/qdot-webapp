@@ -168,26 +168,39 @@ export async function moveTaskToColumn(params: {
           .set({ columnId: toColumnId, completedAt, updatedAt: new Date() })
           .where(eq(tasks.id, taskId));
 
-        const src = await tx
-          .select({ id: tasks.id })
+        // Fetch both source & destination column tasks in a single query under the board lock.
+        const affected = await tx
+          .select({ id: tasks.id, columnId: tasks.columnId })
           .from(tasks)
-          .where(eq(tasks.columnId, fromColumnId))
-          .orderBy(asc(tasks.position));
-        await applyPositions(
-          tx,
-          src.map((s) => s.id)
-        );
-
-        const dest = await tx
-          .select({ id: tasks.id })
-          .from(tasks)
-          .where(and(eq(tasks.columnId, toColumnId), ne(tasks.id, taskId)))
+          .where(inArray(tasks.columnId, [fromColumnId, toColumnId]))
           .orderBy(asc(tasks.position));
 
-        const ids = dest.map((d) => d.id);
-        const insertAt = Math.min(Math.max(newIndex, 0), ids.length);
-        ids.splice(insertAt, 0, taskId);
-        await applyPositions(tx, ids);
+        const srcIds: string[] = [];
+        const destIds: string[] = [];
+        for (const row of affected) {
+          if (row.columnId === fromColumnId) srcIds.push(row.id);
+          else if (row.columnId === toColumnId && row.id !== taskId) destIds.push(row.id);
+        }
+
+        const insertAt = Math.min(Math.max(newIndex, 0), destIds.length);
+        destIds.splice(insertAt, 0, taskId);
+
+        const posUpdates = [
+          ...srcIds.map((id, pos) => ({ id, pos })),
+          ...destIds.map((id, pos) => ({ id, pos })),
+        ];
+        if (posUpdates.length > 0) {
+          const values = sql.join(
+            posUpdates.map(({ id, pos }) => sql`(${id}::uuid, ${pos})`),
+            sql`, `
+          );
+          await tx.execute(sql`
+            UPDATE tasks AS t
+            SET position = v.pos::int
+            FROM (VALUES ${values}) AS v(id, pos)
+            WHERE t.id = v.id
+          `);
+        }
       });
       return;
     } catch (e) {
@@ -221,23 +234,36 @@ export async function reindexAfterColumnChange(params: {
       await db.transaction(async (tx) => {
         await lockBoard(tx, boardId);
 
-        const dest = await tx
-          .select({ id: tasks.id })
+        const affected = await tx
+          .select({ id: tasks.id, columnId: tasks.columnId })
           .from(tasks)
-          .where(and(eq(tasks.columnId, toColumnId), ne(tasks.id, taskId)))
+          .where(inArray(tasks.columnId, [fromColumnId, toColumnId]))
           .orderBy(asc(tasks.position));
 
-        await applyPositions(tx, [...dest.map((d) => d.id), taskId]);
+        const srcIds: string[] = [];
+        const destIds: string[] = [];
+        for (const row of affected) {
+          if (row.columnId === fromColumnId) srcIds.push(row.id);
+          else if (row.columnId === toColumnId && row.id !== taskId) destIds.push(row.id);
+        }
+        destIds.push(taskId);
 
-        const src = await tx
-          .select({ id: tasks.id })
-          .from(tasks)
-          .where(eq(tasks.columnId, fromColumnId))
-          .orderBy(asc(tasks.position));
-        await applyPositions(
-          tx,
-          src.map((s) => s.id)
-        );
+        const posUpdates = [
+          ...srcIds.map((id, pos) => ({ id, pos })),
+          ...destIds.map((id, pos) => ({ id, pos })),
+        ];
+        if (posUpdates.length > 0) {
+          const values = sql.join(
+            posUpdates.map(({ id, pos }) => sql`(${id}::uuid, ${pos})`),
+            sql`, `
+          );
+          await tx.execute(sql`
+            UPDATE tasks AS t
+            SET position = v.pos::int
+            FROM (VALUES ${values}) AS v(id, pos)
+            WHERE t.id = v.id
+          `);
+        }
       });
       return;
     } catch (e) {

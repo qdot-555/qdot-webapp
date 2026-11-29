@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerUser } from "@/lib/auth";
-import { rateLimitChatWrite, requireOrgChat } from "@/lib/chat/guard";
+import { isUuid, rateLimitChatWrite, requireOrgChat } from "@/lib/chat/guard";
 import {
   hideThreadForUser,
   resolveThreadAccess,
@@ -27,6 +27,9 @@ export async function POST(req: NextRequest, context: Ctx) {
   if (limited) return limited;
 
   const { id } = await context.params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
 
   let json: unknown;
   try {
