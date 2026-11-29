@@ -35,6 +35,7 @@ export default defineConfig({
             { text: 'Workload', link: '/using/workload' },
             { text: 'Reports', link: '/using/reports' },
             { text: 'Team & roles', link: '/using/team-and-roles' },
+            { text: 'Collaboration', link: '/using/collaboration' },
             { text: 'Organization', link: '/using/organization' },
             { text: 'Customers', link: '/using/customers' },
             { text: 'Customer Portal', link: '/using/customer-portal' },

@@ -154,7 +154,10 @@ describe("one status, seen the same by every authorized participant", () => {
   });
 
   it("a delegate-org viewer reads the same status and may change it (Decision B), nothing else", async () => {
-    const { taskId } = await treeTask();
+    const { taskId, AB } = await treeTask();
+    // Not assigned: a partner's viewer does not reach the shared task.
+    expect((await read("viewerB", taskId)).status).toBe(404);
+    await db.raw`insert into task_assignees (task_id, user_id, delegation_id, source_org_id) values (${taskId}, ${U.viewerB}, ${AB}, ${orgs.B.orgId})`;
     expect(await patchStatus("adminC", taskId, COL.doing)).toBe(200);
     expect(await read("viewerB", taskId)).toEqual({ status: 200, columnId: COL.doing, done: false });
     expect(await patchStatus("viewerB", taskId, COL.done)).toBe(200);

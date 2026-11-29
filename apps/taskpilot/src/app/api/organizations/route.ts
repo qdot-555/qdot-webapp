@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import { db } from "@/data/store";
 import { organizations, orgDelegationLinks, workspaces, memberships, profiles } from "@/db/schema";
 import { acceptedTaskInvitationsAwaitingOrg, completeTaskInvitation } from "@/lib/invitations/task-invitation";
+import { collaboratorInvitationsAwaitingOrg, connectCollaboratorInvitation } from "@/lib/invitations/collaborator-invitation";
 import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 
@@ -169,11 +170,18 @@ export async function POST(req: NextRequest) {
       })
       .where(eq(profiles.userId, user.id));
 
-    // Collaborator invitations from a task this user accepted before having an organization:
-    // connect the new organization with the inviter and hand the task over now.
+    // Collaborator invitations this user accepted before having an organization: connect the new
+    // organization with each inviter now (and hand over the task one was sent from, if any).
     try {
-      for (const inv of await acceptedTaskInvitationsAwaitingOrg(db, user.id)) {
+      const handled = new Set<string>();
+      for (const inv of await collaboratorInvitationsAwaitingOrg(db, user.id)) {
         if (inv.orgId === newOrg.id) continue;
+        handled.add(inv.id);
+        await connectCollaboratorInvitation(db, { invitation: inv, recipientOrgId: newOrg.id, userId: user.id });
+      }
+      // Accepted from a task before invitations were kept for this (they were archived at once).
+      for (const inv of await acceptedTaskInvitationsAwaitingOrg(db, user.id)) {
+        if (inv.orgId === newOrg.id || handled.has(inv.id)) continue;
         await db
           .insert(orgDelegationLinks)
           .values({
@@ -194,7 +202,7 @@ export async function POST(req: NextRequest) {
         });
       }
     } catch (err) {
-      console.error("[organizations] task invitation hand-over failed:", err);
+      console.error("[organizations] collaborator invitation hand-over failed:", err);
     }
 
     return NextResponse.json({

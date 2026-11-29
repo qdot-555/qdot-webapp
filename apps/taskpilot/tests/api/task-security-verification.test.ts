@@ -1,3 +1,5 @@
+// Partner organizations here are represented by an admin: a partner's members and viewers reach a
+// shared task only when assigned to it (tested in task-field-permissions and delegation-routes tests).
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import type { LifecycleDb } from "@/lib/tasks/delegation-service";
 import { PgDialect } from "drizzle-orm/pg-core";
@@ -362,10 +364,10 @@ describe("PHASE 3 SECURITY VERIFICATION AUDIT", () => {
 
     // Memberships
     fixtures.membershipsStore.set("m-a", { id: "m-a", userId: USER_A, orgId: ORG_A, role: "owner", status: "active" });
-    fixtures.membershipsStore.set("m-b", { id: "m-b", userId: USER_B, orgId: ORG_B, role: "member", status: "active" });
-    fixtures.membershipsStore.set("m-c", { id: "m-c", userId: USER_C, orgId: ORG_C, role: "member", status: "active" });
-    fixtures.membershipsStore.set("m-d", { id: "m-d", userId: USER_D, orgId: ORG_D, role: "member", status: "active" });
-    fixtures.membershipsStore.set("m-x", { id: "m-x", userId: USER_X, orgId: ORG_X, role: "member", status: "active" });
+    fixtures.membershipsStore.set("m-b", { id: "m-b", userId: USER_B, orgId: ORG_B, role: "admin", status: "active" });
+    fixtures.membershipsStore.set("m-c", { id: "m-c", userId: USER_C, orgId: ORG_C, role: "admin", status: "active" });
+    fixtures.membershipsStore.set("m-d", { id: "m-d", userId: USER_D, orgId: ORG_D, role: "admin", status: "active" });
+    fixtures.membershipsStore.set("m-x", { id: "m-x", userId: USER_X, orgId: ORG_X, role: "admin", status: "active" });
 
     // Task
     fixtures.tasksStore.set(TASK_ID, {
@@ -808,7 +810,7 @@ describe("PHASE 3 SECURITY VERIFICATION AUDIT", () => {
       id: "m-multi-b",
       userId: MULTI_USER,
       orgId: ORG_B,
-      role: "member",
+      role: "admin",
       status: "active",
     });
 

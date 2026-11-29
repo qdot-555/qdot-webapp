@@ -88,6 +88,7 @@ beforeAll(async () => {
   await member("staffA", "A", "member");
   await member("viewerB", "B", "viewer");
   await member("staffB", "B", "member");
+  await member("otherB", "B", "member"); // assigned to nothing shared
 
   for (const k of ["t1", "t2", "t3", "t4", "t5", "t6"]) T[k] = await board.newTask(`Projection ${k} ${RUN}`);
   T.t7 = (await db.raw`insert into tasks (board_id, column_id, title, org_id, workspace_id) values (${board2}, ${b2col.id}, ${`Projection t7 ${RUN}`}, ${orgs.A.orgId}, ${W.A}) returning id`)[0].id;
@@ -106,13 +107,16 @@ beforeAll(async () => {
   await ins("t7AB", "t7", "A", "B", null);
   await db.raw`insert into task_assignees (task_id, user_id, delegation_id, source_org_id) values (${T.t1}, ${U.staffA}, null, ${orgs.A.orgId})`;
   await db.raw`insert into task_assignees (task_id, user_id, delegation_id, source_org_id) values (${T.t1}, ${U.staffB}, ${E.t1AB}, ${orgs.B.orgId})`;
+  // A partner's members and viewers reach a shared task only when assigned to it.
+  await db.raw`insert into task_assignees (task_id, user_id, delegation_id, source_org_id) values (${T.t2}, ${U.staffB}, ${E.t2AB}, ${orgs.B.orgId})`;
+  await db.raw`insert into task_assignees (task_id, user_id, delegation_id, source_org_id) values (${T.t2}, ${U.viewerB}, ${E.t2AB}, ${orgs.B.orgId})`;
 });
 afterAll(() => db.end());
 
 describe("only the collaborator's live-delegated tasks of that board, under the board's workflow", () => {
   const CASES: Array<[string, string[]]> = [
     ["adminB", ["t1", "t2"]],
-    ["viewerB", ["t1", "t2"]],
+    ["viewerB", ["t2"]], // assigned to t2 only
     ["staffB", ["t1", "t2"]],
     ["adminC", ["t1"]],
     ["adminX", ["t1", "t4"]],
@@ -157,6 +161,10 @@ describe("only the collaborator's live-delegated tasks of that board, under the 
     expect(await projection("adminC", board2)).toBeNull();
   });
 
+  it("a partner member assigned to nothing shared sees no board", async () => {
+    expect(await projection("otherB")).toBeNull();
+  });
+
   it("a made-up or malformed board id", async () => {
     expect(await projection("adminB", crypto.randomUUID())).toBeNull();
     expect(await projection("adminB", "not-a-uuid")).toBeNull();
@@ -165,7 +173,7 @@ describe("only the collaborator's live-delegated tasks of that board, under the 
 
 describe("one canonical task behind every projection", () => {
   it("a status change from B's projection is the status A's board, C's and X's projections show", async () => {
-    as("viewerB");
+    as("staffB");
     const { PATCH } = await import("@/app/api/tasks/[taskId]/route");
     expect(((await PATCH(req({ columnId: COL.done }), { params: Promise.resolve({ taskId: T.t1 }) })) as Response).status).toBe(200);
     for (const label of ["adminB", "adminC", "adminX"]) {

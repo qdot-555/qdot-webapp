@@ -287,6 +287,8 @@ export function useCreateOrganization() {
       // Invalidate workspaces to reflect the new org workspace
       queryClient.invalidateQueries({ queryKey: workspaceKeys.all });
       queryClient.invalidateQueries({ queryKey: organizationKeys.all });
+      // Collaborator invitations waiting for an organization are connected on create.
+      queryClient.invalidateQueries({ queryKey: ["invitations"] });
       toast.success("Organization created! You've been switched to the new workspace.");
     },
     onError: (error: Error) => {

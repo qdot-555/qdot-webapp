@@ -33,6 +33,16 @@ Secure, flexible authentication system:
 
 [Learn more about Authentication →](/features/authentication)
 
+### 🤝 [Collaboration Between Organizations](/features/collaboration)
+
+Work on tasks with partner organizations while each keeps its own workspace:
+- **Partnership links** - Connect by name/code search or by email invitation
+- **Collaboration subtasks** - Sharing creates a linked task; the original never changes
+- **Partnership boards** - One shared board per direction, columns owned by the partnership
+- **Chains** - Each organization sees only its direct neighbours
+
+[Learn more about Collaboration →](/features/collaboration)
+
 ### 📋 [Kanban Boards](/features/kanban-boards)
 
 Visual task management with drag-and-drop:

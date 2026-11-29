@@ -24,6 +24,7 @@ export function BoardMenu({
   showDevRecurring,
   onRunDevRecurring,
   disabledReason,
+  extraItems,
 }: {
   readonly canManageWorkflow: boolean;
   readonly onRenameBoard?: () => void;
@@ -34,6 +35,8 @@ export function BoardMenu({
   readonly onRunDevRecurring?: () => void;
   /** Show every option disabled, with this note (a collaborator's view of another team's board). */
   readonly disabledReason?: string;
+  /** Items shown first, always enabled (e.g. a link to the partner's details). */
+  readonly extraItems?: React.ReactNode;
 }) {
   const off = Boolean(disabledReason);
   const showManage = off || canManageWorkflow;
@@ -45,6 +48,12 @@ export function BoardMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {extraItems ? (
+          <>
+            {extraItems}
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         {showManage && (off || onRenameBoard) ? (
           <DropdownMenuItem disabled={off} onClick={onRenameBoard}>
             <Pencil className="h-4 w-4" />

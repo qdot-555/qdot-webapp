@@ -207,6 +207,9 @@ export async function listCollaborationPartners(
     )
     .limit(1);
   if (!membership) return null;
+  // Collaborators (the workspace menu's list of partners) are for owners and admins; members and
+  // viewers reach the shared tasks assigned to them from their dashboard and notifications.
+  if (membership.role !== "owner" && membership.role !== "admin") return [];
 
   const edges = await db
     .select({ by: taskDelegations.delegatedByOrgId, to: taskDelegations.delegatedToOrgId })

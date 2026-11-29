@@ -35,6 +35,11 @@ export interface BoardHandoffPreferences {
 
 export type AppThemePreference = "system" | "light" | "dark";
 
+/** Which tasks this user shows the Collaboration section on (taskId → on). Off by default. */
+export interface TaskCollaborationPreferences {
+  enabled?: Record<string, boolean>;
+}
+
 /** Full preferences structure - extensible for future customizations */
 export interface UserPreferences {
   credential_manager?: CredentialManagerPreferences;
@@ -46,6 +51,7 @@ export interface UserPreferences {
   theme?: AppThemePreference;
   /** Browser push categories and related notification prefs. */
   notifications?: NotificationPreferences;
+  task_collaboration?: TaskCollaborationPreferences;
 }
 
 export interface PatchPreferencesInput {
@@ -55,6 +61,7 @@ export interface PatchPreferencesInput {
   board_handoff?: BoardHandoffPreferences;
   theme?: AppThemePreference;
   notifications?: NotificationPreferences;
+  task_collaboration?: TaskCollaborationPreferences;
 }
 
 // ============================================================================
@@ -130,7 +137,8 @@ export function useUpdateUserPreferences() {
         patch.product_tour === undefined &&
         patch.board_handoff === undefined &&
         patch.theme === undefined &&
-        patch.notifications === undefined
+        patch.notifications === undefined &&
+        patch.task_collaboration === undefined
       ) {
         return undefined;
       }
@@ -164,6 +172,16 @@ export function useUpdateUserPreferences() {
                       },
                     }
                   : {}),
+              },
+            }
+          : {}),
+        ...(patch.task_collaboration !== undefined
+          ? {
+              task_collaboration: {
+                enabled: {
+                  ...(old?.task_collaboration?.enabled ?? {}),
+                  ...(patch.task_collaboration.enabled ?? {}),
+                },
               },
             }
           : {}),

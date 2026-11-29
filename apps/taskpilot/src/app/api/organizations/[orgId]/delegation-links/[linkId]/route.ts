@@ -8,6 +8,8 @@ import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/ro
 import { createNotifications } from "@/lib/notifications/create";
 import { approvePartnerLink, revokePartnerLink } from "@/lib/tasks/delegation-service";
 import { logAuditEvent } from "@/lib/audit/log";
+import { loadCollaboratorDetails } from "@/lib/collaborators/partner-details";
+import { notifyInvitedMemberOfAnswer } from "@/lib/invitations/link-answer-notify";
 
 type RouteContext = {
   params: Promise<{ orgId: string; linkId: string }>;
@@ -16,6 +18,38 @@ type RouteContext = {
 const UpdateLinkSchema = z.object({
   status: z.enum(["approved", "revoked"]),
 });
+
+/**
+ * GET /api/organizations/[orgId]/delegation-links/[linkId]
+ * One collaborator organization in detail: who connected the two, the partner's company details
+ * and admins, and every task shared each way (owners/admins of [orgId] only).
+ * `?back=` is where task links return to (a path in this app).
+ */
+export async function GET(req: NextRequest, context: RouteContext) {
+  const user = await getServerUser();
+  if (!user) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+  const { orgId, linkId } = await context.params;
+  if (!UUID_RE.test(orgId) || !UUID_RE.test(linkId)) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
+  const back = req.nextUrl.searchParams.get("back");
+  const result = await loadCollaboratorDetails(db, {
+    orgId,
+    linkId,
+    userId: user.id,
+    backHref: back && back.startsWith("/") && !back.startsWith("//") ? back : null,
+  });
+  if (!result.ok) {
+    return result.code === "FORBIDDEN"
+      ? NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 })
+      : NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
+  return NextResponse.json({ ok: true, details: result.data });
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * PATCH /api/organizations/[orgId]/delegation-links/[linkId]
@@ -153,6 +187,8 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     } catch (notifErr) {
       console.warn("Could not create approval notification:", notifErr);
     }
+    // The member whose email the request was sent to hears the answer too.
+    await notifyInvitedMemberOfAnswer(db, { linkId, accepted: true, actorUserId: user.id });
 
     return NextResponse.json({ ok: true, link: updated, acceptedDelegationCount: approval.acceptedDelegationIds.length });
   } else {
@@ -161,6 +197,10 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const result = await revokePartnerLink(db, { linkId, actorUserId: user.id });
     if (!result.ok) {
       return NextResponse.json({ ok: false, error: "Link not found" }, { status: 404 });
+    }
+    // Declining a request sent through one of our members: they hear the answer too.
+    if (link.status === "pending" && orgId === link.targetOrgId) {
+      await notifyInvitedMemberOfAnswer(db, { linkId, accepted: false, actorUserId: user.id });
     }
     const updated = result.link;
 

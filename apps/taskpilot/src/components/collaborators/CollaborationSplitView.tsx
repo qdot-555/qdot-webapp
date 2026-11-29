@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -24,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { TaskDetailClient, type TaskDetailClientProps } from "@/app/tasks/[taskId]/TaskDetailClient";
 import { collaborationSplitHref } from "@/lib/tasks/collaboration-links";
+import { useReturnTo } from "@/lib/navigation/previous-location";
 import { ManageColumnsDialog } from "./ManageColumnsDialog";
 import { CollaborationPanel } from "./CollaborationPanel";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -223,7 +223,9 @@ export function CollaborationSplitView({
 
   const switchTo = (subtaskId: string) =>
     router.replace(`${collaborationSplitHref(taskId, subtaskId)}${returnTo ? `&back=${encodeURIComponent(returnTo)}` : ""}`, { scroll: false });
-  const close = () => router.push(originalHref);
+  // Back to the task (or board) it was opened from: pops history when that is where the user came
+  // from, so the header's Back afterwards leaves instead of returning here.
+  const close = useReturnTo(originalHref);
 
   return (
     // The page's own height is the viewport (no screen-height app shell around it), so each
@@ -231,11 +233,9 @@ export function CollaborationSplitView({
     <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background" data-testid="collaboration-split-view">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-background px-3 py-2 sm:px-5">
         <div className="flex min-w-0 items-center gap-2">
-          <Button asChild variant="ghost" size="sm" className="h-8 gap-1.5 text-muted-foreground">
-            <Link href={originalHref}>
-              <ArrowLeft className="h-4 w-4" />
-              Back
-            </Link>
+          <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 text-muted-foreground" onClick={close}>
+            <ArrowLeft className="h-4 w-4" />
+            Back
           </Button>
           <h1 className="truncate text-sm font-semibold text-foreground">{original.task.title}</h1>
         </div>

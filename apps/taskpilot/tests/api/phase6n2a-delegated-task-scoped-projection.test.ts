@@ -1,3 +1,5 @@
+// Partner organizations here are represented by an admin: a partner's members and viewers reach a
+// shared task only when assigned to it (tested in task-field-permissions and delegation-routes tests).
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { getTableName } from "drizzle-orm";
@@ -417,7 +419,7 @@ describe("PHASE 6N-2A — Delegated Task Scoped Projection & Workspace Isolation
       id: "mem-3rd",
       userId: USER_3RD_PARTY_MEMBER,
       orgId: ORG_3RD_PARTY,
-      role: "member",
+      role: "admin",
       status: "active",
     });
 

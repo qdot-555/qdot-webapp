@@ -76,7 +76,9 @@ describe("POST /api/tasks/:id/delegations", () => {
 describe("GET /api/tasks/:id/delegations", () => {
   const cases: Array<[string, Array<{ orgId: string; role: string }>, string | null, number]> = [
     ["owner-org admin", [{ orgId: A, role: "admin" }], "active", 200],
-    ["active delegate", [{ orgId: B, role: "member" }], "active", 200],
+    ["active delegate admin", [{ orgId: B, role: "admin" }], "active", 200],
+    // A partner's members and viewers reach a shared task only when assigned to it.
+    ["active delegate member, not assigned", [{ orgId: B, role: "member" }], "active", 404],
     ["pending recipient", [{ orgId: B, role: "admin" }], "pending", 404],
     ["revoked recipient", [{ orgId: B, role: "admin" }], "revoked", 404],
     ["declined recipient", [{ orgId: B, role: "admin" }], "declined", 404],
@@ -91,6 +93,12 @@ describe("GET /api/tasks/:id/delegations", () => {
       if (expected !== 200) expect((await body(res)).delegations).toBeUndefined();
     });
   }
+
+  it("active delegate member assigned to the task → 200", async () => {
+    setup([{ orgId: B, role: "member" }], "active", true);
+    const { GET } = await import("@/app/api/tasks/[taskId]/delegations/route");
+    expect(status(await GET(req(), taskParams))).toBe(200);
+  });
 
   it("canDelegate is false for an assigned owner-org member", async () => {
     setup([{ orgId: A, role: "member" }], null, true);

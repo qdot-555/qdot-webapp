@@ -70,6 +70,8 @@ When you **add** someone as an assignee on an existing task, you leave a short *
 
 Removing assignees from the picker applies immediately without a handoff note.
 
+To work on a task with **another organization** (a contractor or supplier), use **Collaborate** instead. See [Collaboration](/using/collaboration).
+
 ## Conversation
 
 Use **Conversation** on a task to discuss work, @mention people, and attach files. Message history is kept when someone edits or deletes a post. Conversation is not copied when you duplicate a task.

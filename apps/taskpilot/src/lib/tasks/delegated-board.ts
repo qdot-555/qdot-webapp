@@ -120,8 +120,11 @@ export async function loadDelegatedBoardProjection(
     });
   }
 
-  const summaries = await loadCollaborationCardSummaries(db, { taskIds: cards.map((c) => c.id), viewerOrgId: callerOrgId });
-  for (const card of cards) card.collaborationSummary = summaries.get(card.id) ?? null;
+  // The 🤝 chip (this organization's own collaborations from each task): owners and admins only.
+  if (membership.role === "owner" || membership.role === "admin") {
+    const summaries = await loadCollaborationCardSummaries(db, { taskIds: cards.map((c) => c.id), viewerOrgId: callerOrgId });
+    for (const card of cards) card.collaborationSummary = summaries.get(card.id) ?? null;
+  }
 
   const columnRows = await db
     .select({

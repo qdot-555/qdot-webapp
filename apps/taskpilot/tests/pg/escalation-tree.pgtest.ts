@@ -81,12 +81,14 @@ describe("who each organization can escalate to", () => {
     expect(ids(a)).toEqual(new Set([U.staffA, U.staffB, U.adminC]));
   });
 
-  it("middle collaborator B (even an unassigned member): its own assignees and X — never A or C", async () => {
-    for (const label of ["adminB", "otherB"]) {
-      const b = await recipients(label);
-      expect(b.status, label).toBe(200);
-      expect(ids(b), label).toEqual(new Set([U.staffB, U.staffX]));
-    }
+  it("middle collaborator B: its own assignees and X — never A or C", async () => {
+    const b = await recipients("adminB");
+    expect(b.status).toBe(200);
+    expect(ids(b)).toEqual(new Set([U.staffB, U.staffX]));
+  });
+
+  it("a B member not assigned to the shared task cannot escalate on it", async () => {
+    expect((await recipients("otherB")).status).not.toBe(200);
   });
 
   it("deepest collaborator X: its own assignees only — nobody above", async () => {

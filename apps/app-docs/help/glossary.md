@@ -16,6 +16,12 @@ A Kanban-style workspace for tasks, divided into columns. Opened from **Task Buc
 **Branch**  
 A department, office, or location within an organization used to group people or work.
 
+**Collaboration**  
+A task your organization shares with one partner organization. Both work on a linked collaboration task; your original task stays yours. See [Collaboration](/using/collaboration).
+
+**Collaborator (partner)**  
+Another organization you are connected with, so you can share tasks with each other. Not the same as a teammate.
+
 **Column**  
 A stage on a board (for example To Do, In Progress, Done). Tasks live in one column at a time.
 
@@ -28,7 +34,7 @@ A client account your organization links to tasks and reports.
 Home overview showing summaries and tasks that need attention.
 
 **Delegate**  
-Hand off a task to someone else with a message; history is kept for context.
+Hand off a task to someone else in your own team with a message; history is kept for context. Sharing with another organization is **collaboration**.
 
 **Due date**  
 The target date to finish a task. Overdue tasks may be highlighted.
@@ -52,6 +58,9 @@ Urgency label on a task: Low, Medium, High, or Urgent.
 
 **Report**  
 A built-in summary page (tasks, worklog, productivity, etc.) for analysis.
+
+**Shared board**  
+The board holding every task one organization shares with one partner: "Shared with …" on the sharing side, "Shared by …" on the partner's side.
 
 **Task**  
 A single work item on a board with title, details, assignees (up to five equal co-assignees), and related data.

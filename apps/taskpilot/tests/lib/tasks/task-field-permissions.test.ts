@@ -56,12 +56,21 @@ describe("editableTaskFields", () => {
 
   for (const role of ["owner", "admin", "member"] as const) {
     it(`an active delegate (${role}) may change status and own-org assignees (with a handoff note) only`, async () => {
-      expect(await fields([{ orgId: B, role }], { edge: "active" })).toEqual(DELEGATE);
+      // Members reach a shared task only when assigned; owners and admins always.
+      expect(await fields([{ orgId: B, role }], { edge: "active", assigned: role === "member" })).toEqual(DELEGATE);
     });
   }
 
+  it("an active delegate member or viewer who is not assigned gets nothing", async () => {
+    for (const role of ["member", "viewer"] as const) {
+      const ctx = await ctxFor([{ orgId: B, role }], { edge: "active" });
+      expect(ctx?.canViewTask).toBe(false);
+      expect([...editableTaskFields(ctx)]).toEqual([]);
+    }
+  });
+
   it("an active delegate-org viewer may change the status only (Decision B)", async () => {
-    const ctx = await ctxFor([{ orgId: B, role: "viewer" }], { edge: "active" });
+    const ctx = await ctxFor([{ orgId: B, role: "viewer" }], { edge: "active", assigned: true });
     expect(ctx?.canViewTask).toBe(true);
     expect(ctx?.canModifyTask).toBe(false);
     expect([...editableTaskFields(ctx)]).toEqual(["columnId"]);

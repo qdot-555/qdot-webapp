@@ -24,6 +24,14 @@ export const PatchPreferencesSchema = z
       })
       .optional(),
     theme: z.enum(["system", "light", "dark"]).optional(),
+    /** Per task: whether this user shows the Collaboration section (off unless turned on). */
+    task_collaboration: z
+      .object({
+        enabled: z
+          .record(z.string().uuid(), z.boolean())
+          .refine((r) => Object.keys(r).length <= 50, "Too many tasks in one update"),
+      })
+      .optional(),
     notifications: z
       .object({
         browserPush: z

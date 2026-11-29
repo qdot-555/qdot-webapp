@@ -528,7 +528,7 @@ Instead of a single monolithic file, TaskPilot structures its database entities 
 | `boards.ts` | `boards`, `columns` | Kanban boards and workflow columns |
 | `tasks.ts` | `tasks`, `task_assignees` | Tasks, priority, due dates, ordering |
 | `description.ts` | `task_descriptions` | Rich text descriptions with audit history |
-| `delegation.ts` | `task_delegations` | Task handoff reasons, attachments, audits |
+| `delegation.ts` | `task_delegations`, `task_delegation_events`, `org_delegation_links`, `collaboration_updates`, `task_delegation_history` | Collaboration between organizations (see [Collaboration](/features/collaboration)); in-team handoff reasons, attachments, audits |
 | `task-settings.ts` | `task_settings` | Custom task fields and board rules |
 | `conversation.ts` | `conversation_messages`, `attachments` | Per-task message thread (Conversation API v1) |
 | `mentions.ts` | `mentions` | In-task @mentions and notifications |

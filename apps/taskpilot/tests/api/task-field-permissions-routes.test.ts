@@ -22,8 +22,9 @@ const PERSONA: Record<string, Persona> = {
   viewerAssigned: { memberships: [{ orgId: A, role: "viewer" }], assigned: true },
   legacyCollaborator: { memberships: [{ orgId: A, role: "collaborator" }], assigned: true },
   delegateAdmin: { memberships: [{ orgId: B, role: "admin" }], edge: "active" },
-  delegateMember: { memberships: [{ orgId: B, role: "member" }], edge: "active" },
-  delegateViewer: { memberships: [{ orgId: B, role: "viewer" }], edge: "active" },
+  // A partner's members and viewers reach a shared task only when assigned to it.
+  delegateMember: { memberships: [{ orgId: B, role: "member" }], edge: "active", assigned: true },
+  delegateViewer: { memberships: [{ orgId: B, role: "viewer" }], edge: "active", assigned: true },
   pending: { memberships: [{ orgId: B, role: "admin" }], edge: "pending" },
   declined: { memberships: [{ orgId: B, role: "admin" }], edge: "declined" },
   revoked: { memberships: [{ orgId: B, role: "admin" }], edge: "revoked" },

@@ -22,6 +22,8 @@ import { isUserAuthorizedInOrg, lockOrgPair, type LifecycleDb } from "@/lib/task
  */
 
 const MEMBER_ROLES = ["owner", "admin", "member"];
+/** Adding, renaming and removing a partnership's columns: owners and admins only. */
+const MANAGER_ROLES = ["owner", "admin"];
 const MAX_NAME = 80;
 
 export interface CollaborationColumn {
@@ -48,7 +50,12 @@ type BoardContext = {
  * it: a member of the owner organization, or of the partner while one of its collaborations on
  * the board is active.
  */
-async function resolveBoard(db: DbExecutor, boardId: string, actorUserId: string): Promise<CollaborationResult<BoardContext>> {
+async function resolveBoard(
+  db: DbExecutor,
+  boardId: string,
+  actorUserId: string,
+  roles: string[] = MEMBER_ROLES
+): Promise<CollaborationResult<BoardContext>> {
   const [board] = await db
     .select({ kind: boards.kind, orgId: boards.orgId, partnerOrgId: boards.collaborationPartnerOrgId })
     .from(boards)
@@ -66,8 +73,8 @@ async function resolveBoard(db: DbExecutor, boardId: string, actorUserId: string
   if (!partnerOrgId) return fail("NOT_A_COLLABORATION", "Collaboration board not found");
 
   let actorOrgId: string | null = null;
-  if (await isUserAuthorizedInOrg(db, actorUserId, board.orgId, MEMBER_ROLES)) actorOrgId = board.orgId;
-  else if (edges.some((e) => e.status === "active") && (await isUserAuthorizedInOrg(db, actorUserId, partnerOrgId, MEMBER_ROLES))) {
+  if (await isUserAuthorizedInOrg(db, actorUserId, board.orgId, roles)) actorOrgId = board.orgId;
+  else if (edges.some((e) => e.status === "active") && (await isUserAuthorizedInOrg(db, actorUserId, partnerOrgId, roles))) {
     actorOrgId = partnerOrgId;
   }
   if (!actorOrgId) return fail("NOT_AUTHORIZED", "Only the two organizations in this collaboration can change its columns");
@@ -131,7 +138,7 @@ export async function addCollaborationColumn(
   if (!name.ok) return name;
   if (!COLUMN_KINDS.has(params.columnKind)) return fail("INVALID_COLUMNS", `Unknown column kind "${params.columnKind}".`);
   return runInTransaction(db, async (tx) => {
-    const ctx = await resolveBoard(tx, params.boardId, params.actorUserId);
+    const ctx = await resolveBoard(tx, params.boardId, params.actorUserId, MANAGER_ROLES);
     if (!ctx.ok) return ctx;
     await lockOrgPair(tx, ctx.data.boardOrgId, ctx.data.partnerOrgId);
     const existing = await tx
@@ -190,7 +197,7 @@ export async function renameCollaborationColumn(
   const name = cleanName(params.name);
   if (!name.ok) return name;
   return runInTransaction(db, async (tx) => {
-    const ctx = await resolveBoard(tx, params.boardId, params.actorUserId);
+    const ctx = await resolveBoard(tx, params.boardId, params.actorUserId, MANAGER_ROLES);
     if (!ctx.ok) return ctx;
     await lockOrgPair(tx, ctx.data.boardOrgId, ctx.data.partnerOrgId);
     const col = await loadOwnColumn(tx, ctx.data, params.boardId, params.columnId);
@@ -214,7 +221,7 @@ export async function removeCollaborationColumn(
   params: { boardId: string; columnId: string; actorUserId: string }
 ): Promise<CollaborationResult<{ id: string }>> {
   return runInTransaction(db, async (tx) => {
-    const ctx = await resolveBoard(tx, params.boardId, params.actorUserId);
+    const ctx = await resolveBoard(tx, params.boardId, params.actorUserId, MANAGER_ROLES);
     if (!ctx.ok) return ctx;
     await lockOrgPair(tx, ctx.data.boardOrgId, ctx.data.partnerOrgId);
     const col = await loadOwnColumn(tx, ctx.data, params.boardId, params.columnId);
@@ -241,7 +248,7 @@ export async function reorderCollaborationColumns(
   params: { boardId: string; actorUserId: string; columnIds: string[] }
 ): Promise<CollaborationResult<{ columnIds: string[] }>> {
   return runInTransaction(db, async (tx) => {
-    const ctx = await resolveBoard(tx, params.boardId, params.actorUserId);
+    const ctx = await resolveBoard(tx, params.boardId, params.actorUserId, MANAGER_ROLES);
     if (!ctx.ok) return ctx;
     await lockOrgPair(tx, ctx.data.boardOrgId, ctx.data.partnerOrgId);
     const existing = await tx.select({ id: columns.id }).from(columns).where(eq(columns.boardId, params.boardId));

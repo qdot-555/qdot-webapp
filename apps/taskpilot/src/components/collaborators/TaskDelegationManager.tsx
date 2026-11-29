@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Building2,
-  Plus,
   X,
   Check,
   RefreshCw,
@@ -29,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { collaborationPartnerHref } from "@/lib/tasks/collaboration-links";
 import { TaskCollaborations } from "./TaskCollaborations";
 import { ReasonDialog } from "./ReasonDialog";
+import { COLLABORATIONS_CHANGED_EVENT } from "./WaitingNoteDialog";
 import type {
   TaskDelegationDTO,
   DelegationRelationshipContext,
@@ -42,6 +42,13 @@ interface TaskDelegationManagerProps {
   readOnly?: boolean;
   onDelegationChange?: () => void;
   className?: string;
+  /**
+   * Whether to show collaborating onward from this task (the collaborations, Collaborate and
+   * invite by email). Shown anyway while the task has any. Default: shown.
+   */
+  showOnward?: boolean;
+  /** How many collaborations / invitations this task has of its own (started from it), once known. */
+  onOnwardCountChange?: (count: number) => void;
 }
 
 export function TaskDelegationManager({
@@ -49,16 +56,16 @@ export function TaskDelegationManager({
   readOnly = false,
   onDelegationChange,
   className,
+  showOnward = true,
+  onOnwardCountChange,
 }: TaskDelegationManagerProps) {
+  const [collaborationCount, setCollaborationCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [delegations, setDelegations] = useState<TaskDelegationDTO[]>([]);
   const [pendingInvitations, setPendingInvitations] = useState<PendingTaskInvitation[]>([]);
   const [meta, setMeta] = useState<DelegationRelationshipContext | null>(null);
 
   // Dialog States
-  const [delegateDialogOpen, setDelegateDialogOpen] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState<string>("");
-  const [submittingDelegate, setSubmittingDelegate] = useState(false);
 
   // Revoke Dialog State
   const [revokeTarget, setRevokeTarget] = useState<TaskDelegationDTO | null>(null);
@@ -99,6 +106,14 @@ export function TaskDelegationManager({
     }
   };
 
+  // An invitation sent from the Collaborate dialog (or any change there) refreshes this list.
+  useEffect(() => {
+    const reload = () => void loadDelegations();
+    window.addEventListener(COLLABORATIONS_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(COLLABORATIONS_CHANGED_EVENT, reload);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadDelegations reads the current taskId
+  }, [taskId]);
+
   useEffect(() => {
     if (!taskId) return;
     const request = new AbortController();
@@ -120,6 +135,14 @@ export function TaskDelegationManager({
     isOwner ? d.parentDelegationId === null : Boolean(callerOrgId && d.delegatedByOrgId === callerOrgId);
   const activeOutgoing = delegations.filter((d) => d.status === "active" && isOwnOutgoing(d));
   const pendingOutgoing = delegations.filter((d) => d.status === "pending" && isOwnOutgoing(d));
+
+  // Collaborations started from this task keep the section open whatever the toggle says.
+  const onwardCount =
+    activeOutgoing.length + pendingOutgoing.length + pendingInvitations.length + (collaborationCount ?? 0);
+  const onwardVisible = showOnward || onwardCount > 0;
+  useEffect(() => {
+    if (!loading && collaborationCount !== null) onOnwardCountChange?.(onwardCount);
+  }, [loading, collaborationCount, onwardCount, onOnwardCountChange]);
 
   // Action: Accept incoming delegation
   const handleAccept = async (delegationId: string) => {
@@ -227,49 +250,9 @@ export function TaskDelegationManager({
     }
   };
 
-  // Action: invite a new partner by email (connected partners are collaborated with instead)
-  const handleCreateDelegation = async () => {
-    const cleanEmail = inviteEmail.trim().toLowerCase();
-    if (!cleanEmail) {
-      toast.error("Please enter a valid email address");
-      return;
-    }
-    if (!callerOrgId) {
-      toast.error("Organization context not resolved");
-      return;
-    }
-    try {
-      setSubmittingDelegate(true);
-      // One request: the server sends the invitation and, when it can, the task with it. The
-      // reply never says which organization the address belongs to.
-      const linkRes = await fetch(`/api/organizations/${callerOrgId}/delegation-links`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ email: cleanEmail, taskId }),
-      });
-      const linkData = await linkRes.json();
-      if (!linkRes.ok || !linkData.ok) {
-        throw new Error(linkData.error || "Failed to send collaboration invite");
-      }
-      toast.success(
-        linkData.taskShared
-          ? `Invitation sent to ${cleanEmail}. The task is shared when they accept.`
-          : `Invitation sent to ${cleanEmail}. Once you are connected, you can delegate this task to them.`
-      );
-
-      setDelegateDialogOpen(false);
-      setInviteEmail("");
-      await loadDelegations();
-      onDelegationChange?.();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to invite collaborator");
-    } finally {
-      setSubmittingDelegate(false);
-    }
-  };
 
   if (loading) {
+    if (!showOnward) return null;
     return (
       <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
         <RefreshCw className="h-3 w-3 animate-spin" />
@@ -285,8 +268,9 @@ export function TaskDelegationManager({
   // "Delegated by" box and, through TaskCollaborations, its own collaborations further down.
   if (isCollaborationTask && !incomingDelegation) return null;
 
+  // Hidden rather than unmounted, so the collaborations below are still loaded and counted.
   return (
-    <div className={cn("space-y-3 pt-2", className)}>
+    <div className={cn("space-y-3 pt-2", !incomingDelegation && !onwardVisible && "hidden", className)}>
       <div className="flex items-center gap-2">
         <Building2 className="h-4 w-4 text-muted-foreground" />
         <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -360,15 +344,17 @@ export function TaskDelegationManager({
         </div>
       )}
 
-      <TaskCollaborations taskId={taskId} readOnly={readOnly} onChange={onDelegationChange} />
+      <div className={cn("space-y-3", !onwardVisible && "hidden")}>
+      <TaskCollaborations
+        taskId={taskId}
+        readOnly={readOnly}
+        onChange={onDelegationChange}
+        onCountChange={setCollaborationCount}
+      />
 
       {/* Collaborators List & Action (left out when it would be an empty heading, e.g. a partner's
           collaboration task: its own collaborations are listed above) */}
-      {(activeOutgoing.length > 0 ||
-        pendingOutgoing.length > 0 ||
-        pendingInvitations.length > 0 ||
-        (!readOnly && meta?.canDelegate) ||
-        !incomingDelegation) && (
+      {(activeOutgoing.length > 0 || pendingOutgoing.length > 0 || pendingInvitations.length > 0) && (
       <div className="space-y-1.5">
         <span className="text-xs font-medium text-muted-foreground">Collaborators</span>
         <div className="flex flex-wrap items-center gap-2">
@@ -455,83 +441,12 @@ export function TaskDelegationManager({
             </Badge>
           ))}
 
-          {!readOnly && meta?.canDelegate && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 text-xs gap-1 border-dashed"
-              onClick={() => setDelegateDialogOpen(true)}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Invite a new partner by email
-            </Button>
-          )}
 
-          {!incomingDelegation &&
-            activeOutgoing.length === 0 &&
-            pendingOutgoing.length === 0 &&
-            pendingInvitations.length === 0 &&
-            !meta?.canDelegate && (
-            <span className="text-xs text-muted-foreground italic">No external collaborators</span>
-          )}
         </div>
       </div>
       )}
+      </div>
 
-      {/* DIALOG 1: Add Collaborator Dialog */}
-      <Dialog open={delegateDialogOpen} onOpenChange={setDelegateDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Invite a new partner</DialogTitle>
-            <DialogDescription>
-              Invite an organization that is not your partner yet. For a partner you are already connected
-              with, use Collaborate.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <label htmlFor="partner-email-input" className="text-xs font-medium">
-                Collaborator Email Address
-              </label>
-              <input
-                id="partner-email-input"
-                type="email"
-                placeholder="partner@company.com"
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring"
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-                autoFocus
-              />
-              <p className="text-[11px] text-muted-foreground pt-1">
-                They will receive one invitation for the partnership and this task. The task is shared with them when they accept.
-              </p>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setDelegateDialogOpen(false)}
-              disabled={submittingDelegate}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleCreateDelegation}
-              disabled={
-                submittingDelegate ||
-                !inviteEmail.trim()
-              }
-            >
-              {submittingDelegate ? "Processing..." : "Send Invite & Delegate"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* DIALOG 2: Revoke Collaborator Dialog */}
       <Dialog open={Boolean(revokeTarget)} onOpenChange={(open) => !open && setRevokeTarget(null)}>

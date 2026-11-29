@@ -46,6 +46,7 @@ export default async function DelegatedBoardPage({
           partnerOrgId: ownerView.partnerOrgId,
           partnerName: ownerView.partnerName,
           current: "outgoing",
+          userId: ctx.id,
         })
       : null;
     return (
@@ -61,6 +62,15 @@ export default async function DelegatedBoardPage({
         nav={nav}
       />
     );
+  }
+
+  // The partnership board of the caller's own organization, for a member or viewer: the
+  // partnership is for owners and admins (the normal board page would only send them back here).
+  const [ownKind] = /^[0-9a-f-]{36}$/i.test(boardId)
+    ? await db.select({ kind: boards.kind, orgId: boards.orgId }).from(boards).where(eq(boards.id, boardId)).limit(1)
+    : [];
+  if (ownKind?.kind === "collaboration" && ownKind.orgId === ctx.activeWorkspace.orgId) {
+    return <BoardAccessDenied reason="not_found" resource="board" />;
   }
 
   if (await isOwnBoardMember(ctx, boardId)) {
@@ -90,15 +100,18 @@ export default async function DelegatedBoardPage({
     return <BoardAccessDenied reason="not_found" resource="task" />;
   }
 
-  // A partnership's board, seen by the partner: the switch to its other direction and the list.
+  // A partnership's board, seen by the partner: the switch to its other direction (owners and
+  // admins; members and viewers only see the tasks assigned to them, nothing of the partnership).
+  const managesPartnership = ctx.activeWorkspace.role === "owner" || ctx.activeWorkspace.role === "admin";
   const owner = projection.isCollaborationBoard ? await boardOwner(boardId) : null;
   const nav =
-    owner && ctx.activeWorkspace.orgId
-      ? await loadPartnershipNav(db, { callerOrgId: ctx.activeWorkspace.orgId, partnerOrgId: owner.id, partnerName: owner.name, current: "incoming" })
+    owner && ctx.activeWorkspace.orgId && managesPartnership
+      ? await loadPartnershipNav(db, { callerOrgId: ctx.activeWorkspace.orgId, partnerOrgId: owner.id, partnerName: owner.name, current: "incoming", userId: ctx.id })
       : null;
 
   return (
     <ProjectedBoardClient
+      canManagePartnership={managesPartnership}
       partnerName={owner?.name ?? null}
       nav={nav}
       boardId={boardId}

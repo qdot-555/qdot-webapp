@@ -8,6 +8,7 @@ import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { ThemeProvider } from "next-themes";
 import { ProductTourProvider } from "@/components/tour/ProductTourProvider";
 import { NavigationProgress } from "@/components/loading";
+import { NavigationTracker } from "@/components/layout/NavigationTracker";
 import { ThemeSync } from "@/components/theme/ThemeSync";
 import { ThemedToaster } from "@/components/theme/ThemedToaster";
 
@@ -68,6 +69,7 @@ export default function Providers({ children }: { readonly children: React.React
       <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
         <ThemeSync />
         <NavigationProgress />
+        <NavigationTracker />
         <ProductTourProvider>{children}</ProductTourProvider>
         <ThemedToaster />
         <ReactQueryDevtools initialIsOpen={false} />

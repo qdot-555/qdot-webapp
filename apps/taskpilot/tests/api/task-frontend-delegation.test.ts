@@ -1,3 +1,5 @@
+// Partner organizations here are represented by an admin: a partner's members and viewers reach a
+// shared task only when assigned to it (tested in task-field-permissions and delegation-routes tests).
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import type { TaskDelegationNode } from "@/lib/tasks/delegation-tree";
 import {
@@ -56,14 +58,14 @@ describe("Phase 4: Collaborator Frontend / UI Experience Verification", () => {
 
     // Memberships
     fixtures.membershipsStore.set("m-a", { id: "m-a", userId: USER_A, orgId: ORG_A, role: "owner", status: "active" });
-    fixtures.membershipsStore.set("m-b", { id: "m-b", userId: USER_B, orgId: ORG_B, role: "member", status: "active" });
+    fixtures.membershipsStore.set("m-b", { id: "m-b", userId: USER_B, orgId: ORG_B, role: "admin", status: "active" });
     fixtures.membershipsStore.set("m-c", { id: "m-c", userId: USER_C, orgId: ORG_C, role: "admin", status: "active" }); // acts for its org downstream: owner/admin only (S3)
-    fixtures.membershipsStore.set("m-d", { id: "m-d", userId: USER_D, orgId: ORG_D, role: "member", status: "active" });
-    fixtures.membershipsStore.set("m-e", { id: "m-e", userId: USER_E, orgId: ORG_E, role: "member", status: "active" });
+    fixtures.membershipsStore.set("m-d", { id: "m-d", userId: USER_D, orgId: ORG_D, role: "admin", status: "active" });
+    fixtures.membershipsStore.set("m-e", { id: "m-e", userId: USER_E, orgId: ORG_E, role: "admin", status: "active" });
 
     // Multi-org user belonging to both Org A and Org B
     fixtures.membershipsStore.set("m-multi-a", { id: "m-multi-a", userId: USER_MULTI, orgId: ORG_A, role: "owner", status: "active" });
-    fixtures.membershipsStore.set("m-multi-b", { id: "m-multi-b", userId: USER_MULTI, orgId: ORG_B, role: "member", status: "active" });
+    fixtures.membershipsStore.set("m-multi-b", { id: "m-multi-b", userId: USER_MULTI, orgId: ORG_B, role: "admin", status: "active" });
 
     // Task
     fixtures.tasksStore.set(TASK_ID, {
@@ -441,7 +443,7 @@ describe("Phase 4: Collaborator Frontend / UI Experience Verification", () => {
     const DEL_DZ = "del-dz-0006";
 
     fixtures.orgsStore.set(ORG_Z, { id: ORG_Z, name: "Zeta Dynamics" });
-    fixtures.membershipsStore.set("m-z", { id: "m-z", userId: USER_Z, orgId: ORG_Z, role: "member", status: "active" });
+    fixtures.membershipsStore.set("m-z", { id: "m-z", userId: USER_Z, orgId: ORG_Z, role: "admin", status: "active" });
     fixtures.delegationsStore.set(DEL_DZ, {
       id: DEL_DZ,
       taskId: TASK_ID,
