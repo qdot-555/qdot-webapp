@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
 import { organizations, invitations, profiles, invitationBranches, branches, memberships } from "@/db/schema";
-import { eq, and, or, sql } from "drizzle-orm";
+import { eq, and, or, sql, inArray } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import {
+  collaborationOrgsFor,
+  collaboratorInvitationsAwaitingOrg,
+  type CollaborationOrgOption,
+} from "@/lib/invitations/collaborator-invitation";
 import {
   getEffectiveInvitationStatus,
   generateInvitationUrl,
@@ -124,7 +129,7 @@ export async function GET(req: NextRequest) {
     }
 
     const userMemberships = await db
-      .select({ orgId: memberships.orgId })
+      .select({ orgId: memberships.orgId, role: memberships.role })
       .from(memberships)
       .where(
         and(
@@ -133,6 +138,14 @@ export async function GET(req: NextRequest) {
         )
       );
     const activeOrgIds = new Set(userMemberships.map((m) => m.orgId));
+
+    // Collaborator invitations: the organizations the user may accept them for (the dashboard
+    // card lists them when there is a choice), per inviting organization.
+    const collabOrgIds = [...new Set(userInvitations.filter((i) => i.role === "collaborator").map((i) => i.orgId))];
+    const collabOptions = new Map<string, CollaborationOrgOption[]>();
+    for (const inviterOrgId of collabOrgIds) {
+      collabOptions.set(inviterOrgId, await collaborationOrgsFor(db, user.id, inviterOrgId));
+    }
 
     const mapped = userInvitations.map((inv) => {
       const isAlreadyMember = activeOrgIds.has(inv.orgId);
@@ -162,17 +175,42 @@ export async function GET(req: NextRequest) {
             }
           : null,
         branches: branchAssignmentsMap.get(inv.id) || [],
+        ...(inv.role === "collaborator" ? { collaborationOrgs: collabOptions.get(inv.orgId) ?? [] } : {}),
       };
     });
 
+    // Collaboration invitations reach a person only when they have no organization or several
+    // (in exactly one, the request goes to that organization instead), so they are always shown:
+    // accepting lets them choose the organization, and one where they are only a member gets it
+    // as a request its owners/admins answer.
+    const visible = mapped;
+
     // Default list: only effectively pending (exclude expired pending rows and already-member orgs)
     const invitationsList = includeAll
-      ? mapped
-      : mapped.filter((inv) => inv.status === "pending");
+      ? visible
+      : visible.filter((inv) => inv.status === "pending");
+
+    // Collaborator invitations this user accepted before having an organization: they connect
+    // once the user creates one (shown on the dashboard so they know what is left to do).
+    const awaiting = await collaboratorInvitationsAwaitingOrg(db, user.id);
+    const awaitingOrgIds = [...new Set(awaiting.map((a) => a.orgId))];
+    const awaitingOrgs =
+      awaitingOrgIds.length > 0
+        ? await db
+            .select({ id: organizations.id, name: organizations.name })
+            .from(organizations)
+            .where(inArray(organizations.id, awaitingOrgIds))
+        : [];
+    const awaitingOrgNames = new Map(awaitingOrgs.map((o) => [o.id, o.name]));
+    const awaitingOrganization = awaiting.map((a) => ({
+      id: a.id,
+      organizationName: awaitingOrgNames.get(a.orgId) ?? "An organization",
+    }));
 
     return NextResponse.json({
       ok: true,
       invitations: invitationsList,
+      awaitingOrganization,
     });
   } catch (error) {
     console.error("Error fetching user invitations:", error);

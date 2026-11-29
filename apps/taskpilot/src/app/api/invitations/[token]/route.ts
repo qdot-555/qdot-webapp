@@ -17,12 +17,13 @@ import {
   validateTokenFormat,
   getEffectiveInvitationStatus,
 } from "@/lib/invitation-tokens";
+import { collaborationOrgsFor, type CollaborationOrgOption } from "@/lib/invitations/collaborator-invitation";
 
 type RouteContext = {
   params: Promise<{ token: string }>;
 };
 
-async function getViewerContext(orgId: string, inviteEmail: string) {
+async function getViewerContext(orgId: string, inviteEmail: string, isCollaboratorInvite: boolean) {
   const user = await getServerUser();
   if (!user) {
     return {
@@ -32,6 +33,7 @@ async function getViewerContext(orgId: string, inviteEmail: string) {
       alreadyMember: false,
       workspaceId: null as string | null,
       orgIdentifier: null as string | null,
+      collaborationOrgs: [] as CollaborationOrgOption[],
     };
   }
 
@@ -75,6 +77,11 @@ async function getViewerContext(orgId: string, inviteEmail: string) {
     .where(eq(organizations.id, orgId))
     .limit(1);
 
+  // Collaborator invitations: the organizations the invitee may connect (they pick one when
+  // there are several). Only for the addressee.
+  const collaborationOrgs =
+    isCollaboratorInvite && emailMatches ? await collaborationOrgsFor(db, user.id, orgId) : [];
+
   return {
     authenticated: true,
     email,
@@ -82,6 +89,7 @@ async function getViewerContext(orgId: string, inviteEmail: string) {
     alreadyMember: !!existingMembership[0],
     workspaceId,
     orgIdentifier: org[0]?.orgIdentifier ?? null,
+    collaborationOrgs,
   };
 }
 
@@ -211,7 +219,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       .innerJoin(branches, eq(branches.id, invitationBranches.branchId))
       .where(eq(invitationBranches.invitationId, inv.id));
 
-    const viewer = await getViewerContext(targetOrg.id, inv.email);
+    const viewer = await getViewerContext(targetOrg.id, inv.email, inv.role === "collaborator");
 
     const invitationPayload = {
       id: inv.id,

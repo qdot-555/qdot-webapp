@@ -15,12 +15,14 @@ import {
   Mail,
   Send,
   Search,
+  Link2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
@@ -35,6 +37,19 @@ import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { canManageCollaborators, OrgMembershipRole } from "@/lib/auth/roles";
+import Link from "next/link";
+import { CopyValue } from "@/components/collaborators/CopyValue";
+import { OrganizationSearch, type FoundOrganization } from "@/components/collaborators/OrganizationSearch";
+import { useOrganizationSettingsScopeOptional } from "@/components/settings/OrganizationSettingsScope";
+
+/** The partner's own person on a connection: who accepted our request, or who sent theirs. */
+function partnerContact(link: OrgDelegationLinkDTO): UserProfileLite | null {
+  return link.direction === "outgoing" ? link.approvedBy : link.requestedBy;
+}
+
+function personName(p: UserProfileLite | null | undefined): string | null {
+  return p?.displayName || p?.email || null;
+}
 
 // ============================================================================
 // Types
@@ -66,6 +81,8 @@ interface OrgDelegationLinkDTO {
   approvedBy: UserProfileLite | null;
   approvedAt: string | null;
   createdAt: string;
+  /** The email this organization invited (outgoing requests only). */
+  invitedEmail?: string | null;
   delegatedTasks?: Array<{ id: string; title: string; status: string }>;
 }
 
@@ -74,6 +91,10 @@ interface PendingEmailInvitation {
   email: string;
   role: string;
   status: string;
+  /** Accepted by someone with no organization yet: connects once they create one. */
+  awaitingOrganization?: boolean;
+  invitedBy?: UserProfileLite | null;
+  acceptedAt?: string | null;
   invitationUrl?: string;
   expiresAt?: string;
   createdAt?: string;
@@ -116,14 +137,26 @@ function InviteCollaboratorDialog({
   orgId: string;
   onSuccess: () => void;
 }) {
+  const [mode, setMode] = useState<"org" | "email">("org");
   const [email, setEmail] = useState("");
+  const [org, setOrg] = useState<FoundOrganization | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSendInvite = async (e: React.FormEvent) => {
+  const close = () => {
+    setEmail("");
+    setOrg(null);
+    onOpenChange(false);
+  };
+
+  const send = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail) {
+    if (mode === "email" && !cleanEmail) {
       toast.error("Please enter a valid email address");
+      return;
+    }
+    if (mode === "org" && !org) {
+      toast.error("Choose an organization");
       return;
     }
 
@@ -132,15 +165,20 @@ function InviteCollaboratorDialog({
       const res = await fetch(`/api/organizations/${orgId}/delegation-links`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: cleanEmail }),
+        body: JSON.stringify(mode === "email" ? { email: cleanEmail } : { targetOrgId: org!.id }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
         throw new Error(data.error || "Failed to send collaboration invitation");
       }
-      toast.success(data.message || `Collaboration invitation sent to ${cleanEmail}`);
-      setEmail("");
-      onOpenChange(false);
+      toast.success(
+        mode === "email"
+          ? data.message || `Collaboration invitation sent to ${cleanEmail}`
+          : data.message === "Link already exists"
+            ? `You already have a connection or request with ${org!.name}`
+            : `Request sent to ${org!.name}. Their owners and admins will answer it.`
+      );
+      close();
       onSuccess();
     } catch (err: any) {
       toast.error(err.message || "Failed to send invitation");
@@ -150,50 +188,74 @@ function InviteCollaboratorDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[460px]">
+    <Dialog open={open} onOpenChange={(v) => (v ? onOpenChange(v) : close())}>
+      <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-            <Mail className="h-5 w-5 text-primary" />
+            <Building2 className="h-5 w-5 text-primary" />
             Add Collaborator
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground pt-1">
-            Enter the email address of the partner or team you want to collaborate with. They will receive an invitation to connect securely.
+            Invite another organization to collaborate on tasks. Find it by name or code, or invite a person there by
+            email.
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSendInvite} className="space-y-4 py-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="collaborator-email-input" className="text-xs font-medium">
-              Email address
-            </Label>
-            <Input
-              id="collaborator-email-input"
-              type="email"
-              placeholder="partner@company.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="text-sm"
-              autoFocus
-              required
-            />
-            <p className="text-[11px] text-muted-foreground">
-              If the recipient already has a Qdot account, they can accept from their organization settings. If they are new, they will receive a registration link.
-            </p>
-          </div>
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 text-xs font-medium" role="tablist">
+          {([
+            ["org", "Find organization"],
+            ["email", "Invite by email"],
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={mode === value}
+              onClick={() => setMode(value)}
+              className={`rounded-md px-3 py-1.5 transition-colors ${mode === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <form onSubmit={send} className="space-y-4 py-1">
+          {mode === "org" ? (
+            <div className="space-y-1.5">
+              <OrganizationSearch orgId={orgId} selected={org} onSelect={setOrg} autoFocus />
+              <p className="text-[11px] text-muted-foreground">
+                The request goes to that organization&apos;s owners and admins. Only organizations that allow it can be
+                found, and you see only their name and code.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <Label htmlFor="collaborator-email-input" className="text-xs font-medium">
+                Email address
+              </Label>
+              <Input
+                id="collaborator-email-input"
+                type="email"
+                placeholder="partner@company.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="text-sm"
+                autoFocus
+              />
+              <p className="text-[11px] text-muted-foreground">
+                If this person already works in an organization on Qdot, the request goes to that organization: its
+                owners and admins answer, and this person is kept informed. If they are new, they get a link to sign up.
+              </p>
+            </div>
+          )}
 
           <DialogFooter className="pt-2 gap-2 sm:gap-0">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={submitting}
-            >
+            <Button type="button" variant="outline" onClick={close} disabled={submitting}>
               Cancel
             </Button>
             <Button
               type="submit"
-              disabled={submitting || !email.trim()}
+              disabled={submitting || (mode === "email" ? !email.trim() : !org)}
               className="gap-2"
             >
               {submitting ? (
@@ -204,7 +266,7 @@ function InviteCollaboratorDialog({
               ) : (
                 <>
                   <Send className="h-4 w-4" />
-                  Send Invitation
+                  {mode === "email" ? "Send Invitation" : "Send Request"}
                 </>
               )}
             </Button>
@@ -219,17 +281,17 @@ function InviteCollaboratorDialog({
 // Delegate Task to Partner Dialog
 // ============================================================================
 
-function DelegateTaskToPartnerDialog({
+export function DelegateTaskToPartnerDialog({
   open,
   onOpenChange,
   orgId,
-  partnerLink,
+  partner,
   onSuccess,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   orgId: string;
-  partnerLink: OrgDelegationLinkDTO | null;
+  partner: { id: string; name: string } | null;
   onSuccess: () => void;
 }) {
   const [taskSearch, setTaskSearch] = useState("");
@@ -264,19 +326,19 @@ function DelegateTaskToPartnerDialog({
   });
 
   const handleDelegate = async () => {
-    if (!selectedTaskId || !partnerLink) return;
+    if (!selectedTaskId || !partner) return;
     try {
       setSubmitting(true);
       const res = await fetch(`/api/tasks/${selectedTaskId}/delegations`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          targetOrgId: partnerLink.partnerOrg.id,
+          targetOrgId: partner.id,
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) throw new Error(data.error || "Failed to delegate task");
-      toast.success(`Delegation sent to ${partnerLink.partnerOrg.name}. It becomes active when they accept it.`);
+      toast.success(`Delegation sent to ${partner.name}. It becomes active when they accept it.`);
       onOpenChange(false);
       setSelectedTaskId(null);
       setTaskSearch("");
@@ -294,10 +356,10 @@ function DelegateTaskToPartnerDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Building2 className="h-5 w-5 text-primary" />
-            Delegate Task to {partnerLink?.partnerOrg.name || "Partner"}
+            Delegate Task to {partner?.name || "Partner"}
           </DialogTitle>
           <DialogDescription>
-            Select a task from your organization to collaborate on with {partnerLink?.partnerOrg.name}.
+            Select a task from your organization to collaborate on with {partner?.name}.
           </DialogDescription>
         </DialogHeader>
 
@@ -392,11 +454,72 @@ function DelegateTaskToPartnerDialog({
 }
 
 // ============================================================================
+// Privacy: can other organizations find us to invite us?
+// ============================================================================
+
+function DiscoverabilitySetting({ orgId }: { orgId: string }) {
+  const queryClient = useQueryClient();
+  const key = ["collaboration-visibility", orgId];
+  const { data } = useQuery({
+    queryKey: key,
+    queryFn: async (): Promise<boolean> => {
+      const res = await fetch(`/api/organizations/${orgId}/collaboration-visibility`);
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load");
+      return Boolean(json.discoverable);
+    },
+    enabled: Boolean(orgId),
+  });
+  const [saving, setSaving] = useState(false);
+
+  const change = async (discoverable: boolean) => {
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/organizations/${orgId}/collaboration-visibility`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ discoverable }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to save");
+      queryClient.setQueryData(key, discoverable);
+      toast.success(discoverable ? "Other organizations can now find you to collaborate" : "Your organization is hidden from search");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex items-start justify-between gap-4 rounded-xl border border-border/60 bg-card p-4">
+      <div className="space-y-0.5">
+        <p className="text-sm font-medium">Let other organizations find us</p>
+        <p className="text-xs text-muted-foreground">
+          When on, owners and admins of other organizations can find yours by name or code to send a collaboration
+          request. They see only your organization&apos;s name and code. When off, they can still invite someone here
+          by email.
+        </p>
+      </div>
+      <Switch
+        checked={data ?? true}
+        disabled={data === undefined || saving}
+        onCheckedChange={(v) => void change(v)}
+        aria-label="Let other organizations find us"
+      />
+    </div>
+  );
+}
+
+// ============================================================================
 // Main Collaborators Tab
 // ============================================================================
 
 export default function CollaboratorsTab({ orgId, currentUserRole }: CollaboratorsTabProps) {
   const queryClient = useQueryClient();
+  const scope = useOrganizationSettingsScopeOptional();
+  const detailsHref = (linkId: string) =>
+    scope ? scope.hrefFor(`/settings/team/collaborators/${linkId}`) : `/settings/team/collaborators/${linkId}`;
   const [showInviteDialog, setShowInviteDialog] = useState(false);
   const [delegatingPartnerLink, setDelegatingPartnerLink] = useState<OrgDelegationLinkDTO | null>(null);
   const [disconnectingLink, setDisconnectingLink] = useState<OrgDelegationLinkDTO | null>(null);
@@ -512,6 +635,8 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
         </div>
       </div>
 
+      {canEdit ? <DiscoverabilitySetting orgId={orgId} /> : null}
+
       {/* Header & Add Button */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -570,6 +695,12 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
                     <p className="text-xs text-muted-foreground">
                       {link.requestedBy?.displayName || link.requestedBy?.email || "An administrator"} wants to establish a collaborator connection.
                     </p>
+                    {link.requestedBy?.email ? (
+                      <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <Mail className="h-3 w-3" />
+                        <CopyValue value={link.requestedBy.email} label="Email" href={`mailto:${link.requestedBy.email}`} />
+                      </p>
+                    ) : null}
                   </div>
                 </div>
 
@@ -619,20 +750,26 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
                   <Avatar className="h-10 w-10 rounded-lg border border-border/70 shrink-0">
                     {link.partnerOrg.logoUrl ? <AvatarImage src={link.partnerOrg.logoUrl} /> : null}
                     <AvatarFallback className="rounded-lg bg-muted text-xs font-bold">
-                      {link.partnerOrg.name.slice(0, 2).toUpperCase()}
+                      {link.invitedEmail ? <Mail className="h-4 w-4" /> : link.partnerOrg.name.slice(0, 2).toUpperCase()}
                     </AvatarFallback>
                   </Avatar>
                   <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-sm text-foreground truncate">
-                        {link.partnerOrg.name}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {link.invitedEmail ? (
+                        <CopyValue value={link.invitedEmail} label="Email" className="text-sm" />
+                      ) : (
+                        <span className="font-semibold text-sm text-foreground truncate">
+                          {link.partnerOrg.name}
+                        </span>
+                      )}
                       <Badge variant="outline" className="text-[10px] text-muted-foreground">
                         Awaiting Acceptance
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Sent by {link.requestedBy?.displayName || link.requestedBy?.email || "you"}
+                      {link.invitedEmail ? "Their organization is named once they accept · " : ""}
+                      Sent by {link.requestedBy?.displayName || link.requestedBy?.email || "you"} on{" "}
+                      {new Date(link.createdAt).toLocaleDateString()}
                     </p>
                   </div>
                 </div>
@@ -661,19 +798,43 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
                     <Mail className="h-5 w-5" />
                   </div>
                   <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-sm text-foreground truncate">
-                        {inv.email}
-                      </span>
-                      <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                        Email Invitation Sent
-                      </Badge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CopyValue value={inv.email} label="Email" className="text-sm" />
+                      {inv.awaitingOrganization ? (
+                        <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-500/30 bg-amber-500/10">
+                          Accepted · setting up their organization
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                          Email Invitation Sent
+                        </Badge>
+                      )}
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Collaborator invitation link sent &bull; Pending registration / acceptance
+                      {inv.awaitingOrganization
+                        ? `Accepted${inv.acceptedAt ? ` on ${new Date(inv.acceptedAt).toLocaleDateString()}` : ""}. You are connected as soon as they create their organization.`
+                        : `Sent${personName(inv.invitedBy) ? ` by ${personName(inv.invitedBy)}` : ""}${inv.createdAt ? ` on ${new Date(inv.createdAt).toLocaleDateString()}` : ""}${inv.expiresAt ? ` · expires ${new Date(inv.expiresAt).toLocaleDateString()}` : ""} · waiting for them to sign up and accept`}
                     </p>
                   </div>
                 </div>
+                {!inv.awaitingOrganization && inv.invitationUrl ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-xs text-muted-foreground shrink-0 gap-1.5"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(inv.invitationUrl!);
+                        toast.success("Invitation link copied");
+                      } catch {
+                        toast.error("Could not copy the link");
+                      }
+                    }}
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    Copy invite link
+                  </Button>
+                ) : null}
               </div>
             ))}
           </div>
@@ -715,8 +876,8 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
             className="space-y-3"
           >
             {approvedLinks.map((link) => {
-              const approverName =
-                link.approvedBy?.displayName || link.approvedBy?.email || "Authorized Representative";
+              const contact = partnerContact(link);
+              const ours = link.direction === "outgoing" ? link.requestedBy : link.approvedBy;
               const establishedDate = link.approvedAt
                 ? new Date(link.approvedAt).toLocaleDateString()
                 : new Date(link.createdAt).toLocaleDateString();
@@ -738,9 +899,12 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
 
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-sm text-foreground truncate">
+                          <Link
+                            href={detailsHref(link.id)}
+                            className="font-semibold text-sm text-foreground truncate hover:text-primary hover:underline"
+                          >
                             {link.partnerOrg.name}
-                          </span>
+                          </Link>
                           <Badge
                             variant="secondary"
                             className="text-[10px] bg-emerald-500/10 text-emerald-600 border-emerald-500/20 font-medium"
@@ -750,12 +914,29 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
                           </Badge>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-y-0.5 gap-x-3 text-xs text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <UserCheck className="h-3 w-3 text-muted-foreground" />
-                            Relationship established by <span className="font-medium text-foreground">{approverName}</span>
-                          </span>
-                          <span>&bull;</span>
+                        <div className="flex flex-wrap items-center gap-y-0.5 gap-x-2 text-xs text-muted-foreground">
+                          <UserCheck className="h-3 w-3 text-muted-foreground" />
+                          {contact ? (
+                            <>
+                              <span>
+                                Contact <span className="font-medium text-foreground">{personName(contact)}</span>
+                              </span>
+                              {contact.email && contact.email !== contact.displayName ? (
+                                <CopyValue value={contact.email} label="Email" href={`mailto:${contact.email}`} />
+                              ) : null}
+                            </>
+                          ) : (
+                            <span>No contact recorded</span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-y-0.5 gap-x-2 text-[11px] text-muted-foreground">
+                          {personName(ours) ? (
+                            <span>
+                              {link.direction === "outgoing" ? "Invited by" : "Accepted by"}{" "}
+                              <span className="text-foreground">{personName(ours)}</span> (your organization)
+                            </span>
+                          ) : null}
+                          {personName(ours) ? <span>&bull;</span> : null}
                           <span>Connected {establishedDate}</span>
                         </div>
                       </div>
@@ -787,24 +968,6 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
                     )}
                   </div>
 
-                  {/* Delegated Tasks List */}
-                  <div className="mt-3 pt-3 border-t border-border/40 space-y-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Tasks
-                    </span>
-                    {link.delegatedTasks && link.delegatedTasks.length > 0 ? (
-                      <ul className="space-y-1 pl-1">
-                        {link.delegatedTasks.map((t) => (
-                          <li key={t.id} className="text-xs flex items-center gap-2 text-foreground">
-                            <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0" />
-                            <span className="font-medium truncate">{t.title}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-xs text-muted-foreground italic">No tasks delegated to this partner yet</p>
-                    )}
-                  </div>
                 </motion.div>
               );
             })}
@@ -817,7 +980,7 @@ export default function CollaboratorsTab({ orgId, currentUserRole }: Collaborato
         open={!!delegatingPartnerLink}
         onOpenChange={(open) => !open && setDelegatingPartnerLink(null)}
         orgId={orgId}
-        partnerLink={delegatingPartnerLink}
+        partner={delegatingPartnerLink?.partnerOrg ?? null}
         onSuccess={invalidate}
       />
 

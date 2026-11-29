@@ -84,7 +84,7 @@ beforeAll(async () => {
   await db.raw`update memberships set workspace_id = ${board.workspaceId} where org_id = ${orgs.A.orgId}`;
   await person("staffA", "A", "member", { assigned: true, workspace: true });
   await person("legacyA", "A", "collaborator", { assigned: true, workspace: true });
-  await person("staffB", "B", "member");                     // not assigned
+  await person("staffB", "B", "member");                     // not assigned: no access to the shared task
   await person("assignedB", "B", "member", { assigned: true });
   await person("staffD", "D", "member", { assigned: true });
   E.AB = await edge("A", "B", null);
@@ -100,20 +100,21 @@ beforeAll(async () => {
 });
 afterAll(() => db.end());
 
-const VIEWERS = ["adminA", "staffA", "legacyA", "adminB", "staffB", "assignedB", "adminD", "staffD", "adminC"] as const;
+// staffB (a partner member not assigned to the shared task) does not reach it at all: see below.
+const VIEWERS = ["adminA", "staffA", "legacyA", "adminB", "assignedB", "adminD", "staffD", "adminC"] as const;
 const M: Record<string, string> = {};
 
 /** Who (besides the author) reads each message. */
 const EXPECT: Record<string, { by: string; audience: string; readers: string[] }> = {
-  ownerAll: { by: "adminA", audience: "all", readers: ["staffA", "legacyA", "adminB", "staffB", "assignedB", "adminC"] },
-  ownerInternal: { by: "adminA", audience: "internal", readers: ["staffA", "legacyA", "adminB", "staffB", "assignedB", "adminC"] },
+  ownerAll: { by: "adminA", audience: "all", readers: ["staffA", "legacyA", "adminB", "assignedB", "adminC"] },
+  ownerInternal: { by: "adminA", audience: "internal", readers: ["staffA", "legacyA", "adminB", "assignedB", "adminC"] },
   ownerCustomer: { by: "adminA", audience: "customer", readers: ["staffA"] },
   ownerToCollaborators: { by: "adminA", audience: "downstream", readers: ["staffA", "legacyA", "adminB", "assignedB", "adminC"] },
-  bAll: { by: "adminB", audience: "all", readers: ["adminA", "staffA", "staffB", "assignedB", "adminD", "staffD"] },
+  bAll: { by: "adminB", audience: "all", readers: ["adminA", "staffA", "assignedB", "adminD", "staffD"] },
   bToLead: { by: "adminB", audience: "upstream", readers: ["adminA", "staffA"] },
   bToAssigned: { by: "adminB", audience: "downstream", readers: ["adminD", "staffD"] },
-  dAll: { by: "staffD", audience: "all", readers: ["adminD", "adminB", "staffB", "assignedB"] },
-  dToLead: { by: "staffD", audience: "upstream", readers: ["adminB", "staffB", "assignedB"] },
+  dAll: { by: "staffD", audience: "all", readers: ["adminD", "adminB", "assignedB"] },
+  dToLead: { by: "staffD", audience: "upstream", readers: ["adminB", "assignedB"] },
   cAll: { by: "adminC", audience: "all", readers: ["adminA", "staffA"] },
   legacyAll: { by: "legacyA", audience: "all", readers: ["adminA", "staffA"] },
 };
@@ -155,6 +156,10 @@ describe("posting: each audience reaches exactly its readers", () => {
     expect(r.text).not.toContain("Person staffA");
     expect(r.text).not.toContain(U.adminA);
     expect(r.text).not.toContain("Acme");
+  });
+
+  it("a partner member not assigned to the shared task cannot open its conversation", async () => {
+    expect((await list("staffB")).status).toBe(404);
   });
 
   it("a customer has no task access through the conversation API (portal has no conversation)", async () => {
@@ -380,7 +385,7 @@ describe("historical rows and revocation", () => {
     for (const v of VIEWERS) viewers[v] = (await list(v)).ids; // one at a time: the signed-in user is shared
     expect(viewers.adminB.has(nul) && viewers.adminC.has(nul) && !viewers.staffD.has(nul)).toBe(true);
     for (const v of VIEWERS) {
-      const inB = v === "adminB" || v === "staffB" || v === "assignedB";
+      const inB = v === "adminB" || v === "assignedB";
       expect(viewers[v].has(bInternal), `${v} internal`).toBe(inB);
       expect(viewers[v].has(bCustomer), `${v} customer`).toBe(inB);
       expect(viewers[v].has(weird), `${v} unknown`).toBe(v === "adminA" || v === "staffA");

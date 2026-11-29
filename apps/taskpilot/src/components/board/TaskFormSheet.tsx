@@ -6,10 +6,12 @@ import { useForm, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import {
+  Check,
   ChevronDown,
   Copy,
   FolderInput,
   FolderOpen,
+  Handshake,
   Info,
   Link2,
   Maximize2,
@@ -111,6 +113,7 @@ import { MultiAssigneePicker } from "@/components/board/MultiAssigneePicker";
 import { TaskCustomersSection } from "@/components/customers/TaskCustomersSection";
 import { TaskCollaboratorsSection } from "@/components/collaborators/TaskCollaboratorsSection";
 import { TaskDelegationManager } from "@/components/collaborators/TaskDelegationManager";
+import { useUpdateUserPreferences, useUserPreferences } from "@/lib/hooks/useUserPreferences";
 import { CollaborationUpdateNotice } from "@/components/collaborators/CollaborationUpdateNotice";
 import { InviteCollaboratorDialog } from "@/components/collaborators/InviteCollaboratorDialog";
 import {
@@ -998,6 +1001,30 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
       />
     ) : null;
 
+  // The Collaboration section: off on each task until this user turns it on there (saved per
+  // user, per task); shown anyway while the task has collaborations of its own.
+  // Collaboration is managed by owners and admins; members and viewers only work on the task.
+  const seesCollaboration = !props.currentUserRole || canManageCollaborators(props.currentUserRole);
+  const { data: userPrefs } = useUserPreferences();
+  const updateUserPrefs = useUpdateUserPreferences();
+  const editTaskId = isEdit && editTask ? editTask.id : null;
+  const collaborationEnabled = editTaskId
+    ? new Map(Object.entries(userPrefs?.task_collaboration?.enabled ?? {})).get(editTaskId) === true
+    : false;
+  const [onwardFor, setOnwardFor] = useState<{ taskId: string; count: number } | null>(null);
+  const onwardCount = editTaskId && onwardFor?.taskId === editTaskId ? onwardFor.count : 0;
+  const hasOnwardCollaborations = onwardCount > 0;
+  const handleOnwardCount = useCallback(
+    (count: number) => {
+      if (editTaskId) setOnwardFor({ taskId: editTaskId, count });
+    },
+    [editTaskId]
+  );
+  const setCollaborationEnabled = (on: boolean) => {
+    if (!editTaskId) return;
+    updateUserPrefs.mutate({ patch: { task_collaboration: { enabled: { [editTaskId]: on } } }, silent: true });
+  };
+
   const copyTaskLink = () => {
     if (!isEdit || !editTask) return;
     const boardId = props.boardId;
@@ -1870,11 +1897,13 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           nothing to show here (the partner still sees that organization as its customer card). */}
       {isEdit && props.isCollaborationTask && !props.upstreamCustomer ? null : customerSection}
       {collaboratorSection}
-      {isEdit && editTask ? (
+      {isEdit && editTask && seesCollaboration ? (
         <TaskDelegationManager
           taskId={editTask.id}
           readOnly={readOnly}
           onDelegationChange={props.onAfterMutate}
+          showOnward={collaborationEnabled}
+          onOnwardCountChange={handleOnwardCount}
         />
       ) : null}
       {descriptionSection}
@@ -2046,6 +2075,38 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               </div>
               {isEdit && editTask ? (
                 <div className="flex shrink-0 flex-wrap items-center gap-1">
+                  {!props.collaborationRecord && seesCollaboration ? (
+                    <button
+                      type="button"
+                      aria-pressed={collaborationEnabled || hasOnwardCollaborations}
+                      disabled={hasOnwardCollaborations}
+                      onClick={() => setCollaborationEnabled(!collaborationEnabled)}
+                      title={
+                        hasOnwardCollaborations
+                          ? "This task has collaborations, so they are always shown"
+                          : collaborationEnabled
+                            ? "Hide collaboration on this task"
+                            : "Collaborate with another organization on this task"
+                      }
+                      data-testid="task-collaboration-toggle"
+                      className={cn(
+                        "mr-1 inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
+                        collaborationEnabled || hasOnwardCollaborations
+                          ? "border-primary bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 disabled:hover:bg-primary"
+                          : "border-border bg-transparent text-muted-foreground hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
+                      )}
+                    >
+                      <Handshake className="h-3.5 w-3.5" />
+                      {collaborationEnabled || hasOnwardCollaborations ? "Collaborating" : "Collaborate"}
+                      {hasOnwardCollaborations ? (
+                        <span className="ml-0.5 rounded-full bg-primary-foreground/20 px-1.5 text-[10px] tabular-nums">
+                          {onwardCount}
+                        </span>
+                      ) : collaborationEnabled ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : null}
+                    </button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="ghost"

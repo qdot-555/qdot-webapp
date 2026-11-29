@@ -484,11 +484,14 @@ export default async function BoardPage(context: {
     }
   }
 
-  // The 🤝 chip on cards: the collaborations this organization started from each task.
-  const collaborationSummaries = await loadCollaborationCardSummaries(db, {
-    taskIds: taskRows.map((t) => t.id),
-    viewerOrgId: ctx.activeWorkspace.orgId,
-  });
+  // The 🤝 chip on cards: the collaborations this organization started from each task. Owners and
+  // admins only: members and viewers see their tasks, nothing of the collaborations.
+  const collaborationSummaries = restrictedToAssigned
+    ? new Map<string, never>()
+    : await loadCollaborationCardSummaries(db, {
+        taskIds: taskRows.map((t) => t.id),
+        viewerOrgId: ctx.activeWorkspace.orgId,
+      });
 
   const tasksWithAssignee = taskRows.map((t) => {
     const baseAssignees = assigneesByTaskId.get(t.id) ?? [];

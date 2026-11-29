@@ -2,3 +2,4 @@
 0078_drop_legacy_clone_model.sql
 0079_collaboration_updates.sql
 0080_partnership_boards.sql
+0084_org_link_invited_email.sql

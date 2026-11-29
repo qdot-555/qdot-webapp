@@ -50,7 +50,10 @@ function as(label: string) {
 const req = (body?: unknown, url = "http://x/api/tasks/t") => ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 const params = (taskId: string) => ({ params: Promise.resolve({ taskId }) });
 
-/** A→B→C and A→X live; A assigns staffA and legacyA, B assigns staffB. */
+/**
+ * A→B→C and A→X live; A assigns staffA and legacyA, B assigns staffB and viewerB, C assigns
+ * viewerC. A partner's members and viewers reach a shared task only when assigned (memberB is not).
+ */
 async function treeTask() {
   const taskId = await board.newTask(`Permissions task ${crypto.randomUUID()}`);
   await db.raw`update tasks set priority = 'medium', description = '<p>Original notes</p>', original_estimate_minutes = 60, remaining_estimate_minutes = 30 where id = ${taskId}`;
@@ -60,7 +63,10 @@ async function treeTask() {
   const AB = await ins("A", "B");
   const BC = await ins("B", "C", AB);
   const AX = await ins("A", "X");
-  for (const [user, edge, org] of [["staffA", null, "A"], ["legacyA", null, "A"], ["aViewer", null, "A"], ["staffB", AB, "B"]] as const) {
+  for (const [user, edge, org] of [
+    ["staffA", null, "A"], ["legacyA", null, "A"], ["aViewer", null, "A"],
+    ["staffB", AB, "B"], ["viewerB", AB, "B"], ["viewerC", BC, "C"],
+  ] as const) {
     await db.raw`insert into task_assignees (task_id, user_id, delegation_id, source_org_id) values (${taskId}, ${U[user]}, ${edge}, ${orgs[org].orgId})`;
   }
   return { taskId, AB, BC, AX };
@@ -95,15 +101,15 @@ const EXPECTED: Record<string, string[] | "no access"> = {
   legacyA: COLLABORATOR_SET, // legacy collaborator membership in A keeps its narrow set
   aUnassigned: "no access",
   adminB: COLLABORATOR_SET,
-  memberB: COLLABORATOR_SET,
+  memberB: "no access", // a partner's member who is not assigned to the shared task
   staffB: COLLABORATOR_SET, // assigned delegate member
-  viewerB: STATUS_ONLY,
+  viewerB: STATUS_ONLY, // assigned delegate viewer
   adminC: COLLABORATOR_SET, // downstream delegate
-  viewerC: STATUS_ONLY,
+  viewerC: STATUS_ONLY, // assigned downstream viewer
   adminX: COLLABORATOR_SET, // sibling branch
   adminY: "no access", // unrelated org
 };
-const DELEGATES = ["adminB", "memberB", "staffB", "viewerB", "adminC", "viewerC", "adminX"];
+const DELEGATES = ["adminB", "staffB", "viewerB", "adminC", "viewerC", "adminX"];
 const READ_ONLY_FOR_DELEGATES: Array<[string, unknown]> = [
   ["priority", "urgent"],
   ["dueDate", "2026-12-24"],
@@ -213,7 +219,7 @@ describe("read-only task fields for every delegate", () => {
 describe("own-organization assignees and handoff notes", () => {
   it("a delegate writer manages its own org's assignees with a handoff note, private to its org", async () => {
     const { taskId } = await treeTask();
-    expect(await patch("memberB", taskId, { assigneeUserIds: [U.staffB, U.memberB], delegationReason: "Handing the site visit to two of us" })).toBe(200);
+    expect(await patch("staffB", taskId, { assigneeUserIds: [U.staffB, U.memberB], delegationReason: "Handing the site visit to two of us" })).toBe(200);
     const b = await getTask("adminB", taskId);
     expect(b.body.task.assignees.map((a: { userId: string }) => a.userId).sort()).toEqual([U.memberB, U.staffB].sort());
     const a = await getTask("adminA", taskId);
@@ -275,7 +281,8 @@ describe("description files stay owner-only; handoff files stay with their org",
     const cFile = await handoffAttachment(taskId, "adminC");
     expect(await download("adminA", taskId, ownerFile)).toBe(307);
     expect(await download("adminB", taskId, bFile)).toBe(307);
-    expect(await download("memberB", taskId, bFile)).toBe(307);
+    expect(await download("staffB", taskId, bFile)).toBe(307); // assigned member of B
+    expect(await download("memberB", taskId, bFile)).toBe(404); // B member not assigned to the task
     expect(await download("adminB", taskId, ownerFile)).toBe(404);
     expect(await download("adminB", taskId, cFile)).toBe(404);
     expect(await download("adminA", taskId, bFile)).toBe(404);

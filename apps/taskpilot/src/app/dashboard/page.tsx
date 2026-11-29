@@ -122,7 +122,12 @@ export default async function DashboardPage() {
           eq(taskDelegations.delegatedToOrgId, activeWs.orgId),
           eq(taskDelegations.status, "active"),
           liveDelegationEdgeCondition(taskDelegations.id),
-          excludeArchivedClonesCondition()
+          excludeArchivedClonesCondition(),
+          // Owners and admins see every task shared with the organization; members and viewers
+          // only the ones they are assigned to.
+          activeWs.role === "owner" || activeWs.role === "admin"
+            ? undefined
+            : sql`exists (select 1 from task_assignees ta where ta.task_id = ${tasks.id} and ta.user_id = ${ctx!.id})`
         );
 
     const rows = await db

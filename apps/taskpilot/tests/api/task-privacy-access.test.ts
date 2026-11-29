@@ -1,3 +1,5 @@
+// Partner organizations here are represented by an admin: a partner's members and viewers reach a
+// shared task only when assigned to it (tested in task-field-permissions and delegation-routes tests).
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { getTableName } from "drizzle-orm";
@@ -250,11 +252,11 @@ describe("Phase 3: Relationship-Scoped Task Access & Privacy", () => {
     // 3. Seed Memberships
     testDb.membershipsStore.set("mem-a", { id: "mem-a", userId: USER_A, orgId: ORG_A, role: "owner", status: "active" });
     testDb.membershipsStore.set("mem-b", { id: "mem-b", userId: USER_B, orgId: ORG_B, role: "admin", status: "active" });
-    testDb.membershipsStore.set("mem-b2", { id: "mem-b2", userId: USER_B2, orgId: ORG_B, role: "member", status: "active" });
-    testDb.membershipsStore.set("mem-c", { id: "mem-c", userId: USER_C, orgId: ORG_C, role: "member", status: "active" });
-    testDb.membershipsStore.set("mem-d", { id: "mem-d", userId: USER_D, orgId: ORG_D, role: "member", status: "active" });
-    testDb.membershipsStore.set("mem-e", { id: "mem-e", userId: USER_E, orgId: ORG_E, role: "member", status: "active" });
-    testDb.membershipsStore.set("mem-x", { id: "mem-x", userId: USER_X, orgId: ORG_X, role: "member", status: "active" });
+    testDb.membershipsStore.set("mem-b2", { id: "mem-b2", userId: USER_B2, orgId: ORG_B, role: "admin", status: "active" });
+    testDb.membershipsStore.set("mem-c", { id: "mem-c", userId: USER_C, orgId: ORG_C, role: "admin", status: "active" });
+    testDb.membershipsStore.set("mem-d", { id: "mem-d", userId: USER_D, orgId: ORG_D, role: "admin", status: "active" });
+    testDb.membershipsStore.set("mem-e", { id: "mem-e", userId: USER_E, orgId: ORG_E, role: "admin", status: "active" });
+    testDb.membershipsStore.set("mem-x", { id: "mem-x", userId: USER_X, orgId: ORG_X, role: "admin", status: "active" });
   });
 
   // --------------------------------------------------------------------------

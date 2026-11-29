@@ -3,7 +3,7 @@ import { columns, orgDelegationLinks, organizations, taskDelegations, tasks } fr
 import type { DbExecutor } from "@/lib/clone/db-executor";
 import {
   DELEGATION_MANAGER_ROLES,
-  isOrgInCollaboratorCircle,
+  isPartnerNameKnown,
   isUserAuthorizedInOrg,
 } from "@/lib/tasks/delegation-service";
 import type { TaskDelegationNode } from "@/lib/tasks/delegation-tree";
@@ -171,7 +171,7 @@ export async function listCollaborations(
   for (const { currentName, snapshotName, ...r } of rows) {
     const masked =
       (r.status === "pending" || r.status === "on_hold") &&
-      !(await isOrgInCollaboratorCircle(db, params.viewerOrgId, r.partnerOrgId));
+      !(await isPartnerNameKnown(db, params.viewerOrgId, r.partnerOrgId));
     out.push({
       ...r,
       status: r.status as TaskDelegationNode["status"],

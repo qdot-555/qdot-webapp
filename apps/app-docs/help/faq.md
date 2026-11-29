@@ -55,6 +55,28 @@ Deleted tasks generally **cannot be restored** by users. Contact your admin imme
 
 Click any **task card** on a board. TaskPilot opens a detail panel or page with the full summary, similar to Jira.
 
+## Collaboration
+
+### The partner I want is not in the Collaborate list
+
+You are not connected yet. Use **Not in the list?** in the Collaborate dialog, or **Add Collaborator** in Organization Settings → Team Management → Collaborators. See [Collaboration](/using/collaboration).
+
+### My invitation shows "Invited organization" and no name
+
+Invitations by email do not reveal the organization until the person accepts. The email you invited is shown instead.
+
+### I belong to several organizations. Which one gets an invitation sent to my email?
+
+The one you choose. Click **Accept** on the **Collaboration invitation** card on your dashboard and pick the organization. Nobody else in your organizations sees the invitation, and it can be accepted for only one organization.
+
+### Our member cannot see a shared task
+
+Members and viewers see only the shared tasks assigned to them. Ask an owner or admin to add them in the task's **Assignees**.
+
+### Can we delete a collaboration or a shared task?
+
+No. Stop it with a reason instead; both sides keep it as a record. Use **Continue as new collaboration** to restart.
+
 ## Profile and verification
 
 ### PAN verification failed

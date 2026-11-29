@@ -139,7 +139,8 @@ export function TaskDetailClient({
       onOpenChange={(open) => {
         setSheetOpen(open);
         if (!open && onClose) onClose();
-        else if (!open && closeHref) router.push(closeHref, { scroll: false });
+        // Replaces this page, so Back afterwards does not reopen the task just closed.
+        else if (!open && closeHref) router.replace(closeHref, { scroll: false });
       }}
       task={task}
       readOnly={Boolean(collaborationRecord)}

@@ -29,6 +29,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { OrgChoiceList, orgChoiceConfirmLabel } from "@/components/invitations/OrgChoiceList";
 import {
   fadeInUp,
   fadeInScale,
@@ -43,10 +44,12 @@ import {
   useDeclineInvitation,
   InvitationApiError,
   type BranchAssignment,
+  type CollaborationOrgOption,
 } from "@/lib/hooks/useInvitations";
 import { InviteShell, InviteStatusIcon } from "@/components/invitations/InviteShell";
 import { SwitchAccountButton } from "@/components/invitations/SwitchAccountButton";
 import { toast } from "sonner";
+import { needsOrgChoice } from "@/lib/invitations/org-choice";
 
 // ============================================================================
 // Invitation Context Storage Keys
@@ -262,7 +265,17 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
     workspaceId?: string | null;
     orgIdentifier?: string | null;
     redirectUrl?: string | null;
+    /**
+     * A collaborator invitation: connected, sent on as a request to an organization the user is
+     * only a member of, or accepted and waiting for the user's own organization.
+     */
+    kind?: "member" | "collaborator" | "request_sent" | "awaiting_organization";
+    /** Collaborator invitations: the user's organization it went to. */
+    recipientName?: string | null;
   } | null>(null);
+  const [orgPickerOpen, setOrgPickerOpen] = useState(false);
+  const [pickerOrgsOverride, setPickerOrgsOverride] = useState<CollaborationOrgOption[] | null>(null);
+  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
   const hasShownWelcomeToast = useRef(false);
 
   const { data, isLoading, error, refetch, isFetching } = useInvitationDetails(token);
@@ -283,6 +296,14 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
   const userEmail = viewer?.email ?? null;
   const emailMatches = viewer?.emailMatches ?? false;
   const alreadyMember = viewer?.alreadyMember ?? false;
+  const orgOptions = pickerOrgsOverride ?? viewer?.collaborationOrgs ?? [];
+
+  const openOrgPicker = (options: CollaborationOrgOption[]) => {
+    setSelectedOrgId((current) =>
+      current && options.some((o) => o.orgId === current) ? current : options[0]?.orgId ?? null
+    );
+    setOrgPickerOpen(true);
+  };
 
   // Detect return from auth (sessionStorage flags set before login redirect). Read once
   // hydrated (the server can't see sessionStorage); the flags are cleared in the effect below.
@@ -411,7 +432,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
     });
   };
 
-  const handleAccept = async () => {
+  const handleAccept = async (recipientOrgId?: string) => {
     if (status === "accepting" || status === "success" || status === "already_member") {
       return;
     }
@@ -428,23 +449,53 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
       return;
     }
 
+    // Collaboration invitation: several organizations, or only one they are a member of, so they
+    // choose (with a single owned/administered one it connects straight away).
+    if (role === "collaborator" && !recipientOrgId && needsOrgChoice(orgOptions)) {
+      setActionError(null);
+      openOrgPicker(orgOptions);
+      return;
+    }
+
     setStatus("accepting");
     setActionError(null);
     try {
-      const result = await acceptInvitation.mutateAsync(token);
+      const result = await acceptInvitation.mutateAsync({ token, recipientOrgId });
       const targetRedirect = result.redirectUrl || taskRedirectUrl;
+      setOrgPickerOpen(false);
       setSuccessOrg({
         name: result.membership?.organization?.name || organization?.name || "the organization",
-        workspaceId: result.membership?.workspaceId,
+        workspaceId: result.membership?.workspaceId ?? result.workspaceId,
         orgIdentifier:
           result.membership?.organization?.orgIdentifier || organization?.orgIdentifier,
         redirectUrl: targetRedirect,
+        kind: result.awaitingOrganization
+          ? "awaiting_organization"
+          : result.requestSent
+            ? "request_sent"
+            : result.isCollaboratorLink
+              ? "collaborator"
+              : "member",
+        recipientName: result.recipientOrganization?.name ?? null,
       });
       setStatus("success");
       sessionStorage.removeItem(INVITATION_CONTEXT_KEY);
       sessionStorage.removeItem(INVITATION_RETURN_KEY);
     } catch (err) {
       const apiErr = err instanceof InvitationApiError ? err : null;
+      // Their organizations changed since the page loaded: choose again from the current list.
+      if (apiErr?.code === "org_selection_required" || apiErr?.code === "invalid_recipient_org") {
+        const fresh = (apiErr.data as { collaborationOrgs?: CollaborationOrgOption[] }).collaborationOrgs ?? [];
+        setPickerOrgsOverride(fresh);
+        setStatus("pending");
+        if (fresh.length > 0) {
+          openOrgPicker(fresh);
+        } else {
+          setOrgPickerOpen(false);
+          setActionError("Your organizations changed. Please try accepting again.");
+        }
+        return;
+      }
       if (apiErr?.code === "already_member") {
         const membership = apiErr.data.membership as
           | {
@@ -533,7 +584,51 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
     );
   }
 
+  if (status === "success" && successOrg?.kind === "request_sent") {
+    return (
+      <TerminalState
+        tone="success"
+        icon={<CheckCircle2 className="h-8 w-8" />}
+        title="Sent to your organization"
+        description={
+          <>
+            The invitation from <span className="font-medium text-foreground">{successOrg.name}</span> went to{" "}
+            <span className="font-medium text-foreground">{successOrg.recipientName || "your organization"}</span>. Its
+            owners or admins will accept or decline it, and you&apos;ll be notified of their answer.
+          </>
+        }
+      >
+        <Button size="lg" className="w-full" onClick={() => router.push("/dashboard")}>
+          Go to dashboard
+          <ArrowRight className="ml-2 h-4 w-4" />
+        </Button>
+      </TerminalState>
+    );
+  }
+
+  if (status === "success" && successOrg?.kind === "awaiting_organization") {
+    return (
+      <TerminalState
+        tone="success"
+        icon={<CheckCircle2 className="h-8 w-8" />}
+        title="Invitation accepted"
+        description={
+          <>
+            Collaboration happens between organizations. Create your organization and it connects with{" "}
+            <span className="font-medium text-foreground">{successOrg.name}</span> straight away.
+          </>
+        }
+      >
+        <Button size="lg" className="w-full" onClick={() => router.push("/dashboard")}>
+          Go to dashboard to create it
+          <ArrowRight className="ml-2 h-4 w-4" />
+        </Button>
+      </TerminalState>
+    );
+  }
+
   if (status === "success" && successOrg) {
+    const isCollaboration = successOrg.kind === "collaborator";
     return (
       <InviteShell variant="scale" className="text-center">
         <motion.div
@@ -560,16 +655,36 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
           </motion.svg>
         </motion.div>
         <PartyPopper className="h-8 w-8 text-amber-500 mx-auto mb-3" />
-        <h1 className="text-2xl font-bold mb-2">Welcome to the team!</h1>
+        <h1 className="text-2xl font-bold mb-2">{isCollaboration ? "You're connected!" : "Welcome to the team!"}</h1>
         <p className="text-muted-foreground mb-8">
-          You&apos;ve successfully joined{" "}
-          <span className="font-medium text-foreground">{successOrg.name}</span>.
-          {successOrg.redirectUrl
-            ? " You can now start collaborating on your assigned task."
-            : " You can now access the organization's workspaces and collaborate with your team."}
+          {isCollaboration ? (
+            <>
+              {successOrg.recipientName ? (
+                <>
+                  <span className="font-medium text-foreground">{successOrg.recipientName}</span> and{" "}
+                </>
+              ) : (
+                "Your organization and "
+              )}
+              <span className="font-medium text-foreground">{successOrg.name}</span> are now collaborators.
+              {" "}Tasks they share with you appear under Collaborators in your workspace menu.
+            </>
+          ) : (
+            <>
+              You&apos;ve successfully joined{" "}
+              <span className="font-medium text-foreground">{successOrg.name}</span>.
+              {successOrg.redirectUrl
+                ? " You can now start collaborating on your assigned task."
+                : " You can now access the organization's workspaces and collaborate with your team."}
+            </>
+          )}
         </p>
         <Button size="lg" className="w-full" onClick={() => openOrganization()}>
-          {successOrg.redirectUrl ? `Open Task in ${successOrg.name}` : `Open ${successOrg.name}`}
+          {isCollaboration
+            ? "Open your organization"
+            : successOrg.redirectUrl
+              ? `Open Task in ${successOrg.name}`
+              : `Open ${successOrg.name}`}
           <ArrowRight className="ml-2 h-4 w-4" />
         </Button>
       </InviteShell>
@@ -611,7 +726,7 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
         title="Invitation declined"
         description={
           <>
-            You&apos;ve declined the invitation to join{" "}
+            You&apos;ve declined the invitation {role === "collaborator" ? "to collaborate with" : "to join"}{" "}
             {organization?.name || "the organization"}.
           </>
         }
@@ -747,6 +862,11 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
               collaborate on <span className="font-semibold text-foreground">&quot;{taskTitle}&quot;</span> in{" "}
               <span className="font-semibold text-foreground">{organization?.name}</span>
             </>
+          ) : role === "collaborator" ? (
+            <>
+              collaborate with your organization on behalf of{" "}
+              <span className="font-semibold text-foreground">{organization?.name}</span>
+            </>
           ) : (
             "join their team"
           )}
@@ -821,13 +941,46 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
               </Button>
             </motion.div>
           </>
+        ) : showReadyActions && orgPickerOpen ? (
+          <motion.div variants={staggerItem} className="space-y-3 text-left">
+            <p className="text-sm font-medium">
+              Which of your organizations should collaborate with {organization?.name || "this organization"}?
+            </p>
+            <OrgChoiceList
+              options={orgOptions}
+              value={selectedOrgId}
+              onChange={setSelectedOrgId}
+              idPrefix="invite-org"
+              disabled={status === "accepting"}
+            />
+            <Button
+              size="lg"
+              className="w-full"
+              onClick={() => selectedOrgId && handleAccept(selectedOrgId)}
+              disabled={!selectedOrgId || status === "accepting"}
+              loading={status === "accepting"}
+              loadingText="Accepting…"
+            >
+              <CheckCircle2 className="mr-2 h-4 w-4" />
+              {orgChoiceConfirmLabel(orgOptions, selectedOrgId)}
+            </Button>
+            <Button
+              size="lg"
+              variant="outline"
+              className="w-full"
+              onClick={() => setOrgPickerOpen(false)}
+              disabled={status === "accepting"}
+            >
+              Back
+            </Button>
+          </motion.div>
         ) : showReadyActions ? (
           <>
             <motion.div variants={staggerItem}>
               <Button
                 size="lg"
                 className={cn("w-full", justAuthenticated && "animate-pulse")}
-                onClick={handleAccept}
+                onClick={() => handleAccept()}
                 disabled={status === "accepting" || status === "declining"}
                 loading={status === "accepting"}
                 loadingText="Accepting…"
@@ -882,7 +1035,9 @@ export default function InvitationHandler({ token }: InvitationHandlerProps) {
       </motion.div>
 
       <p className="text-center text-xs text-muted-foreground mt-6">
-        By accepting, you agree to join this organization and access its workspaces.
+        {role === "collaborator"
+          ? "By accepting, your organization and this one become collaborators. Neither joins the other's workspace; only the tasks you share are visible."
+          : "By accepting, you agree to join this organization and access its workspaces."}
       </p>
     </InviteShell>
   );

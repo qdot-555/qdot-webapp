@@ -51,6 +51,7 @@ export default defineConfig({
             { text: 'Authentication & MFA', link: '/features/authentication' },
             { text: 'Kanban Boards', link: '/features/kanban-boards' },
             { text: 'Task Management', link: '/features/tasks' },
+            { text: 'Collaboration Between Organizations', link: '/features/collaboration' },
             { text: 'Organization Statistics', link: '/features/organization-statistics' },
             { text: 'User & Company Profiles', link: '/features/profiles' },
             { text: 'Extended Subsystems', link: '/features/subsystems' }
@@ -83,6 +84,7 @@ export default defineConfig({
             { text: 'Organizations & Branches', link: '/api/organizations' },
             { text: 'Boards & Columns', link: '/api/boards' },
             { text: 'Tasks & Conversation v1', link: '/api/tasks' },
+            { text: 'Collaboration', link: '/api/collaboration' },
             { text: 'Customers & Invitations', link: '/api/customers' },
             { text: 'Client Portal', link: '/api/portal' },
             { text: 'Credential Vault', link: '/api/credentials' },

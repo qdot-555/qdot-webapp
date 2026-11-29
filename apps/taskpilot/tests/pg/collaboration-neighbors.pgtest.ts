@@ -79,6 +79,9 @@ beforeAll(async () => {
   await ins("BF", "B", "F", E.AB, "revoked", true);
   await ins("AS", "A", "S", null, "revoked", true);
   await ins("ST", "S", "T", E.AS); // stale: active under a revoked parent
+  // A partner's members and viewers reach a shared task only when assigned to it.
+  await db.raw`insert into task_assignees (task_id, user_id, delegation_id, source_org_id) values (${taskId}, ${U.memberB}, ${E.AB}, ${orgs.B.orgId})`;
+  await db.raw`insert into task_assignees (task_id, user_id, delegation_id, source_org_id) values (${taskId}, ${U.viewerC}, ${E.BC}, ${orgs.C.orgId})`;
 });
 afterAll(() => db.end());
 

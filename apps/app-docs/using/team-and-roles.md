@@ -60,5 +60,6 @@ Some organizations invite **customers** to a limited portal view of specific boa
 ## Related guides
 
 - [Switching workspaces](/guide/switching-workspaces)
+- [Collaboration](/using/collaboration) — Working on tasks with other organizations (owners and admins manage it)
 - [Reports](/using/reports) — Which reports admins can open
 - [Organization](/using/organization)

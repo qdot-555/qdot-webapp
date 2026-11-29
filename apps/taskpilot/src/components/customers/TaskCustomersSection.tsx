@@ -24,6 +24,8 @@ export type UpstreamCustomerCard = {
   email?: string | null;
   phoneNumber?: string | null;
   gstin?: string | null;
+  /** Only the name is shown (members and viewers do not see the organization's details). */
+  detailsHidden?: boolean;
 };
 
 function CustomerSummaryCard({
@@ -35,6 +37,7 @@ function CustomerSummaryCard({
   note,
   onOpen,
   testId,
+  detailsHidden = false,
 }: {
   name: string;
   companyName: string | null;
@@ -45,6 +48,7 @@ function CustomerSummaryCard({
   note?: string;
   onOpen?: () => void;
   testId?: string;
+  detailsHidden?: boolean;
 }) {
   const interactive = Boolean(onOpen);
   const phone = phoneNumber?.trim() || null;
@@ -76,6 +80,7 @@ function CustomerSummaryCard({
             ) : null}
             {note ? <p className="mt-0.5 text-xs text-muted-foreground">{note}</p> : null}
           </div>
+          {detailsHidden ? null : (
           <dl className="grid gap-2 sm:grid-cols-2">
             <div className="min-w-0 space-y-0.5">
               <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Email</dt>
@@ -107,8 +112,9 @@ function CustomerSummaryCard({
               </dd>
             </div>
           </dl>
+          )}
         </div>
-        {phone ? <CustomerPhoneQr phoneNumber={phone} customerName={name} size={48} className="pointer-events-auto" /> : null}
+        {phone && !detailsHidden ? <CustomerPhoneQr phoneNumber={phone} customerName={name} size={48} className="pointer-events-auto" /> : null}
         {interactive ? <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden /> : null}
       </div>
     </div>
@@ -138,6 +144,7 @@ export function TaskCustomersSection({
           gstin={upstreamOrganization.gstin ?? null}
           phoneNumber={upstreamOrganization.phoneNumber ?? null}
           note="Shared this task with you"
+          detailsHidden={upstreamOrganization.detailsHidden}
         />
       ) : null}
 

@@ -100,9 +100,8 @@ describe("Phase 4: Component Rendering & UI Verification", () => {
     expect(screen.getByText("Acme Corp")).toBeTruthy();
     expect(screen.getByRole("link", { name: /open collaboration with acme corp/i }).getAttribute("href")).toBe("/collaborations/org-a");
 
-    // Inviting a new partner by email stays here because canDelegate = true; connected partners
-    // are collaborated with through the Collaborate button (TaskCollaborations).
-    expect(screen.getByRole("button", { name: /invite a new partner by email/i })).toBeTruthy();
+    // Inviting by email is part of the Collaborate dialog (TaskCollaborations), not a button here.
+    expect(screen.queryByRole("button", { name: /invite a new partner by email/i })).toBeNull();
   });
 
   // ==========================================================================
@@ -194,8 +193,8 @@ describe("Phase 4: Component Rendering & UI Verification", () => {
     // Collaborator chip rendered, linking to that neighbour's collaboration view
     expect(screen.getByText("Beta Solutions")).toBeTruthy();
     expect(screen.getByRole("link", { name: /open collaboration with beta solutions/i }).getAttribute("href")).toBe("/collaborations/org-b");
-    // Owner sees the invite-by-email button
-    expect(screen.getByRole("button", { name: /invite a new partner by email/i })).toBeTruthy();
+    // Inviting by email lives in the Collaborate dialog now, not as a separate button.
+    expect(screen.queryByRole("button", { name: /invite a new partner by email/i })).toBeNull();
   });
 
   // ==========================================================================

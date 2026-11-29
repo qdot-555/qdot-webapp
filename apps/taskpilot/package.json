@@ -41,6 +41,7 @@
     "db:apply-task-conversation-audience": "node scripts/apply-migration.mjs 0066_task_conversation_audience.sql",
     "db:apply-task-escalations": "node scripts/apply-migration.mjs 0067_task_escalations.sql",
     "db:apply-org-delegation-links": "node scripts/apply-migration.mjs 0068_org_delegation_links.sql",
+    "db:apply-org-link-invited-email": "node scripts/apply-migration.mjs 0084_org_link_invited_email.sql",
     "db:apply-contractor-roster": "node scripts/apply-migration.mjs 0071_contractor_roster.sql",
     "db:apply-assistant": "tsx scripts/apply-migration-0055.ts",
     "db:apply-org-chat": "tsx scripts/apply-migration-0056.ts",

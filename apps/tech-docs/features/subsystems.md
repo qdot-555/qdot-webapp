@@ -85,4 +85,5 @@ Beyond core task and board management, TaskPilot includes a suite of enterprise 
 - **Schema**: `src/db/schema/delegation.ts`, `src/db/schema/workload.ts`
 - **Features**:
   - Enforced handoff reasons when delegating tasks to teammates.
+  - Sharing work with **other organizations** is a separate model: see [Collaboration Between Organizations](/features/collaboration).
   - Capacity calculation supporting multi-assignee task distribution.

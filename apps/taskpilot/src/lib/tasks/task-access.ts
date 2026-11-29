@@ -28,6 +28,8 @@ export type TaskAccessRelationship =
   | "REVOKED_DELEGATE"
   /** Member of the task's own organization whose role only reaches assigned tasks, and who is not assigned. */
   | "OWNER_ORG_UNASSIGNED"
+  /** Member/viewer of the partner organization a task is shared with, not assigned to it. */
+  | "DELEGATE_UNASSIGNED"
   | "UNRELATED_ORGANIZATION";
 
 export interface TaskRelationshipContext {
@@ -329,8 +331,14 @@ async function resolveTaskRelationshipContext(
     };
   }
 
+  // In the partner organization, as in its own boards: owners and admins reach every shared task,
+  // members and viewers only the ones they are assigned to.
+  const nodeRole =
+    (userMemberships.find((m) => m.orgId === node.delegatedToOrgId)?.role as OrgMembershipRole | undefined) ?? null;
+  const reachesTask = nodeRole !== null && (canViewAllTasks(nodeRole) || (await isAssignedTo(db, taskId, userId)));
+
   // A stopped collaboration the partner had accepted stays its record: readable, never editable.
-  if (node.status === "revoked" && node.parentDelegationId === null && (await wasAcceptedCollaboration(db, node.id, taskId))) {
+  if (node.status === "revoked" && node.parentDelegationId === null && reachesTask && (await wasAcceptedCollaboration(db, node.id, taskId))) {
     return {
       taskId,
       taskOwnerOrgId,
@@ -393,6 +401,26 @@ async function resolveTaskRelationshipContext(
     };
   }
 
+  if (!reachesTask) {
+    return {
+      taskId,
+      taskOwnerOrgId,
+      relationship: "DELEGATE_UNASSIGNED",
+      callerUserId: userId,
+      callerOrgId: node.delegatedToOrgId,
+      callerOrgRole: nodeRole,
+      delegationId: node.id,
+      parentDelegationId: node.parentDelegationId,
+      canViewTask: false,
+      canModifyTask: false,
+      canViewCustomer: false,
+      canViewInternalAssignees: false,
+      canComment: false,
+      canAccessAttachments: false,
+      delegationPath: [],
+    };
+  }
+
   // 7. Active Delegation Edge
   const isDirect = node.parentDelegationId === null;
   const relationship: TaskAccessRelationship = isDirect ? "DIRECT_DELEGATE" : "DOWNSTREAM_DELEGATE";
@@ -416,8 +444,8 @@ async function resolveTaskRelationshipContext(
     delegationId: node.id,
     parentDelegationId: node.parentDelegationId,
     canViewTask: true,
-    // Every member of the recipient org may open the task; viewers (and legacy
-    // collaborator memberships) may not change it.
+    // Owners/admins of the recipient org, and members/viewers assigned to the task, may open it;
+    // viewers (and legacy collaborator memberships) may not change it.
     canModifyTask: delegateRole !== null && DELEGATE_WRITE_ROLES.has(delegateRole),
     canViewCustomer: false, // Customer identity masked for external delegates
     canViewInternalAssignees: true, // Only for caller's own org
@@ -786,4 +814,14 @@ export async function syncAssigneesForRelationship(
       );
     }
   }
+}
+
+/** Whether the user is assigned to the task (on their own organization's side). */
+async function isAssignedTo(db: DbExecutor, taskId: string, userId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ userId: taskAssignees.userId })
+    .from(taskAssignees)
+    .where(and(eq(taskAssignees.taskId, taskId), eq(taskAssignees.userId, userId)))
+    .limit(1);
+  return Boolean(row);
 }

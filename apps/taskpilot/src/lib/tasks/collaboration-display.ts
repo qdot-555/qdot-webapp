@@ -1,3 +1,4 @@
+import { canViewAllTasks, type OrgMembershipRole } from "@/lib/auth/roles";
 import { and, desc, eq } from "drizzle-orm";
 import { companyGstRegistrations, companyProfiles, organizations, taskDelegations } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
@@ -26,6 +27,8 @@ export type UpstreamCustomer = {
   email: string | null;
   phoneNumber: string | null;
   gstin: string | null;
+  /** Only the name: the viewer is a member or viewer, not an owner or admin. */
+  detailsHidden?: boolean;
 };
 
 /**
@@ -44,6 +47,10 @@ export async function loadUpstreamCustomer(
     .where(eq(taskDelegations.id, ctx.delegationId))
     .limit(1);
   if (!row?.name) return null;
+  // Members and viewers see who shared the task, not the organization's details.
+  if (!ctx.callerOrgRole || !canViewAllTasks(ctx.callerOrgRole as OrgMembershipRole)) {
+    return { name: row.name, companyName: null, email: null, phoneNumber: null, gstin: null, detailsHidden: true };
+  }
 
   const [profile] = await db
     .select({

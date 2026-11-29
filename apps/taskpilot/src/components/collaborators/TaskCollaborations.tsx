@@ -43,6 +43,8 @@ type Loaded = {
   canManage?: boolean;
   /** This task's own collaboration was stopped: its collaborations go on until stopped here. */
   stoppedTask?: boolean;
+  /** The organization collaborating from this task (the one an email invitation comes from). */
+  actingOrgId?: string;
   collaborations: CollaborationChip[];
   candidateOrgs: Array<{ id: string; name: string }>;
   partnersWithBoard?: string[];
@@ -98,12 +100,18 @@ export function TaskCollaborations({
   taskId,
   readOnly = false,
   onChange,
+  onCountChange,
 }: {
   taskId: string;
   readOnly?: boolean;
   onChange?: () => void;
+  /** How many collaborations were started from this task, once loaded (and after each change). */
+  onCountChange?: (count: number) => void;
 }) {
   const [data, setData] = useState<Loaded | null>(null);
+  useEffect(() => {
+    if (data) onCountChange?.(data.collaborations.length);
+  }, [data, onCountChange]);
   // In the split view of this task, the collaboration open on the right is marked here.
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -181,6 +189,36 @@ export function TaskCollaborations({
         await postJson(`/api/tasks/${taskId}/collaborations`, body);
       }
       toast.success(body.onHold ? "Collaboration prepared and on hold" : "Collaboration created. The partner has been invited.");
+      setDialog(null);
+      await changed();
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  // An organization not connected yet, found by name/code or through a person's email: one request
+  // sends the invitation and, when it can, the task with it.
+  const invite = async (target: { email: string } | { organization: { id: string; name: string } }) => {
+    if (!data.actingOrgId) {
+      toast.error("Organization context not resolved");
+      return;
+    }
+    const byEmail = "email" in target;
+    try {
+      const res = await fetch(`/api/organizations/${data.actingOrgId}/delegation-links`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(byEmail ? { email: target.email, taskId } : { targetOrgId: target.organization.id, taskId }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) throw new Error(json.error || "Failed to send the invitation");
+      const who = byEmail ? target.email : target.organization.name;
+      toast.success(
+        json.taskShared
+          ? `${byEmail ? "Invitation" : "Request"} sent to ${who}. The task is shared when they accept.`
+          : `${byEmail ? "Invitation" : "Request"} sent to ${who}. Once you are connected, you can collaborate on this task with them.`
+      );
       setDialog(null);
       await changed();
     } catch (err) {
@@ -363,6 +401,8 @@ export function TaskCollaborations({
         defaultColumns={data.defaultColumns}
         infoText={data.infoText}
         onSubmit={submitDialog}
+        onInvite={invite}
+        inviterOrgId={data.actingOrgId ?? null}
       />
 
       {columnsFor && (

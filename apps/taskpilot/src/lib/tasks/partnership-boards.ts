@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
-import { boards, columns, memberships, organizations, taskDelegations, tasks } from "@/db/schema";
+import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
+import { boards, columns, memberships, orgDelegationLinks, organizations, taskDelegations, tasks } from "@/db/schema";
+import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/roles";
 import type { DbExecutor } from "@/lib/clone/db-executor";
 import type { ColumnDTO } from "@/components/board/board-types";
 import { COLLABORATION_BOARD_KIND } from "@/lib/tasks/collaboration-service";
 import { collaborationSplitHref } from "@/lib/tasks/collaboration-links";
-import { isOrgInCollaboratorCircle } from "@/lib/tasks/delegation-service";
+import { isPartnerNameKnown } from "@/lib/tasks/delegation-service";
 import { loadCollaborationCardSummaries } from "@/lib/tasks/collaboration-card-summary";
 import type { ProjectedTaskCard } from "@/lib/tasks/delegated-board";
 
@@ -38,26 +39,62 @@ export type PartnershipNav = {
   incomingHref: string | null;
   /** "Shared by us": the caller's board for the partner. */
   outgoingHref: string | null;
-  listHref: string;
+  /** The collaborator's details in settings: owners and admins only (null for everyone else). */
+  detailsHref: string | null;
   current: "incoming" | "outgoing";
 };
 
 export async function loadPartnershipNav(
   db: DbExecutor,
-  params: { callerOrgId: string; partnerOrgId: string; partnerName: string; current: "incoming" | "outgoing" }
+  params: {
+    callerOrgId: string;
+    partnerOrgId: string;
+    partnerName: string;
+    current: "incoming" | "outgoing";
+    /** The viewer, to offer the collaborator's details to owners and admins. */
+    userId?: string;
+  }
 ): Promise<PartnershipNav> {
-  const [incoming, outgoing] = await Promise.all([
+  const [incoming, outgoing, detailsHref] = await Promise.all([
     findPartnershipBoard(db, { ownerOrgId: params.partnerOrgId, partnerOrgId: params.callerOrgId }),
     findPartnershipBoard(db, { ownerOrgId: params.callerOrgId, partnerOrgId: params.partnerOrgId }),
+    params.userId ? collaboratorDetailsHref(db, { userId: params.userId, callerOrgId: params.callerOrgId, partnerOrgId: params.partnerOrgId }) : null,
   ]);
   return {
     partnerOrgId: params.partnerOrgId,
     partnerName: params.partnerName,
     incomingHref: incoming ? partnershipBoardHref(incoming) : null,
     outgoingHref: outgoing ? partnershipBoardHref(outgoing) : null,
-    listHref: `/collaborations/${params.partnerOrgId}?view=list`,
+    detailsHref,
     current: params.current,
   };
+}
+
+/** Settings → Collaborators → this partner, for an owner or admin of the caller's organization. */
+export async function collaboratorDetailsHref(
+  db: DbExecutor,
+  params: { userId: string; callerOrgId: string; partnerOrgId: string }
+): Promise<string | null> {
+  const [member] = await db
+    .select({ role: memberships.role })
+    .from(memberships)
+    .where(and(eq(memberships.orgId, params.callerOrgId), eq(memberships.userId, params.userId), eq(memberships.status, "active")))
+    .limit(1);
+  if (!member || !canManageOrgCollaborators(member.role as OrgMembershipRole)) return null;
+  const [link] = await db
+    .select({ id: orgDelegationLinks.id })
+    .from(orgDelegationLinks)
+    .where(
+      and(
+        eq(orgDelegationLinks.status, "approved"),
+        or(
+          and(eq(orgDelegationLinks.sourceOrgId, params.callerOrgId), eq(orgDelegationLinks.targetOrgId, params.partnerOrgId)),
+          and(eq(orgDelegationLinks.sourceOrgId, params.partnerOrgId), eq(orgDelegationLinks.targetOrgId, params.callerOrgId))
+        )
+      )
+    )
+    .limit(1);
+  return link ? `/settings/team/collaborators/${link.id}` : null;
 }
 
 const STATE_LABEL: Record<string, string> = {
@@ -99,7 +136,8 @@ export async function loadOwnerPartnershipBoard(
     .from(memberships)
     .where(and(eq(memberships.orgId, params.callerOrgId), eq(memberships.userId, params.userId), eq(memberships.status, "active")))
     .limit(1);
-  if (!member || member.role === "collaborator") return null;
+  // The partnership as a whole (every task shared with the partner) is for owners and admins.
+  if (!member || !canManageOrgCollaborators(member.role as OrgMembershipRole)) return null;
 
   const rows = await db
     .select({
@@ -123,7 +161,7 @@ export async function loadOwnerPartnershipBoard(
   // An organization invited by email is named only once it accepted something here.
   const known =
     rows.some((r) => r.status === "active" || r.status === "revoked") ||
-    (await isOrgInCollaboratorCircle(db, params.callerOrgId, board.partnerOrgId));
+    (await isPartnerNameKnown(db, params.callerOrgId, board.partnerOrgId));
   const partnerName = known ? partner?.name ?? "Partner" : "an invited organization";
 
   const columnRows = await db

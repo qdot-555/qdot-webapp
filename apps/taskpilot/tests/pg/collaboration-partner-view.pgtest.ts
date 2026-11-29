@@ -102,7 +102,6 @@ describe("immediate live neighbours, and only the tasks shared over that relatio
     ["adminA", "X", ["task1", "task2"]],
     ["staffA", "B", ["task1"]], // an owner-org member reaches only tasks assigned to them
     ["adminB", "A", ["task1", "task3"]],
-    ["viewerB", "A", ["task1", "task3"]],
     ["adminB", "C", ["task1"]],
     ["adminB", "E", ["task1"]],
     ["adminC", "B", ["task1"]],
@@ -170,6 +169,10 @@ describe("everything else is not found", () => {
     });
   }
 
+  it("a partner's viewer who is not assigned to any shared task sees nothing", async () => {
+    expect((await view("viewerB", orgs.A.orgId)).status).toBe(404);
+  });
+
   it("a made-up or malformed organization id", async () => {
     expect((await view("adminA", crypto.randomUUID())).status).toBe(404);
     expect((await view("adminA", "not-a-uuid")).status).toBe(404);
@@ -177,14 +180,28 @@ describe("everything else is not found", () => {
 });
 
 describe("the page", () => {
-  it("renders the partner's tasks for a neighbour, and the not-found screen otherwise", async () => {
+  /** Where the page sends the caller (redirect() throws), or null when it renders. */
+  async function destination(orgId: string): Promise<{ to: string | null; props: Record<string, any> | null }> {
     const { default: Page } = await import("@/app/collaborations/[orgId]/page");
+    try {
+      const out = (await Page({ params: Promise.resolve({ orgId }) })) as { props: Record<string, any> };
+      return { to: null, props: out.props };
+    } catch (err) {
+      const digest = String((err as { digest?: string }).digest ?? "");
+      if (!digest.startsWith("NEXT_REDIRECT")) throw err;
+      return { to: digest.split(";")[2] ?? "", props: null };
+    }
+  }
+
+  it("has no list of its own: a neighbour leads to its board or, for an admin, its details; otherwise not found", async () => {
     as("adminB");
-    const ok = (await Page({ params: Promise.resolve({ orgId: orgs.C.orgId }), searchParams: Promise.resolve({}) })) as { props: Record<string, any> };
-    expect(ok.props.partner).toEqual({ id: orgs.C.orgId, name: "Org C" });
-    expect(ok.props.tasks.map((t: { id: string }) => t.id)).toEqual([T.task1]);
-    const missing = (await Page({ params: Promise.resolve({ orgId: orgs.D.orgId }), searchParams: Promise.resolve({}) })) as { props: Record<string, any> };
-    expect(missing.props.reason).toBe("not_found");
+    // B and C are partners with no shared board here (tasks shared the old way): B's admin is
+    // sent to the collaborator's details.
+    const ok = await destination(orgs.C.orgId);
+    expect(ok.to).toMatch(/^\/settings\/team\/collaborators\/[0-9a-f-]{36}$/);
+    const missing = await destination(orgs.D.orgId);
+    expect(missing.to).toBeNull();
+    expect(missing.props?.reason).toBe("not_found");
     expect(JSON.stringify(missing.props)).not.toContain(orgs.D.orgId);
   });
 });
@@ -204,9 +221,11 @@ describe("follow-up: the Collaboration landing (GET /api/collaborations and /col
   }
   const CASES: Array<[string, string[]]> = [
     ["adminA", ["B:downstream", "X:downstream"]],         // P is pending: not a collaborator
-    ["staffA", ["B:downstream", "X:downstream"]],          // via task1 (assigned) only
+    // Members and viewers get no list of collaborators: they reach assigned shared tasks from
+    // their dashboard and notifications.
+    ["staffA", []],
     ["adminB", ["A:upstream", "C:downstream", "E:downstream"]], // F revoked: not listed
-    ["viewerB", ["A:upstream", "C:downstream", "E:downstream"]],
+    ["viewerB", []],
     ["adminC", ["B:upstream", "D:downstream"]],
     ["adminD", ["C:upstream"]],
     ["adminX", ["A:upstream"]],

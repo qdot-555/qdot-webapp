@@ -47,6 +47,8 @@ export interface Invitation {
   workspaceId?: string | null;
   organization?: InvitationOrganization | null;
   branches?: BranchAssignment[];
+  /** Collaborator invitations in the pending list: the organizations it can be accepted for. */
+  collaborationOrgs?: CollaborationOrgOption[];
 }
 
 export interface InvitationViewer {
@@ -56,6 +58,16 @@ export interface InvitationViewer {
   alreadyMember: boolean;
   workspaceId: string | null;
   orgIdentifier: string | null;
+  /** Collaborator invitations: the viewer's organizations (except the inviter's), owned first. */
+  collaborationOrgs?: CollaborationOrgOption[];
+}
+
+export interface CollaborationOrgOption {
+  orgId: string;
+  name: string;
+  role: string;
+  /** Owner/admin: accepting connects it. Otherwise it is sent there as a request. */
+  canConnect: boolean;
 }
 
 export interface InvitationDetails {
@@ -76,6 +88,8 @@ export interface InvitationDetails {
 export interface PendingInvitationsResponse {
   ok: boolean;
   invitations: Invitation[];
+  /** Collaborator invitations accepted before the user had an organization (connect on create). */
+  awaitingOrganization?: Array<{ id: string; organizationName: string }>;
 }
 
 export interface BranchAssignmentInput {
@@ -221,9 +235,13 @@ export function useAcceptInvitation() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (token: string) => {
+    mutationFn: async (args: string | { token: string; recipientOrgId?: string }) => {
+      const { token, recipientOrgId } = typeof args === "string" ? { token: args, recipientOrgId: undefined } : args;
       const res = await fetch(`/api/invitations/${token}/accept`, {
         method: "POST",
+        ...(recipientOrgId
+          ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ recipientOrgId }) }
+          : {}),
       });
       const data = await res.json();
       if (!res.ok) {

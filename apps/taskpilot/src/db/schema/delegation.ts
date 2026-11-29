@@ -82,6 +82,8 @@ export const orgDelegationLinks = pgTable(
     approvedByUserId: uuid("approved_by_user_id"),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The email the request was sent to, shown to the sending organization (migration 0084). */
+    invitedEmail: text("invited_email"),
   },
   (t) => [
     uniqueIndex("uq_org_delegation_links_pair").on(t.sourceOrgId, t.targetOrgId),

@@ -1,3 +1,5 @@
+// Partner organizations here are represented by an admin: a partner's members and viewers reach a
+// shared task only when assigned to it (tested in task-field-permissions and delegation-routes tests).
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { getTableName } from "drizzle-orm";
@@ -357,14 +359,14 @@ describe("PHASE 6N-1 — Collaborator Revocation & Workspace Projection Safety S
       id: "mem-3rd-member",
       userId: USER_3RD_PARTY_MEMBER,
       orgId: ORG_3RD_PARTY,
-      role: "member",
+      role: "admin",
       status: "active",
     });
     dbHelper.membershipsStore.set("mem-codexe-member", {
       id: "mem-codexe-member",
       userId: USER_CODEXE_MEMBER,
       orgId: ORG_CODEXE,
-      role: "member",
+      role: "admin",
       status: "active",
     });
 

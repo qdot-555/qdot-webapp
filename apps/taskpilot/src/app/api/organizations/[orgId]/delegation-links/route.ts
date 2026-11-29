@@ -4,9 +4,8 @@ import { and, eq, or, inArray, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
 import { memberships, organizations, orgDelegationLinks, profiles, taskDelegations, tasks, invitations } from "@/db/schema";
 import { recordInvitationTask } from "@/lib/invitations/task-invitation";
-import { createCollaboration } from "@/lib/tasks/collaboration-service";
-import { resolveCollaboratingOrg } from "@/lib/tasks/collaboration-queries";
-import { notifyIncomingDelegation } from "@/lib/tasks/delegation-notify";
+import { delegableTaskFor, sendPartnershipRequest } from "@/lib/invitations/partnership-request";
+import { isOrganizationDiscoverable } from "@/lib/collaborators/directory";
 import { rateLimit, rateLimitHeaders, type RateLimitOptions } from "@/lib/auth/rate-limit";
 import { getServerUser } from "@/lib/auth";
 import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/roles";
@@ -69,6 +68,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       approvedByUserId: orgDelegationLinks.approvedByUserId,
       approvedAt: orgDelegationLinks.approvedAt,
       createdAt: orgDelegationLinks.createdAt,
+      invitedEmail: orgDelegationLinks.invitedEmail,
     })
     .from(orgDelegationLinks)
     .where(
@@ -173,7 +173,8 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     // A request this organization sent (by email) that the other side never accepted: who that
     // is stays hidden until they accept — an email must not reveal which organization it
     // belongs to.
-    const masked = isOutgoing && !l.approvedAt && l.status !== "approved";
+    // (Invited by name/code instead: the sender found the organization, so it stays named.)
+    const masked = isOutgoing && !l.approvedAt && l.status !== "approved" && Boolean(l.invitedEmail);
     const partnerOrg = masked
       ? INVITED_ORGANIZATION
       : orgMap.get(partnerId) || {
@@ -195,11 +196,14 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       approvedBy: l.approvedByUserId ? userMap.get(l.approvedByUserId) ?? null : null,
       approvedAt: l.approvedAt,
       createdAt: l.createdAt,
+      // The email this organization typed when it sent the request: shown only to the sender.
+      invitedEmail: isOutgoing ? l.invitedEmail ?? null : null,
       delegatedTasks: masked ? [] : delegatedTaskMap.get(partnerId) || [],
     };
   });
 
-  // Fetch pending outgoing collaborator email invitations
+  // Outgoing collaborator email invitations still unanswered, and those accepted by someone who
+  // has no organization yet (they connect once that person creates one: not archived until then).
   const pendingInvitations = await db
     .select({
       id: invitations.id,
@@ -207,25 +211,40 @@ export async function GET(_req: NextRequest, context: RouteContext) {
       role: invitations.role,
       status: invitations.status,
       token: invitations.token,
+      invitedByUserId: invitations.invitedByUserId,
       expiresAt: invitations.expiresAt,
       createdAt: invitations.createdAt,
+      acceptedAt: invitations.acceptedAt,
     })
     .from(invitations)
     .where(
       and(
         eq(invitations.orgId, orgId),
         eq(invitations.role, "collaborator"),
-        eq(invitations.status, "pending"),
+        inArray(invitations.status, ["pending", "accepted"]),
         isNull(invitations.archivedAt)
       )
     );
+
+  const inviterIds = [...new Set(pendingInvitations.map((i) => i.invitedByUserId).filter((id) => !userMap.has(id)))];
+  if (inviterIds.length > 0) {
+    const inviterRows = await db
+      .select({ userId: profiles.userId, displayName: profiles.displayName, email: profiles.email, avatarUrl: profiles.avatarUrl })
+      .from(profiles)
+      .where(inArray(profiles.userId, inviterIds));
+    for (const p of inviterRows) userMap.set(p.userId, p);
+  }
 
   const pendingEmailInvites = pendingInvitations.map((inv) => ({
     id: inv.id,
     email: inv.email,
     role: inv.role,
     status: inv.status,
-    invitationUrl: generateInvitationUrl(inv.token),
+    /** Accepted, but the person has no organization yet: connects once they create one. */
+    awaitingOrganization: inv.status === "accepted",
+    invitedBy: userMap.get(inv.invitedByUserId) ?? null,
+    acceptedAt: inv.acceptedAt?.toISOString() ?? null,
+    invitationUrl: inv.status === "pending" ? generateInvitationUrl(inv.token) : undefined,
     expiresAt: inv.expiresAt?.toISOString(),
     createdAt: inv.createdAt?.toISOString(),
   }));
@@ -325,17 +344,16 @@ export async function POST(req: NextRequest, context: RouteContext) {
           )
         );
 
-      const preferredMembership =
-        userMemberships.find((m) => m.role === "owner" && m.orgId !== orgId) ||
-        userMemberships.find((m) => m.role === "admin" && m.orgId !== orgId) ||
-        userMemberships.find((m) => m.orgId !== orgId);
-
-      if (preferredMembership) {
-        resolvedTargetOrgId = preferredMembership.orgId;
+      // In exactly one organization (other than ours): the request goes to that organization and
+      // its owners/admins answer. In two or more, the person chooses which one when they accept
+      // the email invitation below, so we never pick for them.
+      const otherOrgs = userMemberships.filter((m) => m.orgId !== orgId);
+      if (otherOrgs.length === 1) {
+        resolvedTargetOrgId = otherOrgs[0].orgId;
       }
     }
 
-    // If no existing organization was resolved for the user, generate secure collaborator invitation
+    // No organization, or several to choose from: a collaborator invitation bound to the person.
     if (!resolvedTargetOrgId) {
       const token = generateInvitationToken();
       const expiresAt = calculateExpirationDate(14);
@@ -354,7 +372,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
         .returning();
 
       // From a task the caller's organization may delegate: the task travels with the invitation.
-      const travellingTask = fromTaskId ? await delegableTaskFor(fromTaskId, orgId, user.id) : null;
+      const travellingTask = fromTaskId ? await delegableTaskFor(db, fromTaskId, orgId, user.id) : null;
       const taskRecorded = travellingTask ? await recordInvitationTask(db, invitation.id, travellingTask) : false;
 
       // Send email
@@ -400,6 +418,11 @@ export async function POST(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: false, error: "Cannot link organization to itself" }, { status: 400 });
   }
 
+  // Invited by organization (found by name or code): only an organization that lets others find it.
+  if (!rawEmail && !(await isOrganizationDiscoverable(db, resolvedTargetOrgId))) {
+    return NextResponse.json({ ok: false, error: "Organization not found" }, { status: 404 });
+  }
+
   const [targetOrg] = await db
     .select({ id: organizations.id, name: organizations.name })
     .from(organizations)
@@ -410,109 +433,29 @@ export async function POST(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: false, error: "Target organization not found" }, { status: 404 });
   }
 
-  const [existing] = await db
-    .select({ id: orgDelegationLinks.id, status: orgDelegationLinks.status })
-    .from(orgDelegationLinks)
-    .where(
-      or(
-        and(
-          eq(orgDelegationLinks.sourceOrgId, orgId),
-          eq(orgDelegationLinks.targetOrgId, resolvedTargetOrgId)
-        ),
-        and(
-          eq(orgDelegationLinks.sourceOrgId, resolvedTargetOrgId),
-          eq(orgDelegationLinks.targetOrgId, orgId)
-        )
-      )
-    )
-    .limit(1);
-
-  let linkRecord: typeof orgDelegationLinks.$inferSelect;
-
-  if (existing) {
-    if (existing.status === "revoked") {
-      const [reopened] = await db
-        .update(orgDelegationLinks)
-        .set({
-          sourceOrgId: orgId,
-          targetOrgId: resolvedTargetOrgId,
-          status: "pending",
-          requestedByUserId: user.id,
-          approvedByUserId: null,
-          approvedAt: null,
-          createdAt: new Date(),
-        })
-        .where(eq(orgDelegationLinks.id, existing.id))
-        .returning();
-      linkRecord = reopened;
-    } else if (!rawEmail) {
-      return NextResponse.json({ ok: true, link: { id: existing.id, status: existing.status }, message: "Link already exists" });
-    } else {
-      // Invited by email again (already partners, or a request already pending): no new
-      // request; the task, if any, travels with the existing one. The reply is the same.
-      return emailInvitationSent(rawEmail.toLowerCase().trim(), await sendTaskAlong(fromTaskId, orgId, user.id, resolvedTargetOrgId));
-    }
-  } else {
-    const [inserted] = await db
-      .insert(orgDelegationLinks)
-      .values({
-        sourceOrgId: orgId,
-        targetOrgId: resolvedTargetOrgId,
-        status: "pending",
-        requestedByUserId: user.id,
-      })
-      .returning();
-    linkRecord = inserted;
-  }
-
-  // Notify representative/admins in target organization
-  const targetAdminMembers = await db
-    .select({ userId: memberships.userId })
-    .from(memberships)
-    .where(
-      and(
-        eq(memberships.orgId, resolvedTargetOrgId),
-        inArray(memberships.role, ["owner", "admin"]),
-        eq(memberships.status, "active")
-      )
-    );
-
-  const recipients = new Set<string>();
-  if (resolvedRecipientUserId) {
-    recipients.add(resolvedRecipientUserId);
-  }
-  for (const m of targetAdminMembers) {
-    recipients.add(m.userId);
-  }
-
-  const notificationsToCreate = Array.from(recipients).map((recipientUserId) => ({
-    recipientUserId,
-    type: "delegation_link",
-    title: `${callerOrgName} wants to collaborate with ${targetOrg.name}`,
-    body: `${callerName} from ${callerOrgName} sent an organization collaboration invitation.`,
-    entityType: "delegation_link",
-    entityId: linkRecord.id,
-    recipientKind: "member" as const,
-    meta: {
-      linkId: linkRecord.id,
-      sourceOrgId: orgId,
-      targetOrgId: resolvedTargetOrgId,
-      sourceOrgName: callerOrgName,
-      href: "/settings/team?tab=collaborators",
-    },
-  }));
-
-  try {
-    await createNotifications(notificationsToCreate);
-  } catch (notifErr) {
-    console.warn("Could not dispatch organization collaborator invitation notifications:", notifErr);
-  }
+  const request = await sendPartnershipRequest(db, {
+    sourceOrgId: orgId,
+    sourceOrgName: callerOrgName,
+    targetOrgId: resolvedTargetOrgId,
+    targetOrgName: targetOrg.name,
+    requestedByUserId: user.id,
+    requestedByName: callerName,
+    invitedEmail: rawEmail ?? null,
+    recipientUserId: resolvedRecipientUserId,
+    taskId: fromTaskId ?? null,
+  });
 
   if (rawEmail) {
-    return emailInvitationSent(rawEmail.toLowerCase().trim(), await sendTaskAlong(fromTaskId, orgId, user.id, resolvedTargetOrgId));
+    return emailInvitationSent(rawEmail.toLowerCase().trim(), request.taskShared);
   }
-  // By organization id (the caller already knows it): the link only, never the organization's details.
-  return NextResponse.json({ ok: true, link: { id: linkRecord.id, status: linkRecord.status } });
+  // By organization (found by name or code): the request goes to its owners and admins, with the
+  // task it was sent from, if any. The link only, never the organization's details.
+  return NextResponse.json({
+    ok: true,
+    link: { id: request.linkId, status: request.status },
+    ...(request.existed ? { message: "Link already exists" } : {}),
+    taskShared: request.taskShared,
+  });
 }
 
 /** How a not-yet-accepted invitation's organization is shown to the organization that sent it. */
@@ -532,45 +475,4 @@ function emailInvitationSent(email: string, taskShared: boolean) {
     message: `Invitation sent to ${email}`,
     taskShared,
   });
-}
-
-/**
- * Invited from a task: starts a collaboration on it (pending) with the invitee's organization,
- * together with the partnership request — one invitation, one answer. Server-side, so the
- * browser never learns the organization. False when the task cannot travel (the caller may not
- * collaborate from it, or a request the other organization sent is still waiting for the
- * caller's answer).
- */
-async function sendTaskAlong(
-  taskId: string | null | undefined,
-  orgId: string,
-  userId: string,
-  targetOrgId: string
-): Promise<boolean> {
-  if (!taskId) return false;
-  const travelling = await delegableTaskFor(taskId, orgId, userId);
-  if (!travelling) return false;
-  const created = await createCollaboration(db, {
-    parentTaskId: taskId,
-    actorUserId: userId,
-    actingOrgId: orgId,
-    targetOrgId,
-    allowPendingLinkRequest: true,
-  });
-  if (!created.ok) return false;
-  await notifyIncomingDelegation(db, { taskId: created.data.subtaskId, delegation: created.data.delegation });
-  return true;
-}
-
-/**
- * The task the caller's organization may collaborate from (its own ordinary task, or a
- * collaboration it is the active partner on; owners and admins only). Null otherwise.
- */
-async function delegableTaskFor(
-  taskId: string,
-  orgId: string,
-  userId: string
-): Promise<{ taskId: string; parentDelegationId: string | null } | null> {
-  const acting = await resolveCollaboratingOrg(db, { taskId, userId, activeOrgId: orgId });
-  return acting === orgId ? { taskId, parentDelegationId: null } : null;
 }

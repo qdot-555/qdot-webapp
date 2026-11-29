@@ -116,6 +116,29 @@ export async function isUserAuthorizedInOrg(
 }
 
 /**
+ * Whether `viewerOrgId` may see the name of `partnerOrgId` while a request between them is
+ * unanswered: partners already, or `viewerOrgId` invited it by name/code (found in the directory,
+ * so it already knows who it is). An invitation by email keeps the organization hidden until it
+ * accepts — an email never reveals which organization it belongs to.
+ */
+export async function isPartnerNameKnown(db: DbExecutor, viewerOrgId: string, partnerOrgId: string): Promise<boolean> {
+  if (await isOrgInCollaboratorCircle(db, viewerOrgId, partnerOrgId)) return true;
+  const [byOrganization] = await db
+    .select({ id: orgDelegationLinks.id })
+    .from(orgDelegationLinks)
+    .where(
+      and(
+        eq(orgDelegationLinks.sourceOrgId, viewerOrgId),
+        eq(orgDelegationLinks.targetOrgId, partnerOrgId),
+        eq(orgDelegationLinks.status, "pending"),
+        isNull(orgDelegationLinks.invitedEmail)
+      )
+    )
+    .limit(1);
+  return Boolean(byOrganization);
+}
+
+/**
  * Checks if targetOrgId is in delegatingOrgId's approved B2B collaborator circle.
  * Verifies an approved link exists in org_delegation_links.
  */
@@ -434,6 +457,8 @@ async function respondToTaskDelegation(
   const { taskId, delegationId, actorUserId } = params;
   const verb = response === "active" ? "accept" : "decline";
 
+  // The partnership request this answer also answered, if any (its invited member is told).
+  let answeredRequest: { id: string; accepted: boolean } | null = null;
   const outcome = await db.transaction(async (tx): Promise<DelegationServiceResult<TaskDelegationNode>> => {
     // The edge's organizations never change: take the pair lock first (order: pair, then task),
     // since answering may also answer the partnership request it came with.
@@ -501,13 +526,24 @@ async function respondToTaskDelegation(
           .update(orgDelegationLinks)
           .set({ status: "approved", approvedByUserId: actorUserId, approvedAt: new Date() })
           .where(and(eq(orgDelegationLinks.id, request.id), eq(orgDelegationLinks.status, "pending")));
+        answeredRequest = { id: request.id, accepted: true };
       }
     } else {
+      const request = await pendingLinkRequest(tx, delegation.delegatedByOrgId, delegation.delegatedToOrgId);
       await withdrawRequestIfUnused(tx, delegation.delegatedByOrgId, delegation.delegatedToOrgId);
+      if (request && !(await pendingLinkRequest(tx, delegation.delegatedByOrgId, delegation.delegatedToOrgId))) {
+        answeredRequest = { id: request.id, accepted: false };
+      }
     }
     return { ok: true, data: updated as TaskDelegationNode };
   });
 
+  // Assigned inside the transaction callback, which TypeScript does not follow.
+  const answered = answeredRequest as { id: string; accepted: boolean } | null;
+  if (outcome.ok && answered) {
+    const { notifyInvitedMemberOfAnswer } = await import("@/lib/invitations/link-answer-notify");
+    await notifyInvitedMemberOfAnswer(db, { linkId: answered.id, accepted: answered.accepted, actorUserId });
+  }
   if (outcome.ok) {
     await logAuditEvent({
       orgId: outcome.data.delegatedToOrgId,
@@ -1019,7 +1055,7 @@ export async function listPrivacyScopedDelegations(
     // email): who that organization is stays hidden from everyone but itself until it accepts.
     for (const n of visible) {
       if (n.status !== "pending" || n.delegatedToOrgId === context.callerOrgId) continue;
-      if (await isOrgInCollaboratorCircle(db, n.delegatedByOrgId, n.delegatedToOrgId)) continue;
+      if (await isPartnerNameKnown(db, n.delegatedByOrgId, n.delegatedToOrgId)) continue;
       n.delegatedToOrgId = "";
       n.delegatedToOrgName = null;
     }

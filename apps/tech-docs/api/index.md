@@ -58,3 +58,4 @@ TaskPilot's 133 API routes are grouped into the following functional domains:
 14. [**Notifications**](/api/notifications) (5 endpoints) — Real-time notification feed, mark-as-read, and archiving.
 15. [**Scheduled Cron Jobs**](/api/crons) (3 endpoints) — Nightly recurrence, storage cleanup, and Drive folder tree sync.
 16. [**AI, Search & Utilities**](/api/ai-search-utils) (18 endpoints) — Gemini AI help assistant, global spotlight search, @mentions, pincode lookup, user profiles, and company profiles.
+17. [**Collaboration**](/api/collaboration) (31 endpoints) — Partnership links between organizations, collaborator invitations (with choosing the organization), sharing tasks, partnership boards and update passing.

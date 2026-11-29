@@ -42,5 +42,6 @@ The tagged teammate will immediately receive an in-app notification linking them
 ## Related guides
 
 - [Tasks](/using/tasks) — Task discussions, delegation, and co-assignees
+- [Collaboration](/using/collaboration) — Who is notified about partner invitations and shared tasks
 - [Boards & columns](/using/boards) — Moving tasks through workflow stages
 - [Profile & security](/using/profile-and-security) — Manage your notification email and profile settings

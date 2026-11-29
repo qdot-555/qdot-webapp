@@ -16,7 +16,8 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { toast } from "sonner";
-import { Columns3, LayoutGrid, Search, X } from "lucide-react";
+import { Building2, Columns3, LayoutGrid, Search, X } from "lucide-react";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BoardFilterPopover } from "@/components/board/BoardFilterPopover";
@@ -71,6 +72,8 @@ interface ProjectedBoardClientProps {
    * view) at these links instead of in a panel here.
    */
   taskHrefs?: Record<string, string> | null;
+  /** Owners and admins manage the partnership (its columns); members and viewers only work on tasks. */
+  canManagePartnership?: boolean;
   /** The other organization of a partnership board, for its wording. */
   partnerName?: string | null;
   /** The switch between the two directions of the partnership and its list. */
@@ -119,6 +122,7 @@ export function ProjectedBoardClient({
   initialPanel = null,
   isCollaborationBoard = false,
   taskHrefs = null,
+  canManagePartnership = true,
   partnerName = null,
   nav = null,
 }: ProjectedBoardClientProps) {
@@ -132,6 +136,8 @@ export function ProjectedBoardClient({
     initialPanel ? { taskId: initialPanel.task.id, props: initialPanel } : null
   );
   const panelRef = useRef(panel);
+  /** The current history entry was added by openTask (so closing can pop it). */
+  const pushedTaskEntry = useRef(false);
   useLayoutEffect(() => {
     panelRef.current = panel;
   });
@@ -182,7 +188,14 @@ export function ProjectedBoardClient({
         return;
       }
       if (panelRef.current?.taskId === taskId) return;
-      window.history.pushState(null, "", delegatedBoardTaskHref(boardId, taskId));
+      // One history entry for the open panel: opening another task while one is open replaces it,
+      // so closing (or Back) returns to the board, never to the task before.
+      if (pushedTaskEntry.current) {
+        window.history.replaceState(null, "", delegatedBoardTaskHref(boardId, taskId));
+      } else {
+        window.history.pushState(null, "", delegatedBoardTaskHref(boardId, taskId));
+        pushedTaskEntry.current = true;
+      }
       void loadPanel(taskId);
     },
     [boardId, loadPanel, taskHrefs, router]
@@ -191,13 +204,23 @@ export function ProjectedBoardClient({
   const closeTask = useCallback(() => {
     panelRequest.current?.abort();
     setPanel(null);
-    window.history.replaceState(null, "", boardHref);
+    if (pushedTaskEntry.current) {
+      // Drop the entry opening the task added, instead of leaving a copy of the board behind it
+      // (Back would then seem to do nothing). popstate below sees no task and keeps it closed.
+      pushedTaskEntry.current = false;
+      window.history.back();
+    } else {
+      window.history.replaceState(null, "", boardHref);
+    }
   }, [boardHref]);
 
   // Back / forward follow the URL.
   useEffect(() => {
     const onPop = () => {
       const taskId = new URLSearchParams(window.location.search).get("task");
+      // Moving through history: a task entry (e.g. Forward to it) sits on top of the board entry
+      // openTask added it over; the board entry has nothing to pop.
+      pushedTaskEntry.current = Boolean(taskId);
       if (!taskId) {
         panelRequest.current?.abort();
         setPanel(null);
@@ -348,7 +371,7 @@ export function ProjectedBoardClient({
           </div>
           {/* Same order as the owner's toolbar: Search, Filters, Compact/Comfortable, board menu. */}
           <div className="flex flex-wrap items-center gap-2">
-            {isCollaborationBoard && (
+            {isCollaborationBoard && canManagePartnership && (
               <>
                 <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5" onClick={() => setColumnsOpen(true)}>
                   <Columns3 className="h-4 w-4" />
@@ -410,7 +433,22 @@ export function ProjectedBoardClient({
             <BoardMenu
               canManageWorkflow={false}
               showDevRecurring={process.env.NODE_ENV === "development"}
-              disabledReason={`Only the board owner's team can change this board. ${workspaceName} can move tasks between columns and manage its own assignees.`}
+              disabledReason={
+                taskHrefs
+                  ? // The owner's own partnership board: shared with the partner, so it is not edited like a board.
+                    `This board is shared with ${partnerName ?? "your partner"}. Change its columns with Columns; open a task to work on it.`
+                  : `Only the board owner's team can change this board. ${workspaceName} can move tasks between columns and manage its own assignees.`
+              }
+              extraItems={
+                nav?.detailsHref ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={nav.detailsHref}>
+                      <Building2 className="h-4 w-4" />
+                      Collaborator details
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null
+              }
             />
           </div>
         </div>
@@ -501,8 +539,9 @@ export function ProjectedBoardClient({
   );
 }
 
-/** "Shared with us · Shared by us · List": the partnership's boards each way, and its list. */
+/** "Shared with us · Shared by us": the partnership's boards each way (only when both exist). */
 function PartnershipSwitch({ nav }: { nav: PartnershipNav }) {
+  if (!nav.incomingHref || !nav.outgoingHref) return null;
   const item = (href: string | null, label: string, active: boolean) =>
     href ? (
       <Link
@@ -520,7 +559,6 @@ function PartnershipSwitch({ nav }: { nav: PartnershipNav }) {
     <nav className="mt-1 flex items-center gap-1 text-xs" aria-label={`Work with ${nav.partnerName}`} data-testid="partnership-switch">
       {item(nav.incomingHref, "Shared with us", nav.current === "incoming")}
       {item(nav.outgoingHref, "Shared by us", nav.current === "outgoing")}
-      {item(nav.listHref, "List", false)}
     </nav>
   );
 }

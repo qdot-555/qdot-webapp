@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
-const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }));
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn(), back: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 // The columns' own content is the ordinary task panel, tested elsewhere: here it is a marker.
 vi.mock("@/app/tasks/[taskId]/TaskDetailClient", () => ({
@@ -16,6 +16,7 @@ vi.mock("@/components/collaborators/CollaborationPanel", () => ({
 }));
 
 import { CollaborationSplitView, type SplitCollaboration } from "@/components/collaborators/CollaborationSplitView";
+import { recordLocation, resetLocations } from "@/lib/navigation/previous-location";
 
 const taskProps = (id: string, title: string, columnName = "To Do") =>
   ({
@@ -101,8 +102,22 @@ describe("CollaborationSplitView", () => {
     renderView();
     fireEvent.change(screen.getByRole("combobox", { name: "Collaboration shown" }), { target: { value: "s2" } });
     expect(router.replace).toHaveBeenCalledWith("/tasks/t1/split?with=s2", { scroll: false });
+    // Opened directly: closing replaces this page with the original (never adds one).
     fireEvent.click(screen.getByRole("button", { name: "Close the collaboration" }));
-    expect(router.push).toHaveBeenCalledWith("/board/board-1?task=t1");
+    expect(router.replace).toHaveBeenCalledWith("/board/board-1?task=t1", { scroll: false });
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("closing returns through history when it was opened from the original task", () => {
+    resetLocations();
+    recordLocation("/board/board-1?task=t1");
+    recordLocation("/tasks/t1/split?with=s1");
+    router.back.mockClear();
+    window.history.pushState(null, "", "/tasks/t1/split?with=s1"); // there is a page to go back to
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(router.back).toHaveBeenCalledTimes(1);
+    resetLocations();
   });
 
   it("offers the collaborations to choose from when none is open", () => {

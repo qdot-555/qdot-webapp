@@ -10,13 +10,14 @@ import {
   branchMemberships,
   branches,
   contractorRoster,
-  orgDelegationLinks,
 } from "@/db/schema";
-import { eq, and, or, inArray, asc } from "drizzle-orm";
+import { eq, and, inArray, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
-import { approvePartnerLink } from "@/lib/tasks/delegation-service";
-import { completeTaskInvitation } from "@/lib/invitations/task-invitation";
+import { collaborationOrgsFor, connectCollaboratorInvitation } from "@/lib/invitations/collaborator-invitation";
+import { needsOrgChoice } from "@/lib/invitations/org-choice";
 import { setWorkspaceCookie } from "@/lib/workspace-middleware";
+import { sendPartnershipRequest } from "@/lib/invitations/partnership-request";
+import { loadInvitationTask } from "@/lib/invitations/task-invitation";
 import {
   validateTokenFormat,
   canAcceptInvitation,
@@ -124,81 +125,101 @@ export async function POST(
 
     // Handle B2B Collaborator invitations (Organization to Organization link)
     if (inv.role === "collaborator") {
-      const userOrgs = await db
-        .select({
-          orgId: memberships.orgId,
-          role: memberships.role,
-          workspaceId: memberships.workspaceId,
-        })
-        .from(memberships)
-        .where(
-          and(
-            eq(memberships.userId, user.id),
-            eq(memberships.status, "active")
-          )
+      // The invitee may belong to several organizations: they choose which one the invitation
+      // goes to (GET /api/invitations/[token] lists them).
+      const body = (await req.json().catch(() => null)) as { recipientOrgId?: unknown } | null;
+      const requestedOrgId = typeof body?.recipientOrgId === "string" ? body.recipientOrgId : null;
+      const orgOptions = await collaborationOrgsFor(db, user.id, inv.orgId);
+      if (requestedOrgId && !orgOptions.some((o) => o.orgId === requestedOrgId)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "You can only choose an organization you belong to",
+            code: "invalid_recipient_org",
+            collaborationOrgs: orgOptions,
+          },
+          { status: 403 }
         );
-
-      const preferredOrg =
-        userOrgs.find((o) => o.role === "owner") ||
-        userOrgs.find((o) => o.role === "admin") ||
-        userOrgs[0];
-
-      if (preferredOrg && preferredOrg.orgId !== inv.orgId) {
-        const recipientOrgId = preferredOrg.orgId;
-        const [existingLink] = await db
-          .select({ id: orgDelegationLinks.id, status: orgDelegationLinks.status, sourceOrgId: orgDelegationLinks.sourceOrgId })
-          .from(orgDelegationLinks)
-          .where(
-            or(
-              and(
-                eq(orgDelegationLinks.sourceOrgId, inv.orgId),
-                eq(orgDelegationLinks.targetOrgId, recipientOrgId)
-              ),
-              and(
-                eq(orgDelegationLinks.sourceOrgId, recipientOrgId),
-                eq(orgDelegationLinks.targetOrgId, inv.orgId)
-              )
-            )
-          )
-          .limit(1);
-
-        // A pending request from the inviter: approving it through the service also accepts the
-        // tasks sent with it. Otherwise (or when the invitee may not approve), as before.
-        const approvedViaService =
-          existingLink?.status === "pending" && existingLink.sourceOrgId === inv.orgId
-            ? (await approvePartnerLink(db, { linkId: existingLink.id, actorUserId: user.id })).ok
-            : false;
-        if (approvedViaService) {
-          // Approved, with its tasks.
-        } else if (existingLink) {
-          await db
-            .update(orgDelegationLinks)
-            .set({
-              status: "approved",
-              approvedByUserId: user.id,
-              approvedAt: new Date(),
-            })
-            .where(eq(orgDelegationLinks.id, existingLink.id));
-        } else {
-          await db.insert(orgDelegationLinks).values({
-            sourceOrgId: inv.orgId,
-            targetOrgId: recipientOrgId,
-            status: "approved",
-            requestedByUserId: inv.invitedByUserId,
-            approvedByUserId: user.id,
-            approvedAt: new Date(),
-          });
-        }
-
-        // Invited from a task: delegate it to the invitee's organization and accept it.
-        await completeTaskInvitation(db, {
-          invitationId: inv.id,
-          inviterOrgId: inv.orgId,
-          inviterUserId: inv.invitedByUserId,
-          recipientOrgId,
-          recipientUserId: user.id,
-        }).catch((err) => console.error("[invitations/accept] task hand-over failed:", err));
       }
+      if (!requestedOrgId && needsOrgChoice(orgOptions)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "Choose which of your organizations this invitation is for",
+            code: "org_selection_required",
+            collaborationOrgs: orgOptions,
+          },
+          { status: 409 }
+        );
+      }
+      const recipientOrgId = requestedOrgId ?? orgOptions[0]?.orgId ?? null;
+      const recipientOption = orgOptions.find((o) => o.orgId === recipientOrgId) ?? null;
+      const recipientOrgName = recipientOption?.name ?? null;
+
+      const [invOrg] = await db
+        .select({ id: organizations.id, name: organizations.name })
+        .from(organizations)
+        .where(eq(organizations.id, inv.orgId))
+        .limit(1);
+      const inviterName = invOrg?.name || "the partner organization";
+
+      if (!recipientOrgId) {
+        // No organization yet: accepted, and kept (not archived) until they create one; creating
+        // it connects the two organizations (POST /api/organizations).
+        await db
+          .update(invitations)
+          .set({ status: "accepted", acceptedByUserId: user.id, acceptedAt: new Date() })
+          .where(eq(invitations.id, inv.id));
+        return NextResponse.json({
+          ok: true,
+          message: `Accepted. Create your organization to finish connecting with ${inviterName}.`,
+          redirectUrl: "/dashboard",
+          isCollaboratorLink: true,
+          awaitingOrganization: true,
+          inviterOrganizationName: inviterName,
+        });
+      }
+
+      if (recipientOption && !recipientOption.canConnect) {
+        // Only a member there: the invitation becomes a request to that organization, which its
+        // owners/admins answer (as when the email is used by someone in just that organization).
+        const [inviterProfile] = await db
+          .select({ displayName: profiles.displayName, email: profiles.email })
+          .from(profiles)
+          .where(eq(profiles.userId, inv.invitedByUserId))
+          .limit(1);
+        const travelling = await loadInvitationTask(db, inv.id);
+        await sendPartnershipRequest(db, {
+          sourceOrgId: inv.orgId,
+          sourceOrgName: inviterName,
+          targetOrgId: recipientOption.orgId,
+          targetOrgName: recipientOption.name,
+          requestedByUserId: inv.invitedByUserId,
+          requestedByName: inviterProfile?.displayName || inviterProfile?.email || "An administrator",
+          invitedEmail: inv.email,
+          recipientUserId: null,
+          taskId: travelling?.taskId ?? null,
+        });
+        await db
+          .update(invitations)
+          .set({ status: "accepted", acceptedByUserId: user.id, acceptedAt: new Date(), archivedAt: new Date() })
+          .where(eq(invitations.id, inv.id));
+        return NextResponse.json({
+          ok: true,
+          message: `Sent to ${recipientOption.name}. Its owners or admins will decide.`,
+          redirectUrl: "/dashboard",
+          isCollaboratorLink: true,
+          requestSent: true,
+          inviterOrganizationName: inviterName,
+          recipientOrganization: { id: recipientOption.orgId, name: recipientOption.name },
+        });
+      }
+
+      await connectCollaboratorInvitation(db, {
+        invitation: { id: inv.id, orgId: inv.orgId, email: inv.email, invitedByUserId: inv.invitedByUserId },
+        recipientOrgId,
+        userId: user.id,
+      });
 
       await db
         .update(invitations)
@@ -210,18 +231,19 @@ export async function POST(
         })
         .where(eq(invitations.id, inv.id));
 
-      const [invOrgWs] = await db
+      // Open the invitee's own organization (they are not a member of the inviter's).
+      const [ownOrgWs] = await db
         .select({ id: workspaces.id })
         .from(workspaces)
         .where(
           and(
-            eq(workspaces.orgId, inv.orgId),
+            eq(workspaces.orgId, recipientOrgId),
             eq(workspaces.type, "organization")
           )
         )
         .limit(1);
 
-      const targetWorkspaceId = invOrgWs?.id ?? null;
+      const targetWorkspaceId = ownOrgWs?.id ?? null;
       if (targetWorkspaceId) {
         await db
           .update(profiles)
@@ -233,18 +255,13 @@ export async function POST(
         await setWorkspaceCookie(targetWorkspaceId);
       }
 
-      const [invOrg] = await db
-        .select({ id: organizations.id, name: organizations.name })
-        .from(organizations)
-        .where(eq(organizations.id, inv.orgId))
-        .limit(1);
-
       return NextResponse.json({
         ok: true,
-        message: `Successfully connected with ${invOrg?.name || "partner organization"} as collaborator`,
+        message: `Successfully connected with ${inviterName} as collaborator`,
         redirectUrl: "/board",
         workspaceId: targetWorkspaceId,
         isCollaboratorLink: true,
+        recipientOrganization: recipientOrgId ? { id: recipientOrgId, name: recipientOrgName } : null,
       });
     }
 

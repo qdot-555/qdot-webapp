@@ -415,7 +415,16 @@ describe("collaboration routes on real PostgreSQL", () => {
     expect(await loadDelegatedBoardProjection(orm, { userId: orgs.C2.adminUserId, callerOrgId: orgs.C2.orgId, boardId: a.body.boardId })).toBeNull();
 
     const nav = await loadPartnershipNav(orm, { callerOrgId: orgs[P].orgId, partnerOrgId: orgs.Owner.orgId, partnerName: "Org Owner", current: "incoming" });
-    expect(nav).toMatchObject({ incomingHref: `/collaborations/board/${a.body.boardId}`, outgoingHref: null, listHref: `/collaborations/${orgs.Owner.orgId}?view=list` });
+    expect(nav).toMatchObject({ incomingHref: `/collaborations/board/${a.body.boardId}`, outgoingHref: null, detailsHref: null });
+    // An owner or admin also gets the collaborator's details in settings.
+    const asAdmin = await loadPartnershipNav(orm, {
+      callerOrgId: orgs[P].orgId,
+      partnerOrgId: orgs.Owner.orgId,
+      partnerName: "Org Owner",
+      current: "incoming",
+      userId: orgs[P].adminUserId,
+    });
+    expect(asAdmin.detailsHref).toMatch(/^\/settings\/team\/collaborators\/[0-9a-f-]{36}$/);
   });
 
   it("the partner adds columns to the collaboration board; nobody else can", async () => {

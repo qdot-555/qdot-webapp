@@ -28,7 +28,7 @@ src/app/
     └── (personal)/             # User profile & employee information
 ```
 
-## Routing Index (All 61 Pages)
+## Routing Index (All 65 Pages)
 
 | Domain | Page Path | Route Group / File Location | Rendering Mode |
 |--------|-----------|-----------------------------|----------------|
@@ -43,6 +43,10 @@ src/app/
 | **Deep Links** | `/org/[identifier]` | `src/app/org/[identifier]/page.tsx` | Server Component (Redirect) |
 | **Deep Links** | `/invite/[token]` | `src/app/invite/[token]/page.tsx` | Client Component |
 | **Deep Links** | `/invite-customer-portal` | `src/app/invite-customer-portal/page.tsx` | Client Component |
+| **Collaboration** | `/collaborations/board/[boardId]` | `src/app/collaborations/board/[boardId]/page.tsx` | Server Component (partnership board) |
+| **Collaboration** | `/collaborations/[orgId]` | `src/app/collaborations/[orgId]/page.tsx` | Server Component (Redirect to the partnership board) |
+| **Collaboration** | `/tasks/[taskId]/split` | `src/app/tasks/[taskId]/split/page.tsx` | Server Component (split view: original + collaboration) |
+| **Collaboration** | `/settings/team/collaborators/[linkId]` | `settings/(organization)/team/collaborators/[linkId]/page.tsx` | Server Component (Collaborator details) |
 | **Boards** | `/board` | `src/app/board/page.tsx` | Server Component |
 | **Boards** | `/board/[boardId]` | `src/app/board/[boardId]/page.tsx` | Client Component (dnd-kit) |
 | **Boards** | `/board/[boardId]/workflow` | `src/app/board/[boardId]/workflow/page.tsx` | Client Component |

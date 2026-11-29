@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Handshake, Info, Plus, X } from "lucide-react";
+import { ArrowLeft, Handshake, Info, Mail, Plus, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { OrganizationSearch, type FoundOrganization } from "./OrganizationSearch";
 
 export type CollaborationColumn = { name: string; columnKind: "backlog" | "active" | "done" };
 type ColumnRow = CollaborationColumn & { key: string; keep: boolean };
@@ -42,6 +43,13 @@ interface CollaborateDialogProps {
     onHold: boolean;
     waitingNote: string | null;
   }) => Promise<void>;
+  /**
+   * Inviting an organization that is not a partner yet (new collaborations only): found by name or
+   * code, or through a person's email. The task is shared with them once they accept.
+   */
+  onInvite?: (target: { email: string } | { organization: FoundOrganization }) => Promise<void>;
+  /** The organization inviting (to search the directory from). */
+  inviterOrgId?: string | null;
 }
 
 let keySeq = 0;
@@ -71,9 +79,17 @@ function CollaborateForm({
   infoText,
   mode = "create",
   onSubmit,
+  onInvite,
+  inviterOrgId,
   submitting,
   setSubmitting,
 }: CollaborateDialogProps & { submitting: boolean; setSubmitting: (v: boolean) => void }) {
+  const canInvite = mode === "create" && Boolean(onInvite);
+  const [inviteBy, setInviteBy] = useState<"org" | "email">(inviterOrgId ? "org" : "email");
+  const [foundOrg, setFoundOrg] = useState<FoundOrganization | null>(null);
+  // No partner to pick yet: start with the invitation.
+  const [byEmail, setByEmail] = useState(canInvite && candidateOrgs.length === 0);
+  const [email, setEmail] = useState("");
   const [targetOrgId, setTargetOrgId] = useState("");
   const [rows, setRows] = useState<ColumnRow[]>(() => defaultColumns.map((c) => ({ ...c, key: nextKey(), keep: true })));
   const [newColumn, setNewColumn] = useState("");
@@ -102,6 +118,107 @@ function CollaborateForm({
     });
     setNewColumn("");
   };
+
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const inviteReady = inviteBy === "org" ? Boolean(foundOrg) : emailValid;
+  const invite = async () => {
+    if (!onInvite || !inviteReady || submitting) return;
+    setSubmitting(true);
+    try {
+      await onInvite(inviteBy === "org" && foundOrg ? { organization: foundOrg } : { email: email.trim().toLowerCase() });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (byEmail) {
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Mail className="h-5 w-5" />
+            Invite a new partner
+          </DialogTitle>
+          <DialogDescription className="text-left">
+            For an organization you are not connected with yet. The task is shared with them as soon as they accept,
+            using this task&apos;s columns.
+          </DialogDescription>
+        </DialogHeader>
+        {inviterOrgId ? (
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 text-xs font-medium" role="tablist">
+            {([
+              ["org", "Find organization"],
+              ["email", "Invite by email"],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={inviteBy === value}
+                onClick={() => setInviteBy(value)}
+                className={`rounded-md px-3 py-1.5 transition-colors ${inviteBy === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <form
+          className="space-y-2 py-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void invite();
+          }}
+        >
+          {inviteBy === "org" && inviterOrgId ? (
+            <>
+              <OrganizationSearch orgId={inviterOrgId} selected={foundOrg} onSelect={setFoundOrg} autoFocus />
+              <p className="text-[11px] text-muted-foreground">
+                The request and this task go to that organization&apos;s owners and admins.
+              </p>
+            </>
+          ) : (
+            <>
+              <label htmlFor="collaborate-invite-email" className="text-xs font-medium">
+                Email address
+              </label>
+              <Input
+                id="collaborate-invite-email"
+                type="email"
+                autoFocus
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="partner@company.com"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                If this person already works in an organization on Qdot, it goes to that organization&apos;s owners and
+                admins (and this person is kept informed). If not, they sign up first.
+              </p>
+            </>
+          )}
+        </form>
+        <DialogFooter className="sm:justify-between">
+          {candidateOrgs.length > 0 ? (
+            <Button variant="ghost" size="sm" className="gap-1" onClick={() => setByEmail(false)} disabled={submitting}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Choose a partner instead
+            </Button>
+          ) : (
+            <span />
+          )}
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={submitting}>
+              Cancel
+            </Button>
+            <Button size="sm" className="gap-1.5" onClick={() => void invite()} disabled={!inviteReady || submitting}>
+              <Send className="h-3.5 w-3.5" />
+              {submitting ? "Sending..." : inviteBy === "org" && inviterOrgId ? "Send request" : "Send invitation"}
+            </Button>
+          </div>
+        </DialogFooter>
+      </>
+    );
+  }
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -138,8 +255,8 @@ function CollaborateForm({
           </label>
           {candidateOrgs.length === 0 ? (
             <p className="text-xs text-muted-foreground">
-              No partner is available for this task. Partners come from your collaborator circle; invite one by
-              email first.
+              No partner is available for this task. Partners come from your collaborator circle
+              {canInvite ? "; invite one by email below." : "."}
             </p>
           ) : (
             <select
@@ -156,6 +273,17 @@ function CollaborateForm({
               ))}
             </select>
           )}
+          {canInvite ? (
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+              onClick={() => setByEmail(true)}
+              data-testid="collaborate-invite-by-email"
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Not in the list? Find an organization or invite by email
+            </button>
+          ) : null}
         </div>
 
         {joinsBoard ? (
