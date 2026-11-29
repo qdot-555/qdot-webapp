@@ -11,11 +11,17 @@ import { Suspense } from "react";
 import WorkspaceSwitcher from "@/components/workspace/WorkspaceSwitcher";
 import { resolveBackFallback } from "@/lib/back-navigation";
 import { cn } from "@/lib/utils";
+import { askAnywhereEnabled } from "@/lib/help/ask-enabled";
 
 const FloatingChatHost = dynamic(
   () => import("@/components/chat/FloatingChatHost"),
   { ssr: false }
 );
+
+// The ask box, on every page but the dashboard (which has it on the page).
+const AskAnywhere = dynamic(() => import("@/components/assistant/AskAnywhere"), {
+  ssr: false,
+});
 
 interface DashboardHeaderProps {
   userId: string;
@@ -94,6 +100,7 @@ export default function DashboardHeader({
         </div>
       </header>
       <FloatingChatHost mode="staff" userId={userId} />
+      {askAnywhereEnabled() && <AskAnywhere userId={userId} userName={userName} />}
     </>
   );
 }

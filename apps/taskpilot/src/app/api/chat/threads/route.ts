@@ -6,7 +6,7 @@ import {
   rateLimitHeaders,
   type RateLimitOptions,
 } from "@/lib/auth/rate-limit";
-import { requireOrgChat } from "@/lib/chat/guard";
+import { isUuid, requireOrgChat } from "@/lib/chat/guard";
 import {
   ChatError,
   assertActiveMembers,
@@ -31,13 +31,13 @@ const CreateSchema = z.discriminatedUnion("kind", [
     kind: z.literal("group"),
     orgId: z.string().uuid(),
     title: z.string().min(1).max(120),
-    memberUserIds: z.array(z.string().uuid()).min(1),
+    memberUserIds: z.array(z.string().uuid()).min(1).max(100),
   }),
   z.object({
     kind: z.literal("customer"),
     orgId: z.string().uuid(),
     customerId: z.string().uuid(),
-    memberUserIds: z.array(z.string().uuid()).optional(),
+    memberUserIds: z.array(z.string().uuid()).max(100).optional(),
   }),
 ]);
 
@@ -54,7 +54,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const orgId = req.nextUrl.searchParams.get("orgId") ?? undefined;
+  const orgIdRaw = req.nextUrl.searchParams.get("orgId");
+  if (orgIdRaw !== null && !isUuid(orgIdRaw)) {
+    return NextResponse.json({ ok: false, error: "Invalid orgId" }, { status: 400 });
+  }
+  const orgId = orgIdRaw ?? undefined;
   const portalMode = req.nextUrl.searchParams.get("portal") === "1";
   const archived = req.nextUrl.searchParams.get("archived") === "1";
   const kindParam = req.nextUrl.searchParams.get("kind");

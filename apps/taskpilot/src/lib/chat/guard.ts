@@ -7,6 +7,14 @@ import {
 import { isOrgChatEnabled } from "./feature-flag";
 
 const WRITE_RATE: RateLimitOptions = { limit: 40, windowMs: 60_000 };
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const MAX_SEARCH_QUERY = 200;
+
+export function isUuid(value: string | null | undefined): value is string {
+  return typeof value === "string" && UUID_RE.test(value);
+}
 
 export function rateLimitChatWrite(userId: string, action: string) {
   const limited = rateLimit(`chat:${action}:${userId}`, WRITE_RATE);

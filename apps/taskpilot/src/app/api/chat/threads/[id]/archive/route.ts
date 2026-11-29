@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getServerUser } from "@/lib/auth";
-import { rateLimitChatWrite, requireOrgChat } from "@/lib/chat/guard";
+import { isUuid, rateLimitChatWrite, requireOrgChat } from "@/lib/chat/guard";
 import { getThreadForUser, setThreadArchived } from "@/lib/chat/server";
 
 const Body = z.object({
@@ -23,6 +23,9 @@ export async function POST(req: NextRequest, context: Ctx) {
   if (limited) return limited;
 
   const { id } = await context.params;
+  if (!isUuid(id)) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
   const thread = await getThreadForUser(id, user.id);
   if (!thread) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });

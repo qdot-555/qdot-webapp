@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerUser } from "@/lib/auth";
-import { rateLimitChatWrite, requireOrgChat } from "@/lib/chat/guard";
+import { isUuid, rateLimitChatWrite, requireOrgChat } from "@/lib/chat/guard";
 import {
   ChatError,
   deleteMessageForAuthor,
@@ -22,6 +22,9 @@ export async function DELETE(_req: NextRequest, context: Ctx) {
   if (limited) return limited;
 
   const { id, messageId } = await context.params;
+  if (!isUuid(id) || !isUuid(messageId)) {
+    return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  }
   const thread = await getThreadForUser(id, user.id);
   if (!thread) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });

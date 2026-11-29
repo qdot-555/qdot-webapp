@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getUserContext } from "@/lib/auth";
+import { isUuid } from "@/lib/files/http";
 import {
   rateLimit,
   rateLimitHeaders,
@@ -11,12 +12,13 @@ import {
   MAX_ASSISTANT_BODY,
   MAX_USER_BODY,
   payloadWithinSize,
+  titleFromQuestion,
 } from "@/lib/assistant/payload";
 import {
   appendExchange,
   getOwnedConversation,
   listMessages,
-  titleFromQuestion,
+  workspaceMismatch,
   type MessageStatus,
 } from "@/lib/assistant/server";
 
@@ -50,7 +52,10 @@ export async function GET(req: NextRequest, context: Ctx) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
-  const before = req.nextUrl.searchParams.get("before") ?? undefined;
+  // Ignored unless it is a message id, so a bad cursor reads the newest page
+  // rather than failing the query.
+  const cursor = req.nextUrl.searchParams.get("before");
+  const before = isUuid(cursor) ? cursor : undefined;
   const messages = await listMessages(id, { before });
 
   return NextResponse.json({
@@ -83,6 +88,12 @@ export async function POST(req: NextRequest, context: Ctx) {
   if (!owned) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
+  // A chat belongs to the workspace it was started in. A tab that missed a
+  // switch made in another tab would otherwise save answers and plans worked
+  // out in the new workspace into the old one's chat. With no workspace active
+  // there is nothing it belongs to now — refused the same way Confirm is.
+  const mismatch = workspaceMismatch(owned.workspaceId, user.activeWorkspace?.id);
+  if (mismatch) return NextResponse.json(mismatch, { status: 409 });
 
   let body: unknown;
   try {

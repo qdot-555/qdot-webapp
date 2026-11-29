@@ -4,6 +4,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import HomeAssistant from "@/components/dashboard/HomeAssistant";
+import { newChat } from "@/lib/help/use-help-assistant";
+
+// Saving the chat is tested on its own (help-assistant-store.test.ts). Here it
+// is out of the way, so every request counted below is the box answering or
+// acting, as before chats were saved.
+vi.mock("@/lib/help/chat-api", () => ({
+  createChat: async () => null,
+  saveExchange: async () => ({ status: 0 }),
+  listChats: async () => [],
+  loadChat: async () => null,
+  removeChat: async () => true,
+  claimPlan: async () => ({ ok: false, status: 0 }),
+  completePlan: async () => 200,
+  cancelSavedPlan: async () => ({ status: 200 }),
+}));
 import { HELP_TOPICS } from "@/lib/help/registry";
 import type { HelpTopic } from "@/lib/help/types";
 
@@ -43,6 +58,9 @@ async function ask(question: string) {
 describe("the ask box on the dashboard", () => {
   beforeEach(() => {
     reply({ answer: null, topics: [] });
+    // The conversation is shared by every ask box and outlives a render, so
+    // each test starts from an empty one.
+    newChat();
   });
 
   afterEach(() => {
@@ -404,7 +422,7 @@ describe("the ask box on the dashboard", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("empties the box after asking, and clears the answers on request", async () => {
+  it("empties the box after asking, and starts a new chat on request", async () => {
     const user = userEvent.setup();
     render(createElement(HomeAssistant));
     await ask("how do i add a task");
@@ -417,8 +435,22 @@ describe("the ask box on the dashboard", () => {
       ).value
     ).toBe("");
 
-    await user.click(screen.getByRole("button", { name: "Clear" }));
+    await user.click(screen.getByRole("button", { name: "New chat" }));
     expect(screen.queryByText("how do i add a task")).toBeNull();
+    // The starters come back with the empty chat.
+    expect(screen.getByRole("button", { name: "Create a board" })).toBeTruthy();
+  });
+
+  it("goes back to the chat when a question is asked from History", async () => {
+    reply({ answer: "Open a board and press Add task.", topics: [] });
+    const user = userEvent.setup();
+    render(createElement(HomeAssistant));
+    await user.click(screen.getByRole("button", { name: "History" }));
+    expect(await screen.findByText("No saved chats yet")).toBeTruthy();
+
+    await ask("how do i add a task");
+    expect(await screen.findByText("Open a board and press Add task.")).toBeTruthy();
+    expect(screen.queryByText("No saved chats yet")).toBeNull();
   });
 
   it("puts the newest answer above the older ones", async () => {

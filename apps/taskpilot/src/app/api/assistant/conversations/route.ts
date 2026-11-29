@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserContext } from "@/lib/auth";
+import { HISTORY_FULL, NO_WORKSPACE } from "@/lib/assistant/payload";
 import {
   rateLimit,
   rateLimitHeaders,
@@ -14,7 +15,8 @@ import {
 const CREATE_RATE: RateLimitOptions = { limit: 20, windowMs: 60_000 };
 
 /**
- * GET /api/assistant/conversations — list current user's threads.
+ * GET /api/assistant/conversations — all of the current user's threads in the
+ * active workspace (as many as one may keep, so one response holds them).
  * POST /api/assistant/conversations — create a new empty thread.
  */
 export async function GET() {
@@ -23,7 +25,11 @@ export async function GET() {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const conversations = await listConversations(ctx.id);
+  // Chats belong to a workspace and can only be made in one, so with none
+  // active there is no History to show — not every workspace's mixed together.
+  if (!ctx.activeWorkspace) return NextResponse.json({ ok: true, conversations: [] });
+
+  const conversations = await listConversations(ctx.id, ctx.activeWorkspace.id);
   return NextResponse.json({
     ok: true,
     conversations: conversations.map((c) => ({
@@ -33,7 +39,6 @@ export async function GET() {
       createdAt: c.createdAt.toISOString(),
       updatedAt: c.updatedAt.toISOString(),
     })),
-    latestId: conversations[0]?.id ?? null,
   });
 }
 
@@ -44,7 +49,7 @@ export async function POST(req: NextRequest) {
   }
   if (!ctx.activeWorkspace) {
     return NextResponse.json(
-      { ok: false, error: "No active workspace" },
+      { ok: false, error: "No active workspace", code: NO_WORKSPACE },
       { status: 400 }
     );
   }
@@ -72,7 +77,8 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     if (e instanceof ConversationCapError) {
       return NextResponse.json(
-        { ok: false, error: e.message },
+        // `code` is what the client reads; the message is for people.
+        { ok: false, error: e.message, code: HISTORY_FULL },
         { status: 400 }
       );
     }

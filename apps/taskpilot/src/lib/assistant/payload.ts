@@ -120,8 +120,29 @@ export const MAX_PAYLOAD_BYTES = 64 * 1024;
 export const MAX_USER_BODY = 500;
 export const MAX_ASSISTANT_BODY = 8000;
 export const MAX_MESSAGES_PAGE = 50;
-export const MAX_CONVERSATIONS_LIST = 50;
-export const MAX_CONVERSATIONS_PER_USER = 200;
+/**
+ * Chats a person may keep in one workspace. Counted per workspace, because
+ * History lists one workspace's chats: a person in several keeps this many in
+ * each.
+ */
+export const MAX_CONVERSATIONS_PER_WORKSPACE = 200;
+/**
+ * As many as may be kept, so History is one request and every chat in it can
+ * be found and deleted. A row is a title and two dates, so 200 is small.
+ */
+export const MAX_CONVERSATIONS_LIST = MAX_CONVERSATIONS_PER_WORKSPACE;
+/** What a cancelled plan says, on screen and in the saved chat. */
+export const CANCELLED_MESSAGE = "Left alone — nothing was created.";
+
+/** A chat's title: its first question, on one line and cut to 80 characters. */
+export function titleFromQuestion(question: string): string {
+  const t = question.trim().replace(/\s+/g, " ");
+  return t.length <= 80 ? t : `${t.slice(0, 77)}…`;
+}
+/** The `code` the create route answers with when that limit is reached. */
+export const HISTORY_FULL = "history_full";
+/** The `code` a chat route answers with when no workspace is open. */
+export const NO_WORKSPACE = "no_workspace";
 export const PLAN_TTL_MS = 60 * 60 * 1000;
 export const RUNNING_RECLAIM_MS = 2 * 60 * 1000;
 

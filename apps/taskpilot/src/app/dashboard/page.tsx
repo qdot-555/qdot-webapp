@@ -308,7 +308,7 @@ export default async function DashboardPage() {
       </header>
 
       <section className="mt-10 sm:mt-12" aria-label="Ask about this app">
-        <HomeAssistant name={fullName} />
+        <HomeAssistant name={fullName} userId={ctx?.id} />
       </section>
 
       {/* Workspace Boards section */}

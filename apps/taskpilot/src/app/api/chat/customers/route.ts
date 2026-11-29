@@ -3,7 +3,7 @@ import { and, eq, isNull, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
 import { customers, profiles } from "@/db/schema";
-import { requireOrgChat } from "@/lib/chat/guard";
+import { isUuid, requireOrgChat } from "@/lib/chat/guard";
 import { canCreateThreads, getOrgMembership } from "@/lib/chat/server";
 
 /**
@@ -20,8 +20,8 @@ export async function GET(req: NextRequest) {
   }
 
   const orgId = req.nextUrl.searchParams.get("orgId");
-  if (!orgId) {
-    return NextResponse.json({ ok: false, error: "orgId required" }, { status: 400 });
+  if (!isUuid(orgId)) {
+    return NextResponse.json({ ok: false, error: "Valid orgId required" }, { status: 400 });
   }
 
   const membership = await getOrgMembership(user.id, orgId);

@@ -6,10 +6,11 @@ import {
   rateLimitHeaders,
   type RateLimitOptions,
 } from "@/lib/auth/rate-limit";
-import { requireOrgChat } from "@/lib/chat/guard";
+import { isUuid, requireOrgChat } from "@/lib/chat/guard";
 import {
   assertOrgChatPresenceAccess,
   listVisibleOnlineUserIds,
+  resolveOrgChatPresenceAccess,
   touchOrgChatPresence,
 } from "@/lib/chat/server";
 
@@ -31,16 +32,16 @@ export async function GET(req: NextRequest) {
 
   const orgId = req.nextUrl.searchParams.get("orgId");
   const portal = req.nextUrl.searchParams.get("portal") === "1";
-  if (!orgId) {
-    return NextResponse.json({ ok: false, error: "orgId required" }, { status: 400 });
+  if (!isUuid(orgId)) {
+    return NextResponse.json({ ok: false, error: "Valid orgId required" }, { status: 400 });
   }
 
-  const allowed = await assertOrgChatPresenceAccess(user.id, orgId, portal);
-  if (!allowed) {
+  const access = await resolveOrgChatPresenceAccess(user.id, orgId, portal);
+  if (!access.allowed) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
-  const userIds = await listVisibleOnlineUserIds(user.id, orgId, portal);
+  const userIds = await listVisibleOnlineUserIds(user.id, orgId, access.asPortal);
   return NextResponse.json({ ok: true, ready: true, userIds });
 }
 

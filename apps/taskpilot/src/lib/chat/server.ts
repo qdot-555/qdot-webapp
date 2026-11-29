@@ -1013,7 +1013,7 @@ export async function searchMessages(
   query: string,
   opts?: { limit?: number }
 ) {
-  const trimmed = query.trim();
+  const trimmed = query.trim().slice(0, 200);
   if (!trimmed) return [];
   const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 100);
   const pattern = `%${escapeLikePattern(trimmed)}%`;
@@ -1282,8 +1282,17 @@ export async function hideThreadForUser(threadId: string, userId: string) {
 
 export async function unhideThreadForUser(threadId: string, userId: string) {
   const [row] = await db
-    .select({ id: orgChatParticipants.id })
+    .select({
+      id: orgChatParticipants.id,
+      orgId: orgChatThreads.orgId,
+      participantKind: orgChatParticipants.participantKind,
+      customerId: orgChatParticipants.customerId,
+    })
     .from(orgChatParticipants)
+    .innerJoin(
+      orgChatThreads,
+      eq(orgChatThreads.id, orgChatParticipants.threadId)
+    )
     .where(
       and(
         eq(orgChatParticipants.threadId, threadId),
@@ -1292,6 +1301,15 @@ export async function unhideThreadForUser(threadId: string, userId: string) {
     )
     .limit(1);
   if (!row) return false;
+
+  const eligible = await isEligibleParticipant({
+    userId,
+    orgId: row.orgId,
+    participantKind: row.participantKind,
+    customerId: row.customerId,
+  });
+  if (!eligible) return false;
+
   await db
     .update(orgChatParticipants)
     .set({ hiddenAt: null })
@@ -1433,19 +1451,34 @@ export async function countUnreadForUser(
   return count;
 }
 
+export async function resolveOrgChatPresenceAccess(
+  userId: string,
+  orgId: string,
+  portalRequested: boolean
+): Promise<{ allowed: true; asPortal: boolean } | { allowed: false }> {
+  if (portalRequested) {
+    const orgs = await listPortalCustomerOrgs(userId);
+    return orgs.some((o) => o.orgId === orgId)
+      ? { allowed: true, asPortal: true }
+      : { allowed: false };
+  }
+  if (await getOrgMembership(userId, orgId)) {
+    return { allowed: true, asPortal: false };
+  }
+  // Portal client omitting portal=1 must stay strictly in portal scope (never staff visibility).
+  const orgs = await listPortalCustomerOrgs(userId);
+  return orgs.some((o) => o.orgId === orgId)
+    ? { allowed: true, asPortal: true }
+    : { allowed: false };
+}
+
 export async function assertOrgChatPresenceAccess(
   userId: string,
   orgId: string,
   portal: boolean
 ): Promise<boolean> {
-  if (portal) {
-    const orgs = await listPortalCustomerOrgs(userId);
-    return orgs.some((o) => o.orgId === orgId);
-  }
-  if (await getOrgMembership(userId, orgId)) return true;
-  // Defense if a portal client omits portal=1: still allow linked orgs only.
-  const orgs = await listPortalCustomerOrgs(userId);
-  return orgs.some((o) => o.orgId === orgId);
+  const access = await resolveOrgChatPresenceAccess(userId, orgId, portal);
+  return access.allowed;
 }
 
 export async function touchOrgChatPresence(userId: string, orgId: string) {

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getServerUser, getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { boards, columns, tasks } from "@/db/schema";
-import { eq, and, asc } from "drizzle-orm";
+import { eq, and, asc, inArray } from "drizzle-orm";
 import { evaluateColumnDelete, completedAtAfterColumnDelete } from "@/lib/tasks/column-delete-policy";
 import { lockBoard } from "@/lib/tasks/move";
 import { collaborationBoardWriteRefusal } from "@/lib/boards/board-kind";
@@ -146,17 +146,44 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
         .from(tasks)
         .where(eq(tasks.columnId, columnId));
       const now = new Date();
+      // Batch task re-homing by resulting completedAt state instead of N sequential UPDATEs under board lock.
+      const clearCompletedIds: string[] = [];
+      const setNowCompletedIds: string[] = [];
+      const keepCompletedIds: string[] = [];
+
       for (const task of moved) {
-        const completedAt = completedAtAfterColumnDelete({
+        const nextCompletedAt = completedAtAfterColumnDelete({
           taskCompletedAt: task.completedAt,
           fromKind: decision.deletedKind,
           toKind: decision.rehomeKind,
           now,
         });
+        if (nextCompletedAt === null) {
+          clearCompletedIds.push(task.id);
+        } else if (nextCompletedAt === now) {
+          setNowCompletedIds.push(task.id);
+        } else {
+          keepCompletedIds.push(task.id);
+        }
+      }
+
+      if (clearCompletedIds.length > 0) {
         await tx
           .update(tasks)
-          .set({ columnId: rehomeColumnId, completedAt, updatedAt: now })
-          .where(eq(tasks.id, task.id));
+          .set({ columnId: rehomeColumnId, completedAt: null, updatedAt: now })
+          .where(inArray(tasks.id, clearCompletedIds));
+      }
+      if (setNowCompletedIds.length > 0) {
+        await tx
+          .update(tasks)
+          .set({ columnId: rehomeColumnId, completedAt: now, updatedAt: now })
+          .where(inArray(tasks.id, setNowCompletedIds));
+      }
+      if (keepCompletedIds.length > 0) {
+        await tx
+          .update(tasks)
+          .set({ columnId: rehomeColumnId, updatedAt: now })
+          .where(inArray(tasks.id, keepCompletedIds));
       }
       await tx.delete(columns).where(eq(columns.id, columnId));
     });

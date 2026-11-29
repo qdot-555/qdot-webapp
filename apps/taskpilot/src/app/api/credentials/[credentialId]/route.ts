@@ -61,9 +61,11 @@ export async function GET(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
     }
 
-    // Get custom values (legacy + type-specific)
-    const customVals = await db.select().from(credentialCustomValues).where(eq(credentialCustomValues.entryId, credentialId));
-    const typeVals = await db.select().from(credentialTypeValues).where(eq(credentialTypeValues.entryId, credentialId));
+    // Get custom values (legacy + type-specific) in parallel
+    const [customVals, typeVals] = await Promise.all([
+      db.select().from(credentialCustomValues).where(eq(credentialCustomValues.entryId, credentialId)),
+      db.select().from(credentialTypeValues).where(eq(credentialTypeValues.entryId, credentialId)),
+    ]);
     const customValuesMap: Record<string, string | null> = {};
     customVals.forEach((v) => { customValuesMap[v.columnId] = v.value; });
     typeVals.forEach((v) => { customValuesMap[v.columnId] = v.value; });
@@ -136,36 +138,70 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
     const [updated] = await db.update(credentialEntries).set(updateData).where(eq(credentialEntries.id, credentialId)).returning();
 
-    // Handle custom values (legacy + type-specific)
-    if (validated.customValues) {
-      const typeColumnIds = entry.credentialTypeId
-        ? new Set(
-            (await db.select({ id: credentialTypeColumns.id }).from(credentialTypeColumns).where(eq(credentialTypeColumns.typeId, entry.credentialTypeId!))).map((c) => c.id)
-          )
-        : new Set<string>();
-      const legacyColumnIds = new Set(
-        (await db.select({ id: credentialCustomColumns.id }).from(credentialCustomColumns).where(eq(credentialCustomColumns.orgId, entry.orgId))).map((c) => c.id)
-      );
+    // Handle custom values (legacy + type-specific) — batched (no 3N+1 loop)
+    if (validated.customValues && Object.keys(validated.customValues).length > 0) {
+      const [typeCols, legacyCols, existingLegacy, existingType] = await Promise.all([
+        entry.credentialTypeId
+          ? db
+              .select({ id: credentialTypeColumns.id })
+              .from(credentialTypeColumns)
+              .where(eq(credentialTypeColumns.typeId, entry.credentialTypeId))
+          : Promise.resolve([] as { id: string }[]),
+        db
+          .select({ id: credentialCustomColumns.id })
+          .from(credentialCustomColumns)
+          .where(eq(credentialCustomColumns.orgId, entry.orgId)),
+        db
+          .select({ id: credentialCustomValues.id, columnId: credentialCustomValues.columnId })
+          .from(credentialCustomValues)
+          .where(eq(credentialCustomValues.entryId, credentialId)),
+        db
+          .select({ id: credentialTypeValues.id, columnId: credentialTypeValues.columnId })
+          .from(credentialTypeValues)
+          .where(eq(credentialTypeValues.entryId, credentialId)),
+      ]);
+
+      const typeColumnIds = new Set(typeCols.map((c) => c.id));
+      const legacyColumnIds = new Set(legacyCols.map((c) => c.id));
+      const legacyByCol = new Map(existingLegacy.map((v) => [v.columnId, v.id]));
+      const typeByCol = new Map(existingType.map((v) => [v.columnId, v.id]));
+
+      const now = new Date();
+      const updateOps: Promise<unknown>[] = [];
+      const newTypeValues: Array<{ entryId: string; columnId: string; value: string }> = [];
+      const newLegacyValues: Array<{ entryId: string; columnId: string; value: string }> = [];
 
       for (const [columnId, value] of Object.entries(validated.customValues)) {
-        const [legacyExisting] = await db.select().from(credentialCustomValues)
-          .where(and(eq(credentialCustomValues.entryId, credentialId), eq(credentialCustomValues.columnId, columnId))).limit(1);
-        const [typeExisting] = await db.select().from(credentialTypeValues)
-          .where(and(eq(credentialTypeValues.entryId, credentialId), eq(credentialTypeValues.columnId, columnId))).limit(1);
+        const legacyId = legacyByCol.get(columnId);
+        const typeId = typeByCol.get(columnId);
 
-        if (legacyExisting) {
-          await db.update(credentialCustomValues).set({ value, updatedAt: new Date() }).where(eq(credentialCustomValues.id, legacyExisting.id));
-        } else if (typeExisting) {
-          await db.update(credentialTypeValues).set({ value, updatedAt: new Date() }).where(eq(credentialTypeValues.id, typeExisting.id));
+        if (legacyId) {
+          updateOps.push(
+            db.update(credentialCustomValues).set({ value, updatedAt: now }).where(eq(credentialCustomValues.id, legacyId))
+          );
+        } else if (typeId) {
+          updateOps.push(
+            db.update(credentialTypeValues).set({ value, updatedAt: now }).where(eq(credentialTypeValues.id, typeId))
+          );
         } else if (value !== null) {
           if (typeColumnIds.has(columnId)) {
-            await db.insert(credentialTypeValues).values({ entryId: credentialId, columnId, value });
+            newTypeValues.push({ entryId: credentialId, columnId, value });
           } else if (legacyColumnIds.has(columnId)) {
-            await db.insert(credentialCustomValues).values({ entryId: credentialId, columnId, value });
+            newLegacyValues.push({ entryId: credentialId, columnId, value });
           } else {
             console.warn(`[PATCH credential] Ignoring unknown columnId ${columnId} for entry ${credentialId}`);
           }
         }
+      }
+
+      if (newTypeValues.length > 0) {
+        updateOps.push(db.insert(credentialTypeValues).values(newTypeValues));
+      }
+      if (newLegacyValues.length > 0) {
+        updateOps.push(db.insert(credentialCustomValues).values(newLegacyValues));
+      }
+      if (updateOps.length > 0) {
+        await Promise.all(updateOps);
       }
     }
 

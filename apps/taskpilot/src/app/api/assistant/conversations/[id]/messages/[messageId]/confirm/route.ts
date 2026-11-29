@@ -3,10 +3,10 @@ import { z } from "zod";
 import { getUserContext } from "@/lib/auth";
 import { ActionResultSchema } from "@/lib/assistant/payload";
 import {
-  cancelPlan,
   claimPendingPlan,
   completePlan,
   getOwnedConversation,
+  workspaceMismatch,
 } from "@/lib/assistant/server";
 
 type Ctx = { params: Promise<{ id: string; messageId: string }> };
@@ -34,22 +34,6 @@ export async function POST(req: NextRequest, context: Ctx) {
     return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   }
 
-  // Workspace must still match
-  if (
-    user.activeWorkspace &&
-    user.activeWorkspace.id !== owned.workspaceId
-  ) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "workspace_mismatch",
-        message:
-          "This plan was made in a different workspace. Switch back or ask again.",
-      },
-      { status: 409 }
-    );
-  }
-
   let body: unknown = {};
   try {
     const text = await req.text();
@@ -58,7 +42,8 @@ export async function POST(req: NextRequest, context: Ctx) {
     return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
   }
 
-  const asRecord = body as { result?: unknown };
+  // `null`, a number or a string parse as JSON too; only an object can carry a result.
+  const asRecord = (body && typeof body === "object" ? body : {}) as { result?: unknown };
   if (asRecord.result) {
     const parsed = CompleteSchema.safeParse(body);
     if (!parsed.success) {
@@ -81,6 +66,12 @@ export async function POST(req: NextRequest, context: Ctx) {
       },
     });
   }
+
+  // Claiming needs the chat's workspace active: the plan was worked out for it.
+  // Recording what an already-claimed plan did does not — the person may have
+  // switched since, and the result still belongs in the chat.
+  const mismatch = workspaceMismatch(owned.workspaceId, user.activeWorkspace?.id);
+  if (mismatch) return NextResponse.json(mismatch, { status: 409 });
 
   const claimed = await claimPendingPlan(messageId, id);
   if (!claimed.ok) {

@@ -18,19 +18,9 @@
 
 import type { AttachmentPayload } from "@/lib/help/attachments";
 import type { HelpTopic } from "@/lib/help/types";
+import { callGemini } from "@/lib/help/gemini-call";
 
-/** Overridable, because model names move faster than releases do. */
-const MODEL = process.env.GEMINI_MODEL || "gemini-flash-latest";
-
-/**
- * Where the model lives. In env beside the key and the model name, so the API
- * version can move — `v1beta` is not a promise — or the calls can be pointed at
- * a regional host or an internal proxy without a code change. Read on the server
- * only, like the key.
- */
-const ENDPOINT =
-  process.env.GEMINI_API_BASE_URL?.trim() ||
-  "https://generativelanguage.googleapis.com/v1beta/models";
+export { geminiConfigured } from "@/lib/help/gemini-call";
 
 /**
  * Long enough for a slow answer — a good one has taken nine seconds — and short
@@ -45,29 +35,11 @@ const TIMEOUT_MS = 12_000;
  */
 const FILE_TIMEOUT_MS = 30_000;
 
-/**
- * The free tier answers 503 "experiencing high demand" fairly often — around
- * half the calls during one testing run, on questions it answered perfectly a
- * moment later. One retry turns most of those into an answer; a second would
- * only make the person wait longer than the keyword fallback is worth.
- *
- * A 429 is deliberately not retried: the quota is spent, so a second request
- * would fail the same way and only delay the fallback.
- */
-const RETRY_ON = new Set([500, 502, 503, 504]);
-const RETRY_DELAY_MS = 600;
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 export interface GroundedAnswer {
   /** The prose to show. Never empty. */
   answer: string;
   /** Ids of the topics it drew on, in the order it used them. */
   topicIds: string[];
-}
-
-export function geminiConfigured(): boolean {
-  return !!process.env.GEMINI_API_KEY;
 }
 
 /** The help index as flat facts, one topic per block. */
@@ -147,9 +119,6 @@ export async function askGemini(
   topics: HelpTopic[],
   attachments: AttachmentPayload[] = []
 ): Promise<GroundedAnswer | null> {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) return null;
-
   const body = JSON.stringify({
     systemInstruction: {
       parts: [{ text: instructions(topics, attachments.length > 0) }],
@@ -178,36 +147,11 @@ export async function askGemini(
     },
   });
 
-  let payload: GeminiResponse | null = null;
-  for (let attempt = 0; attempt < 2 && !payload; attempt++) {
-    if (attempt > 0) await wait(RETRY_DELAY_MS);
-    try {
-      const response = await fetch(`${ENDPOINT}/${MODEL}:generateContent`, {
-        method: "POST",
-        headers: { "x-goog-api-key": key, "content-type": "application/json" },
-        body,
-        signal: AbortSignal.timeout(
-          attachments.length > 0 ? FILE_TIMEOUT_MS : TIMEOUT_MS
-        ),
-        cache: "no-store",
-      });
-
-      if (!response.ok) {
-        // The body can echo the request, so log the status and nothing else.
-        console.error(`Gemini help request failed: ${response.status}`);
-        if (RETRY_ON.has(response.status)) continue;
-        return null;
-      }
-      payload = (await response.json()) as GeminiResponse;
-    } catch (error) {
-      // A timeout or a dropped connection is worth one more go, for the same
-      // reason a 503 is.
-      console.error(
-        "Gemini help request errored:",
-        error instanceof Error ? error.message : "unknown"
-      );
-    }
-  }
+  const reply = await callGemini(body, {
+    timeoutMs: attachments.length > 0 ? FILE_TIMEOUT_MS : TIMEOUT_MS,
+    label: "help",
+  });
+  const payload = reply.ok ? (reply.json as GeminiResponse | null) : null;
   if (!payload) return null;
 
   const text = payload.candidates?.[0]?.content?.parts
