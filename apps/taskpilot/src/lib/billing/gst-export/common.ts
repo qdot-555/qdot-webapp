@@ -82,6 +82,8 @@ export interface ExportDocument {
   charges: BillingCharge[];
   lines: ExportLine[];
   adjusts: AdjustedInvoice | null;
+  /** On a delivery challan: why the goods moved, which decides its Table 13 row. */
+  challanType?: string | null;
 }
 
 // --- Issues --------------------------------------------------------------------

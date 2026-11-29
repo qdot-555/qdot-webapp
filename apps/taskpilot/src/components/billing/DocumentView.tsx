@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Ban, Copy, FileCheck2, FileMinus, FilePlus, History, IndianRupee, Pencil, RotateCcw, Send, ShieldCheck, Trash2, Wallet, XCircle } from "lucide-react";
+import { ArrowLeft, Ban, Copy, FileCheck2, FileMinus, FilePlus, History, IndianRupee, PackageCheck, Pencil, RotateCcw, Send, ShieldCheck, Trash2, Undo2, Wallet, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/format-currency";
 import { toPaise } from "@/lib/billing/calc";
+import { challanInfo } from "@/lib/billing/challan";
 import { gstStateLabel } from "@/lib/billing/gst-states";
 import { SUPPLY_TYPE_LABELS } from "@/lib/billing/supply";
 import {
@@ -23,7 +24,8 @@ import {
 } from "@/lib/billing/types";
 import { PrintableDocument, type CopyKind } from "./PrintableDocument";
 import { PrintPortal, printAs } from "./DocumentPrint";
-import { CopyChooser, ShareButtons, editHrefFor } from "./DocumentPreviewDialog";
+import { CopyChooser, ShareButtons, defaultCopies, editHrefFor } from "./DocumentPreviewDialog";
+import { ChallanFacts, ChallanStepDialog } from "./ChallanPanel";
 import { RecordPaymentDialog } from "./RecordPaymentDialog";
 import { EditDateDialog } from "./EditDateDialog";
 import { StatusBadge } from "./StatusBadge";
@@ -47,7 +49,8 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
   const duplicate = useDuplicateDocument();
   const [payOpen, setPayOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
-  const [copies, setCopies] = useState<CopyKind[]>(["original"]);
+  const [copies, setCopies] = useState<CopyKind[]>(() => defaultCopies(type));
+  const [challanStep, setChallanStep] = useState<"deliver" | "return" | null>(null);
   const params = useSearchParams();
 
   const base = DOC_TYPE_BASE[type];
@@ -92,12 +95,20 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
   const canManage = perms?.canManage ?? false;
   const isInvoice = doc.docType === "invoice";
   const isQuotation = doc.docType === "quotation";
+  const isChallan = doc.docType === "delivery_challan";
+  const purpose = isChallan ? challanInfo(doc.challanType) : null;
+  const printsCopies = (isInvoice || isChallan) && doc.status !== "draft";
   const draft = doc.status === "draft";
   const due = Number(balanceDue(doc));
   const hasActiveNotes = doc.adjustments.some((a) => a.status === "active");
   const cancellable = isQuotation
     ? doc.status === "open" || doc.status === "declined"
-    : doc.status === "active" && (!isInvoice || (Number(doc.amountPaid) === 0 && !hasActiveNotes));
+    : isChallan
+      ? doc.status === "open" || doc.status === "delivered" || doc.status === "returned"
+      : doc.status === "active" && (!isInvoice || (Number(doc.amountPaid) === 0 && !hasActiveNotes));
+  const convertible =
+    (isQuotation && doc.status === "open") ||
+    (isChallan && !!purpose?.invoiceable && (doc.status === "open" || doc.status === "delivered"));
 
   const confirmThen = (message: string, run: () => void) => {
     if (window.confirm(message)) run();
@@ -124,7 +135,8 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
             {doc.customer.phone ? ` (${doc.customer.phone})` : ""}
             <span>·</span>
             <span>Issued {formatDate(doc.issueDate)}</span>
-            {doc.dueDate ? <span>· Due {formatDate(doc.dueDate)}</span> : null}
+            {doc.dueDate && !isChallan ? <span>· Due {formatDate(doc.dueDate)}</span> : null}
+            {isChallan && doc.returnable && doc.dueDate ? <span>· Return by {formatDate(doc.dueDate)}</span> : null}
             {canEdit && doc.status !== "cancelled" && (
               <Button
                 variant="ghost"
@@ -203,15 +215,46 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
               </Button>
             </>
           )}
+          {isChallan && !draft && (
+            <div className="mr-1 flex items-stretch overflow-hidden rounded-lg border bg-background text-sm">
+              <Figure label="Value of goods" value={formatCurrency(doc.total)} />
+            </div>
+          )}
+          {isChallan && canEdit && doc.status === "open" && (
+            <Button disabled={action.isPending} onClick={() => setChallanStep("deliver")}>
+              <PackageCheck className="mr-1.5 h-4 w-4" /> Mark delivered
+            </Button>
+          )}
+          {isChallan && canEdit && doc.returnable && (doc.status === "open" || doc.status === "delivered") && (
+            <Button variant="outline" disabled={action.isPending} onClick={() => setChallanStep("return")}>
+              <Undo2 className="mr-1.5 h-4 w-4" /> Mark returned
+            </Button>
+          )}
+          {isChallan && canEdit && (doc.status === "delivered" || doc.status === "returned") && (
+            <Button
+              variant="outline"
+              disabled={action.isPending}
+              onClick={() =>
+                confirmThen(
+                  doc.status === "returned" ? "Undo the return? The goods count as out again." : "Undo the delivery? The challan goes back to open.",
+                  () => action.mutate("reopen")
+                )
+              }
+            >
+              <RotateCcw className="mr-1.5 h-4 w-4" /> {doc.status === "returned" ? "Undo return" : "Undo delivery"}
+            </Button>
+          )}
           {isQuotation && canEdit && doc.status === "open" && (
+            <Button
+              variant="outline"
+              disabled={action.isPending}
+              onClick={() => action.mutate("decline")}
+            >
+              <XCircle className="mr-1.5 h-4 w-4" /> Mark declined
+            </Button>
+          )}
+          {convertible && canEdit && (
             <>
-              <Button
-                variant="outline"
-                disabled={action.isPending}
-                onClick={() => action.mutate("decline")}
-              >
-                <XCircle className="mr-1.5 h-4 w-4" /> Mark declined
-              </Button>
               <Button
                 disabled={convert.isPending}
                 onClick={() =>
@@ -256,8 +299,8 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
         <p className="billing-no-print text-sm text-muted-foreground">
           {doc.convertedFrom && (
             <>
-              Made from quotation{" "}
-              <Link href={`/billing/quotations/${doc.convertedFrom.id}`} className="text-primary underline">
+              Made from {DOC_TYPE_LABEL[doc.convertedFrom.docType].toLowerCase()}{" "}
+              <Link href={`${DOC_TYPE_BASE[doc.convertedFrom.docType]}/${doc.convertedFrom.id}`} className="text-primary underline">
                 {doc.convertedFrom.number}
               </Link>
             </>
@@ -283,6 +326,11 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
       )}
 
       <div className="grid items-start gap-5 lg:grid-cols-12">
+        {isChallan && (
+          <div className="billing-no-print space-y-4 lg:col-span-4">
+            <ChallanFacts doc={doc} />
+          </div>
+        )}
         {isInvoice && (
         <div className="billing-no-print space-y-4 lg:col-span-5">
           {!draft && <Reconciliation doc={doc} due={due} />}
@@ -300,21 +348,21 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
           {!draft && <NotesSection doc={doc} canCreate={canEdit && doc.status === "active"} />}
         </div>
         )}
-        <section className={isInvoice ? "lg:col-span-7" : "lg:col-span-12"}>
+        <section className={isInvoice ? "lg:col-span-7" : isChallan ? "lg:col-span-8" : "lg:col-span-12"}>
           <div className="rounded-xl border bg-card p-4">
             <div className="billing-no-print mb-3 flex flex-wrap items-center justify-between gap-3 border-b pb-3">
               <p className="text-sm font-medium">
                 {draft ? "Draft preview" : `${DOC_TYPE_LABEL[type]} preview`}
               </p>
-              {isInvoice && !draft && (
+              {printsCopies && (
                 <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                   <span>Copies</span>
-                  <CopyChooser copies={copies} onChange={setCopies} />
+                  <CopyChooser copies={copies} onChange={setCopies} docType={doc.docType} />
                 </div>
               )}
             </div>
             <div className="overflow-x-auto">
-              <PrintableDocument doc={doc} copy={isInvoice && !draft ? copies[0] : undefined} />
+              <PrintableDocument doc={doc} copy={printsCopies ? copies[0] : undefined} />
             </div>
           </div>
         </section>
@@ -327,6 +375,23 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
           doc={doc}
           open={payOpen}
           onOpenChange={setPayOpen}
+        />
+      )}
+
+      {isChallan && (
+        <ChallanStepDialog
+          doc={doc}
+          step={challanStep}
+          onOpenChange={(open) => !open && setChallanStep(null)}
+          pending={action.isPending}
+          onSubmit={(input) =>
+            action.mutate(input, {
+              onSuccess: () => {
+                setChallanStep(null);
+                toast.success(typeof input !== "string" && input.action === "return" ? "Marked returned" : "Marked delivered");
+              },
+            })
+          }
         />
       )}
 

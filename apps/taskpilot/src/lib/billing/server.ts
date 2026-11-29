@@ -4,7 +4,7 @@
  */
 
 import { NextResponse } from "next/server";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/data/store";
 import {
   billingDocumentLines,
@@ -27,6 +27,7 @@ import {
   type Tx,
 } from "./numbering";
 import { customerSnapshot, loadCompany, pickRegistration, sellerSnapshot, type CompanyContext } from "./company";
+import { challanInfo, isChallanType, selfConsignee } from "./challan";
 import { draftCustomer, keptCustomer, keptSeller, requireCustomer } from "./kept";
 import { inputFromDocument } from "./document-input";
 import { prepare, type Kept } from "./prepare";
@@ -37,10 +38,13 @@ import { BILLING_SETTINGS_KEY, resolveInvoiceTemplate, type BillingSettings } fr
 import type { SupplyType } from "./supply";
 import {
   DRAFT_NUMBER_PREFIX,
+  isChallan,
   isNote,
+  issuedStatus,
   todayIst,
   type BillingDocType,
   type PartySnapshot,
+  type SellerSnapshot,
 } from "./types";
 import type { BillingDocumentInput } from "./validation";
 
@@ -147,10 +151,6 @@ function draftNumber() {
   return `${DRAFT_NUMBER_PREFIX}${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 }
 
-function issuedStatus(docType: BillingDocType) {
-  return docType === "quotation" ? "open" : "active";
-}
-
 /** The template an issued document keeps; quotations print the Classic layout as they always have. */
 function templateAtIssue(docType: BillingDocType, settings: BillingSettings) {
   return docType === "quotation" ? null : resolveInvoiceTemplate(settings);
@@ -185,9 +185,22 @@ function seriesOf(
 
 // --- Create, issue, edit -------------------------------------------------------------
 
+/**
+ * The consignee of a challan with no customer picked: the business itself,
+ * for goods that stay its own (own use, a fair, line sales). Any other
+ * document, or a challan whose purpose needs another party, gets null.
+ */
+function challanSelf(docType: BillingDocType, input: BillingDocumentInput, seller: SellerSnapshot): PartySnapshot | null {
+  if (!isChallan(docType) || input.customerId || !isChallanType(input.challanType)) return null;
+  return challanInfo(input.challanType).allowsSelf ? selfConsignee(seller) : null;
+}
+
 export interface CreateOptions {
-  /** The quotation this converts, as it was when its lines were read. */
-  source?: { id: string; readAt: Date } | null;
+  /**
+   * The quotation or delivery challan this converts, as it was when its lines
+   * were read, and the statuses it may be converted from.
+   */
+  source?: { id: string; readAt: Date; docType: "quotation" | "delivery_challan"; from: string[] } | null;
   /** A buyer with no customer record, such as a shop order's delivery name and address. */
   buyer?: PartySnapshot;
   /** The shop order this draft is opened from. */
@@ -213,16 +226,20 @@ export async function createDocument(
     throw new BillingInputError("A note cannot be dated before the invoice it adjusts.");
   }
   const registration = pickRegistration(company, basis ? basis.registrationId : input.gstRegistrationId);
+  const seller = basis ? basis.seller : sellerSnapshot(company, settings, registration);
   const customer = basis
     ? basis.customer
-    : gathered.customer ?? options.buyer ?? (input.customerId ? requireCustomer(null) : null);
-  if (!customer) throw new BillingInputError("Pick a customer.");
+    : gathered.customer ??
+      challanSelf(docType, input, seller) ??
+      options.buyer ??
+      (input.customerId ? requireCustomer(null) : null);
+  if (!customer) throw new BillingInputError(isChallan(docType) ? "Pick the consignee." : "Pick a customer.");
   const prepared = prepare({
     docType,
     input,
     settings,
     customer,
-    seller: basis ? basis.seller : sellerSnapshot(company, settings, registration),
+    seller,
     roundOff: basis ? keptRoundOff(basis.invoice, settings.roundOff) : settings.roundOff,
     issued: !draft,
     issuingNow: !draft,
@@ -235,9 +252,9 @@ export async function createDocument(
 
   const run = async (tx: Tx) => {
     if (source) {
-      // Claim the quotation first, so two people converting it at once cannot
-      // both get an invoice out of it. Only the copy that was read: one saved
-      // since would give an invoice with lines the quotation no longer has.
+      // Claim the quotation or challan first, so two people converting it at
+      // once cannot both get an invoice out of it. Only the copy that was read:
+      // one saved since would give an invoice with lines it no longer has.
       const claimed = await tx
         .update(billingDocuments)
         .set({ status: "converted", updatedAt: new Date(), updatedByUserId: ctx.userId })
@@ -245,8 +262,8 @@ export async function createDocument(
           and(
             eq(billingDocuments.id, source.id),
             eq(billingDocuments.workspaceId, ctx.workspaceId),
-            eq(billingDocuments.docType, "quotation"),
-            eq(billingDocuments.status, "open"),
+            eq(billingDocuments.docType, source.docType),
+            inArray(billingDocuments.status, source.from),
             // A row never edited has Postgres's now(), in microseconds; the
             // copy read came back in milliseconds. The driver takes the time
             // as text in a raw comparison, not as a Date.
@@ -255,8 +272,9 @@ export async function createDocument(
         )
         .returning({ id: billingDocuments.id });
       if (claimed.length === 0) {
+        const what = source.docType === "quotation" ? "quotation" : "delivery challan";
         throw new BillingInputError(
-          "This quotation was changed or converted while it was being converted. Check it and try again."
+          `This ${what} was changed or converted while it was being converted. Check it and try again.`
         );
       }
     }
@@ -378,7 +396,7 @@ async function saveDocument(
     if (readAt && doc.updatedAt.toISOString() !== readAt) {
       throw new BillingInputError(`${doc.number} was changed while it was being issued. Check it and issue it again.`);
     }
-    if (doc.status === "cancelled" || doc.status === "converted") {
+    if (doc.status === "cancelled" || doc.status === "converted" || doc.status === "returned") {
       throw new BillingInputError(`A ${doc.status} document cannot be edited.`);
     }
     if (input.payment) {
@@ -408,11 +426,15 @@ async function saveDocument(
     // that as its snapshot; an issued document keeps the one it was issued with.
     // The same goes for the customer and the round-off.
     const seller = basis ? basis.seller : wasDraft ? sellerSnapshot(company, settings, registration) : keptSeller(doc);
+    // A challan keeps its purpose once issued, so whether it may go to the business itself does too.
+    const self = challanSelf(docType, wasDraft ? input : { ...input, challanType: doc.challanType as typeof input.challanType }, seller);
     const customer = basis
       ? basis.customer
-      : wasDraft
-        ? draftCustomer(doc, input, gathered.customer)
-        : keptCustomer(doc, input, gathered.customer);
+      : self
+        ? self
+        : wasDraft
+          ? draftCustomer(doc, input, gathered.customer)
+          : keptCustomer(doc, input, gathered.customer);
     const roundOff = wasDraft
       ? basis
         ? keptRoundOff(basis.invoice, settings.roundOff)
@@ -437,6 +459,7 @@ async function saveDocument(
         supplyType: (doc.supplyType ?? "tax_invoice") as SupplyType,
         customFields: readCustomFieldValues(doc.customFields),
         lineFields: (Array.isArray(lineRows) ? lineRows : []).map((r) => readCustomFieldValues(r.customFields)),
+        challanType: isChallanType(doc.challanType) ? doc.challanType : null,
       };
     }
     const prepared = prepare({

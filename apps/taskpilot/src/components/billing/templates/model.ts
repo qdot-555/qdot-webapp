@@ -6,6 +6,7 @@
  */
 
 import { amountInWords, computeLine, formatPaise, toPaise } from "@/lib/billing/calc";
+import { CHALLAN_COPY_LABELS, challanInfo, transportDocLabel, transportModeLabel } from "@/lib/billing/challan";
 import { printedValue } from "@/lib/billing/custom-fields";
 import { gstStateLabel } from "@/lib/billing/gst-states";
 import {
@@ -18,6 +19,7 @@ import {
 import type { BaseTemplateId, ColumnKey, ResolvedTemplate, TemplateOptions } from "@/lib/billing/templates";
 import {
   balanceDue,
+  isChallan,
   isNote,
   paymentModeLabel,
   type BillingDocument,
@@ -33,6 +35,16 @@ export const COPY_LABELS = {
 } as const;
 
 export type CopyKind = keyof typeof COPY_LABELS;
+
+/** The words a copy prints under: a challan's copies are for the consignee, transporter and consigner (Rule 55(2)). */
+export function copyLabelFor(docType: string, copy: CopyKind): string {
+  return isChallan(docType) ? CHALLAN_COPY_LABELS[copy] : COPY_LABELS[copy];
+}
+
+/** Documents printed in copies once issued: an invoice (Rule 48), a delivery challan (Rule 55). */
+export function printsCopies(doc: { docType: string; status: string }): boolean {
+  return (doc.docType === "invoice" || isChallan(doc.docType)) && doc.status !== "draft";
+}
 
 /** "original,transport" from a query string, as the copies it names. */
 export function parseCopies(value: string | null | undefined): CopyKind[] {
@@ -164,6 +176,8 @@ export interface SheetModel {
   signatureUrl: string | null;
   signatory: string;
   receiverSignature: boolean;
+  /** Printed above the receiver's signature: what signing says. */
+  receiverNote: string | null;
   footerText: string;
   watermark: string;
 }
@@ -197,6 +211,7 @@ function documentTitle(doc: BillingDocument) {
   if (doc.docType === "quotation") return "Quotation";
   if (doc.docType === "credit_note") return "Credit note";
   if (doc.docType === "debit_note") return "Debit note";
+  if (isChallan(doc.docType)) return "Delivery challan";
   return invoiceTitle(doc.supplyType);
 }
 
@@ -226,6 +241,8 @@ export function buildSheetModel(
   const buyer = doc.customer;
   const draft = doc.status === "draft";
   const isInvoice = doc.docType === "invoice";
+  const challan = isChallan(doc.docType);
+  const purpose = challan ? challanInfo(doc.challanType) : null;
   const interstate = doc.isInterstate || isExport(doc.supplyType);
   const showTax = !chargesNoTax(doc.supplyType);
   const hasCess = toPaise(doc.cessTotal) !== 0;
@@ -234,7 +251,8 @@ export function buildSheetModel(
 
   // --- Parties -------------------------------------------------------------
   const billTo: PartyModel = {
-    heading: "Bill to",
+    // Rule 55(1)(iii): the consignee, who may not be a buyer at all.
+    heading: challan ? "Consignee" : "Bill to",
     name: buyer.name,
     lines: [
       buyer.contactName ?? "",
@@ -247,7 +265,7 @@ export function buildSheetModel(
   };
   const shipTo: PartyModel | null = doc.shipTo
     ? {
-        heading: "Ship to",
+        heading: challan ? "Deliver to" : "Ship to",
         name: doc.shipTo.name,
         lines: [
           doc.shipTo.address ?? "",
@@ -257,16 +275,26 @@ export function buildSheetModel(
         gstin: null,
       }
     : null;
+  // A challan says where the goods leave from whenever it is known.
   const dispatchFrom: PartyModel | null =
-    display.showDispatchAddress && seller.dispatchAddress
+    (display.showDispatchAddress || challan) && seller.dispatchAddress
       ? { heading: "Dispatch from", name: seller.name, lines: [seller.dispatchAddress], gstin: null }
       : null;
 
   // --- Meta ----------------------------------------------------------------
   const dateLabel =
-    doc.docType === "quotation" ? "Quotation date" : isNote(doc.docType) ? "Note date" : "Invoice date";
+    doc.docType === "quotation"
+      ? "Quotation date"
+      : isNote(doc.docType)
+        ? "Note date"
+        : challan
+          ? "Challan date"
+          : "Invoice date";
   const meta: MetaRow[] = [{ label: dateLabel, value: formatDate(doc.issueDate) }];
-  if (doc.dueDate && display.showDueDate && !isNote(doc.docType)) {
+  if (purpose) {
+    meta.push({ label: "Purpose", value: purpose.label });
+    if (doc.returnable && doc.dueDate) meta.push({ label: "Return by", value: formatDate(doc.dueDate) });
+  } else if (doc.dueDate && display.showDueDate && !isNote(doc.docType)) {
     meta.push({ label: isInvoice ? "Due date" : "Valid till", value: formatDate(doc.dueDate) });
   }
   if (doc.placeOfSupply) meta.push({ label: "Place of supply", value: gstStateLabel(doc.placeOfSupply) });
@@ -276,16 +304,32 @@ export function buildSheetModel(
   }
   if (doc.noteReason) meta.push({ label: "Reason", value: doc.noteReason });
   if (doc.reference) meta.push({ label: "Reference", value: doc.reference });
+  if (doc.convertedFrom?.docType === "delivery_challan") {
+    meta.push({
+      label: "Delivery challan",
+      value: `${doc.convertedFrom.number} dated ${formatDate(doc.convertedFrom.issueDate)}`,
+    });
+  }
   if (doc.supplyType === "export_lut" && doc.lutReference) {
     meta.push({ label: "LUT or bond reference", value: doc.lutReference });
   }
-  if (t?.ewayBillNumber && display.showEwayBillNumber) meta.push({ label: "E-way bill number", value: t.ewayBillNumber });
-  if (t?.ewayBillDate && display.showEwayBillDate) meta.push({ label: "E-way bill date", value: formatDate(t.ewayBillDate) });
-  if (t?.vehicleNumber && display.showVehicleNumber) meta.push({ label: "Vehicle number", value: t.vehicleNumber });
-  if ((t?.transporterName || t?.transporterId) && display.showTransporter) {
+  // A challan is about the movement, so its transport details always print.
+  const shows = (option: boolean) => option || challan;
+  if (t?.ewayBillNumber && shows(display.showEwayBillNumber)) meta.push({ label: "E-way bill number", value: t.ewayBillNumber });
+  if (t?.ewayBillDate && shows(display.showEwayBillDate)) meta.push({ label: "E-way bill date", value: formatDate(t.ewayBillDate) });
+  const mode = transportModeLabel(t?.mode);
+  if (mode && shows(display.showTransporter)) meta.push({ label: "Mode of transport", value: mode });
+  if (t?.vehicleNumber && shows(display.showVehicleNumber)) meta.push({ label: "Vehicle number", value: t.vehicleNumber });
+  if ((t?.transporterName || t?.transporterId) && shows(display.showTransporter)) {
     meta.push({ label: "Transporter", value: [t?.transporterName, t?.transporterId].filter(Boolean).join(" · ") });
   }
-  if (t?.distanceKm && display.showDistance) meta.push({ label: "Distance", value: `${t.distanceKm} km` });
+  if (t?.transportDocNumber && shows(display.showTransporter)) {
+    meta.push({
+      label: transportDocLabel(t.mode),
+      value: t.transportDocDate ? `${t.transportDocNumber} dated ${formatDate(t.transportDocDate)}` : t.transportDocNumber,
+    });
+  }
+  if (t?.distanceKm && shows(display.showDistance)) meta.push({ label: "Distance", value: `${t.distanceKm} km` });
   for (const f of doc.customFields) {
     if (f.print && f.value) meta.push({ label: f.label, value: printedValue(f) });
   }
@@ -402,7 +446,7 @@ export function buildSheetModel(
   if (display.showRoundOff && toPaise(doc.roundOff) !== 0) {
     totals.push({ label: "Round off", value: amount(doc.roundOff) });
   }
-  totals.push({ label: "Total", value: `₹${amount(doc.total)}`, emphasis: "total" });
+  totals.push({ label: challan ? "Total value" : "Total", value: `₹${amount(doc.total)}`, emphasis: "total" });
 
   const payments: string[] = [];
   const issuedInvoice = isInvoice && doc.status === "active";
@@ -441,8 +485,11 @@ export function buildSheetModel(
   const bank =
     isInvoice && bankDetails && (bankDetails.accountNumber || bankDetails.upiId) ? { rows: bankRows, upi } : null;
 
-  const notice =
-    doc.supplyType === "bill_of_supply" && !seller.gstin
+  const notice = purpose
+    ? doc.returnable
+      ? `Returnable goods${doc.dueDate ? `, to be returned by ${formatDate(doc.dueDate)}` : ""}. Not for sale.`
+      : null
+    : doc.supplyType === "bill_of_supply" && !seller.gstin
       ? "The supplier is not registered under GST."
       : doc.supplyType === "reverse_charge"
         ? "Tax on this supply is payable by the recipient under reverse charge."
@@ -453,8 +500,8 @@ export function buildSheetModel(
     options: template.options,
     accent: branding.accentColor,
     title: documentTitle(doc),
-    declaration: exportDeclaration(doc.supplyType),
-    copyLabel: copy && isInvoice && !draft ? COPY_LABELS[copy] : null,
+    declaration: purpose ? purpose.declaration : exportDeclaration(doc.supplyType),
+    copyLabel: copy && printsCopies(doc) ? copyLabelFor(doc.docType, copy) : null,
     number: draft ? "Draft — not yet numbered" : doc.number,
     status: draft ? "draft" : doc.status === "cancelled" ? "cancelled" : "issued",
     seller: {
@@ -488,7 +535,9 @@ export function buildSheetModel(
     terms: doc.terms,
     signatureUrl: doc.signatureUrl,
     signatory: `For ${seller.name || "the company"}`,
-    receiverSignature: display.showReceiverSignature,
+    // A challan comes back signed by whoever took the goods.
+    receiverSignature: display.showReceiverSignature || challan,
+    receiverNote: challan ? "Received the above goods in good condition" : null,
     footerText: branding.footerText,
     watermark: branding.watermark,
   };

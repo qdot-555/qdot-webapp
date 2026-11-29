@@ -19,6 +19,8 @@ export function inputFromDocument(doc: BillingDocument): BillingDocumentInput {
     customFields: valuesById(doc.customFields),
     adjustsDocumentId: doc.adjusts?.id ?? null,
     noteReason: doc.noteReason,
+    challanType: doc.challanType ?? null,
+    returnable: !!doc.returnable,
     issueDate: doc.issueDate,
     dueDate: doc.dueDate,
     placeOfSupply: doc.placeOfSupply,

@@ -78,6 +78,7 @@ function typeOfPrefix(prefix: string): BillingDocType {
   if (p === "QT" || p.startsWith("QUO") || p === "EST") return "quotation";
   if (p === "CN" || p === "CR") return "credit_note";
   if (p === "DN" || p === "DR") return "debit_note";
+  if (p === "DC" || p === "DCH" || p === "CH") return "delivery_challan";
   return "invoice";
 }
 
@@ -279,11 +280,12 @@ const PATH: Record<BillingDocType, string> = {
   quotation: "/billing/quotations",
   credit_note: "/billing/credit-notes",
   debit_note: "/billing/debit-notes",
+  delivery_challan: "/billing/delivery-challans",
 };
 
 async function documentAnswer(number: string, guess: BillingDocType): Promise<DataAnswer> {
   // The prefix is a guess (prefixes can be anything), so the other types are tried too.
-  const order: BillingDocType[] = [guess, ...(["invoice", "quotation", "credit_note", "debit_note"] as const).filter((t) => t !== guess)];
+  const order: BillingDocType[] = [guess, ...(["invoice", "quotation", "credit_note", "debit_note", "delivery_challan"] as const).filter((t) => t !== guess)];
   for (const type of order) {
     const data = await getJson<ListResponse>(
       `/api/billing/documents?type=${type}&q=${encodeURIComponent(number)}`

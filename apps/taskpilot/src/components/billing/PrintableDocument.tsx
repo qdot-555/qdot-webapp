@@ -2,9 +2,9 @@ import type { ResolvedTemplate } from "@/lib/billing/templates";
 import type { BillingDocument } from "@/lib/billing/types";
 import { pageCss } from "./templates/InvoiceSheet";
 import { LAYOUTS } from "./templates/layouts";
-import { buildSheetModel, type CopyKind } from "./templates/model";
+import { buildSheetModel, printsCopies, type CopyKind } from "./templates/model";
 
-export { COPY_LABELS, parseCopies, upiLink, type CopyKind } from "./templates/model";
+export { COPY_LABELS, copyLabelFor, parseCopies, printsCopies, upiLink, type CopyKind } from "./templates/model";
 
 /**
  * Printing a document prints only the document: its sheets sit in
@@ -38,8 +38,8 @@ export const PRINT_CSS = `
 
 /** Every copy that prints, each starting a new page. */
 export function PrintSheets({ doc, copies }: { doc: BillingDocument; copies: CopyKind[] }) {
-  // A draft prints once, unlabelled: the copies are for an issued invoice.
-  const list = doc.docType === "invoice" && doc.status !== "draft" && copies.length > 0 ? copies : [undefined];
+  // A draft prints once, unlabelled: the copies are for an issued invoice or challan.
+  const list = printsCopies(doc) && copies.length > 0 ? copies : [undefined];
   return (
     <div id="billing-print-root">
       <style>{pageCss(doc.template.options.layout)}</style>

@@ -32,7 +32,15 @@ export function SupplyFields({
   suffixId,
   onSuffix,
   numberingLocked,
+  allowed,
+  supplyLabels,
+  supplyLabel = "Supply type",
 }: {
+  /** The supply types this document may be, before registration narrows them; all by default. */
+  allowed?: readonly SupplyType[];
+  /** Labels to show instead of the usual ones. */
+  supplyLabels?: Partial<Record<SupplyType, string>>;
+  supplyLabel?: string;
   supplyType: SupplyType;
   onSupplyType: (v: SupplyType) => void;
   registered: boolean;
@@ -54,7 +62,7 @@ export function SupplyFields({
   numberingLocked: boolean;
 }) {
   // Without a GSTIN only a bill of supply; reverse charge only where the company allows it.
-  const choices = SUPPLY_TYPES.filter((t) =>
+  const choices = (allowed ?? SUPPLY_TYPES).filter((t) =>
     !registered ? t === "bill_of_supply" : t !== "reverse_charge" || reverseChargeAllowed || supplyType === t
   );
   const defaultSuffix = suffixes.find((s) => s.isDefault);
@@ -62,13 +70,13 @@ export function SupplyFields({
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <label className="block text-sm font-medium">
-        Supply type
+        {supplyLabel}
         <SearchableSelect
           className={fieldClass}
           value={supplyType}
           disabled={supplyLocked || choices.length < 2}
           onValueChange={(v) => onSupplyType(v as SupplyType)}
-          options={choices.map((t) => ({ value: t, label: SUPPLY_TYPE_LABELS[t] }))}
+          options={choices.map((t) => ({ value: t, label: supplyLabels?.[t] ?? SUPPLY_TYPE_LABELS[t] }))}
         />
         {!registered && (
           <span className="mt-1 block text-xs font-normal text-muted-foreground">

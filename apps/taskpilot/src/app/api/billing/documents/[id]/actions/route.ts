@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { billingDocuments, marketplaceOrders } from "@/db/schema";
@@ -12,13 +12,90 @@ import {
   findDocumentRow,
   requireBillingContext,
 } from "@/lib/billing/server";
+import { challanStatusWithout, readDelivery, type ChallanDelivery } from "@/lib/billing/challan";
 import { creditRoom } from "@/lib/billing/notes";
 import { hasIssuedNotes, refreshNetAdjustment } from "@/lib/billing/notes-server";
-import { isNote, type BillingDocType } from "@/lib/billing/types";
+import { isIsoDate } from "@/lib/billing/validation";
+import { isNote, issuedStatus, todayIst, type BillingDocType } from "@/lib/billing/types";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-const actionSchema = z.object({ action: z.enum(["cancel", "decline", "reopen", "issue", "discard"]) });
+const actionSchema = z.object({
+  action: z.enum(["cancel", "decline", "reopen", "issue", "discard", "deliver", "return"]),
+  /** deliver / return: the day it happened; today when left out. */
+  date: z.string().refine(isIsoDate, "Enter a valid date").optional(),
+  /** deliver: who signed for the goods. */
+  receivedBy: z.string().trim().max(120, "Use 120 characters or less").optional(),
+  /** return: what came back, or why. */
+  note: z.string().trim().max(500, "Use 500 characters or less").optional(),
+});
+
+type DocRow = NonNullable<Awaited<ReturnType<typeof findDocumentRow>>>;
+type Ctx = { userId: string; workspaceId: string };
+
+/**
+ * deliver, return and reopen on a delivery challan: move its status and keep
+ * what happened in `delivery`. The update only lands on the copy that was
+ * read (same status, same `updatedAt`), so two people acting at once, or a
+ * conversion at the same moment, cannot overwrite each other's record.
+ */
+async function challanStep(
+  ctx: Ctx,
+  doc: DocRow,
+  action: "deliver" | "return" | "reopen",
+  body: { date?: string; receivedBy?: string; note?: string }
+) {
+  const delivery = readDelivery(doc.delivery);
+  const today = todayIst();
+  const date = body.date ?? today;
+  let from: string[];
+  let next: string;
+  let record: ChallanDelivery;
+  if (action === "deliver") {
+    from = ["open"];
+    next = "delivered";
+    if (date < doc.issueDate) return billingError("The goods cannot be delivered before the challan date.", 400);
+    if (date > today) return billingError("The delivery date cannot be in the future.", 400);
+    record = { ...delivery, deliveredOn: date, receivedBy: body.receivedBy || null };
+  } else if (action === "return") {
+    if (!doc.returnable) {
+      return billingError("This challan is not returnable. Edit it and mark it returnable first.", 400);
+    }
+    from = ["open", "delivered"];
+    next = "returned";
+    if (date < (delivery.deliveredOn ?? doc.issueDate)) {
+      return billingError("The goods cannot come back before they went out.", 400);
+    }
+    if (date > today) return billingError("The return date cannot be in the future.", 400);
+    record = { ...delivery, returnedOn: date, returnNote: body.note || null };
+  } else if (doc.status === "returned") {
+    from = ["returned"];
+    record = { ...delivery, returnedOn: null, returnNote: null };
+    next = challanStatusWithout(record);
+  } else {
+    from = ["delivered"];
+    next = "open";
+    record = { ...delivery, deliveredOn: null, receivedBy: null };
+  }
+
+  const rows = await db
+    .update(billingDocuments)
+    .set({ status: next, delivery: record, updatedAt: new Date(), updatedByUserId: ctx.userId })
+    .where(
+      and(
+        eq(billingDocuments.id, doc.id),
+        eq(billingDocuments.workspaceId, ctx.workspaceId),
+        inArray(billingDocuments.status, from),
+        // Postgres keeps microseconds; the copy read came back in milliseconds.
+        sql`date_trunc('milliseconds', ${billingDocuments.updatedAt}) = ${doc.updatedAt.toISOString()}::timestamptz`
+      )
+    )
+    .returning({ id: billingDocuments.id });
+  if (rows.length === 0) {
+    return billingError("This challan was changed while you were updating it. Reload it and try again.", 409);
+  }
+  return NextResponse.json({ ok: true, status: next });
+}
 
 /**
  * POST /api/billing/documents/[id]/actions  { action }
@@ -28,9 +105,16 @@ const actionSchema = z.object({ action: z.enum(["cancel", "decline", "reopen", "
  *   sequence has no silent gaps. An invoice converted from a quotation sets
  *   that quotation back to open. Cancelling a note gives its invoice back the
  *   value the note moved.
- * - decline / reopen: quotations only, anyone who can edit.
+ * - decline / reopen: quotations, anyone who can edit.
+ * - deliver { date?, receivedBy? } / return { date?, note? } / reopen:
+ *   delivery challans, anyone who can edit. Reopen undoes the last step: a
+ *   return, or a delivery. Only a returnable challan can be marked returned.
  * - issue: give a draft its number. discard: delete a draft, which has no
  *   number to leave a gap with.
+ *
+ * Cancelling an invoice made from a quotation or a challan hands that
+ * document back: the quotation reopens, the challan goes back to delivered
+ * (or open, if it was never marked delivered).
  */
 export async function POST(req: NextRequest, context: RouteContext) {
   const { ctx, response } = await requireBillingContext();
@@ -39,7 +123,10 @@ export async function POST(req: NextRequest, context: RouteContext) {
   if (!isUuid(id)) return billingError("Document not found.", 404);
 
   const parsed = actionSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return billingError("Unknown action.", 400);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return billingError(issue?.path[0] === "action" || !issue ? "Unknown action." : issue.message, 400);
+  }
   const { action } = parsed.data;
 
   try {
@@ -50,7 +137,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       if (!ctx.canEdit) return billingError("Viewers cannot change documents.", 403);
       if (action === "issue") {
         const number = await finalizeDraft(ctx, id);
-        return NextResponse.json({ ok: true, status: doc.docType === "quotation" ? "open" : "active", number });
+        return NextResponse.json({ ok: true, status: issuedStatus(doc.docType as BillingDocType), number });
       }
       const removed = await db
         .delete(billingDocuments)
@@ -71,6 +158,13 @@ export async function POST(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: true, status: "discarded" });
     }
 
+    const challan = doc.docType === "delivery_challan";
+    if (action === "deliver" || action === "return" || (action === "reopen" && challan)) {
+      if (!ctx.canEdit) return billingError("Viewers cannot change documents.", 403);
+      if (!challan) return billingError("Only delivery challans are delivered or returned.", 400);
+      return await challanStep(ctx, doc, action, parsed.data);
+    }
+
     let next: string;
     let from: string[];
     if (action === "cancel") {
@@ -82,7 +176,12 @@ export async function POST(req: NextRequest, context: RouteContext) {
         return billingError("Cancel the credit and debit notes on this invoice before cancelling it.", 400);
       }
       next = "cancelled";
-      from = doc.docType === "quotation" ? ["open", "declined"] : ["active"];
+      from =
+        doc.docType === "quotation"
+          ? ["open", "declined"]
+          : challan
+            ? ["open", "delivered", "returned"]
+            : ["active"];
     } else {
       if (!ctx.canEdit) return billingError("Viewers cannot change documents.", 403);
       if (doc.docType !== "quotation") return billingError("Only quotations can be declined or reopened.", 400);
@@ -100,11 +199,11 @@ export async function POST(req: NextRequest, context: RouteContext) {
     if (action === "cancel" && doc.docType === "invoice") {
       conditions.push(eq(billingDocuments.amountPaid, "0"));
     }
-    // Cancelling an invoice made from a quotation hands the quotation back: it
-    // reopens so it can be converted again. The cancelled invoice keeps its
-    // link, for the record; lookups of "the invoice made from this quotation"
-    // skip cancelled ones, so the two never both claim it.
-    const releasesQuotation = action === "cancel" && doc.docType === "invoice" && !!doc.sourceDocumentId;
+    // Cancelling an invoice made from a quotation or challan hands it back, so
+    // it can be converted again. The cancelled invoice keeps its link, for the
+    // record; lookups of "the invoice made from this document" skip cancelled
+    // ones, so the two never both claim it.
+    const releasesSource = action === "cancel" && doc.docType === "invoice" && !!doc.sourceDocumentId;
     const updated = await db.transaction(async (tx) => {
       const rows = await tx
         .update(billingDocuments)
@@ -139,15 +238,17 @@ export async function POST(req: NextRequest, context: RouteContext) {
         }
         await refreshNetAdjustment(tx, adjusted);
       }
-      if (rows.length > 0 && releasesQuotation && doc.sourceDocumentId) {
+      if (rows.length > 0 && releasesSource && doc.sourceDocumentId) {
+        // A challan goes back to delivered when it had been, else to open; a quotation to open.
+        const back = sql`CASE WHEN ${billingDocuments.docType} = 'delivery_challan' AND ${billingDocuments.delivery}->>'deliveredOn' IS NOT NULL THEN 'delivered' ELSE 'open' END`;
         await tx
           .update(billingDocuments)
-          .set({ status: "open", updatedAt: new Date(), updatedByUserId: ctx.userId })
+          .set({ status: back, updatedAt: new Date(), updatedByUserId: ctx.userId })
           .where(
             and(
               eq(billingDocuments.id, doc.sourceDocumentId),
               eq(billingDocuments.workspaceId, ctx.workspaceId),
-              eq(billingDocuments.docType, "quotation"),
+              inArray(billingDocuments.docType, ["quotation", "delivery_challan"]),
               eq(billingDocuments.status, "converted")
             )
           );

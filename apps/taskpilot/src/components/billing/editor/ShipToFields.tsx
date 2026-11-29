@@ -15,36 +15,51 @@ const fieldClass =
 
 const EMPTY: ShipToDetails = { name: "", address: "", phone: "", stateCode: "" };
 
-/** Where the goods go, when that is not the billing address. */
+/**
+ * Where the goods go, when that is not the billing address. `required`: the
+ * goods have no other destination on the document (a challan to the business
+ * itself), so the fields are always open.
+ */
 export function ShipToFields({
   value,
   onChange,
   fallbackName,
+  required = false,
+  checkboxLabel = "Ship to a different address",
 }: {
   value: ShipToDetails | null;
   onChange: (next: ShipToDetails | null) => void;
   /** Filled in as the name when the box is first ticked. */
   fallbackName: string;
+  required?: boolean;
+  checkboxLabel?: string;
 }) {
-  const set = (patch: Partial<ShipToDetails>) => onChange({ ...(value ?? EMPTY), ...patch });
+  const shown = value ?? (required ? { ...EMPTY, name: fallbackName } : null);
+  const set = (patch: Partial<ShipToDetails>) => onChange({ ...(shown ?? EMPTY), ...patch });
   return (
     <div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm">
-        <Checkbox
-          checked={!!value}
-          onCheckedChange={(c) => onChange(c === true ? { ...EMPTY, name: fallbackName } : null)}
-        />
-        Ship to a different address
-      </label>
-      {value && (
+      {required ? (
+        <p className="text-sm font-medium">
+          Deliver to <span className="font-normal text-muted-foreground">(where the goods are going)</span>
+        </p>
+      ) : (
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox
+            checked={!!value}
+            onCheckedChange={(c) => onChange(c === true ? { ...EMPTY, name: fallbackName } : null)}
+          />
+          {checkboxLabel}
+        </label>
+      )}
+      {shown && (
         <div className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
           <label className="block text-sm font-medium">
             Ship to name
-            <Input className="mt-1" maxLength={120} value={value.name} onChange={(e) => set({ name: e.target.value })} />
+            <Input className="mt-1" maxLength={120} value={shown.name} onChange={(e) => set({ name: e.target.value })} />
           </label>
           <label className="block text-sm font-medium">
             Phone
-            <Input className="mt-1" maxLength={20} value={value.phone ?? ""} onChange={(e) => set({ phone: e.target.value })} />
+            <Input className="mt-1" maxLength={20} value={shown.phone ?? ""} onChange={(e) => set({ phone: e.target.value })} />
           </label>
           <label className="block text-sm font-medium sm:col-span-2">
             Address
@@ -52,7 +67,7 @@ export function ShipToFields({
               className="mt-1"
               rows={2}
               maxLength={500}
-              value={value.address ?? ""}
+              value={shown.address ?? ""}
               onChange={(e) => set({ address: e.target.value })}
             />
           </label>
@@ -60,7 +75,7 @@ export function ShipToFields({
             State
             <SearchableSelect
               className={fieldClass}
-              value={value.stateCode ?? ""}
+              value={shown.stateCode ?? ""}
               onValueChange={(stateCode) => set({ stateCode })}
               options={STATE_OPTIONS}
               placeholder="Select a state"

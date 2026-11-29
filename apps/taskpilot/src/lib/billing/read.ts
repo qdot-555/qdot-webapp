@@ -12,6 +12,7 @@ import {
   catalogueEntries,
   organizations,
 } from "@/db/schema";
+import { isChallanType, readDelivery } from "./challan";
 import { readCustomFieldValues } from "./custom-fields";
 import { readBillingSettings, resolveInvoiceTemplate, type BillingSettings } from "./settings";
 import type { SupplyType } from "./supply";
@@ -71,6 +72,8 @@ export const summaryColumns = {
   taxTotal: billingDocuments.taxTotal,
   sourceDocumentId: billingDocuments.sourceDocumentId,
   createdAt: billingDocuments.createdAt,
+  challanType: billingDocuments.challanType,
+  returnable: billingDocuments.returnable,
 };
 
 export type SummaryRow = Pick<DocumentRow, keyof typeof summaryColumns>;
@@ -92,6 +95,9 @@ export function toSummary(row: SummaryRow): BillingDocumentSummary {
     taxTotal: row.taxTotal,
     sourceDocumentId: row.sourceDocumentId,
     createdAt: iso(row.createdAt),
+    ...(row.docType === "delivery_challan"
+      ? { challanType: isChallanType(row.challanType) ? row.challanType : "others", returnable: !!row.returnable }
+      : {}),
   };
 }
 
@@ -296,7 +302,15 @@ export async function loadDocument(ctx: ReadScope, id: string): Promise<BillingD
       })
     ),
     payments: payments.map(toPayment),
-    convertedFrom: convertedFrom ? { id: convertedFrom.id, number: convertedFrom.number } : null,
+    convertedFrom: convertedFrom
+      ? {
+          id: convertedFrom.id,
+          number: convertedFrom.number,
+          docType: convertedFrom.docType as BillingDocType,
+          issueDate: convertedFrom.issueDate,
+        }
+      : null,
     convertedTo: convertedTo ? { id: convertedTo.id, number: convertedTo.number } : null,
+    delivery: row.docType === "delivery_challan" ? readDelivery(row.delivery) : null,
   };
 }

@@ -43,6 +43,7 @@ export async function GET() {
         quotation: primaryNext("quotation"),
         credit_note: primaryNext("credit_note"),
         debit_note: primaryNext("debit_note"),
+        delivery_challan: primaryNext("delivery_challan"),
       },
       canEdit: ctx.canEdit,
       canManage: ctx.canManage,
@@ -59,10 +60,22 @@ export async function PUT(req: NextRequest) {
   if (!ctx.canManage) return billingError("Only owners and admins can change billing settings.", 403);
 
   const body: unknown = await req.json().catch(() => null);
-  // A tab opened before the billing logo existed sends no logoUrl; keep the saved one.
-  if (body && typeof body === "object" && !("logoUrl" in body)) {
+  // A tab opened before the billing logo existed sends no logoUrl, and one
+  // opened before delivery challans sends no challan series; keep the saved ones.
+  const record = body && typeof body === "object" ? (body as Record<string, unknown>) : null;
+  const lacksSeries = (key: "prefixes" | "suffixes") => {
+    const lists = record?.[key];
+    return !!lists && typeof lists === "object" && !("delivery_challan" in lists);
+  };
+  if (record && (!("logoUrl" in record) || lacksSeries("prefixes") || lacksSeries("suffixes"))) {
     try {
-      (body as { logoUrl?: string }).logoUrl = (await loadBillingSettings(ctx.orgId)).logoUrl;
+      const saved = await loadBillingSettings(ctx.orgId);
+      if (!("logoUrl" in record)) record.logoUrl = saved.logoUrl;
+      for (const key of ["prefixes", "suffixes"] as const) {
+        if (lacksSeries(key)) {
+          (record[key] as Record<string, unknown>).delivery_challan = saved[key].delivery_challan;
+        }
+      }
     } catch (e) {
       return billingFailure(e, "save billing settings");
     }

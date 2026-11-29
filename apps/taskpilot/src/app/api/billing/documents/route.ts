@@ -18,10 +18,12 @@ import { DOC_TYPE_LABEL, todayIst, type BillingDocType } from "@/lib/billing/typ
  * GET /api/billing/documents
  *
  * Query parameters:
- * - type: "invoice" (default) | "quotation" | "credit_note" | "debit_note"
+ * - type: "invoice" (default) | "quotation" | "credit_note" | "debit_note" | "delivery_challan"
  * - status: for invoices "paid" | "partial" | "unpaid" | "overdue" | "cancelled" | "draft";
  *   for quotations "open" | "converted" | "declined" | "cancelled" | "draft";
- *   for credit and debit notes "active" | "cancelled" | "draft".
+ *   for credit and debit notes "active" | "cancelled" | "draft";
+ *   for delivery challans "open" | "delivered" | "returned" | "converted" | "cancelled" | "draft",
+ *   or "to_return": returnable goods still out.
  *   Without one, everything but drafts.
  * - q: number, customer name, phone or GSTIN
  * - from, to: issue date range (YYYY-MM-DD)
@@ -75,7 +77,10 @@ export async function GET(req: NextRequest) {
     } else if (status === "draft") {
       conditions.push(eq(billingDocuments.status, "draft"));
     } else {
-      if (type !== "invoice") {
+      if (type === "delivery_challan" && status === "to_return") {
+        conditions.push(eq(billingDocuments.returnable, true));
+        conditions.push(inArray(billingDocuments.status, ["open", "delivered"]));
+      } else if (type !== "invoice") {
         conditions.push(eq(billingDocuments.status, status));
       } else if (status === "cancelled") {
         conditions.push(eq(billingDocuments.status, "cancelled"));
@@ -118,6 +123,9 @@ export async function GET(req: NextRequest) {
           open: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'open')`,
           converted: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'converted')`,
           declined: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'declined')`,
+          delivered: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'delivered')`,
+          returned: sql<number>`COUNT(*) FILTER (WHERE ${d.status} = 'returned')`,
+          toReturn: sql<number>`COUNT(*) FILTER (WHERE ${d.returnable} AND ${d.status} IN ('open', 'delivered'))`,
         })
         .from(d)
         .where(and(...shared)),
@@ -169,10 +177,12 @@ export async function GET(req: NextRequest) {
 }
 
 function docTypeParam(value: string | null): BillingDocType {
-  return value === "quotation" || value === "credit_note" || value === "debit_note" ? value : "invoice";
+  return value === "quotation" || value === "credit_note" || value === "debit_note" || value === "delivery_challan"
+    ? value
+    : "invoice";
 }
 
-/** POST /api/billing/documents?type=invoice|quotation|credit_note|debit_note */
+/** POST /api/billing/documents?type=invoice|quotation|credit_note|debit_note|delivery_challan */
 export async function POST(req: NextRequest) {
   const { ctx, response } = await requireBillingContext();
   if (!ctx) return response;

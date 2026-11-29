@@ -44,6 +44,12 @@ export async function GET(req: NextRequest, context: RouteContext) {
     if (doc.docType === "quotation") {
       return billingError("Quotations cannot be exported as GST tax documents.", 400);
     }
+    if (doc.docType === "delivery_challan") {
+      return billingError(
+        "A delivery challan is not a tax invoice: it is not e-invoiced and has no row in GSTR-1's supply tables. It is only counted under Documents issued (Table 13), and goods over ₹50,000 move with an e-way bill.",
+        400
+      );
+    }
 
     const baseFileName = documentFileName(doc.number);
 

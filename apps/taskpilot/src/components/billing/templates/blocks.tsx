@@ -466,8 +466,13 @@ export function Signatures({ m, className }: { m: SheetModel; className?: string
     <div className={cn("mt-8 flex items-end", m.receiverSignature ? "justify-between" : "justify-end", className)}>
       {m.receiverSignature && (
         <div className="text-center">
+          {m.receiverNote ? (
+            <div className="max-w-[16em] text-left text-[0.92em] text-neutral-600">{m.receiverNote}</div>
+          ) : null}
           <div className="h-[4em]" />
-          <div className="border-t border-neutral-400 px-6 pt-1 text-neutral-600">Receiver&apos;s signature</div>
+          <div className="border-t border-neutral-400 px-6 pt-1 text-neutral-600">
+            Receiver&apos;s signature{m.receiverNote ? ", name & date" : ""}
+          </div>
         </div>
       )}
       <div className="text-center">

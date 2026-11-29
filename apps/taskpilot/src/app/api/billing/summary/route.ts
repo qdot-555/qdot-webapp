@@ -4,6 +4,7 @@ import { db } from "@/data/store";
 import { billingDocuments, billingPayments } from "@/db/schema";
 import { toIndianFy } from "@/lib/fy/indian";
 import { billingFailure, requireBillingContext, summaryColumns, toSummary } from "@/lib/billing/server";
+import { CHALLAN_TYPES, CHALLAN_TYPE_INFO } from "@/lib/billing/challan";
 import { todayIst } from "@/lib/billing/types";
 
 /**
@@ -37,7 +38,8 @@ export async function GET() {
       eq(billingDocuments.status, "active")
     );
 
-    const [[totals], [gst], [received], [openQuotes], recent] = await Promise.all([
+    const invoiceableTypes = CHALLAN_TYPES.filter((t) => CHALLAN_TYPE_INFO[t].invoiceable);
+    const [[totals], [gst], [received], [openQuotes], [challans], recent] = await Promise.all([
       db
         .select({
           salesFy: sql<string>`COALESCE(SUM(${payable}) FILTER (WHERE ${inFy}), 0)`,
@@ -86,6 +88,22 @@ export async function GET() {
             eq(billingDocuments.status, "open")
           )
         ),
+      // Challans still out: goods on the way, goods to come back, and goods delivered on a sale awaiting its invoice.
+      db
+        .select({
+          open: sql<number>`COUNT(*)::int`,
+          toReturn: sql<number>`COUNT(*) FILTER (WHERE ${billingDocuments.returnable})::int`,
+          returnOverdue: sql<number>`COUNT(*) FILTER (WHERE ${billingDocuments.returnable} AND ${billingDocuments.dueDate} < ${today})::int`,
+          toInvoice: sql<number>`COUNT(*) FILTER (WHERE ${billingDocuments.status} = 'delivered' AND ${inArray(billingDocuments.challanType, invoiceableTypes)})::int`,
+        })
+        .from(billingDocuments)
+        .where(
+          and(
+            eq(billingDocuments.workspaceId, ctx.workspaceId),
+            eq(billingDocuments.docType, "delivery_challan"),
+            inArray(billingDocuments.status, ["open", "delivered"])
+          )
+        ),
       db
         .select(summaryColumns)
         .from(billingDocuments)
@@ -115,6 +133,10 @@ export async function GET() {
         receivedFy: String(received.receivedFy),
         openQuotations: Number(openQuotes.count),
         openQuotationValue: String(openQuotes.value),
+        openChallans: Number(challans?.open ?? 0),
+        challansToReturn: Number(challans?.toReturn ?? 0),
+        challansReturnOverdue: Number(challans?.returnOverdue ?? 0),
+        challansToInvoice: Number(challans?.toInvoice ?? 0),
       },
       recent: recent.map(toSummary),
     });

@@ -192,7 +192,7 @@ export const appDrawerItems: AppDrawerItem[] = [
   {
     id: "billing",
     name: "Billing",
-    description: "GST invoices, quotations and payments",
+    description: "GST invoices, quotations, delivery challans and payments",
     icon: Receipt,
     href: "/billing",
     color: appColors.green,

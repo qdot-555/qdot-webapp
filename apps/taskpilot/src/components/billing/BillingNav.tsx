@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FileMinus, FilePlus, FileText, IndianRupee, LayoutDashboard, ScrollText, Settings } from "lucide-react";
+import { FileMinus, FilePlus, FileText, IndianRupee, LayoutDashboard, ScrollText, Settings, Truck } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const LINKS = [
@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/billing/quotations", label: "Quotations", icon: ScrollText },
   { href: "/billing/credit-notes", label: "Credit notes", icon: FileMinus },
   { href: "/billing/debit-notes", label: "Debit notes", icon: FilePlus },
+  { href: "/billing/delivery-challans", label: "Delivery challans", icon: Truck },
   { href: "/billing/payments", label: "Payments", icon: IndianRupee },
   { href: "/billing/settings", label: "Settings", icon: Settings },
 ];

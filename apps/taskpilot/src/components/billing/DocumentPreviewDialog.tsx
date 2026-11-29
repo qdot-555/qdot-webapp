@@ -26,28 +26,35 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DOC_TYPE_BASE, DOC_TYPE_LABEL, balanceDue, canEditDocument, type BillingDocument } from "@/lib/billing/types";
-import { COPY_LABELS, PrintableDocument, type CopyKind } from "./PrintableDocument";
+import { PrintableDocument, copyLabelFor, printsCopies, type CopyKind } from "./PrintableDocument";
 import { PrintPortal, emailLink, printAs, whatsappLink } from "./DocumentPrint";
 import { useBillingDocument, useDownloadPdf, useExportDocument, useIsDocumentDownloading } from "./hooks";
 
-const COPY_CHOICES: { kind: CopyKind; label: string }[] = [
-  { kind: "original", label: "Customer" },
-  { kind: "transport", label: "Transport" },
-  { kind: "supplier", label: "Supplier" },
+const COPY_CHOICES: { kind: CopyKind; label: string; challanLabel: string }[] = [
+  { kind: "original", label: "Customer", challanLabel: "Consignee" },
+  { kind: "transport", label: "Transport", challanLabel: "Transporter" },
+  { kind: "supplier", label: "Supplier", challanLabel: "Consigner" },
 ];
+
+/** The copies a document prints by default: a challan is prepared in triplicate (Rule 55(2)). */
+export function defaultCopies(docType: string): CopyKind[] {
+  return docType === "delivery_challan" ? ["original", "transport", "supplier"] : ["original"];
+}
 
 /** Which copies to print, as checkboxes. At least one stays ticked. */
 export function CopyChooser({
   copies,
   onChange,
+  docType = "invoice",
 }: {
   copies: CopyKind[];
   onChange: (copies: CopyKind[]) => void;
+  docType?: string;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm">
       {COPY_CHOICES.map((c) => (
-        <label key={c.kind} className="flex items-center gap-1.5" title={COPY_LABELS[c.kind]}>
+        <label key={c.kind} className="flex items-center gap-1.5" title={copyLabelFor(docType, c.kind)}>
           <Checkbox
             checked={copies.includes(c.kind)}
             onCheckedChange={(v) => {
@@ -56,7 +63,7 @@ export function CopyChooser({
               if (next.length > 0) onChange(COPY_CHOICES.map((x) => x.kind).filter((k) => next.includes(k)));
             }}
           />
-          {c.label}
+          {docType === "delivery_challan" ? c.challanLabel : c.label}
         </label>
       ))}
     </div>
@@ -81,7 +88,7 @@ export function ShareButtons({
   const exportDoc = useExportDocument();
   const isDownloading = useIsDocumentDownloading(doc.id);
   const isBusy = isDownloading || download.isPending || exportDoc.isPending;
-  const isGstExportable = !draft && doc.docType !== "quotation";
+  const isGstExportable = !draft && doc.docType !== "quotation" && doc.docType !== "delivery_challan";
   return (
     <div className="flex flex-wrap gap-2">
       {editHref && (
@@ -131,7 +138,7 @@ export function ShareButtons({
               <FileText className="mr-2 h-4 w-4 text-muted-foreground" />
               <div>
                 <div className="font-medium">PDF Document</div>
-                <div className="text-xs text-muted-foreground">Printable invoice layout</div>
+                <div className="text-xs text-muted-foreground">Printable layout</div>
               </div>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -221,7 +228,8 @@ export function DocumentPreviewDialog({
   canEdit: boolean;
 }) {
   const { data: doc, isLoading, error } = useBillingDocument(open && id ? id : undefined);
-  const [copies, setCopies] = useState<CopyKind[]>(["original"]);
+  const [chosen, setCopies] = useState<CopyKind[] | null>(null);
+  const copies = chosen ?? defaultCopies(doc?.docType ?? "invoice");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -243,8 +251,8 @@ export function DocumentPreviewDialog({
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              {doc.docType === "invoice" && doc.status !== "draft" ? (
-                <CopyChooser copies={copies} onChange={setCopies} />
+              {printsCopies(doc) ? (
+                <CopyChooser copies={copies} onChange={setCopies} docType={doc.docType} />
               ) : (
                 <span />
               )}
@@ -253,7 +261,7 @@ export function DocumentPreviewDialog({
             <div className="min-h-0 flex-1 overflow-auto rounded-lg bg-muted/50 p-3">
               <PrintableDocument
                 doc={doc}
-                copy={doc.docType === "invoice" && doc.status !== "draft" ? copies[0] : undefined}
+                copy={printsCopies(doc) ? copies[0] : undefined}
               />
             </div>
             <PrintPortal doc={doc} copies={copies} />

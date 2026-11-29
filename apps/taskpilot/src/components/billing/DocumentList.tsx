@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
 import { toPaise, formatPaise } from "@/lib/billing/calc";
 import { currentIndianFyKey } from "@/lib/fy/indian";
+import { challanInfo } from "@/lib/billing/challan";
 import {
   DOC_TYPE_BASE,
   DOC_TYPE_LABEL,
@@ -60,6 +61,7 @@ const LIST_TITLE: Record<BillingDocType, string> = {
   quotation: "Quotations",
   credit_note: "Credit notes",
   debit_note: "Debit notes",
+  delivery_challan: "Delivery challans",
 };
 
 const NUMBER_HEADING: Record<BillingDocType, string> = {
@@ -67,6 +69,7 @@ const NUMBER_HEADING: Record<BillingDocType, string> = {
   quotation: "Quote #",
   credit_note: "Note #",
   debit_note: "Note #",
+  delivery_challan: "Challan #",
 };
 
 const TABS: Record<BillingDocType, Tab[]> = {
@@ -89,6 +92,16 @@ const TABS: Record<BillingDocType, Tab[]> = {
   ],
   credit_note: NOTE_TABS,
   debit_note: NOTE_TABS,
+  delivery_challan: [
+    { value: "", label: "All", count: "all" },
+    { value: "open", label: "Open", count: "open" },
+    { value: "delivered", label: "Delivered", count: "delivered" },
+    { value: "to_return", label: "To come back", count: "toReturn" },
+    { value: "returned", label: "Returned", count: "returned" },
+    { value: "converted", label: "Invoiced", count: "converted" },
+    { value: "cancelled", label: "Cancelled", count: "cancelled" },
+    { value: "draft", label: "Drafts", count: "draft" },
+  ],
 };
 
 const PAGE_SIZE = 25;
@@ -171,6 +184,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
     router.replace(query ? `${base}?${query}` : base);
   };
   const isInvoice = type === "invoice";
+  const isChallanList = type === "delivery_challan";
   const documents = data?.documents ?? [];
   const counts = data?.counts ?? {};
 
@@ -270,6 +284,7 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                 <th className="px-4 py-2.5 text-right font-medium">Amount</th>
                 <th className="px-4 py-2.5 font-medium">Status</th>
                 {isInvoice && <th className="px-4 py-2.5 font-medium">Mode</th>}
+                {isChallanList && <th className="px-4 py-2.5 font-medium">Purpose</th>}
                 <th className="px-4 py-2.5 font-medium">{NUMBER_HEADING[type]}</th>
                 <th className="px-4 py-2.5 font-medium">Customer</th>
                 <th className="px-4 py-2.5 font-medium">Date</th>
@@ -298,6 +313,14 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                     {isInvoice && (
                       <td className="px-4 py-2.5 text-muted-foreground">
                         {d.lastPaymentMode ? paymentModeLabel(d.lastPaymentMode) : "—"}
+                      </td>
+                    )}
+                    {isChallanList && (
+                      <td className="max-w-[12rem] px-4 py-2.5 text-muted-foreground">
+                        <div className="truncate">{challanInfo(d.challanType).label}</div>
+                        {d.returnable && (
+                          <div className="text-xs">{d.dueDate ? `Back by ${formatDate(d.dueDate)}` : "Returnable"}</div>
+                        )}
                       </td>
                     )}
                     <td className="whitespace-nowrap px-4 py-2.5 font-medium">
@@ -511,14 +534,19 @@ function DocumentRowActions({
         <DropdownMenuItem asChild>
           <Link href={`${base}/${d.id}`}>Open</Link>
         </DropdownMenuItem>
-        {canEdit && (draft || d.status === "active" || d.status === "open" || d.status === "declined") && (
+        {canEdit && (draft || ["active", "open", "declined", "delivered"].includes(d.status)) && (
           <DropdownMenuItem asChild>
             <Link href={`${base}/${d.id}/edit`}>Edit</Link>
           </DropdownMenuItem>
         )}
         <DropdownMenuItem
           disabled={isDownloading}
-          onClick={() => downloadPdf.mutate({ doc: d, copies: ["original"] })}
+          onClick={() =>
+            downloadPdf.mutate({
+              doc: d,
+              copies: type === "delivery_challan" && !draft ? ["original", "transport", "supplier"] : ["original"],
+            })
+          }
         >
           <FileText className="mr-2 h-4 w-4 text-muted-foreground" />
           Download PDF
@@ -526,7 +554,7 @@ function DocumentRowActions({
         <DropdownMenuItem asChild>
           <Link href={`${base}/${d.id}?print=1`}>Print preview</Link>
         </DropdownMenuItem>
-        {type !== "quotation" && d.status !== "draft" && (
+        {type !== "quotation" && type !== "delivery_challan" && d.status !== "draft" && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
@@ -562,10 +590,11 @@ function DocumentRowActions({
             </DropdownMenuItem>
           </>
         )}
-        {(canEdit && (type === "invoice" || type === "quotation")) || (canEdit && d.status !== "cancelled") ? (
+        {(canEdit && (type === "invoice" || type === "quotation" || type === "delivery_challan")) ||
+        (canEdit && d.status !== "cancelled") ? (
           <DropdownMenuSeparator />
         ) : null}
-        {canEdit && (type === "invoice" || type === "quotation") && (
+        {canEdit && (type === "invoice" || type === "quotation" || type === "delivery_challan") && (
           <DropdownMenuItem
             disabled={duplicate.isPending}
             onClick={() =>

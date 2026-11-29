@@ -29,7 +29,7 @@ export default async function BillingLayout({ children }: { children: React.Reac
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Billing</h1>
             <p className="text-sm text-muted-foreground">
-              GST invoices, quotations and the payments against them.
+              GST invoices, quotations, delivery challans and the payments against them.
             </p>
           </div>
         </header>

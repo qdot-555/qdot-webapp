@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { CHALLAN_STATUS_LABEL, isReturnOverdue, type ChallanStatus } from "@/lib/billing/challan";
 import {
   PAYMENT_STATUS_LABEL,
   QUOTATION_STATUS_LABEL,
@@ -23,14 +24,38 @@ const TONE: Record<PaymentStatus | QuotationStatus, string> = {
   declined: "border border-transparent bg-muted text-muted-foreground",
 };
 
+const CHALLAN_TONE: Record<ChallanStatus, string> = {
+  draft: TONE.draft,
+  open: TONE.open,
+  delivered: "border border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400",
+  returned: "border border-slate-400/30 bg-slate-400/10 text-slate-600 dark:text-slate-300",
+  converted: TONE.converted,
+  cancelled: TONE.cancelled,
+};
+
 export function StatusBadge({
   doc,
   className,
 }: {
   doc: Pick<BillingDocumentSummary, "docType" | "status" | "total" | "amountPaid" | "dueDate"> &
-    Partial<Pick<BillingDocumentSummary, "netAdjustment">>;
+    Partial<Pick<BillingDocumentSummary, "netAdjustment" | "returnable">>;
   className?: string;
 }) {
+  if (doc.docType === "delivery_challan") {
+    const status = doc.status as ChallanStatus;
+    const overdue = isReturnOverdue(doc);
+    return (
+      <span
+        className={cn(
+          "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap",
+          overdue ? TONE.overdue : CHALLAN_TONE[status] ?? TONE.open,
+          className
+        )}
+      >
+        {overdue ? "Return overdue" : CHALLAN_STATUS_LABEL[status] ?? doc.status}
+      </span>
+    );
+  }
   const note = doc.docType === "credit_note" || doc.docType === "debit_note";
   const key: PaymentStatus | QuotationStatus =
     doc.docType === "quotation"

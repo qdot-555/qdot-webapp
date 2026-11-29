@@ -9,9 +9,11 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useCustomers } from "@/lib/hooks/useCustomers";
 import { formatCurrency } from "@/lib/format-currency";
 import { formatPaise, keptRoundOff, parseScaled, toPaise } from "@/lib/billing/calc";
+import { CHALLAN_TYPE_INFO, defaultReturnBy, isChallanType, type ChallanType } from "@/lib/billing/challan";
 import { valuesById } from "@/lib/billing/custom-fields";
 import { FOREIGN_COUNTRY, stateCodeFromGstin } from "@/lib/billing/gst-states";
 import { creditRoom, issuedNotesExcept } from "@/lib/billing/notes";
@@ -61,6 +63,7 @@ import {
   linesInput,
   type EditorLine,
 } from "./editor-lines";
+import { ChallanFields } from "./editor/ChallanFields";
 import { CustomFieldInputs, activeFields, documentFieldDefaults } from "./editor/CustomFieldInputs";
 import { EditorLinesTable } from "./editor/EditorLinesTable";
 import { GstQuestion } from "./editor/GstQuestion";
@@ -77,6 +80,13 @@ const fieldClass =
 
 const isSeriesType = (t: BillingDocType): t is SeriesDocType => (SERIES_DOC_TYPES as readonly string[]).includes(t);
 
+/** A challan shows GST when the goods move on a supply, and not otherwise (Rule 55(1)(vii)). */
+const CHALLAN_SUPPLY: readonly SupplyType[] = ["tax_invoice", "bill_of_supply"];
+const CHALLAN_SUPPLY_LABELS: Partial<Record<SupplyType, string>> = {
+  tax_invoice: "With GST (a supply to the consignee)",
+  bill_of_supply: "Without GST (not a supply)",
+};
+
 export function DocumentEditor({
   type,
   existing,
@@ -91,6 +101,7 @@ export function DocumentEditor({
   const label = DOC_TYPE_LABEL[type];
   const base = DOC_TYPE_BASE[type];
   const note = isNote(type) ? (against ?? null) : null;
+  const challan = type === "delivery_challan";
 
   const settingsQuery = useBillingSettings();
   const customersQuery = useCustomers({ isActive: true });
@@ -131,6 +142,13 @@ export function DocumentEditor({
     existing ? valuesById(existing.customFields) : {}
   );
   const [noteReason, setNoteReason] = useState(existing?.noteReason ?? "");
+  const [challanType, setChallanType] = useState<ChallanType | "">(
+    existing && isChallanType(existing.challanType) ? existing.challanType : ""
+  );
+  const [returnable, setReturnable] = useState(!!existing?.returnable);
+  // Goods that stay with the business (a fair, own use, line sales) go to no customer.
+  const [toSelf, setToSelf] = useState(challan && !!existing && !existing.customerId);
+  const purpose = challanType ? CHALLAN_TYPE_INFO[challanType] : null;
   const [lines, setLines] = useState<EditorLine[]>(() =>
     existing ? existing.lines.map(lineFromDocument) : note ? note.lines.map(lineFromDocument) : [blankLine()]
   );
@@ -142,7 +160,7 @@ export function DocumentEditor({
     value: existing && Number(existing.extraDiscount) > 0 ? existing.extraDiscount : "",
   }));
   const [transport, setTransport] = useState(() => transportFrom(existing));
-  const [transportOpen, setTransportOpen] = useState(() => !!existing?.transport);
+  const [transportOpen, setTransportOpen] = useState(() => challan || !!existing?.transport);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<EditorSaveMode | null>(null);
   const submitting = useRef(false);
@@ -161,12 +179,16 @@ export function DocumentEditor({
   if (!defaultsApplied && settings) {
     setDefaultsApplied(true);
     if (!note) {
-      const days = type === "invoice" ? settings.defaultDueDays : settings.quotationValidDays;
-      setDueDate(addDays(issueDate, days));
+      // A challan's return-by date comes from its purpose, once one is picked.
+      if (!challan) {
+        const days = type === "invoice" ? settings.defaultDueDays : settings.quotationValidDays;
+        setDueDate(addDays(issueDate, days));
+      }
       setPlaceOfSupply((p) => p || sellerState || "");
     }
     setNotes((n) => n || settings.notes);
-    setTerms((t) => t || settings.terms);
+    // The usual terms are about payment, which a challan does not ask for.
+    if (!challan) setTerms((t) => t || settings.terms);
     setDocFields((f) => ({ ...documentFieldDefaults(settings.customFields), ...f }));
     const lineDefaults = lineFieldDefaults(settings.customFields);
     setLines((ls) => ls.map((l) => ({ ...l, customFields: { ...lineDefaults, ...l.customFields } })));
@@ -189,7 +211,28 @@ export function DocumentEditor({
     else if (placeOfSupply === FOREIGN_COUNTRY) setPlaceOfSupply(sellerState ?? "");
   };
 
-  const defaultDays = settings && !note ? (type === "invoice" ? settings.defaultDueDays : settings.quotationValidDays) : null;
+  const defaultDays = challan
+    ? (returnable && purpose?.returnDays) || null
+    : settings && !note
+      ? type === "invoice"
+        ? settings.defaultDueDays
+        : settings.quotationValidDays
+      : null;
+
+  const chooseChallanType = (next: ChallanType) => {
+    const info = CHALLAN_TYPE_INFO[next];
+    setChallanType(next);
+    setReturnable(info.returnable);
+    setDueDate(info.returnable ? defaultReturnBy(next, issueDate) : "");
+    // GST shows when the movement is a supply; an issued challan keeps what it was issued with.
+    if (!issuedDoc) setSupplyChoice(info.forSupply ? "tax_invoice" : "bill_of_supply");
+    if (!info.allowsSelf && toSelf) setToSelf(false);
+  };
+
+  const chooseSelf = (self: boolean) => {
+    setToSelf(self);
+    if (self) setCustomerId("");
+  };
   const changeIssueDate = (next: string) => {
     if (
       defaultDays !== null &&
@@ -300,7 +343,7 @@ export function DocumentEditor({
     const asDraft = mode === "draft";
     const payment = takesPayment && !asDraft ? inlinePaymentInput(pay, computed.totals.total) : null;
     const input = {
-      customerId: note ? note.customerId : customerId,
+      customerId: note ? note.customerId : challan && toSelf ? null : customerId,
       supplyType,
       gstRegistrationId: note ? note.gstRegistrationId : registrationId || null,
       prefixId: prefixId || null,
@@ -310,8 +353,10 @@ export function DocumentEditor({
       customFields: docFields,
       adjustsDocumentId: note?.id ?? null,
       noteReason: note ? noteReason : null,
+      challanType: challan ? challanType || null : null,
+      returnable: challan && returnable,
       issueDate,
-      dueDate: note ? null : dueDate || null,
+      dueDate: note || (challan && !returnable) ? null : dueDate || null,
       placeOfSupply: note ? (note.placeOfSupply ?? "") : placeOfSupply,
       reference,
       notes,
@@ -327,6 +372,18 @@ export function DocumentEditor({
       draft: asDraft,
       payment,
     };
+    if (challan && !challanType) {
+      setError("Pick the purpose of the delivery challan.");
+      return;
+    }
+    if (challan && !toSelf && !customerId) {
+      setError("Pick the consignee.");
+      return;
+    }
+    if (challan && toSelf && (!shipTo?.name.trim() || !shipTo.address?.trim())) {
+      setError("Add where the goods are going under Deliver to, with the address.");
+      return;
+    }
     const parsed = billingDocumentInputSchema.safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
@@ -397,7 +454,7 @@ export function DocumentEditor({
           reverseChargeAllowed: data.reverseChargeAllowed,
         })
       : null;
-  const eInvoiceBlocked = !issuedDoc && type !== "quotation" && registered && registration?.eInvoiceApplicable;
+  const eInvoiceBlocked = !issuedDoc && type !== "quotation" && !challan && registered && registration?.eInvoiceApplicable;
 
   return (
     <div className="space-y-6">
@@ -441,23 +498,42 @@ export function DocumentEditor({
             />
           ) : (
             <>
-              <div className="text-sm font-medium">
-                Customer
-                <CustomerPicker
-                  customers={customers}
-                  loading={customersQuery.isLoading}
-                  value={customerId}
-                  fallbackName={existing && existing.customerId === customerId ? existing.customer.name : undefined}
-                  onChange={chooseCustomer}
-                />
-              </div>
+              {challan && purpose?.allowsSelf && (
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox checked={toSelf} onCheckedChange={(c) => chooseSelf(c === true)} />
+                  The goods stay with us (own branch, fair or van): no customer
+                </label>
+              )}
+              {!(challan && toSelf) && (
+                <div className="text-sm font-medium">
+                  {challan ? "Consignee" : "Customer"}
+                  <CustomerPicker
+                    customers={customers}
+                    loading={customersQuery.isLoading}
+                    value={customerId}
+                    fallbackName={existing && existing.customerId === customerId ? existing.customer.name : undefined}
+                    onChange={chooseCustomer}
+                  />
+                  {challan && (
+                    <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                      Whoever receives the goods: the buyer, or the job worker. Add a job worker under Customers.
+                    </span>
+                  )}
+                </div>
+              )}
               {buyerOnly && <BuyerSummary buyer={existing.customer} />}
-              {customer && <CustomerSummary customer={customer} />}
+              {customer && !(challan && toSelf) && <CustomerSummary customer={customer} />}
               {type !== "quotation" && (
                 <ShipToFields
                   value={shipTo}
                   onChange={setShipTo}
-                  fallbackName={customer?.companyName || customer?.customerName || existing?.customer.name || ""}
+                  required={challan && toSelf}
+                  checkboxLabel={challan ? "Deliver to a different address" : undefined}
+                  fallbackName={
+                    challan && toSelf
+                      ? ""
+                      : customer?.companyName || customer?.customerName || existing?.customer.name || ""
+                  }
                 />
               )}
             </>
@@ -491,7 +567,24 @@ export function DocumentEditor({
               </span>
             )}
           </label>
-          {!note && (
+          {challan && (
+            <div className="col-span-2 rounded-lg border bg-muted/30 p-3">
+              <ChallanFields
+                challanType={challanType}
+                onChallanType={chooseChallanType}
+                typeLocked={issuedDoc}
+                returnable={returnable}
+                onReturnable={(r) => {
+                  setReturnable(r);
+                  if (r && !dueDate && challanType) setDueDate(defaultReturnBy(challanType, issueDate));
+                }}
+                returnBy={dueDate}
+                onReturnBy={setDueDate}
+                issueDate={issueDate}
+              />
+            </div>
+          )}
+          {!note && !challan && (
             <label className="block text-sm font-medium">
               {type === "invoice" ? "Due date" : "Valid till"}
               <Input
@@ -506,6 +599,9 @@ export function DocumentEditor({
           {type !== "quotation" && (
             <div className="col-span-2">
               <SupplyFields
+                allowed={challan ? CHALLAN_SUPPLY : undefined}
+                supplyLabels={challan ? CHALLAN_SUPPLY_LABELS : undefined}
+                supplyLabel={challan ? "GST on this challan" : undefined}
                 supplyType={supplyType}
                 onSupplyType={chooseSupply}
                 registered={registered}
@@ -540,7 +636,14 @@ export function DocumentEditor({
             interstate={interstate}
           />
           <label className="col-span-2 block text-sm font-medium">
-            Reference <span className="font-normal text-muted-foreground">(PO number, optional)</span>
+            Reference{" "}
+            <span className="font-normal text-muted-foreground">
+              {challanType === "skd_ckd"
+                ? "(the invoice these lots are against)"
+                : challan
+                  ? "(PO, order or job work number, optional)"
+                  : "(PO number, optional)"}
+            </span>
             <Input className="mt-1" value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} />
           </label>
         </div>
@@ -584,6 +687,7 @@ export function DocumentEditor({
           lines={lines}
           amounts={computed.lines}
           taxed={taxed}
+          showRate={challan && registered}
           lineFields={lineDefs}
           issued={issuedDoc}
           onUpdate={update}
@@ -626,8 +730,9 @@ export function DocumentEditor({
         />
       </div>
 
-      {type === "invoice" && (
+      {(type === "invoice" || challan) && (
         <TransportFields
+          interStateJobWork={challan && challanType === "job_work" && interstate}
           value={transport}
           onChange={setTransport}
           open={transportOpen}

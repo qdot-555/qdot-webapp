@@ -244,7 +244,7 @@ describe("converting a quotation", () => {
   it("claims only the copy that was read, and stops if it was saved since", async () => {
     queueGather({ stateCode: "29" });
     fake.queue.push([]); // the claim matches no row: changed, or converted already
-    await expect(createDocument(ctx, "invoice", body(), { source: { id: DOC_ID, readAt } })).rejects.toThrow(
+    await expect(createDocument(ctx, "invoice", body(), { source: { id: DOC_ID, readAt, docType: "quotation", from: ["open"] } })).rejects.toThrow(
       "This quotation was changed or converted while it was being converted"
     );
     // The claim's WHERE names the version read (a drizzle SQL tree, so walk

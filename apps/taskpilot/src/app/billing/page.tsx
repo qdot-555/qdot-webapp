@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, FileText, IndianRupee, Plus, ScrollText, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowRight, FileText, IndianRupee, Plus, ScrollText, Truck, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DocumentPreviewDialog } from "@/components/billing/DocumentPreviewDialog";
@@ -55,6 +55,11 @@ export default function BillingDashboardPage() {
           Overview {data?.fy && <span className="text-muted-foreground">· FY {data.fy}</span>}
         </h2>
         {canEdit && <div className="flex gap-2">
+          <Button asChild variant="outline">
+            <Link href="/billing/delivery-challans/new">
+              <Plus className="mr-1.5 h-4 w-4" /> Delivery challan
+            </Link>
+          </Button>
           <Button asChild variant="outline">
             <Link href="/billing/quotations/new">
               <Plus className="mr-1.5 h-4 w-4" /> Quotation
@@ -110,6 +115,44 @@ export default function BillingDashboardPage() {
             tone="bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-400"
             href="/billing/invoices?status=overdue&fy="
           />
+        </div>
+      )}
+
+      {data && (data.summary.challansToReturn > 0 || data.summary.challansToInvoice > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-2.5 text-sm">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {data.summary.challansToReturn > 0 && (
+              <span
+                className={`inline-flex items-center gap-1.5 font-medium ${
+                  data.summary.challansReturnOverdue > 0 ? "text-red-600 dark:text-red-400" : "text-violet-600 dark:text-violet-400"
+                }`}
+              >
+                <Truck className="h-4 w-4" />
+                {data.summary.challansToReturn} challan{data.summary.challansToReturn === 1 ? "" : "s"} with goods to come back
+                {data.summary.challansReturnOverdue > 0 ? ` (${data.summary.challansReturnOverdue} overdue)` : ""}
+              </span>
+            )}
+            {data.summary.challansToReturn > 0 && data.summary.challansToInvoice > 0 && (
+              <span className="text-muted-foreground">·</span>
+            )}
+            {data.summary.challansToInvoice > 0 && (
+              <span className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
+                <FileText className="h-4 w-4" />
+                {data.summary.challansToInvoice} delivered challan{data.summary.challansToInvoice === 1 ? "" : "s"} to invoice
+              </span>
+            )}
+          </div>
+          <Link
+            href={
+              data.summary.challansToReturn > 0
+                ? "/billing/delivery-challans?status=to_return&fy="
+                : "/billing/delivery-challans?status=delivered&fy="
+            }
+            className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+          >
+            View challans
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
         </div>
       )}
 

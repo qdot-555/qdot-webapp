@@ -69,6 +69,7 @@ export function EditDateDialog({
   const isDraft = doc.status === "draft";
   const bounds = !isDraft ? fyBounds(doc.fy) : null;
   const isInvoice = doc.docType === "invoice";
+  const isChallan = doc.docType === "delivery_challan";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,7 +110,7 @@ export function EditDateDialog({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Calendar className="h-5 w-5 text-primary" />
-              Edit {isInvoice ? "Invoice" : "Document"} Date
+              Edit {isInvoice ? "Invoice" : isChallan ? "Challan" : "Document"} Date
             </DialogTitle>
             <DialogDescription>
               Update the issue date or payment due date for {doc.number || "this document"}.
@@ -148,7 +149,7 @@ export function EditDateDialog({
 
             <div className="space-y-2">
               <label htmlFor="edit-due-date" className="text-sm font-medium">
-                {isInvoice ? "Payment Due Date" : "Valid Until"}
+                {isInvoice ? "Payment Due Date" : isChallan ? "Return By" : "Valid Until"}
               </label>
               <Input
                 id="edit-due-date"

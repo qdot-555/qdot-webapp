@@ -195,6 +195,9 @@ export function buildEInvoice(doc: ExportDocument): { data: EInvoicePayload; iss
   if (doc.docType === "quotation") {
     issues.error("A quotation cannot be exported as an e-invoice.", where);
   }
+  if (doc.docType === "delivery_challan") {
+    issues.error("A delivery challan is not an invoice, so it is not e-invoiced.", where);
+  }
   if (doc.supplyType === "bill_of_supply") {
     issues.error("Bills of Supply cannot be exported as e-invoices (tax invoices only).", where);
   }

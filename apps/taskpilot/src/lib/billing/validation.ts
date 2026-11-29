@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TAX_RATE_VALUES } from "@/lib/tax-rates";
+import { CHALLAN_TYPES, TRANSPORT_MODES, type TransportMode } from "./challan";
 import { customFieldValuesInputSchema } from "./custom-fields";
 import { isGstStateCode } from "./gst-states";
 import { MAX_DOCUMENT_NUMBER_LENGTH } from "./settings";
@@ -107,6 +108,15 @@ export const transportSchema = z.object({
   transporterName: optionalText(100),
   transporterId: optionalCode(15, /^[0-9A-Za-z]{15}$/, "A transporter ID is 15 characters, like a GSTIN"),
   distanceKm: optionalCode(4, /^\d{1,4}$/, "Distance is in whole kilometres"),
+  mode: z
+    .enum(TRANSPORT_MODES.map((m) => m.value) as [TransportMode, ...TransportMode[]])
+    .nullable()
+    .or(z.literal(""))
+    .transform((v) => v || null)
+    .optional(),
+  /** The e-way bill takes up to 15 letters, digits, "/" and "-". */
+  transportDocNumber: optionalCode(15, /^[A-Za-z0-9/-]+$/, "Use up to 15 letters, numbers, - or / for the LR/RR/AWB number").optional(),
+  transportDocDate: isoDate.nullable().or(z.literal("")).transform((v) => v || null).optional(),
 });
 
 /** What GST Rule 46(b) lets an invoice number contain, besides its 16-character cap. */
@@ -156,6 +166,10 @@ export const billingDocumentInputSchema = z
     /** On a credit or debit note: the issued invoice it adjusts. */
     adjustsDocumentId: z.string().uuid().optional().nullable(),
     noteReason: optionalText(200),
+    /** On a delivery challan: why the goods move. Ignored on every other type. */
+    challanType: z.enum(CHALLAN_TYPES).optional().nullable(),
+    /** On a delivery challan: the goods are expected back, by the due date when one is set. */
+    returnable: z.boolean().optional(),
     issueDate: isoDate,
     dueDate: isoDate.optional().nullable(),
     placeOfSupply: z.string().refine(isGstStateCode, "Pick the place of supply"),

@@ -25,6 +25,7 @@ export function EditorLinesTable({
   lines,
   amounts,
   taxed,
+  showRate = false,
   lineFields,
   issued,
   onUpdate,
@@ -34,6 +35,8 @@ export function EditorLinesTable({
   amounts: LineAmounts[];
   /** False on a bill of supply or an LUT export: no rate or cess to pick. */
   taxed: boolean;
+  /** Pick a rate even where none is charged: a challan without GST keeps it for the e-way bill and the invoice. */
+  showRate?: boolean;
   lineFields: CustomFieldDefinition[];
   /** An issued document keeps dropdown values whose choice was removed since. */
   issued?: boolean;
@@ -48,7 +51,8 @@ export function EditorLinesTable({
       else next.add(key);
       return next;
     });
-  const columns = taxed ? 10 : 9;
+  const rateColumn = taxed || showRate;
+  const columns = rateColumn ? 10 : 9;
   // A line field needed before issue stays in view on every line.
   const alwaysOpen = lineFields.some((d) => d.requiredBeforeIssue);
 
@@ -64,7 +68,11 @@ export function EditorLinesTable({
             <th className="w-20 px-2 py-2">Unit</th>
             <th className="w-32 px-2 py-2">Price</th>
             <th className="w-20 px-2 py-2">Disc %</th>
-            {taxed && <th className="w-24 px-2 py-2">GST</th>}
+            {rateColumn && (
+              <th className="w-24 px-2 py-2" title={taxed ? undefined : "Not charged on this document"}>
+                {taxed ? "GST" : "GST rate"}
+              </th>
+            )}
             <th className="w-32 px-2 py-2 text-right">Amount</th>
             <th className="w-10" />
           </tr>
@@ -160,7 +168,7 @@ export function EditorLinesTable({
                       onChange={(e) => onUpdate(l.key, { discountPercent: e.target.value })}
                     />
                   </td>
-                  {taxed && (
+                  {rateColumn && (
                     <td className="px-2 py-2">
                       <SearchableSelect
                         className={fieldClass}

@@ -20,6 +20,7 @@
  * downloads never disagree.
  */
 
+import { challanInfo, type ChallanNature } from "../challan";
 import { toPaise } from "../calc";
 import { isExport } from "../supply";
 import { DOC_TYPE_LABEL } from "../types";
@@ -141,13 +142,21 @@ export interface HsnRow {
   cess: number;
 }
 
-/** 1: invoices for outward supply. 4: debit notes. 5: credit notes. */
-export type DocNature = 1 | 4 | 5;
+/**
+ * 1: invoices for outward supply. 4: debit notes. 5: credit notes. 9–12:
+ * delivery challans, by why the goods moved (job work, on approval, liquid
+ * gas, any other reason than by way of supply).
+ */
+export type DocNature = 1 | 4 | 5 | ChallanNature;
 
 export const DOC_NATURE_LABEL: Record<DocNature, string> = {
   1: "Invoices for outward supply",
   4: "Debit Note",
   5: "Credit Note",
+  9: "Delivery Challan for job work",
+  10: "Delivery Challan for supply on approval",
+  11: "Delivery Challan in case of liquid gas",
+  12: "Delivery Challan in cases other than by way of supply (excluding at S no. 9 to 11)",
 };
 
 export interface DocIssueRow {
@@ -192,10 +201,11 @@ export interface Gstr1Options {
   single?: boolean;
 }
 
-function docNature(docType: ExportDocument["docType"]): DocNature | null {
-  if (docType === "invoice") return 1;
-  if (docType === "debit_note") return 4;
-  if (docType === "credit_note") return 5;
+function docNature(doc: Pick<ExportDocument, "docType" | "challanType">): DocNature | null {
+  if (doc.docType === "invoice") return 1;
+  if (doc.docType === "debit_note") return 4;
+  if (doc.docType === "credit_note") return 5;
+  if (doc.docType === "delivery_challan") return challanInfo(doc.challanType).nature;
   return null;
 }
 
@@ -233,12 +243,22 @@ export function buildGstr1Register(
     }
 
     // Table 13 counts every number issued, cancelled ones too.
-    const nature = docNature(doc.docType);
+    const nature = docNature(doc);
     if (nature) {
       const key = `${nature}|${doc.prefixId ?? ""}|${doc.suffixId ?? ""}|${doc.fy}`;
       const s = series.get(key) ?? { nature, docs: [] };
       s.docs.push(doc);
       series.set(key, s);
+    }
+    // A challan is not a supply on its own: it is only counted in Table 13.
+    if (doc.docType === "delivery_challan") {
+      if (options.single) {
+        issues.error(
+          `${doc.number} is a delivery challan. It has no row in GSTR-1's supply tables; it is only counted under Documents issued.`,
+          doc.number
+        );
+      }
+      continue;
     }
     if (doc.status === "cancelled") {
       if (options.single) {

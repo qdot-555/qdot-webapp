@@ -8,6 +8,7 @@ import { formatCurrency } from "@/lib/format-currency";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TAX_RATE_OPTIONS } from "@/lib/tax-rates";
 import { formatPaise, parseScaled, toPaise, type ChargeAmounts } from "@/lib/billing/calc";
+import { TRANSPORT_MODES, transportDocLabel } from "@/lib/billing/challan";
 import { MAX_DOCUMENT_NUMBER_LENGTH } from "@/lib/billing/settings";
 import { EWAY_BILL_THRESHOLD, type BillingDocument } from "@/lib/billing/types";
 
@@ -256,6 +257,9 @@ export interface TransportState {
   transporterName: string;
   transporterId: string;
   distanceKm: string;
+  mode: string;
+  transportDocNumber: string;
+  transportDocDate: string;
 }
 
 export function transportFrom(existing?: BillingDocument): TransportState {
@@ -267,6 +271,9 @@ export function transportFrom(existing?: BillingDocument): TransportState {
     transporterName: t?.transporterName ?? "",
     transporterId: t?.transporterId ?? "",
     distanceKm: t?.distanceKm ?? "",
+    mode: t?.mode ?? "",
+    transportDocNumber: t?.transportDocNumber ?? "",
+    transportDocDate: t?.transportDocDate ?? "",
   };
 }
 
@@ -281,6 +288,7 @@ export function TransportFields({
   onOpenChange,
   total,
   hasGoods,
+  interStateJobWork = false,
 }: {
   value: TransportState;
   onChange: (next: TransportState) => void;
@@ -288,10 +296,13 @@ export function TransportFields({
   onOpenChange: (open: boolean) => void;
   total: string;
   hasGoods: boolean;
+  /** Job work to another State: Rule 138 asks for an e-way bill whatever the value. */
+  interStateJobWork?: boolean;
 }) {
   const set = (k: keyof TransportState) => (e: { target: { value: string } }) =>
     onChange({ ...value, [k]: e.target.value });
-  const needsEway = hasGoods && Number(total) > EWAY_BILL_THRESHOLD && !value.ewayBillNumber.trim();
+  const needsEway =
+    hasGoods && (Number(total) > EWAY_BILL_THRESHOLD || interStateJobWork) && !value.ewayBillNumber.trim();
 
   return (
     <div className="rounded-xl border bg-card p-4">
@@ -308,12 +319,41 @@ export function TransportFields({
       </button>
       {needsEway && (
         <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
-          Goods over ₹50,000 usually move with an e-way bill. Generate it on ewaybillgst.gov.in and add the number
-          here.
+          {interStateJobWork
+            ? "Goods sent for job work to another State need an e-way bill whatever their value."
+            : "Goods over ₹50,000 usually move with an e-way bill."}{" "}
+          Generate it on ewaybillgst.gov.in and add the number here.
         </p>
       )}
       {open && (
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <label className="block text-sm font-medium">
+            Mode of transport
+            <SearchableSelect
+              className={`mt-1 ${fieldClass}`}
+              value={value.mode}
+              onValueChange={(mode) => onChange({ ...value, mode })}
+              options={[{ value: "", label: "Not set" }, ...TRANSPORT_MODES.map((m) => ({ value: m.value, label: m.label }))]}
+            />
+          </label>
+          <label className="block text-sm font-medium">
+            {transportDocLabel(value.mode)}
+            <Input
+              className="mt-1 uppercase"
+              maxLength={15}
+              value={value.transportDocNumber}
+              onChange={(e) => onChange({ ...value, transportDocNumber: e.target.value.toUpperCase().replace(/[^A-Z0-9/-]/g, "") })}
+            />
+            {value.mode && value.mode !== "road" && !value.transportDocNumber.trim() && (
+              <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">
+                The e-way bill needs it for rail, air and ship.
+              </span>
+            )}
+          </label>
+          <label className="block text-sm font-medium">
+            {transportDocLabel(value.mode).replace(/ number$/, "")} date
+            <Input type="date" className="mt-1" value={value.transportDocDate} onChange={set("transportDocDate")} />
+          </label>
           <label className="block text-sm font-medium">
             E-way bill number
             <Input

@@ -4,22 +4,29 @@
  */
 
 import { toPaise } from "./calc";
+import type { ChallanDelivery, ChallanType, TransportMode } from "./challan";
 import type { CustomFieldValue } from "./custom-fields";
 import type { SupplyType } from "./supply";
 import type { ResolvedTemplate } from "./templates";
 
-export type BillingDocType = "invoice" | "quotation" | "credit_note" | "debit_note";
+export type BillingDocType = "invoice" | "quotation" | "credit_note" | "debit_note" | "delivery_challan";
 
 export const DOC_TYPE_LABEL: Record<BillingDocType, string> = {
   invoice: "Invoice",
   quotation: "Quotation",
   credit_note: "Credit note",
   debit_note: "Debit note",
+  delivery_challan: "Delivery challan",
 };
 
 /** Credit and debit notes: raised against one issued invoice. */
 export function isNote(docType: BillingDocType): docType is "credit_note" | "debit_note" {
   return docType === "credit_note" || docType === "debit_note";
+}
+
+/** Goods moved under Rule 55 in lieu of an invoice. */
+export function isChallan(docType: string): docType is "delivery_challan" {
+  return docType === "delivery_challan";
 }
 
 /** Where each type lives in the app. */
@@ -28,7 +35,13 @@ export const DOC_TYPE_BASE: Record<BillingDocType, string> = {
   quotation: "/billing/quotations",
   credit_note: "/billing/credit-notes",
   debit_note: "/billing/debit-notes",
+  delivery_challan: "/billing/delivery-challans",
 };
+
+/** The status an issued document starts in: quotations and challans are "open" until something closes them. */
+export function issuedStatus(docType: BillingDocType): "open" | "active" {
+  return docType === "quotation" || docType === "delivery_challan" ? "open" : "active";
+}
 
 /** A draft has no number yet; it gets one when it is issued. */
 export type InvoiceStatus = "draft" | "active" | "cancelled";
@@ -167,6 +180,11 @@ export interface TransportDetails {
   transporterName: string | null;
   transporterId: string | null;
   distanceKm: string | null;
+  /** Road, rail, air or ship. Missing on documents saved before it was asked. */
+  mode?: TransportMode | null;
+  /** The transporter's LR, RR, airway bill or bill of lading number, and its date. */
+  transportDocNumber?: string | null;
+  transportDocDate?: string | null;
 }
 
 /** Goods moved above this value need an e-way bill. */
@@ -203,6 +221,9 @@ export interface BillingDocumentSummary {
   createdAt: string;
   /** Mode of the latest payment, on list rows only. */
   lastPaymentMode?: string | null;
+  /** On a delivery challan: why the goods move, and whether they are expected back. */
+  challanType?: ChallanType | null;
+  returnable?: boolean;
 }
 
 export interface BillingDocument extends BillingDocumentSummary {
@@ -246,22 +267,26 @@ export interface BillingDocument extends BillingDocumentSummary {
   signatureUrl: string | null;
   lines: BillingLine[];
   payments: BillingPayment[];
-  /** On a quotation that became an invoice, that invoice. */
+  /** On a quotation or challan that became an invoice, that invoice. */
   convertedTo: { id: string; number: string } | null;
-  /** On an invoice made from a quotation, that quotation. */
-  convertedFrom: { id: string; number: string } | null;
+  /** On an invoice made from a quotation or a delivery challan, that document. */
+  convertedFrom: { id: string; number: string; docType: BillingDocType; issueDate: string } | null;
+  /** On a delivery challan: when it was delivered, to whom, and when it came back. */
+  delivery: ChallanDelivery | null;
 }
 
 /**
  * Whether a document can still be opened in the editor: a draft; an issued
- * invoice or note; an open or declined quotation. An invoice with notes issued
- * against it is settled by those notes and is not edited again.
+ * invoice or note; an open or declined quotation; an open or delivered
+ * challan. An invoice with notes issued against it is settled by those notes
+ * and is not edited again.
  */
 export function canEditDocument(
   doc: Pick<BillingDocumentSummary, "docType" | "status"> & { adjustments?: Array<{ status: string }> }
 ): boolean {
   if (doc.status === "draft") return true;
   if (doc.docType === "quotation") return doc.status === "open" || doc.status === "declined";
+  if (doc.docType === "delivery_challan") return doc.status === "open" || doc.status === "delivered";
   if (doc.docType === "invoice" && doc.adjustments?.some((a) => a.status === "active")) return false;
   return doc.status === "active";
 }

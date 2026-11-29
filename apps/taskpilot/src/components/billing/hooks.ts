@@ -43,7 +43,23 @@ export interface DocumentFilters {
 
 /** How many documents fall under each list tab. */
 export type DocumentCounts = Partial<
-  Record<"all" | "draft" | "cancelled" | "active" | "paid" | "partial" | "unpaid" | "overdue" | "open" | "converted" | "declined", number>
+  Record<
+    | "all"
+    | "draft"
+    | "cancelled"
+    | "active"
+    | "paid"
+    | "partial"
+    | "unpaid"
+    | "overdue"
+    | "open"
+    | "converted"
+    | "declined"
+    | "delivered"
+    | "returned"
+    | "toReturn",
+    number
+  >
 >;
 
 export interface PaymentFilters {
@@ -79,6 +95,12 @@ export interface BillingSummary {
   receivedFy: string;
   openQuotations: number;
   openQuotationValue: string;
+  /** Delivery challans issued and not yet returned, invoiced or cancelled. */
+  openChallans: number;
+  challansToReturn: number;
+  challansReturnOverdue: number;
+  /** Delivered on a sale (approval, liquid gas, others) and waiting for the invoice. */
+  challansToInvoice: number;
 }
 
 function qs(params: Record<string, string | undefined>) {
@@ -206,20 +228,27 @@ export function useSaveDocument(type: BillingDocType, id?: string) {
   });
 }
 
+export type DocumentActionName = "cancel" | "decline" | "reopen" | "issue" | "discard" | "deliver" | "return";
+
+/** An action, alone or with what a delivery or return records. */
+export type DocumentActionInput =
+  | DocumentActionName
+  | { action: DocumentActionName; date?: string; receivedBy?: string; note?: string };
+
 export function useDocumentAction(id: string) {
   const invalidate = useInvalidateBilling();
   const queryClient = useQueryClient();
   return useAppMutation({
-    mutationFn: (action: "cancel" | "decline" | "reopen" | "issue" | "discard") =>
+    mutationFn: (input: DocumentActionInput) =>
       apiClient.post<{ status: string; number?: string }>(
         API.BILLING_DOCUMENT_ACTIONS(id),
-        { action },
+        typeof input === "string" ? { action: input } : input,
         "Could not update the document"
       ),
-    onSuccess: (_res, action) => {
+    onSuccess: (_res, input) => {
       invalidate();
       // A discarded draft may have been a shop order's invoice; the order shows it.
-      if (action === "discard") void queryClient.invalidateQueries({ queryKey: ["marketplace", "order"] });
+      if (input === "discard") void queryClient.invalidateQueries({ queryKey: ["marketplace", "order"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -370,6 +399,7 @@ export function useDocumentDownload() {
   };
 }
 
+/** Turn an open quotation, or an open or delivered challan, into an invoice. */
 export function useConvertQuotation(id: string) {
   const invalidate = useInvalidateBilling();
   return useAppMutation({

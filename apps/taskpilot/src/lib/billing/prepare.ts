@@ -4,6 +4,7 @@
  * arithmetic.
  */
 
+import { challanInfo, type ChallanType } from "./challan";
 import type { CompanyContext } from "./company";
 import { CustomFieldError, snapshotCustomFields, type CustomFieldValue } from "./custom-fields";
 import type { NoteBasis } from "./notes-server";
@@ -11,13 +12,37 @@ import { BillingInputError } from "./numbering";
 import { GST_UNANSWERED_MESSAGE, eInvoiceMessage, type BillingRegistration } from "./registrations";
 import type { BillingSettings } from "./settings";
 import { chargesNoTax, computeForSupply, isExport, supplyTypeProblem, type SupplyType } from "./supply";
-import { isNote, type BillingDocType, type PartySnapshot, type SellerSnapshot, type ShipToDetails } from "./types";
+import { isChallan, isNote, type BillingDocType, type PartySnapshot, type SellerSnapshot, type ShipToDetails } from "./types";
 import type { BillingDocumentInput } from "./validation";
 
 export const NO_SELLER_STATE_MESSAGE =
   "Your GST state is not set, so it is not known whether CGST + SGST or IGST applies. " +
   "Add your GSTIN in the organization profile or pick your GST state in billing settings. " +
   "You can still save this as a draft.";
+
+/** A challan either shows GST (a supply to the consignee) or does not; it is never an export or reverse charge. */
+const CHALLAN_SUPPLY_TYPES: readonly SupplyType[] = ["tax_invoice", "bill_of_supply"];
+
+/** The checks a delivery challan's purpose and consignee must pass. Returns the message, or null. */
+export function challanProblem(a: {
+  challanType: ChallanType | null | undefined;
+  customerId: string | null | undefined;
+  shipTo: { name: string; address: string | null } | null | undefined;
+  supplyType: SupplyType;
+}): string | null {
+  if (!a.challanType) return "Pick the purpose of the delivery challan.";
+  const info = challanInfo(a.challanType);
+  if (!CHALLAN_SUPPLY_TYPES.includes(a.supplyType)) {
+    return "A delivery challan either shows GST or not; it cannot be an export or reverse charge document.";
+  }
+  if (!a.customerId) {
+    if (!info.allowsSelf) return `Pick the consignee: a ${info.label.toLowerCase()} challan goes to another party.`;
+    if (!a.shipTo?.name.trim() || !a.shipTo.address?.trim()) {
+      return "The goods stay with your business, so add where they are going under Ship to, with the address.";
+    }
+  }
+  return null;
+}
 
 /** Whether the tax split needs the seller's state: only when tax is charged inside India. */
 function needsSellerState(type: SupplyType) {
@@ -30,6 +55,8 @@ export interface Kept {
   supplyType: SupplyType;
   customFields: CustomFieldValue[];
   lineFields: CustomFieldValue[][];
+  /** A challan's purpose is fixed once issued: it decides how GSTR-1 counts it. */
+  challanType?: ChallanType | null;
 }
 
 interface PrepareArgs {
@@ -70,6 +97,12 @@ export function prepare(a: PrepareArgs) {
   const supplyType = kept?.supplyType ?? follows?.supplyType ?? requested;
   const placeOfSupply = follows ? follows.placeOfSupply : input.placeOfSupply;
   const fixedInterstate = kept?.isInterstate ?? follows?.isInterstate;
+  const challan = isChallan(a.docType);
+  const challanType = challan ? (kept?.challanType ?? input.challanType ?? null) : null;
+  if (challan) {
+    const problem = challanProblem({ challanType, customerId: input.customerId, shipTo: input.shipTo, supplyType });
+    if (problem) throw new BillingInputError(problem);
+  }
 
   if (a.issued && fixedInterstate === undefined && !seller.stateCode && needsSellerState(supplyType)) {
     throw new BillingInputError(NO_SELLER_STATE_MESSAGE);
@@ -83,7 +116,8 @@ export function prepare(a: PrepareArgs) {
     });
     if (problem) throw new BillingInputError(problem);
   }
-  if (a.issuingNow && a.docType !== "quotation" && seller.gstin && a.registration?.eInvoiceApplicable) {
+  // A challan is not an invoice, so e-invoicing does not stop one being issued.
+  if (a.issuingNow && a.docType !== "quotation" && !challan && seller.gstin && a.registration?.eInvoiceApplicable) {
     throw new BillingInputError(eInvoiceMessage(a.registration));
   }
 
@@ -137,9 +171,11 @@ export function prepare(a: PrepareArgs) {
     unitPrice: l.unitPrice,
     priceIncludesTax: l.priceIncludesTax,
     discountPercent: l.discountPercent,
-    // A bill of supply and an LUT export charge none, so none is kept.
-    taxRate: noTax ? "0" : l.taxRate,
-    cessRate: noTax ? "0" : l.cessRate || "0",
+    // A bill of supply and an LUT export charge none, so none is kept. A
+    // challan without GST keeps its rates: the e-way bill and the invoice it
+    // may become need them.
+    taxRate: noTax && !challan ? "0" : l.taxRate,
+    cessRate: noTax && !challan ? "0" : l.cessRate || "0",
     discountAmount: computed.lines[i].discountAmount,
     // After the line's share of the extra discount.
     taxableValue: computed.lines[i].taxableValue,
@@ -182,6 +218,8 @@ export function prepare(a: PrepareArgs) {
       notes: input.notes,
       terms: input.terms,
       noteReason: isNote(a.docType) ? input.noteReason : null,
+      challanType,
+      returnable: challan ? !!input.returnable : false,
       charges: computed.charges,
       transport,
       subtotal: computed.totals.subtotal,

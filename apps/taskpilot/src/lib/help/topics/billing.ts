@@ -1,5 +1,6 @@
 /**
- * Billing: invoices, quotations, payments, credit and debit notes, settings.
+ * Billing: invoices, quotations, payments, credit and debit notes, delivery
+ * challans, settings.
  *
  * Written from the billing screens and their rules in `src/lib/billing`. Each
  * answer uses the words on the screen (button labels, tab names, messages) so
@@ -13,7 +14,7 @@ export const billingTopics: HelpTopic[] = [
     id: "billing-overview",
     question: "What can I do in Billing?",
     answer:
-      "Billing raises GST tax invoices and bills of supply, quotations, credit notes and debit notes, records payments, and prints or shares them. It has seven tabs: Dashboard, Invoices, Quotations, Credit notes, Debit notes, Payments and Settings. You can also ask me to create an invoice or a quotation, or to read out your billing figures.",
+      "Billing raises GST tax invoices and bills of supply, quotations, credit notes, debit notes and delivery challans, records payments, and prints or shares them. It has eight tabs: Dashboard, Invoices, Quotations, Credit notes, Debit notes, Delivery challans, Payments and Settings. You can also ask me to create an invoice or a quotation, or to read out your billing figures.",
     href: "/billing",
     linkLabel: "Open Billing",
     keywords: ["billing", "gst", "invoice", "invoices", "bill", "bills", "module", "tabs"],
@@ -256,10 +257,37 @@ export const billingTopics: HelpTopic[] = [
     id: "billing-ewaybill",
     question: "Where do I enter an e-way bill?",
     answer:
-      "In the invoice editor under Transport: e-way bill number and date, vehicle number, transporter name and ID, and distance. For goods of ₹50,000 or more the invoice reminds you that an e-way bill is usually required.",
+      "In the invoice or delivery challan editor under E-way bill & transport: mode of transport, LR/RR/AWB number and date, e-way bill number and date, vehicle number, transporter name and ID, and distance. For goods over ₹50,000 the editor reminds you that an e-way bill is usually required; a job work challan to another State needs one whatever the value.",
     href: "/billing/invoices/new",
     linkLabel: "Create an invoice",
-    keywords: ["e-way", "eway", "e way bill", "transport", "vehicle", "transporter", "vehicle number", "lorry number", "truck number", "eway bill number"],
+    keywords: ["e-way", "eway", "e way bill", "transport", "vehicle", "transporter", "vehicle number", "lorry number", "truck number", "eway bill number", "lr number", "lorry receipt", "mode of transport"],
+  },
+  {
+    id: "billing-delivery-challan",
+    question: "How do I make a delivery challan?",
+    answer:
+      "Billing → Delivery challans → Create delivery challan. Pick the Purpose (Supply on approval, Job work, Return after job work, Liquid gas, SKD/CKD or lots against an invoice, Line sales, Own use or transfer within the same GSTIN, Exhibition or fair, or Others), the consignee, the items and the transport details, then issue it to number it from the DC series. For own use, a fair or line sales you can tick The goods stay with us and fill in Deliver to instead of picking a customer. GST shows on the challan when the goods move on a supply; you can switch it under GST on this challan.",
+    href: "/billing/delivery-challans/new",
+    linkLabel: "Create a delivery challan",
+    keywords: ["delivery challan", "challan", "dc", "delivery note", "make challan", "create challan", "new challan", "job work", "goods on approval", "sale on approval", "stock transfer", "branch transfer", "exhibition", "line sales", "rule 55"],
+  },
+  {
+    id: "billing-challan-status",
+    question: "How do I mark a delivery challan delivered, returned or invoiced?",
+    answer:
+      "Open the challan. Mark delivered records the date and who received the goods. Mark returned (only on a returnable challan) records when the goods came back and closes it. Convert to invoice makes a tax invoice dated today with the same consignee, items and transport, for Supply on approval, Liquid gas and Others; the challan then shows Invoiced. Undo delivery and Undo return take a step back, and cancelling the invoice sends the challan back to Delivered. The Delivery challans list has tabs for Open, Delivered, To come back, Returned, Invoiced, Cancelled and Drafts, and a returnable challan past its Return by date shows Return overdue.",
+    href: "/billing/delivery-challans",
+    linkLabel: "Open Delivery challans",
+    keywords: ["challan delivered", "challan returned", "mark challan delivered", "mark challan returned", "return overdue", "returnable challan", "convert challan", "challan to invoice", "invoice from challan", "challan status"],
+  },
+  {
+    id: "billing-challan-copies",
+    question: "Which copies of a delivery challan do I print, and is it reported in GST?",
+    answer:
+      "A challan prints in triplicate by default: Original for consignee, Duplicate for transporter and Triplicate for consigner (Rule 55). Untick the copies you do not need beside the preview. A challan is not a tax invoice, so it is not e-invoiced and has no GST Excel, JSON or XML download; it is only counted under Documents issued (GSTR-1 Table 13), and goods over ₹50,000 move with an e-way bill of document type Delivery Challan, using the sub-type shown on the challan.",
+    href: "/billing/delivery-challans",
+    linkLabel: "Open Delivery challans",
+    keywords: ["challan copies", "original for consignee", "duplicate for transporter", "triplicate for consigner", "challan gst", "challan gstr-1", "challan e-invoice", "challan eway", "print challan", "challan pdf"],
   },
   {
     id: "billing-shop-orders",

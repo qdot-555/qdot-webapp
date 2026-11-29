@@ -1,19 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { approveLink, openTestDb, seedBoard, seedOrgs } from "./race-db";
 
-// Collaboration Stage 6 (Decision F) — records today's behaviour when a recurring task that has
-// been delegated is due for its next occurrence. Nothing in production code changes here.
-//
-// Observed (this test): the recurring-task job generates NO occurrence — for this delegated daily
-// template and, separately probed, for long-overdue daily/weekly/minute templates alike:
-// getNextOccurrence clamps its base to the reference day/minute and always returns a later time,
-// which isOccurrenceDue never accepts. This is an existing recurrence defect, reported, not fixed.
-// The delegated template is left exactly as it was: same id, still delegated, no new task, no
-// delegation or assignment changes.
-//
-// Code only (not reachable while the defect stands): an occurrence would be a NEW owner-org task
-// copying the template's content, the owner's customers and only the owner org's own assignees
-// (loadOwnerScopedAssigneeUserIds), with NO delegation edges — it would stay with the owner.
+// Collaboration Stage 6 (Decision F) — a recurring task that has been delegated is due for its
+// next occurrence. The occurrence is a NEW owner-org task copying the template's content, the
+// owner's customers and only the owner org's own assignees (loadOwnerScopedAssigneeUserIds), with
+// NO delegation edges — it stays with the owner. The delegated template is left exactly as it was:
+// same id, still delegated, no delegation or assignment changes. Re-running the job the same day
+// creates nothing more.
 
 const h = vi.hoisted(() => ({ user: null as null | { id: string; email: string }, ctx: null as null | Record<string, unknown> }));
 vi.mock("@/lib/auth", async (orig) => ({
@@ -70,8 +63,8 @@ beforeAll(async () => {
 });
 afterAll(() => db.end());
 
-describe("a delegated recurring task that is due (observed today, unchanged)", () => {
-  it("the job runs, generates no occurrence, and leaves the delegated template and its relationships as they were", async () => {
+describe("a delegated recurring task that is due", () => {
+  it("the job creates one owner-org occurrence and leaves the delegated template and its relationships as they were", async () => {
     const before = {
       tasks: Number((await db.raw`select count(*)::int n from tasks where board_id = ${board.boardId}`)[0].n),
       edges: (await db.raw`select id, status from task_delegations where task_id = ${template} order by id`).map((r) => `${r.id}:${r.status}`),
@@ -81,8 +74,20 @@ describe("a delegated recurring task that is due (observed today, unchanged)", (
     const res = (await GET(req("http://x/api/cron/recurring-tasks?test=1"))) as Response;
     expect(res.status).toBe(200);
 
-    expect((await db.raw`select count(*)::int n from tasks where recurrence_template_id = ${template}`)[0].n).toBe(0);
-    expect(Number((await db.raw`select count(*)::int n from tasks where board_id = ${board.boardId}`)[0].n)).toBe(before.tasks);
+    const instances = await db.raw`select id, org_id, title, due_date from tasks where recurrence_template_id = ${template}`;
+    expect(instances).toHaveLength(1);
+    const [instance] = instances;
+    expect(instance.org_id).toBe(orgs.A.orgId);
+    expect(new Date(instance.due_date).toISOString().slice(0, 10)).toBe(new Date().toISOString().slice(0, 10));
+    expect((await db.raw`select user_id from task_assignees where task_id = ${instance.id}`).map((r) => r.user_id)).toEqual([U.staffA]);
+    expect((await db.raw`select customer_id from task_customers where task_id = ${instance.id}`).map((r) => r.customer_id)).toEqual([customerId]);
+    expect((await db.raw`select count(*)::int n from task_delegations where task_id = ${instance.id}`)[0].n).toBe(0);
+    expect(Number((await db.raw`select count(*)::int n from tasks where board_id = ${board.boardId}`)[0].n)).toBe(before.tasks + 1);
+
+    const again = (await GET(req("http://x/api/cron/recurring-tasks?test=1"))) as Response;
+    expect(again.status).toBe(200);
+    expect((await db.raw`select count(*)::int n from tasks where recurrence_template_id = ${template}`)[0].n).toBe(1);
+
     expect((await db.raw`select id, status from task_delegations where task_id = ${template} order by id`).map((r) => `${r.id}:${r.status}`)).toEqual(before.edges);
     expect((await db.raw`select user_id from task_assignees where task_id = ${template} order by user_id`).map((r) => r.user_id)).toEqual(before.assignees);
 

@@ -56,8 +56,9 @@ export const catalogueEntries = pgTable(
 );
 
 /**
- * An invoice or a quotation. Both have the same shape — a party, lines and
- * totals — so they share a table and differ by `docType`.
+ * An invoice, a quotation, a credit or debit note, or a delivery challan. All
+ * have the same shape — a party, lines and totals — so they share a table and
+ * differ by `docType`.
  *
  * The customer and the seller are copied onto the document when it is saved.
  * An invoice is a record of what was billed to whom, so renaming a customer or
@@ -72,15 +73,18 @@ export const billingDocuments = pgTable(
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     orgId: uuid("org_id").notNull(),
     workspaceId: uuid("workspace_id").notNull(),
-    /** "invoice" | "quotation" | "credit_note" | "debit_note" */
+    /** "invoice" | "quotation" | "credit_note" | "debit_note" | "delivery_challan" */
     docType: text("doc_type").notNull(),
-    /** Invoice: "active" | "cancelled". Quotation: "open" | "converted" | "declined" | "cancelled". */
+    /**
+     * Invoice: "active" | "cancelled". Quotation: "open" | "converted" | "declined" | "cancelled".
+     * Delivery challan: "open" | "delivered" | "returned" | "converted" | "cancelled". Any: "draft".
+     */
     status: text("status").notNull(),
     number: text("number").notNull(),
     fy: text("fy").notNull(),
     sequence: integer("sequence").notNull(),
     issueDate: date("issue_date").notNull(),
-    /** Due date on an invoice, valid-until on a quotation. */
+    /** Due date on an invoice, valid-until on a quotation, return-by on a returnable challan. */
     dueDate: date("due_date"),
     customerId: uuid("customer_id"),
     customer: jsonb("customer").notNull(),
@@ -133,6 +137,12 @@ export const billingDocuments = pgTable(
     /** On an invoice opened from a shop order: that order and the total the buyer saw. */
     sourceOrderId: text("source_order_id"),
     sourceOrderTotal: numeric("source_order_total", { precision: 14, scale: 2 }),
+    /** On a delivery challan: `ChallanType`, why the goods move (Rule 55). Null on every other type. */
+    challanType: text("challan_type"),
+    /** On a delivery challan: the goods are expected back, by `dueDate` when set. */
+    returnable: boolean("returnable").notNull().default(false),
+    /** On a delivery challan: `ChallanDelivery`, when it was delivered or came back. */
+    delivery: jsonb("delivery"),
     createdByUserId: uuid("created_by_user_id").notNull(),
     updatedByUserId: uuid("updated_by_user_id"),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
@@ -155,11 +165,15 @@ export const billingDocuments = pgTable(
       .where(sql`${t.sourceOrderId} IS NOT NULL`),
     check(
       "billing_documents_doc_type_check",
-      sql`${t.docType} IN ('invoice', 'quotation', 'credit_note', 'debit_note')`
+      sql`${t.docType} IN ('invoice', 'quotation', 'credit_note', 'debit_note', 'delivery_challan')`
     ),
     check(
       "billing_documents_supply_type_check",
       sql`${t.supplyType} IN ('tax_invoice', 'bill_of_supply', 'reverse_charge', 'export_igst', 'export_lut')`
+    ),
+    check(
+      "billing_documents_challan_type_check",
+      sql`(${t.docType} = 'delivery_challan') = (${t.challanType} IS NOT NULL)`
     ),
   ]
 );

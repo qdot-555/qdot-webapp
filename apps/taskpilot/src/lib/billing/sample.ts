@@ -179,5 +179,6 @@ export function sampleDocument(
     payments: [],
     convertedTo: null,
     convertedFrom: null,
+    delivery: null,
   };
 }

@@ -20,7 +20,7 @@ type RouteContext = { params: Promise<{ id: string }> };
 /**
  * POST /api/billing/documents/[id]/duplicate
  *
- * Duplicate an existing invoice (or quotation) into a newly issued document
+ * Duplicate an existing invoice, quotation or delivery challan into a newly issued document
  * with the next sequence number (or a draft if the source itself was a draft),
  * dated today with preserved customer, lines, charges, extra discount, and terms.
  */
@@ -44,7 +44,13 @@ export async function POST(_req: NextRequest, context: RouteContext) {
 
     const settings = await loadBillingSettings(ctx.orgId);
     const issueDate = todayIst();
-    const days = doc.docType === "invoice" ? settings.defaultDueDays : settings.quotationValidDays;
+    // A challan's return-by date keeps the gap it had; the others take today's defaults.
+    const days =
+      doc.docType === "invoice"
+        ? settings.defaultDueDays
+        : doc.docType === "delivery_challan" && doc.dueDate
+          ? Math.round((Date.parse(doc.dueDate) - Date.parse(doc.issueDate)) / 86_400_000)
+          : settings.quotationValidDays;
     const dueDate = addDays(issueDate, days);
 
     // If source was a draft, stay draft; if source was issued, issue immediately with next sequence number
@@ -60,15 +66,18 @@ export async function POST(_req: NextRequest, context: RouteContext) {
       noteReason: null,
       issueDate,
       dueDate: doc.dueDate ? dueDate : null,
-      // Clear trip-specific vehicle and e-way bill details
+      // Clear trip-specific vehicle, LR and e-way bill details
       transport: doc.transport
         ? {
             transporterName: doc.transport.transporterName ?? null,
             transporterId: doc.transport.transporterId ?? null,
             distanceKm: doc.transport.distanceKm ?? null,
+            mode: doc.transport.mode ?? null,
             vehicleNumber: null,
             ewayBillNumber: null,
             ewayBillDate: null,
+            transportDocNumber: null,
+            transportDocDate: null,
           }
         : null,
     };

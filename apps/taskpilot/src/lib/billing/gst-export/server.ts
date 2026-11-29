@@ -65,6 +65,7 @@ export function billingDocToExportDoc(
     fy: doc.fy,
     sequence: 0,
     prefixId: doc.prefixId,
+    challanType: doc.challanType ?? null,
     suffixId: doc.suffixId,
     issueDate: doc.issueDate,
     customer: doc.customer,

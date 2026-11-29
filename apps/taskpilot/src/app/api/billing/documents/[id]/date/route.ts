@@ -9,6 +9,7 @@ import {
   requireBillingContext,
 } from "@/lib/billing/server";
 import { fyOf } from "@/lib/billing/numbering";
+import { readDelivery } from "@/lib/billing/challan";
 import { z } from "zod";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -34,6 +35,7 @@ const dateUpdateSchema = z
  * - Issued documents: date must stay within the document's assigned FY
  * - Invoices: issue date must not be after any recorded payments or active notes
  * - Notes: issue date must not be before the invoice it adjusts
+ * - Delivery challans: issue date must not be after the goods were delivered or came back
  */
 export async function PATCH(req: NextRequest, context: RouteContext) {
   const { ctx, response } = await requireBillingContext();
@@ -67,6 +69,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         status: billingDocuments.status,
         fy: billingDocuments.fy,
         adjustsDocumentId: billingDocuments.adjustsDocumentId,
+        delivery: billingDocuments.delivery,
       })
       .from(billingDocuments)
       .where(and(eq(billingDocuments.id, id), eq(billingDocuments.workspaceId, ctx.workspaceId)));
@@ -120,6 +123,14 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
             "A credit or debit note against this invoice is dated before the new invoice date.",
             400
           );
+        }
+      }
+
+      if (doc.docType === "delivery_challan") {
+        const { deliveredOn, returnedOn } = readDelivery(doc.delivery);
+        const first = [deliveredOn, returnedOn].filter((d): d is string => !!d).sort()[0];
+        if (first && issueDate > first) {
+          return billingError("The goods were delivered or returned before the new challan date.", 400);
         }
       }
 

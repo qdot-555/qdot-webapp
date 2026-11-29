@@ -52,13 +52,14 @@ const prefixOf = (max: number) =>
 const prefix = prefixOf(MAX_PREFIX_LENGTH);
 
 /** The document types that number from a list of prefixes, one series per prefix. */
-export const SERIES_DOC_TYPES = ["invoice", "credit_note", "debit_note"] as const;
+export const SERIES_DOC_TYPES = ["invoice", "credit_note", "debit_note", "delivery_challan"] as const;
 export type SeriesDocType = (typeof SERIES_DOC_TYPES)[number];
 
 export const SERIES_DOC_TYPE_LABELS: Record<SeriesDocType, string> = {
   invoice: "Invoice",
   credit_note: "Credit note",
   debit_note: "Debit note",
+  delivery_challan: "Delivery challan",
 };
 
 /** "an invoice", "a credit note": the type in lower case, after its article. */
@@ -97,7 +98,7 @@ export type SuffixEntry = z.infer<typeof suffixEntrySchema>;
 
 function seriesListsOf<T extends z.ZodTypeAny>(entry: T) {
   const list = z.array(entry).max(MAX_SERIES_ENTRIES, `Up to ${MAX_SERIES_ENTRIES} entries.`);
-  return z.object({ invoice: list, credit_note: list, debit_note: list });
+  return z.object({ invoice: list, credit_note: list, debit_note: list, delivery_challan: list });
 }
 
 const templateOptionsByBase = z
@@ -171,7 +172,7 @@ export type BillingSettings = Omit<z.infer<typeof billingSettingsSchema>, "templ
   templateOptions: Partial<Record<BaseTemplateId, TemplateOptions>>;
 };
 
-const DEFAULT_PREFIXES: Record<SeriesDocType, string> = { invoice: "INV", credit_note: "CN", debit_note: "DN" };
+const DEFAULT_PREFIXES: Record<SeriesDocType, string> = { invoice: "INV", credit_note: "CN", debit_note: "DN", delivery_challan: "DC" };
 
 function defaultPrefixEntry(docType: SeriesDocType, value = DEFAULT_PREFIXES[docType]): PrefixEntry {
   return { id: `px_${docType}`, value, registrationId: null, isDefault: true };
@@ -262,8 +263,9 @@ export const DEFAULT_BILLING_SETTINGS: BillingSettings = {
     invoice: [defaultPrefixEntry("invoice")],
     credit_note: [defaultPrefixEntry("credit_note")],
     debit_note: [defaultPrefixEntry("debit_note")],
+    delivery_challan: [defaultPrefixEntry("delivery_challan")],
   },
-  suffixes: { invoice: [], credit_note: [], debit_note: [] },
+  suffixes: { invoice: [], credit_note: [], debit_note: [], delivery_challan: [] },
   invoiceTemplate: DEFAULT_TEMPLATE_ID,
   templateOptions: {},
   savedTemplates: [],
@@ -353,7 +355,12 @@ function readSeries<T extends z.ZodTypeAny>(
 ): Record<SeriesDocType, z.infer<T>[]> {
   const bag = asRecord(value);
   const one = (t: SeriesDocType) => fill(t, readList(bag[t], entry).slice(0, MAX_SERIES_ENTRIES));
-  return { invoice: one("invoice"), credit_note: one("credit_note"), debit_note: one("debit_note") };
+  return {
+    invoice: one("invoice"),
+    credit_note: one("credit_note"),
+    debit_note: one("debit_note"),
+    delivery_challan: one("delivery_challan"),
+  };
 }
 
 /** A template by id, with the options it prints with in these settings. */
