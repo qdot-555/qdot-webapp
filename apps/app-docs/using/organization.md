@@ -41,6 +41,15 @@ Branches (also called offices) help large teams separate work:
 
 Ask your admin which branch you belong to if you are unsure.
 
+## Organization code
+
+Every organization gets an **organization code** when it is created, for example `IN 4821 7730 9152 6`:
+
+- The first two letters are the organization's **country** (chosen when creating it; it starts from the country on your profile). The 13 digits are random, and the last one is a check digit, so a mistyped code is rejected instead of finding another organization.
+- It is created by TaskPilot, is unique, and **never changes**. Nobody can type or edit it.
+- Find it in **Organization Settings** → **Team Management** → **Settings**, with a copy button. Share it with organizations you want to [collaborate](/using/collaboration) with: they can find you by the **full** code.
+- You can change the organization's **country** on the same page later. The code keeps the country it was created with.
+
 ## Organization statistics
 
 Owners and admins may see quick stats in the workspace switcher:

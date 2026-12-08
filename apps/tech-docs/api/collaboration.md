@@ -73,7 +73,7 @@ Only approved partner organizations; never a global list.
 - **Method**: `GET`
 - **Path**: `/api/organizations/[orgId]/collaboration-directory?q=`
 
-At least 3 characters, at most 10 results, name and code only. Excludes the caller's organization, ones already linked or requested, and ones that opted out.
+A name (at least 3 characters) or a full organization code (matched exactly, its check digit verified; part of a code finds nothing). At most 10 results, name and code only. Excludes the caller's organization, ones already linked or requested, and ones that opted out.
 
 ---
 

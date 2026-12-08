@@ -68,7 +68,7 @@ UI: the dashboard renders collaborator invitations as a **Collaboration invitati
 
 ### Directory and privacy
 
-`GET /api/organizations/[orgId]/collaboration-directory?q=` (owners/admins, 3+ characters, at most 10 results) returns name and code only, never the caller's own organization, ones already linked, or ones that opted out (`PUT /api/organizations/[orgId]/collaboration-visibility`). Module: `src/lib/collaborators/directory.ts`.
+`GET /api/organizations/[orgId]/collaboration-directory?q=` (owners/admins, at most 10 results) matches a name (3+ characters) or a **full, valid organization code** (exactly; spaces, hyphens and case ignored; never a prefix, so codes cannot be enumerated) and returns name and code only, never the caller's own organization, ones already linked, or ones that opted out (`PUT /api/organizations/[orgId]/collaboration-visibility`). Module: `src/lib/collaborators/directory.ts`.
 
 ## Updates passing down
 
@@ -93,6 +93,7 @@ Shared fields: title, description, due date, priority, description files. Only t
 | `0079_collaboration_updates` | Update passing |
 | `0080_partnership_boards` | `boards.collaboration_partner_org_id`, merges one-card boards per direction |
 | `0084_org_link_invited_email` | `org_delegation_links.invited_email` |
+| `0085_organization_codes` | Generated, unique organization codes; `organizations.country_code` |
 
 ## Tests
 

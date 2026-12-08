@@ -138,7 +138,8 @@ Represents a company or team that can have multiple members.
 CREATE TABLE organizations (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name                TEXT NOT NULL,
-    organization_code   TEXT NOT NULL,         -- Short code for internal use (e.g., "ACME") - NOT globally unique
+    organization_code   TEXT NOT NULL UNIQUE,  -- Generated: country + 12 random digits + Luhn check digit (e.g. "IN4821773091526"); never edited
+    country_code        TEXT NOT NULL DEFAULT 'IN', -- ISO 3166-1 alpha-2; changing it does not change organization_code
     org_identifier      TEXT NOT NULL UNIQUE,  -- Auto-generated unique ID for deep links (e.g., "xK9mN2pQ")
     owner_user_id       UUID,                  -- Creator (users can own multiple orgs)
     slug                TEXT UNIQUE,
@@ -162,7 +163,9 @@ CREATE TABLE organizations (
 CREATE INDEX org_name_idx ON organizations(name);
 CREATE INDEX idx_org_owner ON organizations(owner_user_id);  -- Index for owner lookups
 CREATE INDEX idx_organizations_slug ON organizations(slug);
-CREATE INDEX idx_org_code ON organizations(organization_code);  -- Non-unique index for code lookups
+CREATE UNIQUE INDEX organizations_organization_code_key ON organizations(organization_code);  -- migration 0085
+-- CHECK organization_code ~ '^[A-Z]{2}[0-9]{13}$', CHECK country_code ~ '^[A-Z]{2}$'
+-- SQL helpers: generate_organization_code(country), is_valid_organization_code(code)
 CREATE UNIQUE INDEX idx_org_identifier ON organizations(org_identifier);  -- Unique index for deep links
 ```
 

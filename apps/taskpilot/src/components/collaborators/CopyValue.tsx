@@ -11,8 +11,11 @@ export function CopyValue({
   label,
   className,
   href,
+  display,
 }: {
   value: string;
+  /** Shown instead of `value` (e.g. a grouped organization code); `value` is what is copied. */
+  display?: string;
   /** What is copied, for the toast and the button's accessible name ("Email"). */
   label?: string;
   className?: string;
@@ -38,10 +41,10 @@ export function CopyValue({
     <span className={cn("inline-flex min-w-0 items-center gap-1", className)}>
       {href ? (
         <a href={href} className="truncate font-medium text-foreground hover:underline" target={href.startsWith("http") ? "_blank" : undefined} rel="noreferrer">
-          {value}
+          {display ?? value}
         </a>
       ) : (
-        <span className="truncate font-medium text-foreground select-all">{value}</span>
+        <span className="truncate font-medium text-foreground select-all">{display ?? value}</span>
       )}
       <button
         type="button"

@@ -351,7 +351,7 @@ describe("inviting an email with no organization yet", () => {
 
       h.user = { id: userId, email };
       const { POST } = await import("@/app/api/organizations/route");
-      const res = (await POST(req({ name: "Newcomer Co", organizationCode: `NC-${userId.slice(0, 6).toUpperCase()}` }) as never)) as Response;
+      const res = (await POST(req({ name: "Newcomer Co", countryCode: "IN" }) as never)) as Response;
       const created = await res.json();
       expect(created.ok, JSON.stringify(created)).toBe(true);
       const newOrgId = created.organization.id as string;

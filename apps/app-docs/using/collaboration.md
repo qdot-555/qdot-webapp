@@ -34,7 +34,7 @@ Owners and admins:
 1. Open **Organization Settings** → **Team Management** → **Collaborators**.
 2. Click **Add Collaborator**.
 3. Choose one of:
-   - **Find organization** — type at least 3 characters of its name or code, pick it, and click **Send Request**.
+   - **Find organization** — type at least 3 characters of its name, or its full [organization code](/using/organization#organization-code) (e.g. `IN 4821 7730 9152 6`), pick it, and click **Send Request**. Part of a code finds nothing: ask the other organization for its full code.
    - **Invite by email** — enter a person's email and click **Send Invitation**.
 
 The Collaborators tab also lists **incoming requests** (Accept Collaboration / Decline), your **outgoing pending invitations**, and your **connected organizations**. Click a partner's name to open **Collaborator details**: contacts, company details, and every task shared each way.
@@ -43,7 +43,7 @@ The Collaborators tab also lists **incoming requests** (Accept Collaboration / D
 
 | You invited… | Who answers |
 |--------------|-------------|
-| An organization found by name or code | Its owners and admins |
+| An organization found by name or full code | Its owners and admins |
 | The email of someone in **exactly one** organization | That organization's owners and admins. The person is told when it is sent and when it is answered. |
 | The email of someone in **two or more** organizations | **That person** chooses which of their organizations it is for (see below) |
 | The email of someone with **no organization** (or not on TaskPilot yet) | That person. It connects as soon as they create their organization. |
@@ -63,7 +63,7 @@ One invitation connects one organization; once accepted it is used up. If your o
 
 ### Let other organizations find us
 
-The **Let other organizations find us** switch on the Collaborators tab decides whether others can find your organization by name or code. It is **on** by default and shows only your name and code. When it is off, you cannot be found or invited that way — someone can still invite a person in your organization by email.
+The **Let other organizations find us** switch on the Collaborators tab decides whether others can find your organization by name or by its full code. It is **on** by default and shows only your name and code. When it is off, you cannot be found or invited that way — someone can still invite a person in your organization by email.
 
 ### Remove a collaborator
 

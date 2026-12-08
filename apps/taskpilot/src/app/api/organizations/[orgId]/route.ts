@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { isIsoCountryCode } from "@/lib/location/iso-countries";
 import { db } from "@/data/store";
 import {
   organizations,
@@ -42,12 +43,12 @@ type RouteContext = {
 // Schema for updating organization
 const UpdateOrgSchema = z.object({
   name: z.string().min(2).max(100).optional(),
-  organizationCode: z
+  // The organization code is generated and never changes; only the country can be edited
+  // (and changing it does not change the code).
+  countryCode: z
     .string()
-    .min(1, "Organization code is required")
-    .max(10, "Organization code must be 10 characters or less")
-    .regex(/^[A-Z0-9-]+$/, "Organization code must contain only uppercase letters, numbers, and hyphens")
-    .transform((val) => val.toUpperCase())
+    .transform((v) => v.trim().toUpperCase())
+    .refine(isIsoCountryCode, "Choose a valid country")
     .optional(),
   description: z.string().max(500).optional(),
   logoUrl: z.string().url().optional().nullable(),
@@ -95,6 +96,7 @@ export async function GET(
         id: organizations.id,
         name: organizations.name,
         organizationCode: organizations.organizationCode,
+        countryCode: organizations.countryCode,
         orgIdentifier: organizations.orgIdentifier,
         slug: organizations.slug,
         description: organizations.description,
@@ -193,25 +195,6 @@ export async function PATCH(
       );
     }
 
-    // If updating organization code, check if it's already taken
-    if (parse.data.organizationCode) {
-      const existingCode = await db
-        .select({ id: organizations.id })
-        .from(organizations)
-        .where(and(
-          eq(organizations.organizationCode, parse.data.organizationCode),
-          sql`${organizations.id} != ${orgId}`
-        ))
-        .limit(1);
-
-      if (existingCode[0]) {
-        return NextResponse.json(
-          { ok: false, error: "Organization code is already taken. Please choose a different code." },
-          { status: 409 }
-        );
-      }
-    }
-
     // Update organization
     const [updated] = await db
       .update(organizations)
@@ -228,6 +211,7 @@ export async function PATCH(
         id: updated.id,
         name: updated.name,
         organizationCode: updated.organizationCode,
+        countryCode: updated.countryCode,
         slug: updated.slug,
         description: updated.description,
         logoUrl: updated.logoUrl,

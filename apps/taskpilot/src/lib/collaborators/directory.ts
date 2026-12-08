@@ -1,6 +1,7 @@
 import { and, asc, eq, ilike, ne, notInArray, or, sql } from "drizzle-orm";
 import { orgDelegationLinks, organizations } from "@/db/schema";
 import type { DbExecutor } from "@/lib/clone/db-executor";
+import { isValidOrganizationCode, normalizeOrganizationCode } from "@/lib/organization-code";
 
 /**
  * The collaboration directory: other organizations an owner/admin can find by name or code to
@@ -29,7 +30,8 @@ function likeEscape(text: string): string {
 }
 
 /**
- * Organizations matching `query` (name containing it, or code starting with it), excluding the
+ * Organizations matching `query` — the full organization code (exactly; spaces and hyphens
+ * ignored), or otherwise a name containing it (3+ characters) — excluding the
  * caller's own organization, organizations it already has a pending or approved request with
  * (either direction) and organizations that opted out.
  */
@@ -38,7 +40,11 @@ export async function searchCollaborationDirectory(
   params: { callerOrgId: string; query: string }
 ): Promise<DirectoryOrganization[]> {
   const q = params.query.trim();
-  if (q.length < DIRECTORY_MIN_QUERY) return [];
+  // A complete, valid code finds that one organization. Part of a code finds nothing: codes are
+  // not searchable by prefix, so organizations cannot be listed by walking through codes.
+  const code = normalizeOrganizationCode(q);
+  const byCode = isValidOrganizationCode(code);
+  if (!byCode && q.length < DIRECTORY_MIN_QUERY) return [];
 
   const linked = await db
     .select({ source: orgDelegationLinks.sourceOrgId, target: orgDelegationLinks.targetOrgId })
@@ -62,7 +68,7 @@ export async function searchCollaborationDirectory(
       and(
         notInArray(organizations.id, excluded),
         sql`${notOptedOut}`,
-        or(ilike(organizations.name, `%${pattern}%`), ilike(organizations.organizationCode, `${pattern}%`))
+        byCode ? eq(organizations.organizationCode, code) : ilike(organizations.name, `%${pattern}%`)
       )
     )
     .orderBy(asc(organizations.name))

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { useForm } from "react-hook-form";
@@ -20,12 +20,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { fadeInScale, fadeInUp, successPulse, checkmarkPath } from "@/lib/animations";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
-  ORGANIZATION_CODE_MAX_LENGTH,
-  suggestOrganizationCode,
-} from "@/lib/organization-code";
+  DEFAULT_ORG_COUNTRY,
+  countryCodeFromName,
+  countryOptions,
+  isIsoCountryCode,
+} from "@/lib/location/iso-countries";
 import { useCreateOrganization } from "@/lib/hooks/useWorkspaces";
-import { cn } from "@/lib/utils";
 import { APP_ROUTES } from "@/lib/app-routes";
 
 // ============================================================================
@@ -34,15 +36,7 @@ import { APP_ROUTES } from "@/lib/app-routes";
 
 const createOrgSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters").max(100),
-  organizationCode: z
-    .string()
-    .min(1, "Organization code is required")
-    .max(ORGANIZATION_CODE_MAX_LENGTH, "Organization code must be 10 characters or less")
-    .regex(
-      /^[A-Z0-9-]+$/,
-      "Organization code must contain only uppercase letters, numbers, and hyphens"
-    )
-    .transform((val) => val.toUpperCase()),
+  countryCode: z.string().refine((v): boolean => isIsoCountryCode(v), "Choose a country"),
   description: z.string().max(500).optional(),
 });
 
@@ -57,14 +51,12 @@ function resetFormState(
     setCreatedOrgName: (name: string) => void;
     setApiError: (error: string | null) => void;
     setShowDescription: (show: boolean) => void;
-    setCodeManuallyEdited: (edited: boolean) => void;
   }
 ) {
   setters.setStep("form");
   setters.setCreatedOrgName("");
   setters.setApiError(null);
   setters.setShowDescription(false);
-  setters.setCodeManuallyEdited(false);
   form.reset();
 }
 
@@ -172,7 +164,7 @@ export default function CreateOrganizationDialog({
   const [createdOrgName, setCreatedOrgName] = useState("");
   const [apiError, setApiError] = useState<string | null>(null);
   const [showDescription, setShowDescription] = useState(false);
-  const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
+  const countries = useMemo(() => countryOptions().map((c) => ({ value: c.code, label: c.name, keywords: [c.code] })), []);
 
   const router = useRouter();
   const createOrg = useCreateOrganization();
@@ -181,13 +173,30 @@ export default function CreateOrganizationDialog({
     resolver: zodResolver(createOrgSchema),
     defaultValues: {
       name: "",
-      organizationCode: "",
+      countryCode: DEFAULT_ORG_COUNTRY,
       description: "",
     },
   });
 
-  const organizationCode = form.watch("organizationCode") ?? "";
-  const codeLength = organizationCode.length;
+  const countryCode = form.watch("countryCode");
+
+  // Start from the country on the owner's profile, unless they already picked one.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetch("/api/profile", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const fromProfile = countryCodeFromName(data?.profile?.country);
+        if (!cancelled && fromProfile && !form.getFieldState("countryCode").isDirty) {
+          form.setValue("countryCode", fromProfile);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, form]);
 
   const handleSubmit = async (data: CreateOrgFormData) => {
     setApiError(null);
@@ -208,7 +217,6 @@ export default function CreateOrganizationDialog({
       setCreatedOrgName,
       setApiError,
       setShowDescription,
-      setCodeManuallyEdited,
     });
   };
 
@@ -225,25 +233,6 @@ export default function CreateOrganizationDialog({
       router.push(APP_ROUTES.ORG_SETUP);
     }
     setTimeout(resetDialog, 200);
-  };
-
-  const handleNameChange = (value: string) => {
-    form.setValue("name", value, { shouldValidate: true, shouldDirty: true });
-    if (!codeManuallyEdited) {
-      form.setValue("organizationCode", suggestOrganizationCode(value), {
-        shouldValidate: true,
-        shouldDirty: true,
-      });
-    }
-  };
-
-  const handleCodeChange = (value: string) => {
-    const normalized = value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
-    setCodeManuallyEdited(true);
-    form.setValue("organizationCode", normalized, {
-      shouldValidate: true,
-      shouldDirty: true,
-    });
   };
 
   return (
@@ -280,7 +269,6 @@ export default function CreateOrganizationDialog({
                     placeholder="Acme Inc."
                     autoComplete="organization"
                     {...form.register("name")}
-                    onChange={(e) => handleNameChange(e.target.value)}
                   />
                   {form.formState.errors.name ? (
                     <p className="text-xs text-destructive">
@@ -294,39 +282,28 @@ export default function CreateOrganizationDialog({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="organizationCode">Organization code</Label>
-                    <span
-                      className={cn(
-                        "text-xs tabular-nums text-muted-foreground",
-                        codeLength > ORGANIZATION_CODE_MAX_LENGTH && "text-destructive"
-                      )}
-                      aria-live="polite"
-                    >
-                      {codeLength}/{ORGANIZATION_CODE_MAX_LENGTH}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    A short identifier used on reports, documents, and payroll exports. You can
-                    edit the suggestion below.
-                  </p>
-                  <Input
-                    id="organizationCode"
-                    placeholder="ACME"
-                    maxLength={ORGANIZATION_CODE_MAX_LENGTH}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="font-mono uppercase tracking-wide"
-                    value={organizationCode}
-                    onChange={(e) => handleCodeChange(e.target.value)}
+                  <Label htmlFor="countryCode">Country</Label>
+                  <SearchableSelect
+                    id="countryCode"
+                    aria-label="Country"
+                    value={countryCode}
+                    onValueChange={(value) =>
+                      form.setValue("countryCode", value, { shouldValidate: true, shouldDirty: true })
+                    }
+                    options={countries}
+                    placeholder="Select country"
+                    searchPlaceholder="Search country…"
+                    emptyText="No country found"
+                    className="h-9 w-full"
                   />
-                  {form.formState.errors.organizationCode ? (
+                  {form.formState.errors.countryCode ? (
                     <p className="text-xs text-destructive">
-                      {form.formState.errors.organizationCode.message}
+                      {form.formState.errors.countryCode.message}
                     </p>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      Uppercase letters, numbers, and hyphens only.
+                      Your organization code is created from it ({countryCode || "IN"} followed by 13
+                      digits). Other organizations can use the code to find you.
                     </p>
                   )}
                 </div>

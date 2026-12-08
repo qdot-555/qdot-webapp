@@ -578,11 +578,12 @@ const CreateTaskSchema = z.object({
   dueDate: z.string().datetime().optional().nullable(),
 });
 
-// Organization code validation
-const OrgCodeSchema = z.string()
-  .min(2, "Code must be at least 2 characters")
-  .max(10, "Code must be at most 10 characters")
-  .regex(/^[A-Z0-9]+$/, "Code must be uppercase alphanumeric");
+// Organization codes are generated, never accepted from clients (src/lib/organization-code.ts):
+// country (ISO alpha-2) + 12 random digits + Luhn check digit. Searches validate the check digit
+// (isValidOrganizationCode) and match the whole code only, so codes cannot be enumerated by prefix.
+const CountrySchema = z.string()
+  .transform((v) => v.trim().toUpperCase())
+  .refine(isIsoCountryCode, "Choose a valid country");
 
 // Email validation
 const EmailSchema = z.string()

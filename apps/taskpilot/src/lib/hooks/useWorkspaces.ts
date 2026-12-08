@@ -51,7 +51,9 @@ export interface WorkspacesResponse {
 export interface Organization {
   id: string;
   name: string;
+  /** System-generated: country + 13 digits (e.g. "IN4821773091526"). */
   organizationCode: string;
+  countryCode?: string;
   /** Unique identifier for deep links (e.g., "xK9mN2pQ") */
   orgIdentifier?: string;
   /** Deep link URL for the organization (e.g., "/org/xK9mN2pQ") */
@@ -258,7 +260,8 @@ export function useRemoveMember(orgId: string) {
 
 export interface CreateOrganizationInput {
   name: string;
-  organizationCode: string;
+  /** ISO 3166-1 alpha-2; the organization code is generated from it by the server. */
+  countryCode: string;
   slug?: string;
   description?: string;
   logoUrl?: string;

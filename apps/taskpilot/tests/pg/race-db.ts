@@ -63,7 +63,7 @@ export async function seedOrgs(raw: postgres.Sql, names: string[]): Promise<Reco
     const adminUserId = crypto.randomUUID();
     const tag = `${name.toLowerCase()}-${orgId.slice(0, 8)}`;
     await raw`insert into profiles (user_id, email) values (${adminUserId}, ${tag + "@example.test"})`;
-    await raw`insert into organizations (id, name, organization_code, org_identifier) values (${orgId}, ${"Org " + name}, ${tag}, ${tag})`;
+    await raw`insert into organizations (id, name, organization_code, org_identifier) values (${orgId}, ${"Org " + name}, generate_organization_code('IN'), ${tag})`;
     await raw`insert into memberships (org_id, user_id, role, status) values (${orgId}, ${adminUserId}, 'admin', 'active')`;
     out[name] = { orgId, adminUserId };
   }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { formatOrganizationCode } from "@/lib/organization-code";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -177,7 +178,11 @@ export default function CollaboratorDetailsView({ linkId }: { linkId: string }) 
                 ) : null}
                 {data.partner?.organizationCode ? (
                   <span className="inline-flex items-center gap-1">
-                    Org code <CopyValue value={data.partner.organizationCode} label="Organization code" />
+                    Org code <CopyValue
+                      value={data.partner.organizationCode}
+                      display={formatOrganizationCode(data.partner.organizationCode)}
+                      label="Organization code"
+                    />
                   </span>
                 ) : null}
                 <span>
