@@ -104,14 +104,22 @@ beforeAll(async () => {
 afterAll(() => db.end());
 
 describe("the collaboration directory", () => {
-  it("finds organizations by name or code: name and code only, 3+ characters, never its own", async () => {
+  it("finds organizations by name or full code: name and code only, 3+ characters, never its own", async () => {
     expect((await search("adminAlpha", "q1")).names).toEqual([]);
     const r = await search("adminAlpha", RUN);
     expect(r.status).toBe(200);
     expect(r.names).toEqual([`Zephyr Build Co ${RUN}`, `Zephyr Hidden Works ${RUN}`, `Zephyr Stone Ltd ${RUN}`]);
     expect(Object.keys(r.body.organizations[0]).sort()).toEqual(["id", "name", "organizationCode"]);
     const code = (await db.raw`select organization_code from organizations where id = ${o.Zephyrstone.orgId}`)[0].organization_code as string;
+    // The full code finds it — also typed with spaces, hyphens or in lowercase.
     expect((await search("adminAlpha", code)).names).toEqual([`Zephyr Stone Ltd ${RUN}`]);
+    const spaced = `${code.slice(0, 2)} ${code.slice(2, 6)}-${code.slice(6, 10)} ${code.slice(10)}`.toLowerCase();
+    expect((await search("adminAlpha", spaced)).names).toEqual([`Zephyr Stone Ltd ${RUN}`]);
+    // Part of a code, or a code with a wrong check digit, finds nothing (no listing by prefix).
+    expect((await search("adminAlpha", code.slice(0, 8))).names).toEqual([]);
+    expect((await search("adminAlpha", code.slice(0, 2))).names).toEqual([]);
+    const wrong = code.slice(0, 14) + String((Number(code[14]) + 1) % 10);
+    expect((await search("adminAlpha", wrong)).names).toEqual([]);
     expect((await search("adminZephyrbuild", RUN)).names).not.toContain(`Zephyr Build Co ${RUN}`);
   });
 

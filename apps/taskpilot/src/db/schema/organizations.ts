@@ -7,7 +7,13 @@ export const organizations = pgTable(
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     name: text("name").notNull(),
+    /**
+     * System-generated, unique, never edited: country + 12 random digits + check digit
+     * (src/lib/organization-code.ts, migration 0085).
+     */
     organizationCode: text("organization_code").notNull(),
+    /** ISO 3166-1 alpha-2. Changing it does not change organizationCode. */
+    countryCode: text("country_code").notNull().default("IN"),
     orgIdentifier: text("org_identifier").notNull().unique(),
     ownerUserId: uuid("owner_user_id"),
     slug: text("slug").unique(),
@@ -27,7 +33,7 @@ export const organizations = pgTable(
     index("org_name_idx").on(t.name),
     index("idx_org_owner").on(t.ownerUserId),
     index("idx_organizations_slug").on(t.slug),
-    index("idx_org_code").on(t.organizationCode),
+    uniqueIndex("organizations_organization_code_key").on(t.organizationCode),
     uniqueIndex("idx_org_identifier").on(t.orgIdentifier),
   ]
 );

@@ -4,14 +4,22 @@ import { useEffect, useState } from "react";
 import { Building2, Check, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import {
+  ORG_CODE_LENGTH,
+  formatOrganizationCode,
+  isValidOrganizationCode,
+  looksLikeOrganizationCode,
+  normalizeOrganizationCode,
+} from "@/lib/organization-code";
 
 export type FoundOrganization = { id: string; name: string; organizationCode: string };
 
 const MIN = 3;
 
 /**
- * Finds another organization by name or code to invite for collaboration (owners and admins).
- * Shows only the name and code; organizations that opted out are never listed.
+ * Finds another organization by name or by its full code to invite for collaboration (owners and
+ * admins). Shows only the name and code; organizations that opted out are never listed. Part of a
+ * code finds nothing (codes are matched whole).
  */
 export function OrganizationSearch({
   orgId,
@@ -30,9 +38,18 @@ export function OrganizationSearch({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmed = query.trim();
+  // Typing a code: search only once it is complete and its check digit is right.
+  const code = normalizeOrganizationCode(trimmed);
+  const typingCode = looksLikeOrganizationCode(trimmed);
+  const codeProblem = !typingCode || isValidOrganizationCode(code)
+    ? null
+    : code.length < ORG_CODE_LENGTH
+      ? `Enter the full ${ORG_CODE_LENGTH}-character code, e.g. IN 4821 7730 9152 6.`
+      : "This code is not valid. Check it for typos.";
+  const searchable = trimmed.length >= MIN && !codeProblem;
 
   useEffect(() => {
-    if (trimmed.length < MIN) return;
+    if (!searchable) return;
     const request = new AbortController();
     const timer = setTimeout(() => {
       setLoading(true);
@@ -57,7 +74,7 @@ export function OrganizationSearch({
       clearTimeout(timer);
       request.abort();
     };
-  }, [orgId, trimmed]);
+  }, [orgId, trimmed, searchable]);
 
   return (
     <div className="space-y-2">
@@ -65,7 +82,7 @@ export function OrganizationSearch({
         <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
         <Input
           aria-label="Organization name or code"
-          placeholder="Organization name or code"
+          placeholder="Organization name or full code"
           value={query}
           autoFocus={autoFocus}
           onChange={(e) => {
@@ -75,17 +92,18 @@ export function OrganizationSearch({
           className="pl-9 text-sm"
         />
       </div>
-      {trimmed.length > 0 && trimmed.length < MIN ? (
+      {trimmed.length > 0 && trimmed.length < MIN && !typingCode ? (
         <p className="text-[11px] text-muted-foreground">Type at least {MIN} characters.</p>
       ) : null}
-      {error && trimmed.length >= MIN ? <p className="text-[11px] text-destructive">{error}</p> : null}
-      {trimmed.length >= MIN && !loading && !error && results.length === 0 ? (
+      {codeProblem ? <p className="text-[11px] text-muted-foreground">{codeProblem}</p> : null}
+      {error && searchable ? <p className="text-[11px] text-destructive">{error}</p> : null}
+      {searchable && !loading && !error && results.length === 0 ? (
         <p className="rounded-md border border-dashed border-border/70 p-3 text-center text-xs text-muted-foreground">
           No organization found. It may not use Qdot yet, may have chosen not to be found, or you may already be
           connected. You can invite someone there by email instead.
         </p>
       ) : null}
-      {results.length > 0 && trimmed.length >= MIN ? (
+      {results.length > 0 && searchable ? (
         <ul className="max-h-56 space-y-1 overflow-y-auto" role="listbox" aria-label="Organizations found">
           {results.map((org) => {
             const isSelected = selected?.id === org.id;
@@ -106,7 +124,7 @@ export function OrganizationSearch({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{org.name}</span>
-                    <span className="block truncate text-[11px] text-muted-foreground">Code: {org.organizationCode}</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">Code: {formatOrganizationCode(org.organizationCode)}</span>
                   </span>
                   {isSelected ? <Check className="h-4 w-4 shrink-0 text-primary" /> : null}
                 </button>

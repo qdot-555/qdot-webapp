@@ -50,6 +50,7 @@
     "db:apply-refine-credential-columns": "node scripts/apply-migration.mjs 0090_refine_credential_type_columns.sql",
     "db:apply-gst-treatment": "node scripts/apply-migration.mjs 0091_gst_treatment_and_isd.sql",
     "db:apply-purchase-line-treatment": "node scripts/apply-migration.mjs 0092_purchase_line_gst_treatment.sql",
+    "db:apply-organization-codes": "node scripts/apply-migration.mjs 0093_organization_codes.sql",
     "db:apply-contractor-roster": "node scripts/apply-migration.mjs 0071_contractor_roster.sql",
     "db:apply-assistant": "tsx scripts/apply-migration-0055.ts",
     "db:apply-org-chat": "tsx scripts/apply-migration-0056.ts",

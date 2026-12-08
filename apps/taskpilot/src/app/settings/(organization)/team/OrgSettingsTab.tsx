@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Save, AlertTriangle, Trash2 } from "lucide-react";
+import { Save, AlertTriangle, Trash2, Copy, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { LoadingOverlay } from "@/components/ui/loading-overlay";
 import { Input } from "@/components/ui/input";
@@ -18,7 +18,9 @@ import {
 } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { staggerContainer, staggerItem } from "@/lib/animations";
-import { ORGANIZATION_CODE_MAX_LENGTH } from "@/lib/organization-code";
+import { formatOrganizationCode } from "@/lib/organization-code";
+import { DEFAULT_ORG_COUNTRY, countryName, countryOptions, isIsoCountryCode } from "@/lib/location/iso-countries";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useOrganization } from "@/lib/hooks/useWorkspaces";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAppMutation } from "@/lib/hooks";
@@ -39,12 +41,9 @@ import {
 
 const orgSettingsSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters").max(100),
-  organizationCode: z
-    .string()
-    .min(1, "Organization code is required")
-    .max(10, "Organization code must be 10 characters or less")
-    .regex(/^[A-Z0-9-]+$/, "Organization code must contain only uppercase letters, numbers, and hyphens")
-    .transform((val) => val.toUpperCase()),
+  // The organization code is generated and cannot be edited; the country can (the code keeps
+  // the country it was created with).
+  countryCode: z.string().refine((v): boolean => isIsoCountryCode(v), "Choose a country"),
   description: z.string().max(500).optional(),
 });
 
@@ -66,6 +65,8 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [checkingDeletion, setCheckingDeletion] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const countries = useMemo(() => countryOptions().map((c) => ({ value: c.code, label: c.name, keywords: [c.code] })), []);
 
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -85,21 +86,29 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleCopyCode = async () => {
+    if (!org?.organizationCode) return;
+    await navigator.clipboard.writeText(org.organizationCode);
+    setCodeCopied(true);
+    toast.success("Organization code copied");
+    setTimeout(() => setCodeCopied(false), 2000);
+  };
+
   const form = useForm<OrgSettingsFormData>({
     resolver: zodResolver(orgSettingsSchema),
     defaultValues: {
       name: org?.name || "",
-      organizationCode: org?.organizationCode || "",
+      countryCode: org?.countryCode || DEFAULT_ORG_COUNTRY,
       description: org?.description || "",
     },
   });
 
   // Update form when org data loads
   if (org && !form.formState.isDirty) {
-    if (form.getValues("name") !== org.name || form.getValues("organizationCode") !== org.organizationCode) {
+    if (form.getValues("name") !== org.name || form.getValues("countryCode") !== (org.countryCode || DEFAULT_ORG_COUNTRY)) {
       form.reset({
         name: org.name,
-        organizationCode: org.organizationCode || "",
+        countryCode: org.countryCode || DEFAULT_ORG_COUNTRY,
         description: org.description || "",
       });
     }
@@ -212,8 +221,8 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
     }
   }, [showDeleteDialog]);
 
-  const organizationCode = form.watch("organizationCode") ?? "";
-  const codeLength = organizationCode.length;
+  const countryCode = form.watch("countryCode");
+  const codePrefix = org?.organizationCode?.slice(0, 2);
 
   if (isLoading) {
     return (
@@ -234,7 +243,7 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
       <motion.div variants={staggerItem}>
         <TeamSection
           title="General settings"
-          description="Update your organization's name, code, and description."
+          description="Update your organization's name, country and description."
         >
           <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-5">
             <div className="space-y-1.5">
@@ -248,38 +257,53 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <Label htmlFor="organizationCode">Organization code</Label>
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  {codeLength}/{ORGANIZATION_CODE_MAX_LENGTH}
-                </span>
+              <Label htmlFor="organizationCode">Organization code</Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="organizationCode"
+                  readOnly
+                  value={formatOrganizationCode(org?.organizationCode)}
+                  className="font-mono tracking-wide bg-muted/30"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="Copy organization code"
+                  onClick={handleCopyCode}
+                  disabled={!org?.organizationCode}
+                >
+                  {codeCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                </Button>
               </div>
               <p className="text-xs text-muted-foreground">
-                Short identifier used on reports, documents, and payroll exports.
+                Created automatically and never changes. Share it with other organizations so they
+                can find you to collaborate.
               </p>
-              <Input
-                id="organizationCode"
-                placeholder="ACME"
-                maxLength={ORGANIZATION_CODE_MAX_LENGTH}
-                className="font-mono uppercase tracking-wide"
-                value={organizationCode}
-                onChange={(e) => {
-                  const normalized = e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
-                  form.setValue("organizationCode", normalized, {
-                    shouldDirty: true,
-                    shouldValidate: true,
-                  });
-                }}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="countryCode">Country</Label>
+              <SearchableSelect
+                id="countryCode"
+                aria-label="Country"
+                value={countryCode}
+                onValueChange={(value) =>
+                  form.setValue("countryCode", value, { shouldDirty: true, shouldValidate: true })
+                }
+                options={countries}
+                placeholder="Select country"
+                searchPlaceholder="Search country…"
+                emptyText="No country found"
+                className="h-9 w-full"
               />
-              {form.formState.errors.organizationCode ? (
-                <p className="text-xs text-destructive">
-                  {form.formState.errors.organizationCode.message}
-                </p>
-              ) : (
+              {form.formState.errors.countryCode ? (
+                <p className="text-xs text-destructive">{form.formState.errors.countryCode.message}</p>
+              ) : codePrefix && countryCode && codePrefix !== countryCode ? (
                 <p className="text-xs text-muted-foreground">
-                  Uppercase letters, numbers, and hyphens only.
+                  Your code keeps {codePrefix} ({countryName(codePrefix)}), the country it was created with.
                 </p>
-              )}
+              ) : null}
             </div>
 
             <div className="space-y-1.5">
@@ -338,7 +362,7 @@ export default function OrgSettingsTab({ orgId }: OrgSettingsTabProps) {
         <TeamSection title="Organization info">
           <dl className="grid gap-3 sm:grid-cols-2">
             {[
-              { label: "Organization code", value: org?.organizationCode, mono: true },
+              { label: "Organization code", value: formatOrganizationCode(org?.organizationCode), mono: true },
               { label: "Slug", value: org?.slug, mono: true },
               {
                 label: "Created",

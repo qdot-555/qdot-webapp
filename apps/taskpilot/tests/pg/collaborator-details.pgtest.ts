@@ -219,7 +219,7 @@ describe("accepting a plain collaborator invitation before having an organizatio
 
     // Creating the organization connects it.
     const { POST: createOrg } = await import("@/app/api/organizations/route");
-    const created = await ((await createOrg(req({ name: "Solo Co", organizationCode: `SC-${userId.slice(0, 6).toUpperCase()}` }) as never)) as Response).json();
+    const created = await ((await createOrg(req({ name: "Solo Co", countryCode: "IN" }) as never)) as Response).json();
     expect(created.ok, JSON.stringify(created)).toBe(true);
     const l = (await link(o.C.orgId, created.organization.id))!;
     expect(l.status).toBe("approved");
