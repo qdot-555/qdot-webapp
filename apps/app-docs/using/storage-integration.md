@@ -1,64 +1,99 @@
 # File storage integration
 
-TaskPilot stores task attachments securely by default. Organizations can optionally **bring their own storage** so new board/task files go to **Google Drive** instead. TaskPilot keeps only metadata (name, type, size, and a link) — never the file bytes.
+By default, TaskPilot hosts task attachments in **TaskPilot Storage**. Organization workspaces can optionally **bring their own storage** at `/settings/integrations/storage` so new task description attachments and delegation files are uploaded directly to your organization's **Google Drive** instead. TaskPilot stores only file metadata (file name, MIME type, size, and Drive link)—never your file contents.
 
-This is **optional**. Personal workspaces always use TaskPilot Storage. Profile photos always use TaskPilot Storage.
+![Organization Settings File Storage integration page showing Google Drive setup and Coming soon providers](/screenshots/settings-storage.png)
 
-## Who can set this up
+::: info Scope of File Storage Integration
+Personal workspaces and user profile avatars/banners always use TaskPilot Storage. Existing attachments uploaded before enabling Google Drive remain in TaskPilot Storage and continue working without migration.
+:::
 
-- **Connect / change folder / reconnect:** organization **owner** or **admin**
-- **Disconnect:** organization **owner** only
-- **View status:** any organization member
+---
 
-Open **Organization Settings → Integrations → File storage**.
+## Permissions by role
+
+| Action | Owner | Admin | Member / Viewer |
+|---|---|---|---|
+| View storage connection status & Drive file count | Yes | Yes | Yes |
+| Connect Google Drive / Reconnect OAuth | Yes | Yes | No |
+| Toggle **Store new attachments in Drive** or **Fallback** | Yes | Yes | No |
+| **Change folder** / **Test connection** | Yes | Yes | No |
+| **Disconnect** Google Drive | Yes | No | No |
+
+Open **Organization Settings → Integrations → File storage** (`/settings/integrations/storage`).
+
+---
 
 ## Connect Google Drive
 
-1. Click **Connect Google Drive**.
-2. Review the consent screen. TaskPilot requests the least-privilege `drive.file` scope: it can create and manage only files it creates (or folders you explicitly pick). It cannot browse the rest of your Drive.
-3. After Google redirects back, choose a destination:
-   - **Create a new folder** (recommended), ideally inside a **Shared Drive** so files stay with the company if the connecting admin leaves.
-   - **Use a folder I pick** — paste the Drive folder ID from the folder URL.
-4. Click **Save and run test**. TaskPilot writes a tiny probe file and deletes it to confirm access.
+1. Click **Connect Google Drive** inside the **Bring your own storage** card.
+2. In the **Connect Google Drive** drawer:
+   - Click **Continue with Google** to use TaskPilot's built-in OAuth app (requests only the least-privilege `drive.file` scope so TaskPilot can manage only files it creates or folders you explicitly select).
+   - Or click **Advanced: use my own OAuth client** if your Google Workspace policy restricts third-party apps (see below).
+3. Approve Google consent. After redirecting back to TaskPilot, complete the **Choose destination folder** card:
+   - **Create a new folder** (default `TaskPilot`) — tip: create or move it into a **Shared Drive** so files stay with your company even if an admin leaves.
+   - **Use a folder I pick (paste Drive folder ID)** — paste the folder ID from your Google Drive folder URL.
+4. Click **Save and run test**. TaskPilot creates and deletes a small probe file inside that folder to confirm read/write permissions.
 
-When connected, turn **Store new task attachments in Google Drive** on or off without disconnecting. Turning it off is the safe “pause” switch.
+*(OneDrive, Amazon S3, and Dropbox cards appear as **Coming soon** in Phase 1.)*
+
+---
+
+## Manage an active connection
+
+Once Google Drive is connected, **Organization owners and admins** see the following controls on `/settings/integrations/storage`:
+
+| Control | What it does |
+|---|---|
+| **Open in Drive** link | Opens the configured root Drive folder in a new tab. |
+| **Store new task attachments in Google Drive** checkbox | Safe pause toggle—uncheck to temporarily save new uploads in TaskPilot Storage while keeping your Drive connection and existing Drive files intact. |
+| **Fall back to TaskPilot Storage on Drive failures** checkbox | Recommended **on**. When unchecked, strict data-residency mode blocks uploads instead of saving to TaskPilot Storage if Google Drive returns an error or quota limit. |
+| **Test connection** button | Runs a live write/delete health check against the connected Drive folder and updates **Last checked**. |
+| **Change folder** button | Opens the folder picker card so you can point future uploads to a new Drive folder without reconnecting OAuth. |
+| **Reconnect** button | Re-runs Google OAuth consent (use this if tokens were revoked or **Needs reauthorization** appears). |
+| **Disconnect** button *(Owner only)* | Opens a confirmation dialog requiring you to type the exact organization name before disconnecting. Files already in Drive stay in Drive, new uploads revert to TaskPilot Storage, and TaskPilot will no longer proxy downloads from Drive. |
+| **What gets stored where?** collapsible | Expands a summary clarifying which attachments go to Drive vs TaskPilot Storage. |
+
+---
 
 ## What is stored where
 
 | Content | Location when Drive is enabled |
-|--------|--------------------------------|
-| Description attachments | Google Drive |
-| Delegation attachments | Google Drive |
-| Profile avatars / banners | TaskPilot Storage (always) |
-| Existing files uploaded before connect | Stay in TaskPilot Storage (not migrated) |
+|---|---|
+| Task description attachments | Google Drive (`drive.file` scope) |
+| Task delegation attachments | Google Drive (`drive.file` scope) |
+| Profile avatars & cover images | TaskPilot Storage (always) |
+| Files uploaded before connecting Drive | Stay in TaskPilot Storage (not migrated automatically) |
 
-Anyone with access to the chosen Drive folder can see those files in Drive, in addition to people who can open the task in TaskPilot.
+Note that anyone with Google Drive permissions on the chosen folder can access those files directly in Drive, in addition to users who can view the linked task inside TaskPilot.
 
-## Downloading files
+---
 
-In TaskPilot, click the file name to download through TaskPilot (access is checked against task visibility). Drive-hosted files also show an **Open in Drive** link when available.
+## File Explorer folder hierarchy (`/files`)
 
-## If something goes wrong
+When using customer-linked tasks together with [Files](/using/files), new customer attachments follow an automatic Financial Year folder structure in Drive:
 
-- **Needs reauthorization:** Google revoked access. New uploads fall back to TaskPilot Storage until an admin reconnects.
-- **Quota exceeded / errors:** Check the status on the File storage page. You can **Test connection** or temporarily disable Drive uploads.
-- **Disconnect:** Existing Drive files remain in your Drive. TaskPilot will no longer download them from tasks. New uploads return to TaskPilot Storage.
+- **Customer-linked tasks:** `{root}/Customers/{Customer Name} ({short id})/FY YYYY-YY/`
+- **Internal tasks without customers:** `{root}/{workspace}/{board}/`
 
-## Advanced: your own OAuth client
+Multi-customer tasks store a single canonical file in Google Drive and place Drive shortcuts inside the other linked customers' Financial Year folders.
 
-Some Workspace policies block third-party apps. Use **Advanced: use my own OAuth client** and register this redirect URI on your Google Cloud OAuth client:
+---
 
-`{your-app-url}/api/integrations/storage/google/callback`
+## Advanced: connect your own Google OAuth client
 
-Request the same scopes (`drive.file`, `openid`, `email`). Your client secret is stored encrypted and is never shown again after save.
+If your Google Workspace administrator blocks external unverified OAuth apps:
 
+1. Click **Connect Google Drive** → **Advanced: use my own OAuth client**.
+2. In Google Cloud Console, configure an OAuth 2.0 Web Client with this authorized redirect URI:
+   ```
+   {your-app-url}/api/integrations/storage/google/callback
+   ```
+3. Enable the `drive.file`, `openid`, and `email` scopes.
+4. Paste your **Client ID** and **Client secret** into the drawer and click **Connect with my client**. TaskPilot stores the client secret encrypted and never displays it again after saving.
 
-## File Explorer layout (customer-linked uploads)
+## Related guides
 
-When the File Explorer feature is enabled, new attachments on tasks that have customers are stored under:
-
-`{root}/Customers/{Customer Name} ({short id})/FY YYYY-YY/`
-
-Tasks with no customers continue to use `{root}/{workspace}/{board}/`.
-
-Multi-customer tasks keep one canonical Drive file and create shortcuts under the other customers’ FY folders. See [Files](./files.md).
+- [Files](/using/files) — Browse customer files by Financial Year (`1 Apr–31 Mar`)
+- [Tasks](/using/tasks) — Upload attachments to descriptions and delegations
+- [Organization](/using/organization) — Integrations and organization settings

@@ -1,65 +1,63 @@
-# Team & roles
+# Team & Roles
 
-Organizations use **members** and **roles** to control who can see and change work.
+**Team Management** (`/settings/team`) controls who belongs to your organization, what role they hold, which branches they belong to, pending invitations, and partner organization collaborators.
 
-## Roles explained
+![Team Management Members tab showing search, Filters, Select, Invite member, member rows, and role dropdown](/screenshots/team-roles.png)
 
-| Role | Typical abilities |
-|------|-------------------|
-| **Owner** | Full control — settings, billing-related items (if used), members, all reports, and **all tasks** on boards |
-| **Admin** | Manage members, branches, and most settings; access all organization reports; see **all tasks** on boards |
-| **Member** | Create and edit boards and tasks; see **only tasks assigned to them**; use self-scoped workload; limited report access |
-| **Viewer** | Read-only; see **only tasks assigned to them**; usually cannot edit or invite others |
+---
 
-Exact permissions can vary slightly by feature, but this table reflects the usual pattern.
+## Roles & permissions
 
-### Task visibility by role
+| Role | Boards & tasks | Team & settings | Reports & billing |
+|---|---|---|---|
+| **Owner** | Sees and edits **all tasks** across all boards. | Full control (delete org, manage owners/admins, billing settings). | All 7 reports + Billing settings + cancel/delete invoices & payments. |
+| **Admin** | Sees and edits **all tasks** across all boards. | Invite/remove members, change non-owner roles, manage customers & structure. | All 7 reports + Billing settings + cancel/delete invoices & payments. |
+| **Member** | Create/edit boards and tasks; sees **only tasks assigned to them** (unassigned tasks are hidden). | Can view settings where permitted; cannot manage team or billing settings. | Self-scoped workload; can create/edit/issue billing documents. |
+| **Viewer** | Read-only; sees **only tasks assigned to them**. | Read-only where allowed. | Read-only workload and billing views. |
 
-- **Owners and admins** see every task on a board (including unassigned work).
-- **Members and viewers** see only tasks where they are listed as an assignee. Unassigned tasks stay hidden until someone assigns them.
+---
 
-## Invite a team member
+## Tabs on Team Management (`/settings/team`)
 
-Owners and admins can invite others:
+| Tab | What it manages |
+|---|---|
+| **Members** | Active organization members, role assignments, branch memberships, and member removal. |
+| **Invitations** | Pending, accepted, or expired email invitations (resend or revoke pending invites). |
+| **Collaborators** | External partner organizations authorized for cross-org task delegation (also see [Collaboration](/using/collaboration)). |
+| **Settings** | Organization-level team preferences. |
 
-1. Open **Organization Settings** → **Team Management** (settings gear on an organization in the workspace switcher, or **Team** in the app drawer).
-2. Choose **Invite** or **Add member**.
-3. Enter the person’s email and select a **role**.
-4. Send the invitation. They accept via the link in email.
+---
 
-The invitee should sign in with the same email when possible.
+## How to invite, update, and remove members
 
-## Manage existing members
+### Invite a team member
 
-Admins can:
+![Invite team member dialog showing Email address, Organization role selector, Branches checkboxes, and Send invitation button](/screenshots/team-invite-dialog.png)
 
-- Change a member’s **role**
-- Remove someone from the organization
-- Assign members to **branches** or offices when your org uses them
+1. Open **Organization Settings → Team Management** (`/settings/team`).
+2. Click **Invite member** (top right).
+3. Enter **Email address**, select **Organization role** (`Admin`, `Member`, or `Viewer`), and check at least one **Branches \*** assignment for the member.
+4. Click **Send invitation**. TaskPilot displays a shareable invite link alongside the email notification; the recipient accepts via `/invite/[token]` (ideally signing in with the same email).
 
-See [Organization](/using/organization) for branches.
+### Change role or assign branches
+- **Role dropdown:** On any non-owner row, click the role dropdown (e.g., `Viewer`) and pick the new role.
+- **Expand row / `⋯` menu:** Click the expand chevron or `⋯` (`Actions for <Name>`) on a member row to assign/unassign **Branches** (e.g., `POF - Bengaluru`, `Marketing`) or remove the member from the organization.
+- **Search, Filters & Select:** Use **Search by name or email…**, **Filters** (by role/branch), or **Select** for bulk selection actions.
 
-## What members do day to day
+---
 
-- Work on **boards** and **tasks assigned to them**
-- Log **worklog** time on those tasks
-- Use **Your workload** to see their own load (not the full team)
-- Update **profile** information
+## Collaborators tab (`/settings/team?tab=collaborators`)
 
-## What viewers do
+![Team Management Collaborators tab showing Organization-to-Organization discovery toggle and Add Collaborator](/screenshots/team-collaborators.png)
 
-Viewers are useful for stakeholders who need read-only access to work assigned to them:
-
-- Open boards and read **tasks assigned to them**
-- May have limited dashboard and report access
-
-## Customer portal users
-
-Some organizations invite **customers** to a limited portal view of specific boards. That is separate from internal team roles. Your admin configures what customers can see.
+| Control | What it does |
+|---|---|
+| **Let other organizations find us** | Toggle whether owners/admins of other TaskPilot organizations can look up your organization by name or code to send a collaboration request. *(When off, partners can still invite via email.)* |
+| **+ Add Collaborator** | Opens the dialog to find an organization by name/code or invite a partner by email. |
+| **Partner row / View details** | Opens `/settings/team/collaborators/[linkId]` showing partner contacts, company details, and tasks shared in each direction. |
 
 ## Related guides
 
-- [Switching workspaces](/guide/switching-workspaces)
-- [Collaboration](/using/collaboration) — Working on tasks with other organizations (owners and admins manage it)
-- [Reports](/using/reports) — Which reports admins can open
-- [Organization](/using/organization)
+- [Collaboration](/using/collaboration) — Delegating tasks across connected organizations
+- [Organization](/using/organization) — Branches, departments, and Company Profile
+- [Workload](/using/workload) — Reviewing member task load

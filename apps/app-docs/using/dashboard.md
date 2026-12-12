@@ -1,76 +1,65 @@
-﻿# Dashboard
+# Dashboard & Navigation
 
-The **Dashboard** is your mission control center in TaskPilot. It brings together high-priority tasks, deadlines, and team workload into a single view so you know exactly what needs attention the moment you sign in.
+The **Dashboard** (`/dashboard`) is your workspace home screen. From here, you can ask TaskPilot questions, prepare workspace actions with AI confirmation, jump into boards, switch apps from the launcher, or open team chat.
 
-## Opening the dashboard
-
-- Click the **app drawer** (grid icon in the top header) and choose **Dashboard**.
-- Or click **Home** in the left sidebar navigation.
+![TaskPilot Dashboard showing the top navigation bar, Ask box, suggested prompts, and Messages bubble](/screenshots/dashboard-ask.png)
 
 ---
 
-## Key sections of the dashboard
+## Top navigation bar
 
-The dashboard organizes your work into intuitive visual blocks designed for immediate action:
+Every authenticated TaskPilot screen shares the top header bar:
 
-### 1. Summary metric cards
-At the top of the screen, you will find high-level counter cards:
-- **Overdue Tasks**: Highlights tasks that have passed their due date without being marked done.
-- **Due Today / Soon**: Tasks scheduled for completion today or within the next 48 hours.
-- **Unassigned Work**: Tasks on active boards that currently have no designated owner (visible to Admins and Owners).
-- **Completed Recently**: Shows team momentum and throughput over the past week.
+| Control | Location | What it does |
+|---|---|---|
+| **← Back** | Far left | Navigates back to the previous page. |
+| **TaskPilot WORKSPACE** | Top left | Returns to `/dashboard`. |
+| **Workspace switcher** | Next to brand | Switches between Personal and Organization workspaces, or opens **Organization Settings** via the gear icon. |
+| **Search bar (`⌘K` / `Ctrl+K`)** | Center | Opens [Global Search](/using/search) to jump to tasks, boards, customers, or team members. |
+| **Theme toggle** | Top right (sun/moon) | Switches between dark and light themes. |
+| **Notifications bell** | Top right | Opens the in-app [Notifications popover](/using/notifications-and-mentions). |
+| **Pinned app shortcuts** | Next to Apps menu | Shows apps you starred in the Apps drawer for one-click access. |
+| **Apps menu** (`⋮⋮⋮` grid) | Top right | Opens the **Apps launcher** (shown below). |
+| **User menu** | Far right | Opens your profile, personal settings, and sign-out option. |
 
-Clicking any summary card filters your view directly to those specific tasks.
+### Apps launcher
 
-### 2. Task ribbons & quick lists
-Below the summary cards, tasks are arranged into convenient horizontal ribbons:
-- **My Queue**: Tasks assigned directly to you, sorted by urgency and due date.
-- **Needs Attention**: Blocked or overdue items requiring an immediate update or delegation.
-- **Recently Updated**: Tasks with recent comments, mentions, or status changes.
+![Apps launcher grid showing all workspace apps and star-to-pin controls](/screenshots/app-drawer.png)
 
-Click any task card in a ribbon to open the full Jira-style task panel, where you can read comments, update statuses, or log time.
-
-### 3. Quick action shortcuts
-Use the quick action buttons to jump straight into common workflows:
-- **+ New Task**: Create a task instantly without opening a specific board first.
-- **Jump to Board**: Quick dropdown selector to navigate directly to any project board.
-- **File Explorer**: Quick link to view recent customer files and documents.
+Click the **Apps** (`⋮⋮⋮`) icon in the top-right header to open the app grid (`Task Bucket`, `Dashboard`, `Workload`, `Reports`, `File Explorer`, `Team`, `Organization`, `Documents`, `Settings`, `Marketplace`, `Catalogue`, `Billing`). Click the **star** on any app tile to pin or unpin it from your top navigation bar.
 
 ---
 
-## Workspace & role visibility
+## Ask TaskPilot (`/dashboard`)
 
-What appears on your dashboard automatically adjusts based on your active workspace and role:
+Use the central **Ask** prompt box to either look up answers or propose workspace actions safely:
 
-- **Personal Workspace**: Shows only your private boards and tasks. No team metrics or unassigned buckets are shown.
-- **Organization — Owner / Admin**: Displays team-wide statistics, unassigned tasks across all boards, and branch activity.
-- **Organization — Member / Viewer**: Focused strictly on the tasks you are assigned to. Peer tasks and unassigned company items remain hidden to keep your dashboard clean and focused.
+| Control | What it does |
+|---|---|
+| **Prompt text box** | Type a question (e.g., `"Who is busy?"`) or an instruction (e.g., `"Create a board called Site Work"`). |
+| **Attach file** (paperclip icon) | Attaches a file to provide extra context for your request. |
+| **Voice input** (microphone icon) | Dictates your prompt using voice input. |
+| **Ask →** button | Submits the prompt to TaskPilot. |
+| **History** | Opens your previous Ask conversations in this workspace. |
+| **Try asking** chips | One-click starter prompts such as `Create a board`, `Invite someone`, `Missing from shop`, and `Who is busy`. |
 
----
+### Confirming or cancelling changes
 
-## Ask TaskPilot
-
-On the **dashboard**, use the ask box to get help or confirm-gated actions (create a board, invite someone, etc.). That is the primary Ask experience.
-
-## Messages
-
-The **Messages** button (bottom-right, MessageCircle icon — drag it anywhere) opens people chat:
-
-- **Internal** — 1:1 with a teammate
-- **Customer** — support thread with a portal-linked customer (amber badge)
-- **Group** — named chat with multiple teammates
-
-Customers use the same button on the **portal** to reply to support threads (they cannot start new ones).
-
-Task comments stay on the task sheet — Messages is for org conversations, not task threads.
-
-Kill switch: `NEXT_PUBLIC_ORG_CHAT=0` (does not disable the dashboard ask box).
+1. Type what you want created or updated and click **Ask →**.
+2. TaskPilot previews the proposed action and its exact parameters before touching your workspace.
+3. Click **Confirm** to execute the change, or **Cancel** to leave the workspace unchanged.
 
 ---
+
+## Workspace Boards & Messages
+
+- **Workspace Boards:** Scroll below the Ask section to open any board card directly or click **View all** to browse `/board`.
+- **Messages button** (bottom-right blue chat bubble): Opens workspace chat to message teammates and customers directly, separate from per-task conversations.
+- **Ask button** (bottom-right purple pill on sub-pages): Opens the Ask assistant from anywhere in TaskPilot.
 
 ## Related guides
 
-- [Boards & columns](/using/boards) — Dive into visual Kanban workflow boards
-- [Tasks](/using/tasks) — Learn how to prioritize, delegate, and log work on tasks
-- [Workload](/using/workload) — See immediate team balance and capacity
-- [Reports](/using/reports) — Track long-term team productivity and metrics
+- [Boards & columns](/using/boards) — Organize work into stages
+- [Tasks](/using/tasks) — Create, edit, delegate, and log time on tasks
+- [Global Search](/using/search) — Find tasks, boards, customers, and teammates
+- [Switching workspaces](/guide/switching-workspaces) — Move between personal and organization workspaces

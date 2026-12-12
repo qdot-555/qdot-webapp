@@ -1,62 +1,73 @@
 # Organization
 
-**Organization Settings** is your company’s control center: profile, branches, team, customers, integrations, and setup steps.
+**Organization Settings** is your company's configuration hub for legal profile, PAN/GSTIN verification, branches/departments/teams, team access, customers, integrations, credentials, and operational modules.
+
+---
 
 ## Open Organization Settings
 
-1. Open the **workspace switcher** in the top bar. Each organization row has a **settings** gear — click it to open that organization’s settings. Your current workspace stays the same; only the settings page is scoped to that organization.
-2. Or open the **app drawer** and choose **Organization** (uses the currently active organization when you are in an org workspace).
-3. Or from personal **Settings**, use the link to Organization Settings for the active organization when available.
+1. Open the **Workspace switcher** in the top header and click the **settings gear** beside any organization (this scopes settings to that organization without switching your active workspace), **or**
+2. Click **Apps → Organization** (`/settings/organization/hub`) when inside an organization workspace.
+3. Use the left sidebar (and **Search org settings…** box) to jump to any section, or click **Personal Settings** at the bottom-left to switch to your user profile settings.
 
-The Organization Settings sidebar shows the **organization name** so you always know which company you are configuring.
+---
 
-## Organization hub
+## Organization Hub (`/settings/organization/hub`)
 
-The hub is the home of Organization Settings. It typically includes:
+![Organization Hub showing the Organization Setup checklist and Management quick-access cards](/screenshots/organization-hub.png)
 
-- **Company profile** — Legal name, contact details, branding, and tax IDs
-- **Branches and offices** — Departments or locations your org uses to group people and work
-- **Team and customers** — Invite members and manage customer profiles
-- **Setup wizard** — Checklist for new organizations (complete profile, invite team, create boards, etc.)
+| Section / Card | What it does |
+|---|---|
+| **Organization Setup** (`0/3`–`3/3`) | Guided checklist for new organizations (`Set Up Organization Structure`, `Invite Team Members`, `Complete Company Profile`). Click any step arrow to jump straight to that screen (or open `/settings/organization/setup`). |
+| **Team Management → Manage** | Opens `/settings/team` to invite members, assign roles/branches, and manage collaborators. |
+| **Customer Management → Manage** | Opens `/settings/customers` to create and manage client records and Customer Portal access. |
+| **Organization Structure → Manage** | Opens `/settings/organization-structure` to build departments, offices, and nested teams. |
+| **Company Profile → Manage** | Opens `/settings/organization` for legal name, PAN/GSTIN verification, addresses, and features. |
 
-If you are an **owner** or **admin**, work through the setup wizard when your company is new to TaskPilot.
+---
 
-## Company profile and PAN
+## Company Profile (`/settings/organization`)
 
-Open **Organization Settings** → **Company Profile** (About tab).
+![Company Profile showing completeness bar, verification badges, tabs, PAN verification, and sticky Save Changes bar](/screenshots/settings-company-profile.png)
 
-- **Company PAN is required** to save the profile. Existing organizations without a PAN see a prompt when they open the page.
-- You may optionally **Verify PAN** (with consent) so TaskPilot confirms the legal name via Setu / the Income Tax department.
-- **GSTIN verification** remains available as an optional enrichment: it can auto-fill company name, trade name, and address. When both GSTIN and PAN are present, they must match (GSTIN embeds the PAN).
+The **Company Profile** header displays your organization's name, **profile completeness percentage**, and **PAN / GSTIN verification badges**.
 
-Personal PAN verification on your user profile is separate from the company PAN.
+### Tabs on Company Profile
 
-## Branches and offices
+| Tab | What you configure |
+|---|---|
+| **About** | **Company name**, **Trade name**, **Company PAN** (required to save), consent checkbox + **Verify PAN** (verifies legal name with Setu / Income Tax), and **Verify GSTIN** (optional enrichment that auto-fills company name, trade name, and address; if both GSTIN and PAN are present, the PAN embedded in the GSTIN must match). |
+| **Contact & Address** | Primary company email, phone, website, registered address, and dispatch address (used on billing documents). |
+| **Statutory** | GST registration details, e-invoicing toggle, reverse-charge eligibility, TAN, CIN, MSME, and additional state GST registrations. |
+| **Features** | Enable or disable optional organization modules. |
+| **Branch Offices** | Physical branch locations linked to company operations. |
+| **Subsidiaries** | Sister/subsidiary company entities if used. |
 
-Branches (also called offices) help large teams separate work:
+- Use **Cancel** or **Save Changes** in the sticky bottom bar to discard or save updates.
+- **Danger zone (Owners only):** Deleting an entire organization permanently removes its workspaces, boards, tasks, and data after confirmation.
 
-- Assign members to a branch when relevant
-- Filter reports or workload by branch if enabled
-- Keep customer or document workflows organized by location
+---
 
-Ask your admin which branch you belong to if you are unsure.
+## Organization Structure (`/settings/organization-structure`)
 
-## Organization statistics
+![Organization Structure showing branch search, type filter pills, Reorder, + New branch, and nested hierarchy](/screenshots/settings-org-structure.png)
 
-Owners and admins may see quick stats in the workspace switcher:
+Organize your company into **Departments**, **Offices**, **Teams**, and **Custom** units:
 
-- Number of **members**
-- Number of **branches**
-- Number of **boards**
+| Control | What it does |
+|---|---|
+| **Search branches…** | Filters the hierarchy by unit name. |
+| **Type filter pills** (`All`, `Dept`, `Office`, `Team`, `Custom`) | Shows counts and filters the tree by unit type. |
+| **Reorder** | Enters drag-and-drop reorder mode for top-level units. |
+| **+ New branch** | Opens the dialog to create a Department, Office, Team, or Custom unit (with optional parent unit to nest units, e.g. `Sales → Marketing`). |
+| **Expand / Collapse chevron** | Expands or collapses nested child units. |
+| **Row menu (`⋯`)** | Edit unit name/type/parent, or delete the unit. |
+| **Team Management → Members** link | Jumps to `/settings/team` to assign team members to branches. |
 
-These counts help you gauge workspace size without running a full report.
-
-## Leaving or deleting an organization
-
-Leaving is usually done by an admin removing your membership, or through profile settings if self-service is enabled. **Deleting** an entire organization is a serious action reserved for owners and may require confirming that boards and data will be removed. Contact your owner before requesting deletion.
+---
 
 ## Related guides
 
-- [Team & roles](/using/team-and-roles)
-- [Customers](/using/customers)
-- [Reports](/using/reports)
+- [Team & roles](/using/team-and-roles) — Invite members, change roles, and assign branches
+- [Organization Operations](/using/business-operations) — Client, vendor, doc in/out, DSC, licenses, and subscription billing
+- [Billing](/using/billing) — Uses your Company Profile, GSTINs, and addresses on invoices

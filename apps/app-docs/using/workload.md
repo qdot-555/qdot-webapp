@@ -1,61 +1,48 @@
-﻿# Workload
+# Team Workload
 
-The **Workload** view helps team leaders and members see how tasks are balanced across the workspace in real time. It answers the critical question: *"Who has too much on their plate right now, and who has room for more?"*
+**Team workload** (`/reports/team-workload`; legacy `/dashboard/workload` and `/settings/workload` redirect here) gives managers and team members a live view of active task load, overdue items, unassigned work, and capacity utilization across boards.
 
-## Accessing Workload
-
-1. Open the **app drawer** (grid icon in the top bar).
-2. Click **Workload**.
-3. You can also bookmark or pin it from your organization sidebar navigation.
+![Team Workload dashboard showing scope summary, filters, and counting rules](/screenshots/workload.png)
 
 ---
 
-## Role-based views
+## Open Team workload
 
-What you see in the Workload view is tailored to your permissions:
-
-### 1. Owners and Admins (Team Workload Dashboard)
-Managers get a full bird's-eye view of team operations:
-- **Member Capacity Cards**: A visual breakdown for every team member showing total active tasks, tasks due this week, and overdue count.
-- **Multi-Assignee Accounting**: If a task has 3 co-assignees, it appears in each person's workload column so nobody’s responsibilities are overlooked.
-- **Unassigned Work Tray**: A dedicated bucket showing all tasks that are currently sitting without an assignee. You can drag or assign them directly to team members.
-- **Balance Indicators**: Color-coded badges indicating normal load, high load, or overload risk.
-
-### 2. Members and Viewers (My Workload)
-Individual contributors see a focused view:
-- **Your Tasks Only**: A clean summary of only the work assigned to you.
-- **Priority Sorting**: Sorted by due date and urgency so you can plan your day without distractions.
-- **Privacy Guaranteed**: Team-wide loads and unassigned buckets are kept hidden to maintain focus.
+- Open **Apps → Workload** (`/reports/team-workload`), **Reports → Team workload**, or **Organization Settings → Insights → Team workload**.
 
 ---
 
-## Daily operational workflows
+## Filters & header actions
 
-### Rebalancing work
-If a team member is overwhelmed with 15 tasks while another teammate has only 2:
-1. Click on the overloaded team member's card to expand their task list.
-2. Select tasks that can be delegated.
-3. Reassign them or add co-assignees, supplying a quick **handoff reason** so the receiving teammate has full context.
-
-### Filtering by date range and branch
-- Use the **Date Range** selector to inspect work due today, this week, or this month.
-- Filter by **Branch** (e.g. *Mumbai Office*, *Delhi Office*) to balance work within specific office teams.
-
----
-
-## Workload vs Reports: When to use which?
-
-| Need | Use **Workload** | Use **Reports** |
-|------|------------------|-----------------|
-| **Focus** | Immediate operational triage ("Who is free today?") | Historical performance ("How did we do last quarter?") |
-| **Speed** | 1-click glance from the app drawer | Configurable date ranges, charts, and audit trails |
-| **Audience** | Both managers and individual contributors | Primarily managers and organization owners |
-| **Data type**| Live active task counts and due dates | Logged hours, throughput pace, and completion ratios |
+| Control | What it does |
+|---|---|
+| **Refresh data** | Re-fetches the latest task and capacity counts from the server. |
+| **Reset** | Clears all active filters back to workspace defaults. |
+| **Search assignees** | Filters the member list and charts by assignee name. |
+| **Board** | Narrows counts to **All boards** or one specific board. |
+| **Assignee** | Filters to **Everyone**, a specific member, or unassigned work. |
+| **Priority** | Filters by **All priorities**, `Low`, `Medium`, `High`, or `Urgent`. |
+| **Trend range** | Adjusts the lookback window (`Last 30d`, etc.). |
+| **Trend** | Switches chart granularity (`Daily`, etc.). |
+| **Show people with zero tasks** | Includes team members who currently have 0 assigned tasks. |
+| **Include completed tasks in scope** | Includes tasks in `Done` columns alongside active open tasks. |
 
 ---
+
+## Dashboard sections
+
+| Section | What it shows |
+|---|---|
+| **Summary tiles** | **Assigned now**, **Overdue**, **Due next 7 days**, **Unassigned**, **High + urgent**, and **Overloaded members** (with average utilization %). |
+| **Analytics tabs (`Overview`, `Trend`, `Capacity`)** | Visualizes **Workload distribution**, **Urgency mix**, **Priority mix**, **Fast insights**, and **Highlighted tasks**. |
+| **Time Reporting** | Summarizes logged hours within the filtered scope. |
+| **Workload assignee analysis table** | Shows each member's status (`Overloaded`, `Balanced`, etc.), utilization percentage vs slot capacity (e.g., `30 / 12`), total tasks, overdue count, and high/urgent count. Click a member or task drilldown to jump straight to the underlying tasks and reassign or reprioritize on the board. |
+
+> [!NOTE]
+> Due buckets use **UTC day boundaries** (`Overdue` = before today `00:00 UTC`; `Due in next 7 days` = today through the next 7 UTC days). Capacity uses each member's persisted task-slot profile.
 
 ## Related guides
 
-- [Tasks](/using/tasks) — How to assign multiple people and delegate with handoff reasons
-- [Reports](/using/reports) — Deep analytics including the Team Workload report
-- [Team & roles](/using/team-and-roles) — Understand member roles and permissions
+- [Reports](/using/reports) — Explore all 7 organization reports
+- [Tasks](/using/tasks) — Reassign tasks or update due dates
+- [Team & roles](/using/team-and-roles) — Member roles and permissions

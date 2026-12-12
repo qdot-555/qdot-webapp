@@ -1,11 +1,11 @@
 import { defineConfig } from 'vitepress'
 
 export default defineConfig({
-  title: 'TaskPilot Help',
-  description: 'Learn how to use TaskPilot — task boards, teams, reports, and more.',
+  title: 'TaskPilot Docs',
+  description: 'Explore the TaskPilot product guide, feature tours, and practical workflows.',
 
   themeConfig: {
-    logo: '/logo.svg',
+    logo: '/brand-mark.svg',
 
     nav: [
       { text: 'Home', link: '/' },
@@ -24,6 +24,10 @@ export default defineConfig({
             { text: 'Switching workspaces', link: '/guide/switching-workspaces' },
           ],
         },
+        {
+          text: 'Reference',
+          items: [{ text: 'Route map', link: '/guide/route-map' }],
+        },
       ],
       '/using/': [
         {
@@ -34,9 +38,22 @@ export default defineConfig({
             { text: 'Tasks', link: '/using/tasks' },
             { text: 'Workload', link: '/using/workload' },
             { text: 'Reports', link: '/using/reports' },
+            {
+              text: 'Billing',
+              collapsed: false,
+              items: [
+                { text: 'Overview & navigation', link: '/using/billing' },
+                { text: 'Invoices', link: '/using/billing-invoices' },
+                { text: 'Quotations', link: '/using/billing-quotations' },
+                { text: 'Credit & debit notes', link: '/using/billing-notes' },
+                { text: 'Delivery challans', link: '/using/billing-challans' },
+                { text: 'Payments & settings', link: '/using/billing-payments-and-settings' },
+              ],
+            },
             { text: 'Team & roles', link: '/using/team-and-roles' },
             { text: 'Collaboration', link: '/using/collaboration' },
             { text: 'Organization', link: '/using/organization' },
+            { text: 'Organization Operations', link: '/using/business-operations' },
             { text: 'Customers', link: '/using/customers' },
             { text: 'Customer Portal', link: '/using/customer-portal' },
             { text: 'Credential Vault', link: '/using/credentials' },

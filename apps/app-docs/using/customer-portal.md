@@ -1,60 +1,41 @@
-﻿# Customer Portal
+# Customer Portal
 
-The **Customer Portal** allows your organization to share live project progress directly with your clients without exposing internal team chatter, unassigned tasks, or other clients’ data.
+The **Customer Portal** (`/portal`) gives invited clients a clean, **read-only** window into the boards where their tasks are tracked—without exposing internal comments, team reports, credential vaults, or organization settings.
 
-## Why use the Customer Portal?
+![Read-only Customer Portal landing page](/screenshots/customer-portal.png)
 
-- **Transparent client updates**: Clients can check the status of their requests 24/7 without sending emails or making phone calls.
-- **Strictly isolated**: A customer can **only** view boards and tasks designated for their account.
-- **Separation of roles**: Portal users cannot view internal team workloads, financial reports, or credentials.
+## What invited customers can do
 
----
+| Screen / Control | Behavior |
+|---|---|
+| **Customer Portal home** (`/portal`) | Lists every board that has at least one task linked to that customer's record (grouped by workspace). If no customer tasks exist yet, shows an empty-state message with a **Go to Dashboard** button. |
+| **Portal board view** (`/portal/board/:boardId`) | Opens the board's columns in read-only mode showing only tasks linked to that customer. Customers **cannot** create, edit, move, or delete tasks, nor see tasks belonging to other clients on the same board. |
 
-## Team Member vs Customer Portal invites
-
-It is important to understand the difference between the two types of users:
-
-| Feature | Team Member | Customer Portal User |
-|---------|-------------|----------------------|
-| **Who it is for** | Your employees, contractors, and internal staff | Your external clients and stakeholders |
-| **Invitation path** | Org Settings → Team Management | Org Settings → Customers → Invite to Portal |
-| **Workspace view** | Full organization workspace with boards, workload, and drawer | Clean, simplified portal view focused on their boards |
-| **Internal conversations**| Can see team comments and mentions | Only sees customer-facing status and public comments |
-| **Reports & settings** | Accessible based on role (Admin/Member) | Not accessible |
+::: info Requesting new work
+The Customer Portal intentionally has no task-creation form. To make a task visible in a client's portal, an internal team member creates the task on an internal board and attaches that customer in the task's **Customers** field.
+:::
 
 ---
 
-## Inviting a client to the Customer Portal
+## Invite a customer & share boards (Team Admins / Owners)
 
-1. Go to **Organization Settings** → **Customers**.
-2. Select the customer company or contact.
-3. Click **Invite to Customer Portal** (or use the invite button in the customer profile).
-4. Enter the client’s email address and select the specific board(s) they should have access to.
-5. Click **Send Invitation**.
+1. Open **Organization Settings → Customer Management** (`/settings/customers`).
+2. Create or locate the customer profile (confirming their **Email** address). See [Customers](/using/customers) for creating and updating customer records.
+3. Click **`...`** at the right of the customer row and choose **Invite to portal** (disabled once the customer already shows **Portal access granted**).
+4. Assign that customer profile on any relevant task card:
+   - Open the board (`/board/:boardId`) and click a task card to open the detail panel.
+   - Select the customer under **Customers** and save.
+5. As soon as one or more tasks on a board are linked to that customer, the board automatically appears when that customer signs in and visits `/portal`.
 
-Your client will receive an email invitation with a secure link to create their password and access their portal.
+## Revoking or updating portal access
 
----
-
-## What the customer sees
-
-When a customer logs into TaskPilot, they enter the dedicated **Portal Interface** (`/portal`):
-
-- **Dedicated Board**: A clean Kanban view showing columns (for example, *Requested*, *In Progress*, *Under Review*, *Completed*).
-- **Task Cards**: Clear progress indicators, deadlines, and public descriptions.
-- **Request Submission**: Clients can submit new requests or tasks directly onto the board if enabled by your admin.
-
----
-
-## Managing portal access
-
-- **Revoking access**: If a client relationship ends or access needs to change, an Admin or Owner can revoke portal access at any time from **Customer Management**.
-- **Updating board permissions**: You can add or remove boards that a customer can see as projects start and finish.
-
----
+- **Hide specific work:** Remove the customer link from individual tasks (the board disappears from `/portal` once zero tasks on it reference that customer).
+- **Edit customer contact details:** In `/settings/customers`, choose **`...` → Edit** on the customer record and click **Update**.
+- **Remove a customer:** In `/settings/customers`, choose **`...` → Delete** to move the customer to the **Removed** tab (use **Restore** to reinstate).
 
 ## Related guides
 
-- [Customers](/using/customers) — Manage customer profiles and contact info
-- [Boards & columns](/using/boards) — How boards and workflow stages work
-- [Team & roles](/using/team-and-roles) — Understand internal vs external user permissions
+- [Customers](/using/customers) — Create, edit, remove, and restore customer records
+- [Boards & columns](/using/boards) — How board columns reflect progress in portal view
+- [Tasks](/using/tasks) — Linking customers to tasks
+- [Team & roles](/using/team-and-roles) — Internal member roles vs external client portal users

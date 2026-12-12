@@ -1,75 +1,75 @@
-# Boards & columns
+# Boards & Columns
 
-**Task Bucket** is where Kanban-style **boards** live. Each board has **columns** (stages) and **tasks** (cards) you move as work progresses.
+**Task Bucket** (`/board` and `/board/[boardId]`) is TaskPilot's Kanban board workspace. Each board contains workflow **columns** (stages) and **task cards** that move across columns according to your board's move rules.
 
-## View all boards
+![Task Bucket Kanban board showing toolbar controls, workflow columns, priority dots, overdue badges, and time tracking](/screenshots/boards.png)
 
-1. Open **Task Bucket** from the app drawer, or go to **Boards** in the navigation.
-2. Browse the list of boards in your workspace.
-3. Click a board to open it.
+---
 
-Boards may be listed horizontally so you can scan several at once. Your organization might name boards by project, client, or department.
+## Navigating to boards
 
-## Board layout
+- Open **Apps → Task Bucket** (`/board`), which automatically opens your first available board (`/board/[boardId]`), or pick a board from **Workspace Boards** on the [Dashboard](/using/dashboard).
+- If your workspace has no boards yet, `/board` shows an empty state where owners/admins can create the first board.
 
-A typical board looks like this:
+---
 
-```
-|  To Do      |  In Progress  |  Done        |
-|-------------|---------------|--------------|
-|  Task A     |  Task C       |  Task D      |
-|  Task B     |               |  Task E      |
-```
+## Board toolbar & every button explained
 
-- **Columns** — Stages of work (you can add columns if your role allows).
-- **Task cards** — Short titles; click for full details.
-- **Add Task** — Button on each column to create work in that stage.
+| Control | Where it is | What it does |
+|---|---|---|
+| **Board switcher dropdown** (`My Board is Updated ▾`) | Top left | Lists all boards in the workspace so you can switch boards, create a new board, or jump directly to another board's settings. |
+| **+ Add task** | Top left | Opens the [Create task slide-over sheet](/using/tasks#create-a-task) (`n` keyboard shortcut). |
+| **Search title or description…** | Right toolbar | Filters cards on the current board in real time (`/` keyboard shortcut; click `×` to clear). |
+| **Filters** | Right toolbar | Opens the filter popover to narrow cards by **Assignee** (`All`, `Unassigned`, or a specific member — hidden for Members/Viewers), **Priority** (`Low`, `Medium`, `High`, `Urgent`), **Customer**, and **Due date**. Shows an active-filter badge count and dismissible filter chips below the toolbar. |
+| **Compact / Comfortable** toggle | Right toolbar | Switches task cards between compact (title + key indicators) and comfortable (expanded details, customer, description snippet, estimates) density. |
+| **Board menu (`⋯`)** | Far right | Opens board-level actions (see below). |
 
-## Create a task on a board
+### Board menu (`⋯`)
 
-1. Open the board.
-2. Click **+ Add Task** on the column where the work should start.
-3. Enter a **title** (required) and optional details such as priority, assignee, or due date.
-4. Save. The card appears in that column.
+| Menu item | Who sees it | What it does |
+|---|---|---|
+| **Rename board** | Owners / Admins | Lets you edit the board title inline. |
+| **Duplicate board** | Owners / Admins | Opens the Duplicate Board dialog to clone columns, workflow move rules, and optionally tasks into a new board. |
+| **Board settings** | Owners / Admins | Opens the [Board Settings sheet](#board-settings-task-creation-move-rules) (`/board/[boardId]?settings=move-rules`). |
+| **Add column** | Editors | Adds a new workflow column to the right side of the board. |
 
-## Move tasks between columns
+---
 
-**Drag and drop**
+## Columns & task cards
 
-1. Click and hold a task card.
-2. Drag it to another column.
-3. Release. The new position is saved automatically.
+### Working with columns
+- **Add column:** Click **+ Add Column** at the far right of the board or **Board menu (`⋯`) → Add column**, enter a name, and save.
+- **Column menu (`⋯` on a column header):** Sort tasks inside that column (by due date, priority, assignee, customer, or manual order), rename the column, toggle inline quick-add, or delete the column. *(The last To Do or Done column cannot be deleted.)*
+- **Empty board state:** When a board has no tasks yet, each column lets you type a title inline or click **+ Add task** to open the full form.
 
-You can also change the column from the **task detail** view if dragging is difficult on your device.
+![Empty Kanban board state showing To Do, In Progress, Done, and Review columns](/screenshots/boards-empty.png)
 
-## Sort tasks within a column
+### Moving tasks between columns
+1. **Drag and drop:** Click and hold any task card, drag it to the target column, and release.
+2. **From task details:** Open the task and click a status column button under **STATUS**.
+3. If **Move rules** are enabled on the board, disallowed target columns are blocked on drag and disabled in the task status picker with a hint.
 
-Depending on your board settings, you may sort tasks by:
+---
 
-- Due date
-- Assignee
-- Priority or complexity
-- Customer (when used)
+## Board settings (`Task creation` & `Move rules`)
 
-Use the sort control on the board if it is available.
+![Board settings slide-over sheet showing Board name, Duplicate, Task creation / Move rules tabs, workflow transition matrix, and Delete board](/screenshots/board-settings.png)
 
-## Board owner
+Open **Board menu (`⋯`) → Board settings** (legacy `/board/[boardId]/workflow` redirects here):
 
-Some boards have a **board owner** — the person responsible for the board’s setup and coordination. Owners may manage columns or settings that members cannot. If you need a new board or column, ask your board owner or workspace admin.
+| Section / Control | What it does |
+|---|---|
+| **Board name** | Rename the board directly from the settings header. |
+| **Duplicate** (top right) | Opens the Duplicate Board dialog to copy this board's setup. |
+| **Task creation** tab | Choose how tasks are added (`inline_and_dialog`, inline only, or dialog only) and toggle per-column quick-add availability. |
+| **Move rules** tab | Configure **Allowed moves** from each source column to target columns. Leave all boxes unchecked to allow every move, or use **Allow all** / **Clear all** and per-column checkboxes to enforce an exact workflow (e.g., `In Progress → Review → Done`). |
+| **Danger zone → Delete board** | Permanently removes the board, its columns, tasks, and related data after typing the exact board name to confirm. |
+| **Discard changes / Save settings** | Footer buttons to revert unsaved workflow changes or save them. |
 
-## Add or customize columns
-
-If you have permission:
-
-1. Use the option to **add a column** (sometimes shown as a skeleton or “+” on the board).
-2. Name the column to match your workflow (for example “Review” or “Waiting on client”).
-3. Reorder columns if the board allows it.
-
-## Empty board
-
-If a board has no tasks yet, you will see an empty state with guidance to create your first task. Pick a column and use **+ Add Task**.
+---
 
 ## Related guides
 
-- [Tasks](/using/tasks) — Detail panel, delegation, attachments, worklog
-- [Dashboard](/using/dashboard) — Overview across boards
+- [Tasks](/using/tasks) — Task fields, assignees, handoff notes, conversation, attachments, and worklog
+- [Workload](/using/workload) — Review team capacity across boards
+- [Collaboration](/using/collaboration) — Delegate tasks to partner organizations

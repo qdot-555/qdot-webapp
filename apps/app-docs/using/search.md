@@ -1,37 +1,45 @@
-﻿# Global Search
+# Global Search
 
-Quickly locate tasks, boards, customers, and documents without clicking through multiple menus.
+**Global Search** lets you jump straight to tasks, boards, customers, and team members from anywhere in TaskPilot without opening each module first.
 
-## Opening Global Search
-
-You can access search from anywhere in TaskPilot:
-
-- **Keyboard Shortcut**: Press `Ctrl + K` (Windows/Linux) or `Cmd + K` (Mac).
-- **Search Bar**: Click the search box located in the top navigation bar.
+![Global Search modal open from the top header showing grouped Tasks, Boards, and Match type badges](/screenshots/global-search.png)
 
 ---
 
-## What you can search for
+## Open Global Search
 
-The search index scans across all records accessible to your workspace and role:
-
-- **Tasks**: Search by task title, description keywords, or task ID.
-- **Boards**: Jump directly to a project board by typing its name.
-- **Customers**: Find client profiles, contact information, and associated work.
-- **Files & Attachments**: Quickly locate documents stored across tasks or customer folders.
+- Click **Search customers, team…** in the top navigation bar, **or**
+- Press `Ctrl + K` (Windows/Linux) or `Cmd + K` (Mac). *(The shortcut is ignored while typing inside another input or textarea.)*
 
 ---
 
-## Tips for faster searching
+## What Global Search covers
 
-- **Use partial keywords**: You do not need to type the full name; matching results appear as you type.
-- **Arrow keys navigation**: Use the `Up` and `Down` arrow keys to highlight a result, then press `Enter` to open it immediately.
-- **Press `Esc` to close**: Dismiss the search dialog and return to your current screen instantly.
+Type at least **3 characters** to trigger search (`/api/search`). Matches are grouped by type (up to 5 per category) with a badge showing which field matched (such as **Title**, **Description**, **Email**, or **Board**):
+
+| Group | What it matches |
+|---|---|
+| **Tasks** | Task title, description, and parent board context (respecting your role's task visibility). |
+| **Boards** | Board name within your active workspace. |
+| **Customers** | Customer name, company, email, phone, or GSTIN. |
+| **Team / Members** | Team member name or email. |
+
+> [!NOTE]
+> Global Search does not search uploaded files or attachments inside tasks—use [File Explorer](/using/files) to browse customer files by financial year, or use the **Search title or description…** box inside a specific board to filter cards on that board.
 
 ---
+
+## Keyboard & mouse controls
+
+| Action | Control |
+|---|---|
+| Move selection up/down | `↑` / `↓` arrow keys |
+| Open highlighted result | `Enter` (or click the row) |
+| Clear search query | Click the `×` button inside the search box |
+| Close search modal | Press `Esc` or click outside |
 
 ## Related guides
 
-- [Dashboard](/using/dashboard) — Summary overview of active work
-- [Boards & columns](/using/boards) — Browse tasks visually by column
-- [Files](/using/files) — Browse customer files in the File Explorer
+- [Dashboard & Navigation](/using/dashboard) — Header toolbar and app launcher
+- [Boards & columns](/using/boards) — In-board search and filters
+- [Files](/using/files) — Browse customer files by financial year
