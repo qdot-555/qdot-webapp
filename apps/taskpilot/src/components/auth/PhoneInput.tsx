@@ -53,18 +53,12 @@ export const PhoneInput = forwardRef<HTMLInputElement, PhoneInputProps>(
 
     useEffect(() => {
       const parsed = parsePhoneToLocalDigits(value);
-      // #region agent log
-      fetch('http://127.0.0.1:7745/ingest/0ae8bd37-a3f7-4d97-9023-aef965791971',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'180b57'},body:JSON.stringify({sessionId:'180b57',runId:'post-fix',hypothesisId:'A,B',location:'PhoneInput.tsx:useEffect',message:'sync value→localDigits',data:{value,parsed,valueDigits:value.replace(/\D/g,''),valueDigitsLen:value.replace(/\D/g,'').length},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       setLocalDigits(parsed);
     }, [value]);
 
     const emitChange = useCallback(
       (digits: string) => {
         const formatted = formatPhoneWithCountryCode(digits);
-        // #region agent log
-        fetch('http://127.0.0.1:7745/ingest/0ae8bd37-a3f7-4d97-9023-aef965791971',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'180b57'},body:JSON.stringify({sessionId:'180b57',runId:'post-fix',hypothesisId:'A,C',location:'PhoneInput.tsx:emitChange',message:'emit formatted phone',data:{digits,formatted,digitsStart91:digits.startsWith('91')},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
         const syntheticEvent = {
           target: { name: "phone", value: formatted },
         } as React.ChangeEvent<HTMLInputElement>;
@@ -76,9 +70,6 @@ export const PhoneInput = forwardRef<HTMLInputElement, PhoneInputProps>(
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const raw = e.target.value;
       const digits = toLocalDigits(raw);
-      // #region agent log
-      fetch('http://127.0.0.1:7745/ingest/0ae8bd37-a3f7-4d97-9023-aef965791971',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'180b57'},body:JSON.stringify({sessionId:'180b57',runId:'post-fix',hypothesisId:'A,B,D',location:'PhoneInput.tsx:handleInputChange',message:'raw input→local digits',data:{raw,digits,prevLocal:localDigits},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       setLocalDigits(digits);
       emitChange(digits);
     };

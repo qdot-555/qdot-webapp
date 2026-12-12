@@ -60,6 +60,24 @@ jobs:
       - name: Run tests
         run: yarn test
 
+      - name: Build TaskPilot
+        run: yarn build
+
+      - name: Typecheck notification service
+        run: yarn workspace notification-service typecheck
+
+      - name: Test notification service
+        run: yarn workspace notification-service test
+
+      - name: Build notification service
+        run: yarn workspace notification-service build
+
+      - name: Typecheck notification SDK
+        run: yarn workspace @taskpilot/notification-sdk typecheck
+
+      - name: Test notification SDK
+        run: yarn workspace @taskpilot/notification-sdk test
+
   deploy:
     name: Deploy to Vercel (Production)
     needs: checks

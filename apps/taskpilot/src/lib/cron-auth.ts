@@ -1,4 +1,11 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextRequest } from "next/server";
+
+function safeEqual(a: string, b: string): boolean {
+  const aBytes = Buffer.from(a);
+  const bBytes = Buffer.from(b);
+  return aBytes.length === bBytes.length && timingSafeEqual(aBytes, bBytes);
+}
 
 /**
  * Validates that an incoming cron request is authorized.
@@ -15,7 +22,7 @@ export function isCronAuthorized(req: NextRequest): boolean {
   const auth = req.headers.get("authorization") ?? "";
 
   if (secret) {
-    return auth === `Bearer ${secret}`;
+    return safeEqual(auth, `Bearer ${secret}`);
   }
 
   // In non-production environments, allow ?test=1 for developer testing
