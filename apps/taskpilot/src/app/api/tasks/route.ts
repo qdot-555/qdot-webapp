@@ -404,6 +404,7 @@ export async function POST(req: NextRequest) {
       task: task ? { ...task, assigneeUserIds: uniqueAssigneeIds } : task,
     });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return handleApiError(e, "An unexpected error occurred", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

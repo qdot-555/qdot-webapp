@@ -129,7 +129,7 @@ export async function PATCH(
 
   const parse = gstRegistrationSchema.safeParse(json);
   if (!parse.success) {
-    return NextResponse.json({ ok: false, error: parse.error.message }, { status: 400 });
+    return NextResponse.json({ ok: false, error: parse.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
   }
 
   try {

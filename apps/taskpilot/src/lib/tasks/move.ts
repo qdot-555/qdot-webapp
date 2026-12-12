@@ -24,12 +24,9 @@ export function isRetryableDbError(e: unknown): boolean {
   );
 }
 
-/** Include nested postgres cause — Drizzle's message alone hides deadlock/timeout detail. */
-export function formatDbError(e: unknown): string {
-  if (!(e instanceof Error)) return String(e);
-  const cause =
-    e.cause instanceof Error ? e.cause.message : e.cause != null ? String(e.cause) : null;
-  return cause ? `${e.message} (${cause})` : e.message;
+/** Keep database details in server logs rather than exposing them to API clients. */
+export function formatDbError(_e: unknown): string {
+  return "The task could not be updated. Please try again.";
 }
 
 export async function applyPositions(tx: Tx, orderedIds: string[]) {

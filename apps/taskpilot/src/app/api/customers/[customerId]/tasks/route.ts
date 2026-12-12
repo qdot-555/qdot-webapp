@@ -102,6 +102,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     });
   } catch (e) {
     console.error("Error fetching customer tasks:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
+import { handleApiError } from "@/lib/api-error";

@@ -7,6 +7,13 @@ import { handleApiError } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
 import { createSupabaseAdmin } from "@/lib/supabase/admin";
 import {
+  InvalidRequestBodyError,
+  MULTIPART_OVERHEAD_BYTES,
+  readBoundedFormData,
+  readBoundedJson,
+  RequestBodyTooLargeError,
+} from "@/lib/http/bounded-body";
+import {
   PROFILE_MEDIA_BUCKET,
   buildProfileMediaPath,
   getProfileMediaPublicUrl,
@@ -99,7 +106,10 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const formData = await req.formData();
+    const formData = await readBoundedFormData(
+      req,
+      maxProfileMediaBytes("banner") + MULTIPART_OVERHEAD_BYTES
+    );
     const kind = parseKind(formData.get("kind"));
     if (!kind) {
       return NextResponse.json(
@@ -189,6 +199,18 @@ export async function POST(req: NextRequest) {
       ...(kind === "avatar" ? { avatarUrl: publicUrl } : { bannerUrl: publicUrl }),
     });
   } catch (e) {
+    if (e instanceof RequestBodyTooLargeError) {
+      return NextResponse.json(
+        { ok: false, error: "Request body is too large" },
+        { status: 413 }
+      );
+    }
+    if (e instanceof InvalidRequestBodyError) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid multipart request" },
+        { status: 400 }
+      );
+    }
     return handleApiError(e, API_ERRORS.PROFILE_UPDATE);
   }
 }
@@ -214,8 +236,17 @@ export async function DELETE(req: NextRequest) {
     let kind: ProfileMediaKind | null = null;
     const contentType = req.headers.get("content-type") ?? "";
     if (contentType.includes("application/json")) {
-      const body = (await req.json().catch(() => null)) as { kind?: unknown } | null;
-      kind = parseKind(body?.kind);
+      let body: unknown = null;
+      try {
+        body = await readBoundedJson(req, 8 * 1024);
+      } catch (error) {
+        if (error instanceof RequestBodyTooLargeError) throw error;
+      }
+      kind = parseKind(
+        body && typeof body === "object"
+          ? (body as { kind?: unknown }).kind
+          : undefined
+      );
     } else {
       const url = new URL(req.url);
       kind = parseKind(url.searchParams.get("kind"));
@@ -262,6 +293,12 @@ export async function DELETE(req: NextRequest) {
       ...(kind === "avatar" ? { avatarUrl: null } : { bannerUrl: null }),
     });
   } catch (e) {
+    if (e instanceof RequestBodyTooLargeError) {
+      return NextResponse.json(
+        { ok: false, error: "Request body is too large" },
+        { status: 413 }
+      );
+    }
     return handleApiError(e, API_ERRORS.PROFILE_UPDATE);
   }
 }

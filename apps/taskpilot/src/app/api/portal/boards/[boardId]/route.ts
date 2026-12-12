@@ -124,6 +124,7 @@ export async function GET(_req: Request, context: RouteContext) {
     });
   } catch (e) {
     console.error("[Portal] GET board error:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
+import { handleApiError } from "@/lib/api-error";

@@ -61,7 +61,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     }
     return NextResponse.json({ ok: true, summary, worklogs });
   } catch (error) {
-    return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
+    return handleApiError(error, "An unexpected error occurred", 400);
   }
 }
 
@@ -99,6 +99,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
     const summary = (await syncTaskRemainingEstimateFromWorklogs(taskId, timeOrgId)) ?? (await getTaskTimeSummary(taskId, timeOrgId));
     return NextResponse.json({ ok: true, summary });
   } catch (error) {
-    return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
+    return handleApiError(error, "An unexpected error occurred", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

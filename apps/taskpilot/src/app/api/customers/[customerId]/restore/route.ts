@@ -71,6 +71,7 @@ export async function POST(_req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: true, customer });
   } catch (e) {
     console.error("Error restoring customer:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
+import { handleApiError } from "@/lib/api-error";

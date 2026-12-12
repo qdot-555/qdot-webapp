@@ -15,41 +15,33 @@ import {
   rateLimitHeaders,
   type RateLimitOptions,
 } from "@/lib/auth/rate-limit";
+import {
+  readBoundedJson,
+  RequestBodyTooLargeError,
+} from "@/lib/http/bounded-body";
 import { getAppBaseUrl } from "@/lib/invitation-tokens";
-
-/**
- * POST /api/auth/forgot-password
- *
- * Prepares a password-recovery request: rate-limits and resolves phone → email.
- * The browser then calls `resetPasswordForEmail` with an implicit-flow client
- * so the email link works in any browser (no PKCE code verifier required).
- *
- * Request body:
- *   - email?: string
- *   - phone?: string
- *   - redirect?: string
- *
- * Responses:
- *   - 200 { ok: true, sendTo: string | null, redirectTo: string }
- *       sendTo is the email the client should pass to resetPasswordForEmail,
- *       or null when the identifier is unknown (client shows success anyway).
- *   - 400 / 409 / 429 as before
- *
- * Supabase dashboard: allow-list `{APP_URL}/reset-password`.
- */
+import { createSupabaseRecoveryServer } from "@/lib/supabase/recovery-server";
 
 const BodySchema = z
   .object({
-    email: z.string().email().optional(),
-    phone: z.string().min(1).optional(),
-    redirect: z.string().optional(),
+    email: z.string().email().max(320).optional(),
+    phone: z
+      .string()
+      .trim()
+      .min(1)
+      .max(32)
+      .refine((value) => phoneDigits(value).length >= 10, "Invalid phone number")
+      .optional(),
+    redirect: z.string().max(2048).optional(),
   })
-  .refine((v) => Boolean(v.email?.trim() || v.phone?.trim()), {
+  .refine((value) => Boolean(value.email?.trim() || value.phone?.trim()), {
     message: "Email or phone number is required",
   });
 
 const IP_RATE_LIMIT: RateLimitOptions = { limit: 10, windowMs: 60_000 };
 const IDENTIFIER_RATE_LIMIT: RateLimitOptions = { limit: 3, windowMs: 60_000 };
+const MAX_BODY_BYTES = 8 * 1024;
+const GENERIC_SUCCESS = { ok: true };
 
 function tooManyRequests(headers: Record<string, string>) {
   return NextResponse.json(
@@ -60,18 +52,24 @@ function tooManyRequests(headers: Record<string, string>) {
 
 export async function POST(req: NextRequest) {
   const ip = extractClientIp(req);
-  const ipResult = rateLimit(`forgot-password:ip:${ip}`, IP_RATE_LIMIT);
+  const ipResult = await rateLimit(`forgot-password:ip:${ip}`, IP_RATE_LIMIT);
   if (!ipResult.ok) {
     return tooManyRequests(rateLimitHeaders(ipResult, IP_RATE_LIMIT.limit));
   }
 
   let json: unknown;
   try {
-    json = await req.json();
-  } catch {
+    json = await readBoundedJson(req, MAX_BODY_BYTES);
+  } catch (error) {
     return NextResponse.json(
-      { ok: false, error: "Invalid JSON" },
-      { status: 400 }
+      {
+        ok: false,
+        error:
+          error instanceof RequestBodyTooLargeError
+            ? "Request body is too large"
+            : "Invalid JSON",
+      },
+      { status: error instanceof RequestBodyTooLargeError ? 413 : 400 }
     );
   }
 
@@ -88,64 +86,69 @@ export async function POST(req: NextRequest) {
 
   const emailInput = parsed.data.email?.trim().toLowerCase() ?? "";
   const phoneInput = parsed.data.phone?.trim() ?? "";
-  const postResetRedirect = safeInternalPath(parsed.data.redirect, "");
-
   const identifierKey = emailInput
     ? `email:${emailInput}`
     : `phone:${phoneDigits(phoneInput).slice(-10)}`;
-
-  if (identifierKey !== "phone:") {
-    const idHash = await hashKey(identifierKey);
-    const idResult = rateLimit(
-      `forgot-password:id:${idHash}`,
-      IDENTIFIER_RATE_LIMIT
+  const idHash = await hashKey(identifierKey);
+  const identifierResult = await rateLimit(
+    `forgot-password:id:${idHash}`,
+    IDENTIFIER_RATE_LIMIT
+  );
+  if (!identifierResult.ok) {
+    return tooManyRequests(
+      rateLimitHeaders(identifierResult, IDENTIFIER_RATE_LIMIT.limit)
     );
-    if (!idResult.ok) {
-      return tooManyRequests(
-        rateLimitHeaders(idResult, IDENTIFIER_RATE_LIMIT.limit)
+  }
+
+  const resetPath = buildResetPasswordPath(
+    safeInternalPath(parsed.data.redirect, "") || null
+  );
+  const redirectTo = `${getAppBaseUrl()}${resetPath}`;
+  let supabase: ReturnType<typeof createSupabaseRecoveryServer>;
+  try {
+    supabase = createSupabaseRecoveryServer();
+  } catch (error) {
+    console.error("[forgot-password] recovery client setup failed:", error);
+    return NextResponse.json(
+      { ok: false, error: "Unable to process the request right now" },
+      { status: 503 }
+    );
+  }
+
+  let recoveryEmail = emailInput;
+  if (!recoveryEmail) {
+    try {
+      const matching = await findProfilesByPhone(phoneInput);
+      if (matching.length === 1) {
+        recoveryEmail = matching[0]?.email.toLowerCase().trim() ?? "";
+      }
+    } catch (error) {
+      console.error("[forgot-password] phone lookup failed:", error);
+      return NextResponse.json(
+        { ok: false, error: "Unable to process the request right now" },
+        { status: 500 }
       );
     }
   }
 
-  const resetPath = buildResetPasswordPath(postResetRedirect || null);
-  const redirectTo = `${getAppBaseUrl()}${resetPath}`;
+  if (!recoveryEmail) {
+    return NextResponse.json(GENERIC_SUCCESS);
+  }
 
-  if (emailInput) {
-    // Always hand the email back so the browser can start a PKCE recovery.
-    // Supabase does not reveal whether the address exists.
-    return NextResponse.json({
-      ok: true,
-      sendTo: emailInput,
+  try {
+    const { error } = await supabase.auth.resetPasswordForEmail(recoveryEmail, {
       redirectTo,
     });
+    if (error) {
+      console.error("[forgot-password] recovery request failed:", {
+        status: error.status,
+        code: error.code,
+      });
+    }
+  } catch (error) {
+    console.error("[forgot-password] unexpected failure:", error);
   }
 
-  const matching = await findProfilesByPhone(phoneInput);
-
-  if (matching.length > 1) {
-    return NextResponse.json(
-      {
-        ok: false,
-        code: "duplicate_phone",
-        error:
-          "This phone number is linked to multiple accounts. Please contact support.",
-      },
-      { status: 409 }
-    );
-  }
-
-  if (matching.length === 0 || !matching[0]?.email) {
-    // Anti-enumeration: client shows success and does not send.
-    return NextResponse.json({
-      ok: true,
-      sendTo: null,
-      redirectTo,
-    });
-  }
-
-  return NextResponse.json({
-    ok: true,
-    sendTo: matching[0].email.toLowerCase().trim(),
-    redirectTo,
-  });
+  // Delivery results stay generic so the response cannot reveal account state.
+  return NextResponse.json(GENERIC_SUCCESS);
 }

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { ZodError } from "zod";
 
 /**
  * Sanitizes errors returned by API routes to prevent internal database schemas,
@@ -8,38 +9,17 @@ export function sanitizeApiError(
   error: unknown,
   fallbackMessage = "An unexpected error occurred"
 ): string {
-  if (!error) return fallbackMessage;
-
-  // Log raw details server-side for troubleshooting & Sentry capture
-  console.error("[API Error]", error);
-
-  if (typeof error === "string") {
-    if (
-      error.includes("relation \"") ||
-      error.includes("syntax error") ||
-      error.includes("violates")
-    ) {
-      return fallbackMessage;
-    }
-    return error;
+  if (error instanceof ZodError) {
+    return error.issues[0]?.message ?? "Invalid request";
   }
-
-  if (error instanceof Error) {
-    const msg = error.message;
-    if (
-      msg.includes("relation \"") ||
-      msg.includes("column \"") ||
-      msg.includes("syntax error at or near") ||
-      msg.includes("violates foreign key constraint")
-    ) {
-      return fallbackMessage;
-    }
-    if (msg.includes("duplicate key value violates unique constraint")) {
-      return "A record with this identifier already exists.";
-    }
-    return msg;
+  if (
+    error &&
+    typeof error === "object" &&
+    "code" in error &&
+    error.code === "23505"
+  ) {
+    return "A record with this identifier already exists.";
   }
-
   return fallbackMessage;
 }
 
@@ -51,6 +31,12 @@ export function handleApiError(
   fallbackMessage = "An unexpected error occurred",
   status = 500
 ): NextResponse {
+  if (!(error instanceof ZodError)) {
+    console.error("[API Error]", error);
+  }
   const message = sanitizeApiError(error, fallbackMessage);
-  return NextResponse.json({ ok: false, error: message }, { status });
+  return NextResponse.json(
+    { ok: false, error: message },
+    { status: error instanceof ZodError ? 400 : status }
+  );
 }

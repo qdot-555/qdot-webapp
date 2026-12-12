@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
   const code = normalizeIfsc(request.nextUrl.searchParams.get("code"));
   if (!code) return billingError("Enter a valid IFSC, like SBIN0000813", 400);
 
-  const limited = rateLimit(`billing:ifsc:${ctx.userId}`, RATE);
+  const limited = await rateLimit(`billing:ifsc:${ctx.userId}`, RATE);
   if (!limited.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many lookups. Wait a minute and try again." },

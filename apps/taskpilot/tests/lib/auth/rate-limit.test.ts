@@ -1,4 +1,34 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  buckets: new Map<string, { hitCount: number; resetAt: number }>(),
+}));
+
+vi.mock("@/data/store", () => ({
+  db: {
+    delete: () => ({ where: async () => undefined }),
+    insert: () => ({
+      values: (value: { keyHash: string; resetAt: Date }) => ({
+        onConflictDoUpdate: () => ({
+          returning: async () => {
+            const now = Date.now();
+            let bucket = state.buckets.get(value.keyHash);
+            if (!bucket || bucket.resetAt <= now) {
+              bucket = { hitCount: 0, resetAt: value.resetAt.getTime() };
+            }
+            bucket.hitCount += 1;
+            state.buckets.set(value.keyHash, bucket);
+            return [{
+              hitCount: bucket.hitCount,
+              resetAt: new Date(bucket.resetAt),
+            }];
+          },
+        }),
+      }),
+    }),
+  },
+}));
+
 import {
   _resetRateLimitForTests,
   extractClientIp,
@@ -9,6 +39,7 @@ import {
 
 describe("auth/rate-limit", () => {
   beforeEach(() => {
+    state.buckets.clear();
     _resetRateLimitForTests();
   });
 
@@ -17,55 +48,70 @@ describe("auth/rate-limit", () => {
   });
 
   describe("rateLimit", () => {
-    it("allows requests up to the limit and rejects the next one", () => {
+    it("allows requests up to the limit and rejects the next one", async () => {
       const opts = { limit: 3, windowMs: 60_000 };
-      const a = rateLimit("k", opts);
-      const b = rateLimit("k", opts);
-      const c = rateLimit("k", opts);
-      const d = rateLimit("k", opts);
+      const results = [];
+      for (let i = 0; i < 4; i++) {
+        results.push(await rateLimit("k", opts));
+      }
 
-      expect([a.ok, b.ok, c.ok, d.ok]).toEqual([true, true, true, false]);
-      expect(d.remaining).toBe(0);
+      expect(results.map((result) => result.ok)).toEqual([
+        true,
+        true,
+        true,
+        false,
+      ]);
+      expect(results[3].remaining).toBe(0);
     });
 
-    it("resets the bucket after the window elapses", () => {
+    it("resets the bucket after the window elapses", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-05-16T00:00:00Z"));
       const opts = { limit: 1, windowMs: 1_000 };
 
-      expect(rateLimit("k", opts).ok).toBe(true);
-      expect(rateLimit("k", opts).ok).toBe(false);
+      expect((await rateLimit("k", opts)).ok).toBe(true);
+      expect((await rateLimit("k", opts)).ok).toBe(false);
 
       vi.advanceTimersByTime(1_001);
 
-      expect(rateLimit("k", opts).ok).toBe(true);
+      expect((await rateLimit("k", opts)).ok).toBe(true);
     });
 
-    it("keeps separate buckets per key", () => {
+    it("keeps separate hashed buckets per key", async () => {
       const opts = { limit: 1, windowMs: 60_000 };
-      expect(rateLimit("a", opts).ok).toBe(true);
-      expect(rateLimit("b", opts).ok).toBe(true);
-      expect(rateLimit("a", opts).ok).toBe(false);
+      expect((await rateLimit("a", opts)).ok).toBe(true);
+      expect((await rateLimit("b", opts)).ok).toBe(true);
+      expect((await rateLimit("a", opts)).ok).toBe(false);
+
+      const storedKeys = Array.from(state.buckets.keys());
+      expect(storedKeys).toHaveLength(2);
+      expect(storedKeys).toContain(await hashKey("a"));
+      expect(storedKeys).toContain(await hashKey("b"));
     });
   });
 
   describe("extractClientIp", () => {
-    it("prefers x-forwarded-for first entry", () => {
+    it("uses the trusted proxy IP and ignores caller-supplied forwarded values", () => {
       const req = new Request("https://x/", {
-        headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" },
-      });
-      expect(extractClientIp(req)).toBe("1.2.3.4");
-    });
-
-    it("falls back to x-real-ip", () => {
-      const req = new Request("https://x/", {
-        headers: { "x-real-ip": "9.9.9.9" },
+        headers: {
+          "x-forwarded-for": "1.2.3.4, 5.6.7.8",
+          "x-real-ip": "9.9.9.9",
+        },
       });
       expect(extractClientIp(req)).toBe("9.9.9.9");
     });
 
-    it('returns "unknown" when no proxy header is present', () => {
-      const req = new Request("https://x/");
+    it('returns "unknown" when only an untrusted forwarded header is present', () => {
+      const req = new Request("https://x/", {
+        headers: { "x-forwarded-for": "1.2.3.4" },
+      });
+      expect(extractClientIp(req)).toBe("unknown");
+    });
+
+    it("rejects malformed proxy IP values", () => {
+      const req = new Request("https://x/", {
+        headers: { "x-real-ip": "spoofed" },
+      });
       expect(extractClientIp(req)).toBe("unknown");
     });
   });

@@ -194,23 +194,20 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     if (error instanceof SetuPanConfigError) {
+      const message = "PAN verification service is not configured.";
       await db
         .update(profiles)
-        .set(buildIdentityVerificationFailureUpdate(PROVIDER, error.message))
+        .set(buildIdentityVerificationFailureUpdate(PROVIDER, message))
         .where(eq(profiles.email, normalizedEmail));
 
       return NextResponse.json(
-        { ok: false, error: error.message },
+        { ok: false, error: message },
         { status: HTTP_STATUS.INTERNAL_SERVER_ERROR }
       );
     }
 
-    const message =
-      error instanceof SetuPanVerificationError
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : "Setu PAN verification failed.";
+    console.error("[profile-pan-verification] provider request failed:", error);
+    const message = "PAN verification failed. Check the details and try again.";
 
     const failed = (
       await db

@@ -99,9 +99,17 @@ export async function GET(req: NextRequest) {
       }
     } catch (e) {
       console.error("[storage-maintenance] connection failed", conn.id, e);
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg.toLowerCase().includes("invalid_grant") || msg.toLowerCase().includes("reauth")) {
-        await markConnectionNeedsReauth(conn.id, "NEEDS_REAUTH", msg);
+      const msg = "Storage maintenance failed. Reconnect or try again later.";
+      const sourceMessage = e instanceof Error ? e.message : "";
+      if (
+        sourceMessage.toLowerCase().includes("invalid_grant") ||
+        sourceMessage.toLowerCase().includes("reauth")
+      ) {
+        await markConnectionNeedsReauth(
+          conn.id,
+          "NEEDS_REAUTH",
+          "Storage authorization expired. Reconnect the integration."
+        );
         needsReauth++;
       } else {
         await markConnectionError(conn.id, "MAINTENANCE_ERROR", msg);

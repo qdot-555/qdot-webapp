@@ -32,7 +32,6 @@ import {
   safeInternalPath,
 } from "@/lib/auth/safe-redirect";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
-import { createSupabaseRecoveryBrowser } from "@/lib/supabase/recovery-client";
 
 type IdentifierTab = "email" | "phone";
 
@@ -154,22 +153,14 @@ function ForgotPasswordContent() {
         body.redirect = safeRedirect;
       }
 
-      // Server rate-limits and resolves phone → email. Recovery email is sent
-      // with the implicit-flow client so the link works in any browser.
+      // The server resolves phone identifiers and sends recovery email without
+      // returning the account email to the browser.
       const response = await fetch(API.FORGOT_PASSWORD, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       const data = await response.json().catch(() => ({}));
-
-      if (response.status === 409 && data?.code === "duplicate_phone") {
-        setFormError(
-          data.error ||
-            "This phone number is linked to multiple accounts. Please contact support."
-        );
-        return;
-      }
 
       if (response.status === 429) {
         setFormError(
@@ -183,53 +174,6 @@ function ForgotPasswordContent() {
           data.error || "Unable to send reset email. Please try again."
         );
         return;
-      }
-
-      if (data.sendTo && data.redirectTo) {
-        const supabase = createSupabaseRecoveryBrowser();
-        const { error } = await supabase.auth.resetPasswordForEmail(
-          data.sendTo as string,
-          { redirectTo: data.redirectTo as string }
-        );
-
-        if (error) {
-          const message = error.message ?? "";
-          const waitMatch = message.match(
-            /only request this after\s+(\d+)\s+seconds?/i
-          );
-          if (waitMatch || message.toLowerCase().includes("for security purposes")) {
-            setFormError(
-              waitMatch
-                ? `Please wait ${waitMatch[1]} seconds before requesting another reset email.`
-                : "Please wait a minute before requesting another reset email."
-            );
-            return;
-          }
-
-          const msg = message.toLowerCase();
-          const isUnknownOrRejected =
-            msg.includes("user not found") ||
-            msg.includes("unable to validate email") ||
-            msg.includes("email not found") ||
-            (msg.includes("email address") && msg.includes("is invalid")) ||
-            msg.includes("signup is disabled");
-
-          if (!isUnknownOrRejected) {
-            if (
-              msg.includes("redirect") ||
-              (msg.includes("url") && msg.includes("not allowed"))
-            ) {
-              setFormError(
-                "Password reset is misconfigured. Add this app URL to the Supabase Auth redirect allow list."
-              );
-              return;
-            }
-            setFormError(
-              message || "Unable to send reset email. Please try again."
-            );
-            return;
-          }
-        }
       }
 
       setIsSuccess(true);

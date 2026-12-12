@@ -6,6 +6,15 @@ vi.mock("@/lib/auth", () => ({
   getUserContext: vi.fn(),
 }));
 
+vi.mock("@/lib/auth/rate-limit", () => ({
+  rateLimit: vi.fn(async () => ({
+    ok: true,
+    remaining: 39,
+    resetAt: Date.now() + 60_000,
+  })),
+  rateLimitHeaders: vi.fn(() => ({})),
+}));
+
 vi.mock("@/lib/chat/guard", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/chat/guard")>();
   return {

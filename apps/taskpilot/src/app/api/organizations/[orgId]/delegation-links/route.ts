@@ -280,7 +280,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
   }
 
-  const limited = rateLimit(`collaborator-invite:${user.id}`, INVITE_RATE);
+  const limited = await rateLimit(`collaborator-invite:${user.id}`, INVITE_RATE);
   if (!limited.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many invitations. Please wait a few minutes and try again." },

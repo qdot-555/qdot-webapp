@@ -1,4 +1,42 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const limiterState = vi.hoisted(() => ({
+  buckets: new Map<string, { count: number; resetAt: number }>(),
+}));
+
+vi.mock("@/lib/auth/rate-limit", () => ({
+  _resetRateLimitForTests: () => limiterState.buckets.clear(),
+  extractClientIp: (req: Request) =>
+    req.headers.get("x-real-ip")?.trim() || "unknown",
+  hashKey: async (value: string) => value,
+  rateLimit: async (
+    key: string,
+    opts: { limit: number; windowMs: number }
+  ) => {
+    const now = Date.now();
+    let bucket = limiterState.buckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + opts.windowMs };
+    }
+    bucket.count += 1;
+    limiterState.buckets.set(key, bucket);
+    return {
+      ok: bucket.count <= opts.limit,
+      remaining: Math.max(0, opts.limit - bucket.count),
+      resetAt: bucket.resetAt,
+    };
+  },
+  rateLimitHeaders: (
+    result: { ok: boolean; remaining: number; resetAt: number },
+    limit: number
+  ) => ({
+    "X-RateLimit-Limit": String(limit),
+    "X-RateLimit-Remaining": String(result.remaining),
+    ...(result.ok
+      ? {}
+      : { "Retry-After": String(Math.max(1, Math.ceil((result.resetAt - Date.now()) / 1000))) }),
+  }),
+}));
 
 vi.mock("@/lib/auth/sync-phone-to-supabase", () => ({
   syncPhoneToSupabaseAuth: vi.fn(),
@@ -26,10 +64,14 @@ import { _resetRateLimitForTests } from "@/lib/auth/rate-limit";
 import type { NextRequest } from "next/server";
 
 function makeReq(body: unknown, ip = "127.0.0.1"): NextRequest {
-  return {
-    json: async () => body,
-    headers: new Headers({ "x-forwarded-for": ip }),
-  } as unknown as NextRequest;
+  return new Request("https://example.test/api/auth/otp/send", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-real-ip": ip,
+    },
+    body: JSON.stringify(body),
+  }) as NextRequest;
 }
 
 describe("POST /api/auth/otp/send", () => {
@@ -47,23 +89,8 @@ describe("POST /api/auth/otp/send", () => {
     signInWithOtp.mockResolvedValue({ error: null });
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("returns 404 when phone is not registered", async () => {
-    vi.mocked(findProfilesByPhone).mockResolvedValue([]);
-
-    const res = await sendOtp(makeReq({ phone: "9876543210" }));
-    const body = await res.json();
-
-    expect(res.status).toBe(404);
-    expect(body.code).toBe("not_registered");
-    expect(signInWithOtp).not.toHaveBeenCalled();
-  });
-
-  it("returns 409 when phone matches multiple profiles", async () => {
-    vi.mocked(findProfilesByPhone).mockResolvedValue([
+  it("uses the same success response for unknown and duplicate phone numbers", async () => {
+    vi.mocked(findProfilesByPhone).mockResolvedValueOnce([]).mockResolvedValueOnce([
       {
         userId: "user-1",
         email: "a@example.com",
@@ -80,11 +107,13 @@ describe("POST /api/auth/otp/send", () => {
       },
     ]);
 
-    const res = await sendOtp(makeReq({ phone: "9876543210" }));
-    const body = await res.json();
+    const unknown = await sendOtp(makeReq({ phone: "9876543210" }));
+    const duplicate = await sendOtp(makeReq({ phone: "9876543210" }));
 
-    expect(res.status).toBe(409);
-    expect(body.code).toBe("duplicate_phone");
+    expect(unknown.status).toBe(200);
+    expect(duplicate.status).toBe(200);
+    expect(await unknown.json()).toEqual({ ok: true });
+    expect(await duplicate.json()).toEqual({ ok: true });
     expect(signInWithOtp).not.toHaveBeenCalled();
   });
 
@@ -103,7 +132,7 @@ describe("POST /api/auth/otp/send", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.ok).toBe(true);
+    expect(body).toEqual({ ok: true });
     expect(syncPhoneToSupabaseAuth).toHaveBeenCalledWith(
       "user-1",
       "9876543210"

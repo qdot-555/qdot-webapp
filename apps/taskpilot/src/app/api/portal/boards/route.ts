@@ -92,6 +92,7 @@ export async function GET() {
     });
   } catch (e) {
     console.error("[Portal] GET boards error:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
+import { handleApiError } from "@/lib/api-error";

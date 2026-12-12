@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useCallback, useEffect, type FormEvent, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { AlertCircle, ArrowRight, CheckCircle2, Mail, Phone } from "lucide-react";
+import { AlertCircle, CheckCircle2, Mail, Phone } from "lucide-react";
 import { AuthOAuthButtons } from "@/components/auth/AuthOAuthButtons";
 import { AuthLayout, AuthLayoutFallback } from "@/components/auth/AuthLayout";
 import { PhoneInput } from "@/components/auth/PhoneInput";
@@ -16,6 +16,7 @@ import { Separator } from "@/components/ui/separator";
 import { FormField } from "@/components/ui/form-field";
 import { PasswordInput } from "@/components/ui/password-input";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
+import { API } from "@/lib/api-paths";
 import { useFormValidation, type FieldConfig } from "@/lib/hooks/useFormValidation";
 import {
   validateEmail,
@@ -67,8 +68,7 @@ const mobileOtpCodeValidators: Partial<Record<keyof LoginFormData, FieldConfig>>
 
 // Error types for specific error handling
 type AuthErrorType =
-  | "not_registered"      // Email/phone not found in database
-  | "invalid_password"    // Account exists but wrong password
+  | "invalid_password"
   | "email_not_confirmed" // Email needs verification
   | "network_error"       // Network/server issues
   | "generic_error"       // Catch-all for other errors
@@ -214,67 +214,6 @@ function LoginPageContent() {
     }, 0);
   }, []);
 
-  /**
-   * Looks up email by phone number from the database.
-   * Returns email if found, or sets appropriate auth error.
-   */
-  async function lookupEmailByPhone(phoneNumber: string): Promise<string | null> {
-    try {
-      const response = await fetch("/api/auth/lookup-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phoneNumber }),
-      });
-
-      const data = await response.json();
-
-      if (response.ok && data.ok && data.email) {
-        return data.email;
-      }
-
-      if (response.status === 404) {
-        // Phone number not registered - set specific error with signup CTA
-        setAuthError({
-          type: "not_registered",
-          message: "This phone number is not registered.",
-          field: "phone",
-        });
-        return null;
-      }
-
-      // Generic error from server
-      setAuthError({
-        type: "generic_error",
-        message: data.error || "Failed to find account. Please try again.",
-      });
-      return null;
-    } catch {
-      // Network error
-      setAuthError({
-        type: "network_error",
-        message: "Unable to connect. Please check your internet connection and try again.",
-      });
-      return null;
-    }
-  }
-
-  /**
-   * Checks if an email exists in the database before authentication.
-   * This helps distinguish "not registered" vs "wrong password" errors.
-   */
-  async function checkEmailExists(email: string): Promise<boolean> {
-    try {
-      const response = await fetch(
-        `/api/auth/check-email?email=${encodeURIComponent(email)}`
-      );
-      const data = await response.json();
-      return data.ok && data.exists;
-    } catch {
-      // On network error, proceed with auth anyway (Supabase will handle it)
-      return true;
-    }
-  }
-
   /** Drives the post-success loading overlay transitions, then redirects. */
   const finishAuthSuccess = useCallback(async () => {
     const supabase = createSupabaseBrowser();
@@ -318,26 +257,6 @@ function LoginPageContent() {
         body: JSON.stringify({ phone: formData.phone.trim() }),
       });
       const data = await response.json().catch(() => ({}));
-
-      if (response.status === 404 && data?.code === "not_registered") {
-        setAuthError({
-          type: "not_registered",
-          message: data.error || "This phone number is not registered.",
-          field: "phone",
-        });
-        return;
-      }
-
-      if (response.status === 409 && data?.code === "duplicate_phone") {
-        setAuthError({
-          type: "generic_error",
-          message:
-            data.error ||
-            "This phone number is linked to multiple accounts. Please contact support.",
-          field: "phone",
-        });
-        return;
-      }
 
       if (!response.ok || !data?.ok) {
         setAuthError({
@@ -406,20 +325,9 @@ function LoginPageContent() {
       const completeData = await completeRes.json().catch(() => ({}));
 
       if (!completeRes.ok || !completeData?.ok) {
-        if (completeData?.code === "not_registered") {
-          setAuthError({
-            type: "not_registered",
-            message:
-              completeData.error || "This phone number is not registered.",
-            field: "phone",
-          });
-          return;
-        }
         setAuthError({
           type: "generic_error",
-          message:
-            completeData?.error ||
-            "Failed to complete sign in. Please try again.",
+          message: "Phone login could not be verified. Please try again.",
         });
         return;
       }
@@ -463,67 +371,37 @@ function LoginPageContent() {
     setIsLoading(true);
 
     try {
-      let emailToUse: string;
-
-      if (tab === "mobile") {
-        // Phone login: look up the associated email first
-        const foundEmail = await lookupEmailByPhone(formData.phone.trim());
-        if (!foundEmail) {
-          // Error already set by lookupEmailByPhone
-          setIsLoading(false);
-          return;
-        }
-        emailToUse = foundEmail;
-      } else {
-        // Email login: first check if email exists to provide better error messages
-        emailToUse = formData.email.trim();
-        const emailExists = await checkEmailExists(emailToUse);
-
-        if (!emailExists) {
-          // Email not registered - show specific error with signup CTA
-          setAuthError({
-            type: "not_registered",
-            message: "This email address is not registered.",
-            field: "email",
-          });
-          setIsLoading(false);
-          return;
-        }
-      }
-
-      // Authenticate with Supabase using email + password
-      const supabase = createSupabaseBrowser();
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: emailToUse,
-        password: formData.password,
+      const response = await fetch(API.AUTH_PASSWORD_LOGIN, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: tab === "mobile" ? "phone" : "email",
+          identifier:
+            tab === "mobile"
+              ? String(formData.phone).trim()
+              : String(formData.email).trim(),
+          password: formData.password,
+        }),
       });
+      const data = await response.json().catch(() => ({}));
 
-      // If we have a user (valid credentials), let them in regardless of email confirmation
-      if (data?.user) {
-        finishAuthSuccess();
+      if (response.ok && data?.ok) {
+        await finishAuthSuccess();
         return;
       }
 
-      // Only handle errors if we don't have a valid user session
-      if (error) {
-        // Handle specific error cases
-        if (error.message.includes("Invalid login credentials")) {
-          // Since we already checked email exists, this must be wrong password
-          setAuthError({
-            type: "invalid_password",
-            message: "Incorrect password. Please try again.",
-            field: "password",
-          });
-        } else {
-          // Generic authentication error
-          setAuthError({
-            type: "generic_error",
-            message: error.message || "Authentication failed. Please try again.",
-          });
-        }
-        setIsLoading(false);
+      if (response.status === 401) {
+        setAuthError({
+          type: "invalid_password",
+          message: "Email/phone or password is incorrect.",
+          field: "password",
+        });
         return;
       }
+      setAuthError({
+        type: "generic_error",
+        message: data?.error || "Unable to sign in right now. Please try again.",
+      });
     } catch {
       setAuthError({
         type: "network_error",
@@ -693,14 +571,12 @@ function LoginPageContent() {
                   `Form has ${Object.values(errors).filter(Boolean).length} errors`}
               </div>
 
-              {/* Auth Error Display - Shows specific error with actionable CTAs */}
+              {/* Auth Error Display */}
               {authError && (
                 <div
                   role="alert"
                   className={`rounded-lg p-4 text-sm ${
-                    authError.type === "not_registered"
-                      ? "bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-200"
-                      : authError.type === "invalid_password"
+                    authError.type === "invalid_password"
                       ? "bg-red-50 border border-red-200 text-red-800 dark:bg-red-900/20 dark:border-red-800 dark:text-red-200"
                       : authError.type === "email_not_confirmed"
                       ? "bg-blue-50 border border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-200"
@@ -709,9 +585,6 @@ function LoginPageContent() {
                 >
                   <div className="flex items-start gap-3">
                     <div className="flex-shrink-0 mt-0.5">
-                      {authError.type === "not_registered" && (
-                        <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-                      )}
                       {authError.type === "invalid_password" && (
                         <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400" />
                       )}
@@ -724,20 +597,6 @@ function LoginPageContent() {
                     </div>
                     <div className="flex-1 space-y-2">
                       <p className="font-medium">{authError.message}</p>
-
-                      {/* Signup CTA for "not registered" error */}
-                      {authError.type === "not_registered" && (
-                        <div className="flex items-center gap-2 text-sm">
-                          <span>Would you like to create an account?</span>
-                          <Link
-                            href="/signup"
-                            className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300 hover:underline"
-                          >
-                            Sign up
-                            <ArrowRight className="h-3 w-3" />
-                          </Link>
-                        </div>
-                      )}
 
                       {/* Forgot password reminder for wrong password */}
                       {authError.type === "invalid_password" && (

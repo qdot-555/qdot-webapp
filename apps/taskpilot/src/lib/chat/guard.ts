@@ -16,8 +16,8 @@ export function isUuid(value: string | null | undefined): value is string {
   return typeof value === "string" && UUID_RE.test(value);
 }
 
-export function rateLimitChatWrite(userId: string, action: string) {
-  const limited = rateLimit(`chat:${action}:${userId}`, WRITE_RATE);
+export async function rateLimitChatWrite(userId: string, action: string) {
+  const limited = await rateLimit(`chat:${action}:${userId}`, WRITE_RATE);
   if (limited.ok) return null;
   return NextResponse.json(
     { ok: false, error: "Too many requests" },

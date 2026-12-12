@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const limited = rateLimit(`assistant:create:${ctx.id}`, CREATE_RATE);
+  const limited = await rateLimit(`assistant:create:${ctx.id}`, CREATE_RATE);
   if (!limited.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many requests" },

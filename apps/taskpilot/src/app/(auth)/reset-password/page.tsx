@@ -52,8 +52,7 @@ type PageState = "loading" | "ready" | "invalid" | "wrong_flow";
 /**
  * Set a new password after clicking the email recovery link.
  *
- * Must open in the same browser that requested the reset (PKCE verifier).
- * Also accepts implicit-flow tokens in the URL hash/query.
+ * Recovery links use implicit-flow tokens so they can be opened in any browser.
  */
 function ResetPasswordContent() {
   const router = useRouter();

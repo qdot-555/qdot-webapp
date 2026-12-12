@@ -68,6 +68,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, results });
   } catch (error) {
     console.error("Global search error:", error);
-    return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
+    return handleApiError(error, "An unexpected error occurred", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

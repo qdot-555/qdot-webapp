@@ -116,6 +116,7 @@ export async function GET(_req: NextRequest, context: RouteContext) {
     });
   } catch (e) {
     console.error("[description-history] GET error:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return handleApiError(e, "An unexpected error occurred", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

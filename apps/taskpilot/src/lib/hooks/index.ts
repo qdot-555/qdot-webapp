@@ -5,7 +5,6 @@
 export { useBusyState } from "./useBusyState";
 export { useAppMutation } from "./useAppMutation";
 export { useFormValidation, type FieldConfig, type FieldState, type UseFormValidationOptions } from "./useFormValidation";
-export { useEmailAvailability } from "./useEmailAvailability";
 export { useBranches, useCreateBranch, useUpdateBranch, useDeleteBranch, useBranchDetails, branchKeys, type Branch, type CreateBranchInput, type UpdateBranchInput } from "./useBranches";
 export { useMemberBranches, useAddMemberBranches, useUpdateMemberBranches, useRemoveMemberBranches, memberBranchKeys, type MemberBranchAssignment, type AddBranchInput, type UpdateBranchesInput } from "./useMemberBranches";
 export { useCustomers, useCustomer, useCreateCustomer, useUpdateCustomer, useDeleteCustomer, useRestoreCustomer, customerKeys } from "./useCustomers";

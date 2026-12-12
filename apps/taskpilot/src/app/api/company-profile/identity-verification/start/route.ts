@@ -207,25 +207,22 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     if (error instanceof SetuGstConfigError) {
+      const message = "GST verification service is not configured.";
       await db
         .update(companyProfiles)
         .set(
-          buildCompanyIdentityVerificationFailureUpdate(PROVIDER, error.message)
+          buildCompanyIdentityVerificationFailureUpdate(PROVIDER, message)
         )
         .where(eq(companyProfiles.id, existing.id));
 
       return NextResponse.json(
-        { ok: false, error: error.message },
+        { ok: false, error: message },
         { status: HTTP_STATUS.INTERNAL_SERVER_ERROR }
       );
     }
 
-    const message =
-      error instanceof SetuGstVerificationError
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : "Setu GST verification failed.";
+    console.error("[company-gst-verification] provider request failed:", error);
+    const message = "GST verification failed. Check the details and try again.";
 
     const failed = (
       await db

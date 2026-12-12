@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { findProfilesByPhone } from "@/lib/auth/profile-lookup";
+import { findProfilesByPhone, phoneDigits } from "@/lib/auth/profile-lookup";
 import { createSupabaseServer } from "@/lib/supabase/server";
 import { setWorkspaceCookie } from "@/lib/workspace-middleware";
+import {
+  readBoundedJson,
+  RequestBodyTooLargeError,
+} from "@/lib/http/bounded-body";
 
 /**
  * POST /api/auth/otp/complete
@@ -15,17 +19,31 @@ import { setWorkspaceCookie } from "@/lib/workspace-middleware";
  */
 
 const CompleteSchema = z.object({
-  phone: z.string().min(1, "Phone number is required"),
+  phone: z
+    .string()
+    .trim()
+    .min(1, "Phone number is required")
+    .max(32)
+    .refine(
+      (value) => phoneDigits(value).length >= 10,
+      "Invalid phone number"
+    ),
 });
 
 export async function POST(req: NextRequest) {
   let json: unknown;
   try {
-    json = await req.json();
-  } catch {
+    json = await readBoundedJson(req, 8 * 1024);
+  } catch (error) {
     return NextResponse.json(
-      { ok: false, error: "Invalid JSON" },
-      { status: 400 }
+      {
+        ok: false,
+        error:
+          error instanceof RequestBodyTooLargeError
+            ? "Request body is too large"
+            : "Invalid JSON",
+      },
+      { status: error instanceof RequestBodyTooLargeError ? 413 : 400 }
     );
   }
 
@@ -60,10 +78,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         ok: false,
-        code: "not_registered",
-        error: "This phone number is not registered.",
+        error: "Phone login could not be verified.",
       },
-      { status: 404 }
+      { status: 401 }
     );
   }
 
@@ -72,27 +89,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         ok: false,
-        code: "duplicate_phone",
-        error:
-          "This phone number is linked to multiple accounts. Please contact support.",
+        error: "Phone login could not be verified.",
       },
-      { status: 409 }
+      { status: 401 }
     );
   }
 
   const profile = matchingProfiles[0];
   if (!profile.userId || profile.userId !== user.id) {
-    console.warn(
-      "[api/auth/otp/complete] session user does not match profile:",
-      { sessionUserId: user.id, profileUserId: profile.userId }
-    );
+    console.warn("[api/auth/otp/complete] session/profile mismatch");
     await supabase.auth.signOut();
     return NextResponse.json(
       {
         ok: false,
-        error: "Phone login could not be verified for this account.",
+        error: "Phone login could not be verified.",
       },
-      { status: 403 }
+      { status: 401 }
     );
   }
 

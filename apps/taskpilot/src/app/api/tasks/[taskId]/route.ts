@@ -60,9 +60,30 @@ import { logAuditEvent } from "@/lib/audit/log";
 import { collaborationDeleteBlock } from "@/lib/tasks/collaboration-delete-guards";
 import { recordCollaborationColumnChange, recordCollaborationEdits } from "@/lib/tasks/collaboration-history";
 import { recordSharedFieldChange } from "@/lib/tasks/collaboration-updates";
+import {
+  readBoundedJson,
+  RequestBodyTooLargeError,
+} from "@/lib/http/bounded-body";
 
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const estimateMinutesSchema = z.number().int().min(0).max(60 * 24 * 365);
+const dueDateSchema = z.string().refine((value) => {
+  if (value === "") return true;
+  const datePart = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return false;
+  const calendarDate = new Date(`${datePart}T00:00:00.000Z`);
+  if (
+    !Number.isFinite(calendarDate.getTime()) ||
+    calendarDate.toISOString().slice(0, 10) !== datePart
+  ) {
+    return false;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return true;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    return false;
+  }
+  return Number.isFinite(Date.parse(value));
+}, "Invalid due date");
 
 /** The caller's access to the task (its delegation, or a field it is changing) changed or ended while the request was in flight. */
 class AssigneeScopeChangedError extends Error {
@@ -102,17 +123,9 @@ const UpdateBody = z
     boardId: z.string().uuid().optional(),
     priority: prioritySchema.optional(),
     assigneeUserIds: z.array(z.string().uuid()).max(TASK_ASSIGNEES.maxPerTask).optional(),
-    customerIds: z
-      .array(z.string())
-      .max(50)
-      .optional()
-      .transform((ids) =>
-        ids?.filter((id) =>
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
-        )
-      ),
+    customerIds: z.array(z.string().uuid()).max(50).optional(),
     collaboratorUserIds: z.array(z.string().min(1).max(255)).max(1, "A task can have at most 1 collaborator").optional(),
-    dueDate: z.string().nullable().optional(),
+    dueDate: dueDateSchema.nullable().optional(),
     originalEstimateMinutes: estimateMinutesSchema.nullable().optional(),
     remainingEstimateMinutes: estimateMinutesSchema.nullable().optional(),
     delegationReason: z.string().max(2000).optional().nullable(),
@@ -132,7 +145,26 @@ const UpdateBody = z
 export async function PATCH(req: NextRequest, context: { params: Promise<{ taskId: string }> }) {
   try {
     const { taskId } = IdParams.parse(await context.params);
-    const json = await req.json();
+    const user = await getServerUser();
+    if (!user) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    let json: unknown;
+    try {
+      json = await readBoundedJson(req, 2 * 1024 * 1024);
+    } catch (error) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            error instanceof RequestBodyTooLargeError
+              ? "Request body is too large"
+              : "Invalid JSON",
+        },
+        { status: error instanceof RequestBodyTooLargeError ? 413 : 400 }
+      );
+    }
     if (json && typeof json === "object" && taskPatchRejectsBoardId(json as { boardId?: unknown })) {
       return NextResponse.json({ ok: false, error: TASK_PATCH_BOARD_ID_ERROR }, { status: 400 });
     }
@@ -151,7 +183,17 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
         { status: 400 }
       );
     }
-    const parsed = UpdateBody.parse(json);
+    const bodyParse = UpdateBody.safeParse(json);
+    if (!bodyParse.success) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: bodyParse.error.issues[0]?.message ?? "Invalid task update",
+        },
+        { status: 400 }
+      );
+    }
+    const parsed = bodyParse.data;
     const {
       title,
       description,
@@ -167,11 +209,6 @@ export async function PATCH(req: NextRequest, context: { params: Promise<{ taskI
       delegationAttachments,
       descriptionAttachments = [],
     } = parsed;
-
-    const user = await getServerUser();
-    if (!user) {
-      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-    }
 
     const current = await db
       .select({

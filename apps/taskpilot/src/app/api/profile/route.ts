@@ -234,7 +234,7 @@ export async function PATCH(req: NextRequest) {
 
   const parse = PatchSchema.safeParse(json);
   if (!parse.success) {
-    return NextResponse.json({ ok: false, error: parse.error.message }, { status: 400 });
+    return NextResponse.json({ ok: false, error: parse.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
   }
 
   const {
