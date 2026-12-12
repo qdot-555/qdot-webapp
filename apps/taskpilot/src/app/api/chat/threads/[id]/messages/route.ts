@@ -55,7 +55,7 @@ export async function GET(req: NextRequest, context: Ctx) {
 
   const q = req.nextUrl.searchParams.get("q");
   if (q !== null) {
-    const limited = rateLimitChatWrite(user.id, "search");
+    const limited = await rateLimitChatWrite(user.id, "search");
     if (limited) return limited;
     const trimmed = q.trim().slice(0, MAX_SEARCH_QUERY);
     const results = trimmed ? await searchMessages(id, trimmed) : [];
@@ -142,7 +142,7 @@ export async function POST(req: NextRequest, context: Ctx) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const limited = rateLimit(`chat:post:${user.id}`, POST_RATE);
+  const limited = await rateLimit(`chat:post:${user.id}`, POST_RATE);
   if (!limited.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many requests" },

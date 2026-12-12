@@ -129,13 +129,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, authorizeUrl: url, connectionId });
   } catch (e) {
     console.error("[storage/google/authorize]", e);
-    const msg = e instanceof Error ? e.message : String(e);
-    if (msg.includes("STORAGE_ENCRYPTION_KEY")) {
+    if (e instanceof Error && e.message.includes("STORAGE_ENCRYPTION_KEY")) {
       return NextResponse.json(
-        { ok: false, error: "Server misconfigured: STORAGE_ENCRYPTION_KEY required" },
+        { ok: false, error: "Storage integration is not configured" },
         { status: 503 }
       );
     }
-    return NextResponse.json({ ok: false, error: msg }, { status: 400 });
+    return handleApiError(e, "Unable to begin storage authorization");
   }
 }
+import { handleApiError } from "@/lib/api-error";

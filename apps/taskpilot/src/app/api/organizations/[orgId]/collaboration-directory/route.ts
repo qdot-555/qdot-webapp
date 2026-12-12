@@ -31,7 +31,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
   }
 
-  const limited = rateLimit(`collaboration-directory:${user.id}`, SEARCH_RATE);
+  const limited = await rateLimit(`collaboration-directory:${user.id}`, SEARCH_RATE);
   if (!limited.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many searches. Please wait a moment." },

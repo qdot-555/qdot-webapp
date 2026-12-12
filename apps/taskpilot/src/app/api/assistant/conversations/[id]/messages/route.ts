@@ -75,7 +75,7 @@ export async function POST(req: NextRequest, context: Ctx) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const limited = rateLimit(`assistant:messages:${user.id}`, POST_RATE);
+  const limited = await rateLimit(`assistant:messages:${user.id}`, POST_RATE);
   if (!limited.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many requests" },

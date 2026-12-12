@@ -100,6 +100,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: true, message: "Invitation sent" });
   } catch (e) {
     console.error("[Invite Portal] Error:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
+import { handleApiError } from "@/lib/api-error";

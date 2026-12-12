@@ -19,6 +19,7 @@ export * from "./org-chat";
 export * from "./mentions";
 export * from "./user-preferences";
 export * from "./push-subscriptions";
+export * from "./api-rate-limit-buckets";
 export * from "./workload";
 export * from "./storage";
 export * from "./file-explorer";

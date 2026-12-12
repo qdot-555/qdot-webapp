@@ -122,7 +122,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (e) {
     console.error("Error fetching customers:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
 
@@ -213,7 +213,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, customer: inserted[0] }, { status: 201 });
   } catch (e) {
     console.error("Error creating customer:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
 
+import { handleApiError } from "@/lib/api-error";

@@ -117,7 +117,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     return new NextResponse(download.body, { status: 200, headers });
   } catch (e) {
     console.error("[description-attachments GET]", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return handleApiError(e, "An unexpected error occurred", 400);
   }
 }
 
@@ -186,6 +186,7 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("[description-attachments DELETE]", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return handleApiError(e, "An unexpected error occurred", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

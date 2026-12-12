@@ -139,7 +139,7 @@ export const API = {
     if (params.limit != null) sp.set("limit", String(params.limit));
     return `/api/mentions/search?${sp.toString()}`;
   },
-  CHECK_EMAIL: "/api/auth/check-email",
+  AUTH_PASSWORD_LOGIN: "/api/auth/password-login",
   FORGOT_PASSWORD: "/api/auth/forgot-password",
   NOTIFICATIONS: "/api/notifications",
   NOTIFICATIONS_MARK_READ: "/api/notifications/mark-read",

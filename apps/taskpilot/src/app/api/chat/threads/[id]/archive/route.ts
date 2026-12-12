@@ -19,7 +19,7 @@ export async function POST(req: NextRequest, context: Ctx) {
   if (!user) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
-  const limited = rateLimitChatWrite(user.id, "archive");
+  const limited = await rateLimitChatWrite(user.id, "archive");
   if (limited) return limited;
 
   const { id } = await context.params;

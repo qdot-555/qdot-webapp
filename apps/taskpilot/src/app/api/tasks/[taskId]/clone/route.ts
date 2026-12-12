@@ -75,8 +75,15 @@ export async function POST(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: true, taskId: newTaskId }, { status: 201 });
   } catch (e) {
     console.error("clone task:", e);
-    const message = e instanceof Error ? e.message : "Failed to clone task";
-    const status = message === CLONE_TASK_NO_TODO_COLUMN ? 400 : 500;
-    return NextResponse.json({ ok: false, error: message }, { status });
+    if (e instanceof Error && e.message === CLONE_TASK_NO_TODO_COLUMN) {
+      return NextResponse.json(
+        { ok: false, error: CLONE_TASK_NO_TODO_COLUMN },
+        { status: 400 }
+      );
+    }
+    return NextResponse.json(
+      { ok: false, error: "Failed to clone task" },
+      { status: 500 }
+    );
   }
 }

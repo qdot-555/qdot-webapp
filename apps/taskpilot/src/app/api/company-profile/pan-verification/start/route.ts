@@ -213,23 +213,20 @@ export async function POST(req: NextRequest) {
     });
   } catch (error) {
     if (error instanceof SetuPanConfigError) {
+      const message = "PAN verification service is not configured.";
       await db
         .update(companyProfiles)
-        .set(buildCompanyPanVerificationFailureUpdate(PROVIDER, error.message))
+        .set(buildCompanyPanVerificationFailureUpdate(PROVIDER, message))
         .where(eq(companyProfiles.id, existing.id));
 
       return NextResponse.json(
-        { ok: false, error: error.message },
+        { ok: false, error: message },
         { status: HTTP_STATUS.INTERNAL_SERVER_ERROR }
       );
     }
 
-    const message =
-      error instanceof SetuPanVerificationError
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : "Setu PAN verification failed.";
+    console.error("[company-pan-verification] provider request failed:", error);
+    const message = "PAN verification failed. Check the details and try again.";
 
     const failed = (
       await db

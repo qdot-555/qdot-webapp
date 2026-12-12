@@ -1006,8 +1006,8 @@ CREATE POLICY tasks_delete ON public.tasks
 ```
 /api
 ├── /auth
-│   ├── /check-email          (existing)
-│   └── /lookup-email         (existing)
+│   ├── /password-login       (server-side email/phone password sign-in)
+│   ├── /forgot-password      (generic response; recovery email sent server-side)
 ├── /signup                   (MODIFY: add workspace creation)
 ├── /profile                  (MODIFY: add workspace context)
 ├── /workspaces              (NEW)

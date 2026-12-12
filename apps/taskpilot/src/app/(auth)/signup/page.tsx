@@ -6,7 +6,6 @@ import { useState, useEffect, useCallback, type FormEvent, Suspense } from "reac
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Mail } from "lucide-react";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { AuthOAuthButtons } from "@/components/auth/AuthOAuthButtons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +15,6 @@ import { PasswordInput } from "@/components/ui/password-input";
 import { PasswordStrengthMeter } from "@/components/ui/password-strength-meter";
 import { createSupabaseBrowser } from "@/lib/supabase/client";
 import { useFormValidation, type FieldConfig } from "@/lib/hooks/useFormValidation";
-import { useEmailAvailability } from "@/lib/hooks/useEmailAvailability";
 import {
   validateName,
   validateEmail,
@@ -117,36 +115,10 @@ function SignupPageContent() {
     validateAll,
     getFieldState,
     firstErrorField,
-    setErrors,
   } = useFormValidation({
     initialValues: { ...initialFormData, email: emailFromUrl },
     validators: formValidators,
   });
-
-  // Email availability check
-  const {
-    isChecking: isCheckingEmail,
-    emailExists,
-    checkEmail,
-  } = useEmailAvailability();
-
-  // Check email availability when email changes
-  useEffect(() => {
-    const email = formData.email as string;
-    if (email && touched.email) {
-      checkEmail(email);
-    }
-  }, [formData.email, touched.email, checkEmail]);
-
-  // Update email error if email already exists
-  useEffect(() => {
-    if (emailExists === true) {
-      setErrors((prev) => ({
-        ...prev,
-        email: "This email is already registered. Please sign in instead.",
-      }));
-    }
-  }, [emailExists, setErrors]);
 
   // Handle input change
   const handleChange = useCallback(
@@ -206,12 +178,6 @@ function SignupPageContent() {
       return;
     }
 
-    // Check email availability one more time
-    if (emailExists) {
-      toast.error("This email is already registered");
-      return;
-    }
-
     setIsLoading(true);
     try {
       const supabase = createSupabaseBrowser();
@@ -235,16 +201,11 @@ function SignupPageContent() {
       });
 
       if (error) {
-        // Handle specific error cases
-        if (error.message.includes("already registered") || error.message.includes("already exists")) {
-          toast.error("This email is already registered. Please sign in instead.");
-          setErrors((prev) => ({
-            ...prev,
-            email: "This email is already registered. Please sign in instead.",
-          }));
-        } else {
-          toast.error(error.message);
-        }
+        console.error("[signup] registration request failed:", {
+          status: error.status,
+          code: error.code,
+        });
+        toast.error("Unable to create account. Please try again.");
         setIsLoading(false);
         return;
       }
@@ -468,7 +429,6 @@ function SignupPageContent() {
                   required
                   error={errors.email}
                   touched={touched.email}
-                  showSuccess={!isCheckingEmail}
                   disabled={isLoading}
                 >
                   <div className="relative">
@@ -482,11 +442,6 @@ function SignupPageContent() {
                       autoComplete="email"
                       disabled={isLoading}
                     />
-                    {isCheckingEmail && (
-                      <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                        <LoadingSpinner size="sm" className="text-muted-foreground" />
-                      </div>
-                    )}
                   </div>
                 </FormField>
               </fieldset>
@@ -608,7 +563,7 @@ function SignupPageContent() {
               <Button
                 type="submit"
                 className="w-full"
-                disabled={isCheckingEmail || !agreedToTerms}
+                disabled={!agreedToTerms}
                 loading={isLoading}
                 loadingText="Creating account…"
               >

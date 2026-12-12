@@ -63,6 +63,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error("[integrations/storage/disconnect]", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return handleApiError(e, "An unexpected error occurred", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

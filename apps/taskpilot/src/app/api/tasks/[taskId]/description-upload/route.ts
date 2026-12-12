@@ -6,6 +6,13 @@ import { uploadTaskAttachmentStaging } from "@/lib/storage/upload";
 import { StorageWriteError } from "@/lib/storage/types";
 import { db } from "@/data/store";
 import { editableTaskFields, getTaskRelationshipContext } from "@/lib/tasks/task-access";
+import { maxUploadBytes } from "@/lib/storage/policy";
+import {
+  InvalidRequestBodyError,
+  MULTIPART_OVERHEAD_BYTES,
+  readBoundedFormData,
+  RequestBodyTooLargeError,
+} from "@/lib/http/bounded-body";
 
 const IdParams = z.object({ taskId: z.string().uuid() });
 
@@ -32,7 +39,10 @@ export async function POST(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ ok: false, error: "Insufficient permissions" }, { status: 403 });
     }
 
-    const formData = await req.formData();
+    const formData = await readBoundedFormData(
+      req,
+      maxUploadBytes() + MULTIPART_OVERHEAD_BYTES
+    );
     const file = formData.get("file");
     if (!file || !(file instanceof File)) {
       return NextResponse.json({ ok: false, error: "Missing file" }, { status: 400 });
@@ -59,6 +69,18 @@ export async function POST(req: NextRequest, context: RouteContext) {
     });
   } catch (e) {
     console.error("[description-upload]", e);
+    if (e instanceof RequestBodyTooLargeError) {
+      return NextResponse.json(
+        { ok: false, error: "Request body is too large" },
+        { status: 413 }
+      );
+    }
+    if (e instanceof InvalidRequestBodyError) {
+      return NextResponse.json(
+        { ok: false, error: "Invalid multipart request" },
+        { status: 400 }
+      );
+    }
     if (e instanceof StorageWriteError) {
       const status =
         e.code === "SUPABASE_NOT_CONFIGURED" || e.code === "BUCKET_MISSING"
@@ -66,8 +88,16 @@ export async function POST(req: NextRequest, context: RouteContext) {
           : e.className === "validation"
             ? 400
             : 500;
-      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status });
+      return NextResponse.json(
+        {
+          ok: false,
+          error: e.className === "validation" ? e.message : "Unable to upload attachment",
+          code: e.code,
+        },
+        { status }
+      );
     }
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return handleApiError(e, "Unable to upload attachment", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

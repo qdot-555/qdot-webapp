@@ -52,7 +52,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: true, customer });
   } catch (e) {
     console.error("Error fetching customer:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
 
@@ -162,7 +162,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: true, customer: updated[0] });
   } catch (e) {
     console.error("Error updating customer:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
 
@@ -259,7 +259,8 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: true, message: "Customer removed from the account" });
   } catch (e) {
     console.error("Error removing customer:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
 
+import { handleApiError } from "@/lib/api-error";

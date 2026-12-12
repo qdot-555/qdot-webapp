@@ -69,7 +69,7 @@ export async function GET() {
     });
   } catch (e) {
     console.error("[integrations/storage GET]", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "An unexpected error occurred");
   }
 }
 
@@ -114,6 +114,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true, connection: updated });
   } catch (e) {
     console.error("[integrations/storage PATCH]", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return handleApiError(e, "An unexpected error occurred", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

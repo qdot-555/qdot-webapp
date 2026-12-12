@@ -142,7 +142,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const listed = await listConversationMessages(taskId, { audience });
     return NextResponse.json({ ok: true, messages: listed.messages });
   } catch (error) {
-    return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
+    return handleApiError(error, "An unexpected error occurred", 400);
   }
 }
 
@@ -224,6 +224,7 @@ export async function DELETE(_req: NextRequest, context: RouteContext) {
     const listed = await listConversationMessages(taskId, { audience });
     return NextResponse.json({ ok: true, messages: listed.messages });
   } catch (error) {
-    return NextResponse.json({ ok: false, error: String(error) }, { status: 400 });
+    return handleApiError(error, "An unexpected error occurred", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

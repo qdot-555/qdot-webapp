@@ -6,7 +6,8 @@ const MSG91_SENDER = Deno.env.get("MSG91_SENDER") ?? "SMSIND";
 const MSG91_TEMPLATE_ID = Deno.env.get("MSG91_TEMPLATE_ID")?.trim();
 // Supabase may provide secret as "v1,whsec_<base64>" - standardwebhooks expects "whsec_<base64>"
 const rawSecret = Deno.env.get("SEND_SMS_HOOK_SECRET");
-const SEND_SMS_HOOK_SECRET = rawSecret?.replace(/^v1,/, "") || undefined;
+const SEND_SMS_HOOK_SECRET = rawSecret?.replace(/^v1,/, "").trim() || undefined;
+const MAX_SMS_WEBHOOK_BYTES = 16 * 1024;
 
 interface SmsHookPayload {
   user: { phone?: string };
@@ -106,36 +107,68 @@ function jsonResponse(body: object, status: number) {
   });
 }
 
+async function readBoundedText(request: Request): Promise<string | null> {
+  const contentLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_SMS_WEBHOOK_BYTES) {
+    return null;
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_SMS_WEBHOOK_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 Deno.serve(async (req) => {
   try {
     if (req.method !== "POST") {
       return jsonResponse({ error: "Method not allowed" }, 405);
     }
 
-    const payload = await req.text();
+    if (!SEND_SMS_HOOK_SECRET) {
+      console.error("SEND_SMS_HOOK_SECRET is not configured");
+      return jsonResponse({ error: "SMS webhook is not configured" }, 503);
+    }
+
+    const payload = await readBoundedText(req);
+    if (payload === null) {
+      return jsonResponse({ error: "Request body is too large" }, 413);
+    }
     const headers = Object.fromEntries(req.headers.entries());
 
     let user: SmsHookPayload["user"];
     let sms: SmsHookPayload["sms"];
 
-    if (SEND_SMS_HOOK_SECRET) {
-      try {
-        const wh = new Webhook(SEND_SMS_HOOK_SECRET);
-        const verified = wh.verify(payload, headers) as SmsHookPayload;
-        user = verified.user;
-        sms = verified.sms;
-      } catch {
-        return jsonResponse({ error: "Invalid webhook signature" }, 401);
-      }
-    } else {
-      try {
-        const body = JSON.parse(payload) as SmsHookPayload;
-        user = body.user;
-        sms = body.sms;
-      } catch (err) {
-        console.error("Invalid payload:", err);
-        return jsonResponse({ error: "Invalid JSON payload" }, 400);
-      }
+    try {
+      const wh = new Webhook(SEND_SMS_HOOK_SECRET);
+      const verified = wh.verify(payload, headers) as SmsHookPayload;
+      user = verified.user;
+      sms = verified.sms;
+    } catch {
+      return jsonResponse({ error: "Invalid webhook signature" }, 401);
     }
 
     if (!user?.phone || !sms?.otp) {
@@ -154,18 +187,15 @@ Deno.serve(async (req) => {
       );
     }
 
-    return jsonResponse(
-      {
-        error: result.error,
-        hint: "Set MSG91_TEMPLATE_ID to a valid OTP template (Dashboard → OTP → Templates). Also check MSG91_SENDER (DLT-approved) and wallet credits.",
-      },
-      500
-    );
+    console.error("SMS delivery failed:", {
+      error: result.error,
+      httpStatus: result.httpStatus,
+      msg91Type: result.msg91Type,
+      requestId: result.requestId,
+    });
+    return jsonResponse({ error: "Failed to deliver SMS" }, 500);
   } catch (err) {
     console.error("SMS hook unexpected error:", err);
-    return jsonResponse(
-      { error: err instanceof Error ? err.message : "Internal server error" },
-      500
-    );
+    return jsonResponse({ error: "Internal server error" }, 500);
   }
 });

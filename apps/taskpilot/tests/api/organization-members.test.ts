@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { canRemoveOrganizationMember } from "@/lib/organization-member-permissions";
 
 /**
  * Organization Members API Tests
@@ -94,6 +95,22 @@ describe("Organization Members Validation", () => {
 
     it("member cannot remove others", () => {
       expect(canRemoveMember("member", "member", false)).toBe(false);
+    });
+
+    it("requires the inviter to have an active organization membership", () => {
+      const target = {
+        actorUserId: "inviter",
+        targetUserId: "collaborator",
+        targetRole: "collaborator",
+        invitedByUserId: "inviter",
+      };
+
+      expect(
+        canRemoveOrganizationMember({ ...target, actorRole: null })
+      ).toBe(false);
+      expect(
+        canRemoveOrganizationMember({ ...target, actorRole: "member" })
+      ).toBe(true);
     });
   });
 

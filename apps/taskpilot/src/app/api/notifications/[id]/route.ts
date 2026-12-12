@@ -49,6 +49,7 @@ export async function PATCH(
 
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 400 });
+    return handleApiError(e, "An unexpected error occurred", 400);
   }
 }
+import { handleApiError } from "@/lib/api-error";

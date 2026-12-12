@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
     return billingError("Enter a valid date (YYYY-MM-DD).", 400);
   }
 
-  const limited = rateLimit(`billing:fx:${ctx.userId}`, RATE);
+  const limited = await rateLimit(`billing:fx:${ctx.userId}`, RATE);
   if (!limited.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many exchange rate lookups. Wait a minute and try again." },

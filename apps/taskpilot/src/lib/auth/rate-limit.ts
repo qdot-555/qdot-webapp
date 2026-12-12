@@ -1,23 +1,12 @@
-/**
- * Small in-memory, fixed-window rate limiter.
- *
- * Intended for endpoints where a single Node process is the only enforcement
- * point (e.g. abuse protection for an unauthenticated lookup). The window is
- * fixed rather than sliding to keep the implementation tiny and predictable;
- * the trade-off is acceptable for the modest limits we care about here.
- *
- * For multi-instance / serverless deployments where each instance keeps its
- * own map, the same key may be allowed `limit * instances` requests per
- * window. Swap in a Redis (or similar) backed implementation behind this
- * interface when that becomes a concern.
- */
+import { isIP } from "node:net";
+import { lte, sql } from "drizzle-orm";
+import { db } from "@/data/store";
+import { apiRateLimitBuckets } from "@/db/schema";
 
-interface Bucket {
-  count: number;
-  resetAt: number;
-}
+const CLEANUP_INTERVAL_MS = 60_000;
 
-const buckets = new Map<string, Bucket>();
+let nextCleanupAt = 0;
+let cleanupTask: Promise<void> | null = null;
 
 export interface RateLimitOptions {
   /** Number of allowed requests within the window. */
@@ -35,55 +24,92 @@ export interface RateLimitResult {
   readonly resetAt: number;
 }
 
+async function cleanupExpiredBuckets(now: number): Promise<void> {
+  if (cleanupTask) {
+    await cleanupTask;
+    return;
+  }
+  if (now < nextCleanupAt) return;
+
+  nextCleanupAt = now + CLEANUP_INTERVAL_MS;
+  cleanupTask = (async () => {
+    try {
+      await db
+        .delete(apiRateLimitBuckets)
+        .where(lte(apiRateLimitBuckets.resetAt, new Date(now)));
+    } catch (error) {
+      nextCleanupAt = Date.now() + CLEANUP_INTERVAL_MS;
+      console.error("[rate-limit] expired bucket cleanup failed:", error);
+    } finally {
+      cleanupTask = null;
+    }
+  })();
+  await cleanupTask;
+}
+
 /**
- * Records a hit against `key` and returns whether it is within the budget.
- * Always counts the current request so callers do not need to track state.
+ * Atomically records a hit in Postgres so limits are shared across server
+ * instances. The stored key is always a SHA-256 digest.
  */
-export function rateLimit(
+export async function rateLimit(
   key: string,
   opts: RateLimitOptions
-): RateLimitResult {
+): Promise<RateLimitResult> {
   const now = Date.now();
-  const existing = buckets.get(key);
-  if (!existing || existing.resetAt <= now) {
-    const resetAt = now + opts.windowMs;
-    buckets.set(key, { count: 1, resetAt });
-    return { ok: true, remaining: Math.max(0, opts.limit - 1), resetAt };
+  await cleanupExpiredBuckets(now);
+
+  const keyHash = await hashKey(key);
+  const resetAt = new Date(now + opts.windowMs);
+  const nowDate = new Date(now);
+  const rows = await db
+    .insert(apiRateLimitBuckets)
+    .values({ keyHash, hitCount: 1, resetAt })
+    .onConflictDoUpdate({
+      target: apiRateLimitBuckets.keyHash,
+      set: {
+        hitCount: sql<number>`
+          CASE
+            WHEN ${apiRateLimitBuckets.resetAt} <= ${nowDate} THEN 1
+            ELSE ${apiRateLimitBuckets.hitCount} + 1
+          END
+        `,
+        resetAt: sql<Date>`
+          CASE
+            WHEN ${apiRateLimitBuckets.resetAt} <= ${nowDate} THEN ${resetAt}
+            ELSE ${apiRateLimitBuckets.resetAt}
+          END
+        `,
+      },
+    })
+    .returning({
+      hitCount: apiRateLimitBuckets.hitCount,
+      resetAt: apiRateLimitBuckets.resetAt,
+    });
+
+  const bucket = rows[0];
+  if (!bucket) {
+    throw new Error("Rate limit bucket upsert returned no row");
   }
-  existing.count += 1;
-  if (existing.count > opts.limit) {
-    return { ok: false, remaining: 0, resetAt: existing.resetAt };
-  }
+
+  const effectiveResetAt = bucket.resetAt.getTime();
+  const remaining = Math.max(0, opts.limit - bucket.hitCount);
   return {
-    ok: true,
-    remaining: Math.max(0, opts.limit - existing.count),
-    resetAt: existing.resetAt,
+    ok: bucket.hitCount <= opts.limit,
+    remaining,
+    resetAt: effectiveResetAt,
   };
 }
 
-/**
- * Best-effort client IP extraction from standard proxy headers. Falls back to
- * a constant so the limiter still applies a single global budget if nothing
- * else is available.
- */
+/** Uses hosting-proxy headers only; caller-supplied X-Forwarded-For is ignored. */
 export function extractClientIp(req: Request): string {
-  const headers = req.headers;
-  const xff = headers.get("x-forwarded-for");
-  if (xff) {
-    const first = xff.split(",")[0]?.trim();
-    if (first) return first;
+  for (const header of ["x-real-ip", "cf-connecting-ip", "true-client-ip"]) {
+    const value = req.headers.get(header)?.trim();
+    if (value && isIP(value)) return value;
   }
-  return (
-    headers.get("x-real-ip") ||
-    headers.get("cf-connecting-ip") ||
-    "unknown"
-  );
+  return "unknown";
 }
 
-/**
- * SHA-256 hex digest of `value`. Use for keying limiters on PII (phone, email)
- * without keeping the raw value in memory.
- */
+/** SHA-256 hex digest of a limiter key, including any PII-derived components. */
 export async function hashKey(value: string): Promise<string> {
   const data = new TextEncoder().encode(value);
   const buf = await crypto.subtle.digest("SHA-256", data);
@@ -95,14 +121,13 @@ export async function hashKey(value: string): Promise<string> {
   return out;
 }
 
-/** Test-only: clears all buckets so tests do not leak state across runs. */
+/** Test-only: resets the best-effort cleanup schedule. */
 export function _resetRateLimitForTests(): void {
-  buckets.clear();
+  nextCleanupAt = 0;
+  cleanupTask = null;
 }
 
-/**
- * Convenience: builds standard rate-limit response headers from a result.
- */
+/** Convenience: builds standard rate-limit response headers from a result. */
 export function rateLimitHeaders(
   result: RateLimitResult,
   limit: number

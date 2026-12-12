@@ -3,6 +3,7 @@ import { db } from "@/data/store";
 import { notifications } from "@/db/schema";
 import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import { handleApiError } from "@/lib/api-error";
 
 /**
  * GET /api/notifications
@@ -17,7 +18,20 @@ export async function GET(req: NextRequest) {
 
   try {
     const { searchParams } = new URL(req.url);
-    const limit = Math.min(parseInt(searchParams.get("limit") ?? "50", 10), 100);
+    const rawLimit = searchParams.get("limit");
+    const limit = rawLimit === null ? 50 : Number(rawLimit);
+    if (
+      rawLimit !== null &&
+      (!/^\d+$/.test(rawLimit) ||
+        !Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > 100)
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "limit must be an integer between 1 and 100" },
+        { status: 400 }
+      );
+    }
     const archived = searchParams.get("archived") === "true";
 
     const archivedCondition = archived ? isNotNull(notifications.archivedAt) : isNull(notifications.archivedAt);
@@ -60,7 +74,6 @@ export async function GET(req: NextRequest) {
       unreadCount,
     });
   } catch (e) {
-    console.error("[Notifications] GET error:", e);
-    return NextResponse.json({ ok: false, error: String(e) }, { status: 500 });
+    return handleApiError(e, "Failed to fetch notifications");
   }
 }

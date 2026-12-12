@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/data/store";
 import { memberships, organizations, tasks, taskAssignees, profiles } from "@/db/schema";
-import { eq, and, inArray, or } from "drizzle-orm";
+import { eq, and, inArray, or, asc } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { createNotifications } from "@/lib/notifications/create";
+import { canRemoveOrganizationMember } from "@/lib/organization-member-permissions";
 
 type RouteContext = {
   params: Promise<{ orgId: string; memberId: string }>;
@@ -174,30 +175,33 @@ export async function DELETE(
       );
     }
 
-    // Check if self-removal, inviter action (collaborators only), or admin action
+    // Inviter permissions require an active membership in this organization.
     const isSelfRemoval = targetMember[0].userId === user.id;
-    const isInviter = targetMember[0].role === "collaborator" && targetMember[0].invitedByUserId === user.id;
-
-    if (!isSelfRemoval && !isInviter) {
-      // Verify requester is owner or admin
-      const requesterMembership = await db
-        .select({ role: memberships.role })
-        .from(memberships)
-        .where(
-          and(
-            eq(memberships.orgId, orgId),
-            eq(memberships.userId, user.id),
-            eq(memberships.status, "active")
-          )
+    const requesterMembership = await db
+      .select({ role: memberships.role })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.orgId, orgId),
+          eq(memberships.userId, user.id),
+          eq(memberships.status, "active")
         )
-        .limit(1);
+      )
+      .limit(1);
 
-      if (!requesterMembership[0] || !["owner", "admin"].includes(requesterMembership[0].role)) {
-        return NextResponse.json(
-          { ok: false, error: "Only owners, admins, or the inviter can remove collaborators" },
-          { status: 403 }
-        );
-      }
+    if (
+      !canRemoveOrganizationMember({
+        actorUserId: user.id,
+        actorRole: requesterMembership[0]?.role ?? null,
+        targetUserId: targetMember[0].userId,
+        targetRole: targetMember[0].role,
+        invitedByUserId: targetMember[0].invitedByUserId,
+      })
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "Only active organization members may remove collaborators" },
+        { status: 403 }
+      );
     }
 
     // Identify sub-collaborators ONLY WITHIN THIS ORG (orgId)
@@ -232,7 +236,45 @@ export async function DELETE(
 
     const orgTaskIds = Array.from(new Set(orgAssigneeTasks.map((t) => t.taskId)));
 
-    await db.transaction(async (tx) => {
+    const removalAllowed = await db.transaction(async (tx) => {
+      const lockedMembers = await tx
+        .select({
+          id: memberships.id,
+          userId: memberships.userId,
+          role: memberships.role,
+          status: memberships.status,
+          invitedByUserId: memberships.invitedByUserId,
+        })
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.orgId, orgId),
+            or(
+              eq(memberships.id, memberId),
+              eq(memberships.userId, user.id)
+            )
+          )
+        )
+        .orderBy(asc(memberships.id))
+        .for("update");
+      const currentMember = lockedMembers.find((member) => member.id === memberId);
+      const currentRequester = lockedMembers.find(
+        (member) => member.userId === user.id && member.status === "active"
+      );
+      if (
+        !currentMember ||
+        currentMember.userId !== targetMember[0].userId ||
+        !canRemoveOrganizationMember({
+          actorUserId: user.id,
+          actorRole: currentRequester?.role ?? null,
+          targetUserId: currentMember.userId,
+          targetRole: currentMember.role,
+          invitedByUserId: currentMember.invitedByUserId,
+        })
+      ) {
+        return false;
+      }
+
       // 1. Remove their task assignments made by this org: on its own tasks, and the internal
       //    assignments it made on tasks delegated to it (otherwise a removed person would stay
       //    listed as this org's assignee on another org's task).
@@ -253,7 +295,15 @@ export async function DELETE(
             inArray(memberships.id, Array.from(membershipIdsToDelete))
           );
       }
+      return true;
     });
+
+    if (!removalAllowed) {
+      return NextResponse.json(
+        { ok: false, error: "Membership or permissions changed; refresh and try again" },
+        { status: 403 }
+      );
+    }
 
     // 4. Send notifications to removed users
     try {

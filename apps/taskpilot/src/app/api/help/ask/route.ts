@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const limited = rateLimit(`help:ask:${user.id}`, ASK_RATE);
+  const limited = await rateLimit(`help:ask:${user.id}`, ASK_RATE);
   if (!limited.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many requests" },

@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const limited = rateLimit(`chat:presence:${user.id}`, HEARTBEAT_RATE);
+  const limited = await rateLimit(`chat:presence:${user.id}`, HEARTBEAT_RATE);
   if (!limited.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many requests" },
