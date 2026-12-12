@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Pencil,
   Printer,
+  Truck,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -252,7 +253,16 @@ export function DocumentPreviewDialog({
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               {printsCopies(doc) ? (
-                <CopyChooser copies={copies} onChange={setCopies} docType={doc.docType} />
+                <div className="flex flex-wrap items-center gap-3">
+                  <CopyChooser copies={copies} onChange={setCopies} docType={doc.docType} />
+                  {doc.docType === "invoice" && doc.status === "active" && canEdit && (
+                    <Button variant="outline" size="sm" asChild className="h-7 text-xs">
+                      <Link href={`/billing/delivery-challans/new?invoice=${doc.id}`}>
+                        <Truck className="mr-1.5 h-3.5 w-3.5" /> Delivery challan
+                      </Link>
+                    </Button>
+                  )}
+                </div>
               ) : (
                 <span />
               )}

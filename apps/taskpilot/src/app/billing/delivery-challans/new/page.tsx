@@ -1,5 +1,10 @@
-import { DocumentEditor } from "@/components/billing/DocumentEditor";
+import { Suspense } from "react";
+import { NewDeliveryChallan } from "@/components/billing/NewDeliveryChallan";
 
 export default function NewDeliveryChallanPage() {
-  return <DocumentEditor type="delivery_challan" />;
+  return (
+    <Suspense>
+      <NewDeliveryChallan />
+    </Suspense>
+  );
 }

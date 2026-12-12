@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Ban, Copy, FileCheck2, FileMinus, FilePlus, History, IndianRupee, PackageCheck, Pencil, RotateCcw, Send, ShieldCheck, Trash2, Undo2, Wallet, XCircle } from "lucide-react";
+import { ArrowLeft, Ban, Copy, FileCheck2, FileMinus, FilePlus, History, IndianRupee, PackageCheck, Pencil, RotateCcw, Send, ShieldCheck, Trash2, Truck, Undo2, Wallet, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
@@ -359,6 +359,13 @@ export function DocumentView({ id, type }: { id: string; type: BillingDocType })
                 <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                   <span>Copies</span>
                   <CopyChooser copies={copies} onChange={setCopies} docType={doc.docType} />
+                  {isInvoice && doc.status === "active" && canEdit && (
+                    <Button variant="outline" size="sm" asChild className="h-7 text-xs text-foreground">
+                      <Link href={`/billing/delivery-challans/new?invoice=${doc.id}`}>
+                        <Truck className="mr-1.5 h-3.5 w-3.5" /> Delivery challan
+                      </Link>
+                    </Button>
+                  )}
                 </div>
               )}
             </div>

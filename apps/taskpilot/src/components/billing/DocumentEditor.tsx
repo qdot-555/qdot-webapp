@@ -103,17 +103,21 @@ export function DocumentEditor({
   type,
   existing,
   against,
+  fromInvoice,
 }: {
   type: BillingDocType;
   existing?: BillingDocument;
   /** On a credit or debit note: the issued invoice it adjusts. */
   against?: BillingDocument;
+  /** On a new delivery challan: an issued invoice to pre-fill items and consignee from. */
+  fromInvoice?: BillingDocument;
 }) {
   const router = useRouter();
   const label = DOC_TYPE_LABEL[type];
   const base = DOC_TYPE_BASE[type];
   const note = isNote(type) ? (against ?? null) : null;
   const challan = type === "delivery_challan";
+  const prefill = existing ?? fromInvoice;
 
   const settingsQuery = useBillingSettings();
   const customersQuery = useCustomers({ isActive: true });
@@ -129,7 +133,9 @@ export function DocumentEditor({
   const fyMin = fyYear ? `${fyYear}-04-01` : undefined;
   const fyMax = fyYear ? `${fyYear + 1}-03-31` : undefined;
 
-  const [registrationId, setRegistrationId] = useState(existing?.gstRegistrationId ?? note?.gstRegistrationId ?? "");
+  const [registrationId, setRegistrationId] = useState(
+    existing?.gstRegistrationId ?? note?.gstRegistrationId ?? fromInvoice?.gstRegistrationId ?? ""
+  );
   const registration = data?.registrations.find((r) => (r.id ?? "") === registrationId) ?? null;
   const currentState = registrationId ? (registration?.stateCode ?? null) : (data?.seller.stateCode ?? null);
   // An issued document keeps the seller it was issued under, as the server
@@ -138,48 +144,68 @@ export function DocumentEditor({
   const sellerState = keptSeller ? keptSeller.stateCode || stateCodeFromGstin(keptSeller.gstin) || currentState : currentState;
   const registered = keptSeller ? !!keptSeller.gstin : data?.gstStatus === "registered" && !!(registrationId ? registration?.gstin : data?.seller.gstin);
 
-  const [customerId, setCustomerId] = useState(existing?.customerId ?? "");
+  const [customerId, setCustomerId] = useState(prefill?.customerId ?? "");
   const [issueDate, setIssueDate] = useState(existing?.issueDate ?? todayIst());
   const [dueDate, setDueDate] = useState(existing?.dueDate ?? "");
-  const [placeOfSupply, setPlaceOfSupply] = useState(existing?.placeOfSupply ?? note?.placeOfSupply ?? "");
-  const [currency, setCurrency] = useState(existing?.currency ?? note?.currency ?? DEFAULT_CURRENCY);
-  const [exchangeRate, setExchangeRate] = useState(existing?.exchangeRate ?? note?.exchangeRate ?? "1");
+  const [placeOfSupply, setPlaceOfSupply] = useState(
+    existing?.placeOfSupply ?? note?.placeOfSupply ?? fromInvoice?.placeOfSupply ?? ""
+  );
+  const [currency, setCurrency] = useState(
+    existing?.currency ?? note?.currency ?? fromInvoice?.currency ?? DEFAULT_CURRENCY
+  );
+  const [exchangeRate, setExchangeRate] = useState(
+    existing?.exchangeRate ?? note?.exchangeRate ?? fromInvoice?.exchangeRate ?? "1"
+  );
   const [rateInfo, setRateInfo] = useState<ExchangeRateLookup | null>(null);
   const [rateError, setRateError] = useState<string | null>(null);
   const [loadingRate, setLoadingRate] = useState(false);
-  const manualRate = useRef(!!existing && isForeignCurrency(existing.currency));
+  const manualRate = useRef(!!prefill && isForeignCurrency(prefill.currency));
   const rateFetchSeq = useRef(0);
-  const [reference, setReference] = useState(existing?.reference ?? "");
-  const [notes, setNotes] = useState(existing?.notes ?? "");
+  const [reference, setReference] = useState(existing?.reference ?? fromInvoice?.number ?? "");
+  const [notes, setNotes] = useState(prefill?.notes ?? "");
   const [terms, setTerms] = useState(existing?.terms ?? "");
-  const [supplyChoice, setSupplyChoice] = useState<SupplyType>(existing?.supplyType ?? note?.supplyType ?? "tax_invoice");
+  const [supplyChoice, setSupplyChoice] = useState<SupplyType>(
+    existing?.supplyType ??
+      note?.supplyType ??
+      (fromInvoice
+        ? fromInvoice.supplyType === "bill_of_supply" || fromInvoice.placeOfSupply === FOREIGN_COUNTRY
+          ? "bill_of_supply"
+          : "tax_invoice"
+        : "tax_invoice")
+  );
   const [lutReference, setLutReference] = useState(existing?.lutReference ?? "");
   const [prefixId, setPrefixId] = useState(existing?.prefixId ?? "");
   const [suffixId, setSuffixId] = useState(existing?.suffixId ?? "");
-  const [shipTo, setShipTo] = useState<ShipToDetails | null>(existing?.shipTo ?? null);
+  const [shipTo, setShipTo] = useState<ShipToDetails | null>(prefill?.shipTo ?? null);
   const [docFields, setDocFields] = useState<Record<string, string>>(() =>
     existing ? valuesById(existing.customFields) : {}
   );
   const [noteReason, setNoteReason] = useState(existing?.noteReason ?? "");
   const [challanType, setChallanType] = useState<ChallanType | "">(
-    existing && isChallanType(existing.challanType) ? existing.challanType : ""
+    existing && isChallanType(existing.challanType) ? existing.challanType : fromInvoice ? "skd_ckd" : ""
   );
   const [returnable, setReturnable] = useState(!!existing?.returnable);
   // Goods that stay with the business (a fair, own use, line sales) go to no customer.
   const [toSelf, setToSelf] = useState(challan && !!existing && !existing.customerId);
   const purpose = challanType ? CHALLAN_TYPE_INFO[challanType] : null;
   const [lines, setLines] = useState<EditorLine[]>(() =>
-    existing ? existing.lines.map(lineFromDocument) : note ? note.lines.map(lineFromDocument) : [blankLine()]
+    existing
+      ? existing.lines.map(lineFromDocument)
+      : note
+        ? note.lines.map(lineFromDocument)
+        : fromInvoice
+          ? fromInvoice.lines.map((l, i) => ({ ...lineFromDocument(l, i), stored: undefined, customFields: {} }))
+          : [blankLine()]
   );
   const [discountAll, setDiscountAll] = useState("");
   const [customNumber, setCustomNumber] = useState(existing && !isDraftDoc ? existing.number : "");
-  const [charges, setCharges] = useState(() => chargesFrom(existing));
+  const [charges, setCharges] = useState(() => chargesFrom(prefill));
   const [expenses, setExpenses] = useState(() => (type === "invoice" ? expensesFrom(existing) : []));
   const [extra, setExtra] = useState<ExtraDiscountState>(() => ({
     mode: "amount",
-    value: existing && Number(existing.extraDiscount) > 0 ? existing.extraDiscount : "",
+    value: prefill && Number(prefill.extraDiscount) > 0 ? prefill.extraDiscount : "",
   }));
-  const [transport, setTransport] = useState(() => transportFrom(existing));
+  const [transport, setTransport] = useState(() => transportFrom(prefill));
   const [transportOpen, setTransportOpen] = useState(() => challan || !!existing?.transport);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<EditorSaveMode | null>(null);
@@ -596,7 +622,7 @@ export function DocumentEditor({
                     customers={customers}
                     loading={customersQuery.isLoading}
                     value={customerId}
-                    fallbackName={existing && existing.customerId === customerId ? existing.customer.name : undefined}
+                    fallbackName={prefill && prefill.customerId === customerId ? prefill.customer.name : undefined}
                     onChange={chooseCustomer}
                   />
                   {challan && (
@@ -617,7 +643,7 @@ export function DocumentEditor({
                   fallbackName={
                     challan && toSelf
                       ? ""
-                      : customer?.companyName || customer?.customerName || existing?.customer.name || ""
+                      : customer?.companyName || customer?.customerName || prefill?.customer.name || ""
                   }
                 />
               )}

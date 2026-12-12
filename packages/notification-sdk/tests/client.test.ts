@@ -14,7 +14,7 @@ function makeIntent(i: number) {
 
 describe("NotificationClient", () => {
   it("posts intents to the internal API with bearer auth and timeout", async () => {
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = vi.fn<typeof fetch>(async () =>
       new Response(JSON.stringify({ ok: true, ids: ["n1"] }), {
         status: 202,
         headers: { "Content-Type": "application/json" },
@@ -24,7 +24,7 @@ describe("NotificationClient", () => {
     const client = createNotificationClient({
       baseUrl: "http://notify.test",
       token: "secret",
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     });
 
     const result = await client.notify({
@@ -38,21 +38,21 @@ describe("NotificationClient", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("http://notify.test/internal/v1/notifications");
-    expect((init as RequestInit).method).toBe("POST");
-    expect((init as RequestInit).headers).toMatchObject({
+    expect(init?.method).toBe("POST");
+    expect(init?.headers).toMatchObject({
       Authorization: "Bearer secret",
     });
-    expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("returns null on failure when bestEffort", async () => {
-    const fetchMock = vi.fn(async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => {
       throw new Error("network down");
     });
     const client = createNotificationClient({
       baseUrl: "http://notify.test",
       token: "secret",
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
       bestEffort: true,
     });
     const result = await client.notifyMany([
@@ -66,13 +66,13 @@ describe("NotificationClient", () => {
   });
 
   it("throws on failure by default (bestEffort false)", async () => {
-    const fetchMock = vi.fn(async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => {
       throw new Error("network down");
     });
     const client = createNotificationClient({
       baseUrl: "http://notify.test",
       token: "secret",
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     });
     await expect(
       client.notifyMany([
@@ -86,11 +86,11 @@ describe("NotificationClient", () => {
   });
 
   it("short-circuits empty notifyMany", async () => {
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn<typeof fetch>();
     const client = createNotificationClient({
       baseUrl: "http://notify.test",
       token: "secret",
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     });
     await expect(client.notifyMany([])).resolves.toEqual({ ok: true, ids: [] });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -99,8 +99,8 @@ describe("NotificationClient", () => {
   it("chunks notifyMany into batches of NOTIFY_BATCH_MAX", async () => {
     expect(NOTIFY_BATCH_MAX).toBe(100);
 
-    const fetchMock = vi.fn(async (_url, init) => {
-      const body = JSON.parse(String((init as RequestInit).body)) as {
+    const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
         notifications: unknown[];
       };
       const ids = body.notifications.map((_, i) => `n-${i}`);
@@ -113,7 +113,7 @@ describe("NotificationClient", () => {
     const client = createNotificationClient({
       baseUrl: "http://notify.test",
       token: "secret",
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     });
 
     const intents = Array.from({ length: 150 }, (_, i) => makeIntent(i));
@@ -121,10 +121,10 @@ describe("NotificationClient", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const firstBody = JSON.parse(
-      String((fetchMock.mock.calls[0]![1] as RequestInit).body)
+      String(fetchMock.mock.calls[0]![1]?.body)
     ) as { notifications: unknown[] };
     const secondBody = JSON.parse(
-      String((fetchMock.mock.calls[1]![1] as RequestInit).body)
+      String(fetchMock.mock.calls[1]![1]?.body)
     ) as { notifications: unknown[] };
     expect(firstBody.notifications).toHaveLength(100);
     expect(secondBody.notifications).toHaveLength(50);
@@ -138,8 +138,8 @@ describe("NotificationClient", () => {
   });
 
   it("attempts remaining chunks when an earlier chunk fails", async () => {
-    const fetchMock = vi.fn(async (_url, init) => {
-      const body = JSON.parse(String((init as RequestInit).body)) as {
+    const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
         notifications: unknown[];
       };
       if (body.notifications.length === 100) {
@@ -160,7 +160,7 @@ describe("NotificationClient", () => {
     const client = createNotificationClient({
       baseUrl: "http://notify.test",
       token: "secret",
-      fetch: fetchMock as unknown as typeof fetch,
+      fetch: fetchMock,
     });
 
     const intents = Array.from({ length: 150 }, (_, i) => makeIntent(i));
