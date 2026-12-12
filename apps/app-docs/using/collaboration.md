@@ -29,15 +29,17 @@ The examples below use **Govt Works Dept** (the organization that owns and share
 
 ## Connect with a partner
 
+![Team Management Collaborators tab showing Organization-to-Organization discovery toggle and Add Collaborator button](/screenshots/team-collaborators.png)
+
 Owners and admins:
 
 1. Open **Organization Settings** → **Team Management** → **Collaborators**.
 2. Click **Add Collaborator**.
 3. Choose one of:
-   - **Find organization** — type at least 3 characters of its name or code, pick it, and click **Send Request**.
-   - **Invite by email** — enter a person's email and click **Send Invitation**.
+   - **Find organization** — type at least 3 characters of its name or code, pick it, and click **Send request**.
+   - **Invite by email** — enter a person's email and click **Send invitation**.
 
-The Collaborators tab also lists **incoming requests** (Accept Collaboration / Decline), your **outgoing pending invitations**, and your **connected organizations**. Click a partner's name to open **Collaborator details**: contacts, company details, and every task shared each way.
+The Collaborators tab displays **Incoming Collaboration Requests** (**Accept Collaboration** / **Decline**), **Outgoing Pending Invitations** (**Awaiting Acceptance** / **Cancel Invitation**), and your **Connected organizations**. Click a partner's name to open **Collaborator details** (`/settings/team/collaborators/:linkId`): contacts, company details, and every task shared each way.
 
 ### Where the invitation goes
 

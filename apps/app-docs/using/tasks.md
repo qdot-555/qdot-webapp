@@ -1,106 +1,89 @@
 # Tasks
 
-A **task** is a single piece of work on a board. Tasks hold the details your team needs: who owns it, when it is due, files, messages, and history.
+A **task** is an individual work item inside a board column. Tasks hold customer links, rich-text descriptions, assignees (with handoff notes), conversations, file attachments, time estimates, worklogs, recurring schedules, subtasks, and partner collaborations.
 
-## Open a task
+---
 
-1. From a board, click a **task card**.
-2. A **task detail** panel or page opens (similar to issue views in tools like Jira).
-3. Review and edit fields you are allowed to change.
+## Create a task
 
-## Task fields
+![Create task slide-over sheet showing Title, Customers, Description, Repeat this task, Attachments, Status, Properties, and Estimates](/screenshots/task-create-sheet.png)
 
-| Field | Purpose |
-|-------|---------|
-| **Title** | Short name for the work (required) |
-| **Description** | Longer explanation; may keep edit history |
-| **Priority** | Low, Medium, High, or Urgent |
-| **Assignee** | Team member responsible |
-| **Due date** | Target completion date |
-| **Column** | Current stage on the board |
-| **Customer** | Linked client, when your org uses customers |
+1. On any board, click **+ Add task** in the toolbar (or press `n`), or use a column's inline quick-add input.
+2. Fill in the **Create task** form:
 
-## Priority levels
+| Section / Field | What it does |
+|---|---|
+| **TITLE** *(required)* | Short name for the task. |
+| **CUSTOMERS** | Link one or more customers from Customer Management using **Add customers**. |
+| **DESCRIPTION** | Rich-text editor (`Bold`, `Italic`, `Bulleted list`, `Numbered list`) with `@` mention support for teammates and customers. |
+| **Repeat this task** | Optional recurrence checkbox + frequency settings (daily/weekly/monthly/custom) to automatically recreate recurring tasks. |
+| **ATTACHMENTS → Attach files** | Upload supporting documents when creating the task. *(Stored in TaskPilot storage or connected Google Drive.)* |
+| **STATUS** | Select which board column the task starts in (e.g. `To Do`, `In Progress`, `Review`, `Done`). |
+| **PROPERTIES → Priority** | Choose `Low`, `Medium`, `High`, or `Urgent`. |
+| **PROPERTIES → Assignees** | Assign up to **5 team members** as co-owners. |
+| **PROPERTIES → Due date** | Set the target completion date (`dd-mm-yyyy`). |
+| **ESTIMATES → Original / Remaining** | Enter expected effort (e.g. `8h`, `4h`). |
 
-| Priority | When to use it |
-|----------|----------------|
-| **Low** | Nice-to-have or backlog items |
-| **Medium** | Normal day-to-day work |
-| **High** | Important deadlines |
-| **Urgent** | Blockers or critical issues |
+3. Click **Create task** to save, or **Cancel** to discard.
 
-## Create, edit, and delete
+---
 
-**Create** — Use **+ Add Task** on a board column (see [Boards & columns](/using/boards)).
+## Task detail view (Sheet & Full Window)
 
-**Edit** — Open the task and change fields; save when prompted or when auto-save applies.
+Clicking any card on a board opens the **Task detail sheet** over the board (`/board/[boardId]?task=[taskId]`). Clicking **Full window** in the header expands it to the full-page view (`/board/[boardId]?task=[taskId]&view=full` or `/tasks/[taskId]`).
 
-**Delete** — Open the task, choose **Delete**, and confirm. Deletion is permanent for that workspace.
+![Task detail slide-over sheet showing header actions, Overview tabs, Customer card, Conversation, Status picker, File Explorer, and Estimates](/screenshots/task-detail-sheet.png)
 
-## Move a task
+### Header & footer buttons
 
-- **Drag** the card to another column on the board, or
-- Change the **column** field inside the task detail view.
+| Button | What it does |
+|---|---|
+| **Edit title** (pencil icon) | Edits the task title inline. |
+| **Collaborate** | Opens partner organization collaboration / delegation controls (for Owners/Admins). See [Collaboration](/using/collaboration). |
+| **Copy link** | Copies the direct URL to this task to your clipboard. |
+| **Full window / Back to board** | Switches between the slide-over sheet and full-window view. |
+| **Close (`×`)** | Closes the task sheet. |
+| **More actions (`⋯`)** *(bottom left)* | Opens **Duplicate** (clone task with options), **Move to board…** (relocate to another board), and **Delete** (with confirmation dialog). |
+| **Move to board** *(when visible)* | Moves the task to another board in the workspace. |
+| **Cancel / Save** | Discards unsaved property/description edits or saves them. |
 
-## Who can see which tasks
+### Full-window view (`/tasks/[taskId]`)
 
-Task visibility depends on your organization role:
+![Full-window task detail view with Back to board toggle, Overview/Time/Activity/Escalate tabs, and full sidebar](/screenshots/task-detail-full.png)
 
-| Role | Board visibility |
-|------|------------------|
-| **Owner** / **Admin** | All tasks on boards they can access |
-| **Member** / **Viewer** | Only tasks where they are an **assignee** |
+---
 
-Unassigned tasks and tasks assigned only to other people are hidden from members and viewers. Owners and admins use assignment (or create tasks and assign people) so work appears for the right teammates.
+## Tabs inside a task
 
-If you open a link to a task that is not assigned to you, the board opens without that task and you see a short notice.
+| Tab | What it shows |
+|---|---|
+| **Overview** | Customers (with **View details** link and phone QR), **Description**, **Subtasks**, **Conversation** (messages + `@mentions` + file attachments), **Attachments**, and right-hand **Status**, **Properties**, **File Explorer**, and **Estimates** controls. |
+| **Time** | **Worklog** panel to log time spent (e.g. `1h 30m`), review existing entries, and track logged vs estimated hours. *(You can also click **Log time** directly in the right sidebar.)* |
+| **Activity** | Chronological history of status moves, edits, and **Delegation history** (who assigned/removed whom and why). |
+| **Escalate** | Escalation panel to flag blockers or escalate tasks to leads/partners. |
 
-## Assignees
+---
 
-A task can have **up to five assignees** (equal co-owners). Add people from the task detail view. For owners and admins, filtering the board by a person shows every task where they are **one of** the assignees. Members and viewers already see only their own assigned tasks, so the assignee filter is hidden for them.
+## Updating, moving, duplicating & deleting tasks
 
-## Delegate with messages
+- **Update fields:** Change **Title**, **Customers**, **Description**, **Priority**, **Due date**, or **Estimates** and click **Save**.
+- **Move status:** Click any allowed column button under **STATUS** (columns blocked by [Move rules](/using/boards#board-settings-task-creation-move-rules) appear disabled with the notice `"Only allowed next statuses can be selected"`), or drag the card on the board.
+- **Assign / Delegate with handoff note:** When adding an assignee to an existing task via **Assignees**, TaskPilot prompts for a short **handoff note** (and optional files) recorded in **Activity**. Removing an assignee applies immediately.
+- **Browse customer files:** Click **File Explorer → Browse files** in the right sidebar to jump straight to that customer's files for the task.
+- **Duplicate:** Open **More actions (`⋯`) → Duplicate**, choose what to include (e.g. attachments/subtasks — conversation is never copied), and confirm.
+- **Delete:** Open **More actions (`⋯`) → Delete** and confirm. Deletion permanently removes the task from the workspace.
 
-When you **add** someone as an assignee on an existing task, you leave a short **handoff reason** (and optional files). Removing someone or clearing all assignees does not require a reason.
+---
 
-1. Open the task.
-2. Add one or more assignees from the assignees picker.
-3. Enter your reason when prompted, then confirm.
-4. **Delegation history** on the activity tab shows who was added or removed over time.
+## Task visibility by role
 
-Removing assignees from the picker applies immediately without a handoff note.
-
-To work on a task with **another organization** (a contractor or supplier), use **Collaborate** instead. See [Collaboration](/using/collaboration).
-
-## Conversation
-
-Use **Conversation** on a task to discuss work, @mention people, and attach files. Message history is kept when someone edits or deletes a post. Conversation is not copied when you duplicate a task.
-
-## Attachments
-
-Add **attachments** (files) when you need supporting documents on a task description or when changing assignees (delegation). Upload from the task detail area.
-
-By default, files are stored securely by TaskPilot. Your organization can optionally connect **Google Drive** under [File storage](/using/storage-integration) so new attachments go to your Drive instead. Existing files are not moved automatically.
-
-## Worklog (time tracking)
-
-Log time spent on a task:
-
-1. Open the task detail view.
-2. Find **Worklog** or time logging.
-3. Enter hours (or days/months, depending on how your org tracks time).
-4. Save. Managers can use this in [Reports](/using/reports).
-
-## Subtasks
-
-Some workflows support **subtasks** — smaller items under a parent task. Subtasks can be assigned to different people. Create them from the parent task when the option is available.
-
-## Due dates and overdue
-
-Tasks past their due date may appear highlighted on boards and on the **dashboard**. Boards can show how many days a board or task is overdue to help prioritization.
+| Role | What tasks they see |
+|---|---|
+| **Owner** / **Admin** | Every task on boards in the workspace, including unassigned tasks. |
+| **Member** / **Viewer** | Only tasks where they are one of the **assignees** (up to 5 per task). The board's Assignee filter is hidden for them. |
 
 ## Related guides
 
-- [Boards & columns](/using/boards)
-- [Workload](/using/workload)
-- [Customers](/using/customers)
+- [Boards & columns](/using/boards) — Columns, filters, density, and move rules
+- [Collaboration](/using/collaboration) — Delegate tasks across organizations
+- [Files](/using/files) — Browse task and customer files by financial year

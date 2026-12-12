@@ -6,9 +6,14 @@ This guide walks you through signing in and reaching your dashboard for the firs
 
 1. Open your organization’s TaskPilot URL (provided by your admin) or the main sign-in page.
 2. Choose how to sign in:
-   - **Email and password** — Enter your email, then your password. Use **Sign up** if you are new.
+   - **Mobile number** — Enter your 10-digit number and request a verification code.
+   - **Email** — Enter your email and password. Use **Create an account** if you are new, or **Forgot password?** to reset it.
    - **Google or Microsoft** — Click the provider button and approve access when prompted.
 3. After a successful sign-in, TaskPilot checks whether your profile is complete.
+
+![TaskPilot sign-in screen with phone, email, Google, and Microsoft options](/screenshots/sign-in.png)
+
+*Available sign-in methods depend on how your TaskPilot account is set up.*
 
 ## Complete your profile (new users)
 
@@ -45,4 +50,4 @@ Use your profile menu and choose **Sign out**. Your session ends on that device;
 
 - Use a **work email** if your organization invited you — it helps match you to the right workspace.
 - If sign-in fails, see [FAQ](/help/faq) for common login issues.
-- Keep your **phone number** unique per account if your org uses OTP login (one number should not be tied to multiple accounts).
+- Use the sign-in method enabled for your account. Your organization may require a particular method.

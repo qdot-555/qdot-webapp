@@ -1,124 +1,95 @@
 # Reports
 
-**Reports** help you step back from day-to-day boards and see how work is going — as a team, over time, and across your organization.
+**Reports** (`/reports`) provides organization-wide analytics across workload, task volume, logged time, throughput, audit activity, customers, and team members.
 
-Use reports when you want answers like:
-
-- Who is overloaded right now?
-- How many tasks are open, done, or overdue?
-- How much time did we log last month?
-- What changed recently, and who did it?
-
-## Open reports
-
-1. Open the **app drawer**.
-2. Choose **Reports**.
-3. Pick the report you need from the cards on screen, or from the list on the left.
-
-You can also open **Team workload** from **Workload** in the drawer or from **Organization Settings → Insights**. It is the same view either way.
-
-Reports use the **workspace shown in the top bar**. Switch workspaces if you need numbers for a different team or company.
-
-## What each report is for
-
-### Team workload
-
-**Best for:** Anyone on the team — members, leads, and managers.
-
-See how tasks are spread across people **right now**: who has a heavy load, what is overdue, and what still has no assignee. Click a person or number to see the tasks behind it, then go back to the board to reassign or reprioritize.
-
-**Good questions it answers:** “Who needs help?” “What is still unassigned?”
+![Reports hub showing all 7 report cards and left navigation](/screenshots/reports.png)
 
 ---
-
-### Tasks
-
-**Best for:** Organization **owners** and **admins**.
-
-A picture of task volume and health: how many are open or completed, what is overdue, and how creation and completion changed over the period you choose.
-
-**Good questions it answers:** “Are we closing more than we open?” “How much is slipping past due?”
-
----
-
-### Worklog
-
-**Best for:** Owners and admins.
-
-Shows **time logged** on work — by person, by task, and over the dates you select. Useful for billing reviews, capacity planning, or checking that effort matches expectations.
-
-**Good questions it answers:** “Where did our hours go?” “Who logged time this week?”
-
----
-
-### Productivity
-
-**Best for:** Owners and admins.
-
-Focuses on **throughput and pace**: how much work finished in a period, how long items tend to take, and how output compares across assignees.
-
-**Good questions it answers:** “Are we getting faster?” “Who is completing the most work?”
-
----
-
-### Audit
-
-**Best for:** Owners and admins.
-
-A trail of **recent activity** — what was created, updated, or changed, and by whom. Helpful when you need to understand what happened without opening every task.
-
-**Good questions it answers:** “What changed yesterday?” “Who updated this area?”
-
----
-
-### Customers
-
-**Best for:** Owners and admins.
-
-Groups work and logged time **by customer**, so you can see effort and task counts per client.
-
-**Good questions it answers:** “How much work did we do for Acme this quarter?” “Which customers have the most open tasks?”
-
----
-
-### Members
-
-**Best for:** Owners and admins.
-
-A **per-person** view of load, completions, and logged time across the organization.
-
-**Good questions it answers:** “How is each person loaded?” “Who completed the most tasks this month?”
 
 ## Who can see which reports
 
-| You are… | What you usually see |
-|----------|----------------------|
-| **Member** or **viewer** | **Team workload** |
-| **Owner** or **admin** | All reports above |
+| Role | Available reports |
+|---|---|
+| **Owner** / **Admin** | All 7 reports (`Team workload`, `Tasks`, `Worklog`, `Productivity`, `Audit`, `Customers`, `Members`). |
+| **Member** / **Viewer** | **Team workload** (scoped to their access). |
 
-If a report is missing from your list, your role may not include it. Ask an organization owner or admin if you need broader access.
+---
 
-## How to use a report
+## Report filters (shared across reports)
 
-1. Open the report from the hub.
-2. Adjust **filters** if shown — for example a date range, a specific board, or a person.
-3. Read the summary numbers, charts, and tables on screen.
-4. On **Team workload**, drill into details when you need to act on specific tasks.
+Each report below provides top filter controls so you can slice metrics without leaving the page:
+- **Time range** (`Last 30d`, etc.)
+- **Workspace ID**, **Board ID**, **Assignee/User ID**, and **Customer ID** inputs (filtering down to a specific workspace, board, person, or client).
 
-Charts and tables are for viewing in the app; downloading a spreadsheet is not available yet.
+---
 
-## Reports vs Workload in the drawer
+## 1. Team workload (`/reports/team-workload`)
 
-| | **Workload** (drawer) | **Reports** |
-|--|------------------------|---------------|
-| **Purpose** | Jump straight to team balance | Browse every report in one place |
-| **Team workload** | Yes — same view | Yes — listed as **Team workload** |
-| **Other reports** | No | Yes — for owners and admins |
+See [Team Workload](/using/workload) for full details on filters, capacity utilization, overdue buckets, and assignee drilldowns.
 
-For a quick “who has too much?” check, **Workload** is enough. For trends, customers, audit history, and org-wide summaries, use **Reports**.
+---
+
+## 2. Tasks (`/reports/tasks`)
+
+![Tasks report showing Open, Completed, Overdue, Due next 7d, Priority distribution, Due buckets, and trend charts](/screenshots/reports-tasks.png)
+
+Tracks overall task volume and deadlines:
+- **Summary cards:** `Open`, `Completed`, `Overdue`, `Due next 7d`.
+- **Charts:** `Priority distribution` (pie chart), `Due buckets` (bar chart), and `Created vs completed trend`.
+- **Task list table:** Lists matching tasks (up to 100 rows) for quick inspection.
+
+---
+
+## 3. Worklog (`/reports/worklog`)
+
+![Worklog report showing Total mins, Entries, Tasks, Avg mins/entry, Top contributors, and Time trend](/screenshots/reports-worklog.png)
+
+Summarizes time logged across tasks:
+- **Summary cards:** `Total mins`, `Entries`, `Tasks`, `Avg mins/entry`.
+- **Charts & tables:** `Top contributors`, `Time trend`, and `Top tasks by logged time` (`Task`, `Board`, `Minutes`, `Entries`, `Last logged`).
+
+---
+
+## 4. Productivity (`/reports/productivity`)
+
+![Productivity report showing Created, Completed, Avg cycle time, Throughput trend, and Completed by assignee](/screenshots/reports-productivity.png)
+
+Measures team throughput and completion cycle times:
+- **Summary cards:** `Created`, `Completed`, `Avg cycle (h)`.
+- **Charts & table:** `Throughput trend`, `Completed by assignee`, and `Assignee productivity` (`Created`, `Completed`, `Avg cycle (h)`).
+
+---
+
+## 5. Audit (`/reports/audit`)
+
+![Audit report showing event totals, Actions chart, Top actors chart, and Audit events table](/screenshots/reports-audit.png)
+
+Provides an organization activity trail:
+- **Summary cards:** `Rows`, `Total`, `Actions`, `Actors`.
+- **Charts & table:** `Actions` volume breakdown (e.g., `member.invited`, `task.created`), `Top actors`, and `Audit events` log (`When`, `Actor`, `Action`, `Entity`, `Entity ID`).
+
+---
+
+## 6. Customers (`/reports/customers`)
+
+![Customers report showing customer count, Open/Completed tasks, Open tasks by customer chart, and Customer summary table](/screenshots/reports-customers.png)
+
+Groups work and logged effort by client:
+- **Summary cards:** `Customers`, `Open tasks`, `Completed tasks`.
+- **Chart & table:** `Open tasks by customer` and `Customer summary` (`Customer`, `Company`, `Open`, `Completed`, `Overdue`, `Logged mins`).
+
+---
+
+## 7. Members (`/reports/members`)
+
+![Members report showing member counts, Open/Completed assigned tasks, chart, and Member summary table](/screenshots/reports-members.png)
+
+Compares task load and completions per organization member:
+- **Summary cards:** `Members`, `Open assigned`, `Completed assigned`.
+- **Chart & table:** `Assigned open tasks by member` and `Member summary` (`Name`, `Role`, `Status`, `Branches`, `Open`, `Completed`, `Logged mins`).
 
 ## Related guides
 
-- [Workload](/using/workload) — Open team workload from the drawer
-- [Tasks](/using/tasks) — Task details and logging time
-- [Team & roles](/using/team-and-roles) — What owners and admins can do
+- [Workload](/using/workload) — Detailed guide to Team Workload
+- [Tasks](/using/tasks) — Logging worklog time on tasks
+- [Customers](/using/customers) — Linking tasks to customers
