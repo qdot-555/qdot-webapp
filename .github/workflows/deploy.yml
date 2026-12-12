@@ -91,34 +91,12 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Enable Yarn via Corepack
-        run: |
-          corepack enable
-          corepack prepare yarn@4.17.1 --activate
-
-      - name: Cache Yarn packages
-        uses: actions/cache@v4
-        with:
-          path: .yarn/cache
-          key: ${{ runner.os }}-yarn-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn-
-
-      - name: Install dependencies
-        run: yarn install --immutable
-
       - name: Install Vercel CLI
         run: npm install --global vercel@latest
 
-      - name: Pull Vercel environment & project settings
-        run: vercel pull --yes --environment=production --token="${{ secrets.VERCEL_TOKEN }}"
-
-      - name: Build production artifacts
-        run: vercel build --prod --token="${{ secrets.VERCEL_TOKEN }}"
-
-      - name: Deploy prebuilt artifacts to Vercel
+      - name: Deploy to Vercel (Production)
         id: deploy
         run: |
-          DEPLOY_URL=$(vercel deploy --prebuilt --prod --token="${{ secrets.VERCEL_TOKEN }}" | tail -n 1)
+          DEPLOY_URL=$(vercel deploy --prod --yes --archive=tgz --token="${{ secrets.VERCEL_TOKEN }}" | tail -n 1)
           echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
           echo "Deployed to $DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
