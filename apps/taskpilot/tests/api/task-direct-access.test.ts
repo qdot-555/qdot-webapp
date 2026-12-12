@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 import type { OrgMembershipRole } from "@/lib/auth/roles";
 import { makeFakeDb, type FakeDb, type FakeQuery } from "../helpers/fake-db";
 
@@ -61,7 +62,16 @@ function setCaller(role: OrgMembershipRole, assigned: boolean) {
 }
 
 const req = (body?: unknown, url = `http://x/api/tasks/${TASK}`) =>
-  ({ json: async () => body, nextUrl: new URL(url) }) as never;
+  new NextRequest(
+    url,
+    body !== undefined
+      ? {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : undefined
+  );
 const params = { params: Promise.resolve({ taskId: TASK }) };
 
 beforeEach(() => { h.db = null; });

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 import { makeFakeDb, type FakeDb, type FakeQuery } from "../helpers/fake-db";
 
 // Field permissions at every mutation path (S4). Requests go straight to the route
@@ -91,7 +92,17 @@ function as(name: keyof typeof PERSONA) {
   return h.db as FakeDb;
 }
 
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL(`http://x/api/tasks/${TASK}`) }) as never;
+const req = (body?: unknown) =>
+  new NextRequest(
+    `http://x/api/tasks/${TASK}`,
+    body !== undefined
+      ? {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : undefined
+  );
 const params = { params: Promise.resolve({ taskId: TASK }) };
 const wrote = (db: FakeDb) => db.log.some((q) => q.op === "insert" || q.op === "update" || q.op === "delete");
 async function patch(name: keyof typeof PERSONA, body: Record<string, unknown>) {

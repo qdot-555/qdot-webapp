@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/auth", () => ({ getServerUser: vi.fn(), getUserContext: vi.fn() }));
+vi.mock("@/lib/auth/rate-limit", () => ({
+  rateLimit: vi.fn(async () => ({
+    ok: true,
+    remaining: 59,
+    resetAt: Date.now() + 60_000,
+  })),
+  rateLimitHeaders: vi.fn(() => ({})),
+}));
 vi.mock("@/lib/billing/exchange-rate", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/billing/exchange-rate")>();
   return { ...actual, lookupExchangeRate: vi.fn() };

@@ -25,9 +25,11 @@ import { setWorkspaceCookie } from "@/lib/workspace-middleware";
 import type { NextRequest } from "next/server";
 
 function makeReq(body: unknown): NextRequest {
-  return {
-    json: async () => body,
-  } as unknown as NextRequest;
+  return new Request("https://example.test/api/auth/otp/complete", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }) as NextRequest;
 }
 
 describe("POST /api/auth/otp/complete", () => {
@@ -70,7 +72,7 @@ describe("POST /api/auth/otp/complete", () => {
     ]);
 
     const res = await completeOtp(makeReq({ phone: "9876543210" }));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(401);
     expect(signOut).toHaveBeenCalled();
   });
 

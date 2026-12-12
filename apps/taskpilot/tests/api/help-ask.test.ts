@@ -11,6 +11,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 vi.mock("@/lib/auth", () => ({ getServerUser: vi.fn() }));
+vi.mock("@/lib/auth/rate-limit", () => ({
+  rateLimit: vi.fn(async () => ({
+    ok: true,
+    remaining: 29,
+    resetAt: Date.now() + 60_000,
+  })),
+  rateLimitHeaders: vi.fn(() => ({})),
+}));
 vi.mock("@/lib/help/gemini", () => ({
   geminiConfigured: vi.fn(() => false),
   askGemini: vi.fn(),
