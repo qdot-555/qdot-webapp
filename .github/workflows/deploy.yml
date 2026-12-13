@@ -79,12 +79,16 @@ jobs:
         run: yarn workspace @taskpilot/notification-sdk test
 
   deploy:
-    name: Deploy to Vercel (Production)
+    name: ${{ github.event_name == 'pull_request' && 'Deploy to Vercel (Review)' || 'Deploy to Vercel (Production)' }}
     needs: checks
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+      pull-requests: write
     environment:
-      name: production
+      name: ${{ github.event_name == 'pull_request' && 'review' || 'production' }}
       url: ${{ steps.deploy.outputs.url }}
     env:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
@@ -112,9 +116,28 @@ jobs:
       - name: Install Vercel CLI
         run: npm install --global vercel@latest
 
-      - name: Deploy to Vercel (Production)
+      - name: ${{ github.event_name == 'pull_request' && 'Deploy to Vercel (Review)' || 'Deploy to Vercel (Production)' }}
         id: deploy
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          DEPLOY_URL=$(vercel deploy --prod --yes --archive=tgz --token="${{ secrets.VERCEL_TOKEN }}" | tail -n 1)
+          set -euo pipefail
+          DEPLOY_ARGS=(--yes --archive=tgz --token="$VERCEL_TOKEN")
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            DEPLOY_ARGS=(--prod "${DEPLOY_ARGS[@]}")
+          fi
+          DEPLOY_URL=$(vercel deploy "${DEPLOY_ARGS[@]}" | tail -n 1)
           echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
           echo "Deployed to $DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment review deployment URL on PR
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --repo "${{ github.repository }}" \
+            --edit-last \
+            --create-if-none \
+            --body "Deployed review environment for \`${{ github.event.pull_request.head.sha }}\`: $DEPLOY_URL"
