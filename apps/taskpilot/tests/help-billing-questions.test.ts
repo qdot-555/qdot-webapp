@@ -136,7 +136,7 @@ const BANK: Array<[string, string]> = [
   ["file gstr 3b", "topic:billing-gst-returns"],
   ["recurring invoice", "topic:billing-not-built"],
   ["send payment reminder", "topic:billing-not-built"],
-  ["purchase bill entry", "topic:billing-not-built"],
+  ["purchase bill entry", "topic:billing-purchases"],
   ["export to tally", "topic:billing-not-built"],
   ["export invoices to excel", "topic:billing-list-downloads"],
   ["download sales report for last month", "topic:billing-list-downloads"],

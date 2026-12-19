@@ -27,6 +27,13 @@ export const API = {
   BILLING_TDS_ITEM: (id: string) => `/api/billing/tds/${id}`,
   VENDORS: (q: string) => `/api/vendors?${new URLSearchParams({ q }).toString()}`,
   BILLING_SUMMARY: "/api/billing/summary",
+  BILLING_PURCHASES: (q?: Record<string, string>) =>
+    `/api/billing/purchases${q && Object.keys(q).length ? `?${new URLSearchParams(q).toString()}` : ""}`,
+  BILLING_PURCHASE: (id: string) => `/api/billing/purchases/${id}`,
+  BILLING_GSTR2B: "/api/billing/purchases/gstr2b",
+  BILLING_GSTR2B_IMPORT: "/api/billing/purchases/gstr2b/import",
+  BILLING_PURCHASE_PAYMENTS: (id: string) => `/api/billing/purchases/${id}/payments`,
+  BILLING_PURCHASE_PAYMENT: (id: string, paymentId: string) => `/api/billing/purchases/${id}/payments/${paymentId}`,
   BILLING_GSTR3B_FILE: (q: { period: string; months: 1 | 3; gstin: string }, format: "excel" | "pdf") =>
     `/api/billing/gst-returns/gstr3b?${new URLSearchParams({ period: q.period, months: String(q.months), gstin: q.gstin, format }).toString()}`,
   BILLING_GSTR1: (q: { period: string; months: 1 | 3; gstin?: string; format?: "summary" | "zip" | "json" | "excel" }) =>

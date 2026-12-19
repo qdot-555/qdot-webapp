@@ -416,6 +416,15 @@ export const billingTopics: HelpTopic[] = [
     keywords: ["logo", "company logo", "brand", "branding", "letterhead", "image on invoice", "add logo", "logo on invoice", "upload logo"],
   },
   {
+    id: "billing-purchases",
+    question: "How do I record a purchase bill and claim input tax credit?",
+    answer:
+      "Billing → Purchases → Record purchase: pick the supplier, type the bill number, date and items. Mark reverse charge, imports or credit blocked under section 17(5) where they apply. Saved bills fill GSTR-3B table 4 (ITC) and 3.1(d), and show what you owe each supplier; record payments on the bill.",
+    href: "/billing/purchases",
+    linkLabel: "Open Purchases",
+    keywords: ["purchase", "purchases", "purchase bill", "supplier bill", "vendor bill", "itc", "input tax credit", "input credit", "expense bill"],
+  },
+  {
     id: "billing-gst-returns",
     question: "How do I download GSTR-1 and GSTR-3B for a month or quarter?",
     answer:
@@ -437,9 +446,9 @@ export const billingTopics: HelpTopic[] = [
     id: "billing-not-built",
     question: "Can Billing file GST returns for me, send reminders or do recurring invoices?",
     answer:
-      "Not yet. Billing does not file returns on the GST portal for you (it prepares the GSTR-1 file to upload and the GSTR-3B figures to enter), generate e-invoice IRNs, make recurring invoices, send automatic payment reminders, record purchase bills, or export your data for Tally. It raises sales invoices, quotations and notes, records payments received, and prints or shares them; Email and WhatsApp on an invoice open a message you send yourself.",
+      "Not yet. Billing does not file returns on the GST portal for you (it prepares the GSTR-1 file to upload and the GSTR-3B figures to enter), generate e-invoice IRNs, make recurring invoices, send automatic payment reminders, or export your data for Tally. It raises sales invoices, quotations and notes, records payments received, and prints or shares them; Email and WhatsApp on an invoice open a message you send yourself.",
     href: "/billing",
     linkLabel: "Open Billing",
-    keywords: ["irn", "recurring", "repeat invoice", "subscription", "reminder", "reminders", "purchase", "purchase bill", "tally", "tally export"],
+    keywords: ["irn", "recurring", "repeat invoice", "subscription", "reminder", "reminders", "tally", "tally export"],
   },
 ];

@@ -16,6 +16,8 @@ vi.mock("@/lib/billing/server", async () => {
 
 vi.mock("@/lib/billing/company", () => ({ loadCompany: fake.loadCompany }));
 vi.mock("@/lib/billing/gst-export/period-server", () => ({ loadPeriodDocuments: fake.loadPeriodDocuments }));
+// No purchases: 3B's table 4 and 3.1(d) stay at zero here (see tests/purchases.test.ts).
+vi.mock("@/lib/purchases/server", () => ({ loadPurchasesForReturn: async () => [] }));
 vi.mock("@/lib/billing/pdf", () => {
   class PdfUnavailableError extends Error {}
   return { PdfUnavailableError, renderPdf: fake.renderPdf };
