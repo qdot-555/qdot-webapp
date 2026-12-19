@@ -22,6 +22,7 @@
 
 import { challanInfo, type ChallanNature } from "../challan";
 import { toPaise } from "../calc";
+import { gstinCheckChar, gstinChecksumOk } from "@/lib/gstin";
 import { isExport } from "../supply";
 import { DOC_TYPE_LABEL } from "../types";
 import {
@@ -230,6 +231,11 @@ export function buildGstr1Register(
 ): { register: Gstr1Register; issues: ExportIssue[] } {
   const issues = new ExportIssues();
   const gstin = options.gstin.toUpperCase();
+  if (!gstinChecksumOk(gstin)) {
+    issues.warn(
+      `Your GSTIN ${gstin} fails the GSTIN check, so the portal will reject this file. Correct it in the organization profile.`
+    );
+  }
   const entries: Gstr1Entry[] = [];
   const b2cs = new Map<string, B2csRow>();
   const nil = new Map<NilSupplyType, NilRow>();
@@ -295,7 +301,7 @@ export function buildGstr1Register(
 
   if (options.single) {
     issues.info(
-      "This file has only this document. On the portal, B2CS, HSN and document summaries from an upload replace what is already there for the same rate, state or HSN, so file the month from the GSTR-1 export on the Sales list rather than one document at a time."
+      "This file has only this document. On the portal, B2CS, HSN and document summaries from an upload replace what is already there for the same rate, state or HSN, so file the month from Billing → GST returns rather than one document at a time."
     );
   }
 
@@ -341,6 +347,13 @@ function addDocument(doc: ExportDocument, acc: Acc) {
   if (doc.customer.gstin?.trim() && !ctin) {
     issues.warn(
       `The customer's GSTIN "${doc.customer.gstin}" is not a valid GSTIN, so this is reported as a sale to an unregistered buyer.`,
+      where
+    );
+  }
+  const checkChar = ctin ? gstinCheckChar(ctin.slice(0, 14)) : null;
+  if (ctin && checkChar !== ctin.charAt(14)) {
+    issues.warn(
+      `The customer's GSTIN ${ctin} fails the GSTIN check (its last character would be ${checkChar}), so the portal will reject it. Correct the GSTIN on the customer and on this document.`,
       where
     );
   }

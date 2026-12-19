@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { GSTIN_PATTERN } from "@/lib/billing/gst-states";
+import { GSTIN_CHECKSUM_MESSAGE, gstinChecksumOk } from "@/lib/gstin";
 import { useGstAnswer } from "../hooks";
 
 /**
@@ -60,7 +61,11 @@ export function GstQuestion({ canAnswer }: { canAnswer: boolean }) {
             e.preventDefault();
             const value = gstin.trim().toUpperCase();
             if (!GSTIN_PATTERN.test(value)) {
-              setError("Enter a valid 15-character GSTIN, like 29ABCDE1234F1Z5.");
+              setError("Enter a valid 15-character GSTIN, like 29ABCDE1234F1ZW.");
+              return;
+            }
+            if (!gstinChecksumOk(value)) {
+              setError(GSTIN_CHECKSUM_MESSAGE);
               return;
             }
             send({ registered: true, gstin: value });

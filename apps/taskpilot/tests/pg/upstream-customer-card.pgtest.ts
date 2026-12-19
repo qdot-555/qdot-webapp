@@ -20,11 +20,11 @@ beforeAll(async () => {
     values (${taskId}, ${ab.id}, ${orgs.B.orgId}, ${orgs.X.orgId}, ${orgs.B.adminUserId}, 'active')`;
   // A: full profile with GSTIN on the profile. B: no GSTIN on the profile, one on its primary registration.
   await db.raw`insert into company_profiles (org_id, company_name, trade_name, gst_number, pan_number, address, company_email, company_phone)
-    values (${orgs.A.orgId}, 'Apple Industries Pvt Ltd', 'Apple', '29ABCDE1234F1Z5', 'ABCDE1234F', '1 Root Street', 'accounts@apple.example', '+91 90000 00001')`;
+    values (${orgs.A.orgId}, 'Apple Industries Pvt Ltd', 'Apple', '29ABCDE1234F1ZW', 'ABCDE1234F', '1 Root Street', 'accounts@apple.example', '+91 90000 00001')`;
   const [pb] = await db.raw`insert into company_profiles (org_id, company_name, pan_number, address, company_email, company_phone)
     values (${orgs.B.orgId}, 'Org B', 'PQRSX9876K', '2 Middle Road', 'ops@b.example', '+91 90000 00002') returning id`;
   await db.raw`insert into company_gst_registrations (org_id, company_profile_id, state, gstin, is_primary, registration_status)
-    values (${orgs.B.orgId}, ${pb.id}, 'Karnataka', '29PQRSX9876K1Z2', 'true', 'Active')`;
+    values (${orgs.B.orgId}, ${pb.id}, 'Karnataka', '29PQRSX9876K1ZM', 'true', 'Active')`;
 });
 afterAll(() => db.end());
 
@@ -42,15 +42,15 @@ describe("delegating organization as the collaborator's customer", () => {
       companyName: "Apple Industries Pvt Ltd",
       email: "accounts@apple.example",
       phoneNumber: "+91 90000 00001",
-      gstin: "29ABCDE1234F1Z5",
+      gstin: "29ABCDE1234F1ZW",
     });
   });
 
   it("X (deeper) sees B — its immediate parent — with B's GSTIN from its primary registration; nothing of A", async () => {
     const x = await card("X");
-    expect(x).toEqual({ name: "Org B", companyName: null, email: "ops@b.example", phoneNumber: "+91 90000 00002", gstin: "29PQRSX9876K1Z2" });
+    expect(x).toEqual({ name: "Org B", companyName: null, email: "ops@b.example", phoneNumber: "+91 90000 00002", gstin: "29PQRSX9876K1ZM" });
     const text = JSON.stringify(x);
-    for (const secret of ["Org A", "Apple", "accounts@apple.example", "29ABCDE1234F1Z5"]) expect(text).not.toContain(secret);
+    for (const secret of ["Org A", "Apple", "accounts@apple.example", "29ABCDE1234F1ZW"]) expect(text).not.toContain(secret);
   });
 
   it("never carries PAN or addresses", async () => {

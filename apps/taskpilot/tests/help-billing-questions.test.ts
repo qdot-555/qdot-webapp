@@ -124,12 +124,23 @@ const BANK: Array<[string, string]> = [
   ["add vehicle number field", "topic:billing-custom-fields"],
   ["add po number on invoice", "topic:billing-custom-fields"],
 
+  // GST returns for a period
+  ["how to file gstr 1", "topic:billing-gst-returns"],
+  ["download gstr1 json for october", "topic:billing-gst-returns"],
+  ["gst return for the quarter", "topic:billing-gst-returns"],
+
+  // Expenses kept outside the invoice
+  ["where do i add cab fare", "topic:billing-expenses"],
+
   // Not built: say so, do not invent
-  ["how to file gstr 1", "topic:billing-not-built"],
+  ["file gstr 3b", "topic:billing-gst-returns"],
   ["recurring invoice", "topic:billing-not-built"],
   ["send payment reminder", "topic:billing-not-built"],
   ["purchase bill entry", "topic:billing-not-built"],
-  ["export invoices to excel", "topic:billing-not-built"],
+  ["export to tally", "topic:billing-not-built"],
+  ["export invoices to excel", "topic:billing-list-downloads"],
+  ["download sales report for last month", "topic:billing-list-downloads"],
+  ["bulk download invoices", "topic:billing-list-downloads"],
 
   // Figures from the workspace
   ["how much money is pending", "fig:collect"],

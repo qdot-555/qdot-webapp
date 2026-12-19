@@ -249,6 +249,40 @@ export const billingPayments = pgTable(
 );
 
 /**
+ * GST TDS deducted on a payment to a supplier (section 51), for GSTR-7. Each row
+ * is one deduction; GSTR-7 for a month lists those paid in it under `gstin`.
+ * Migration 0082.
+ */
+export const billingTdsDeductions = pgTable(
+  "billing_tds_deductions",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").notNull(),
+    workspaceId: uuid("workspace_id").notNull(),
+    /** The deductor's GSTIN the return is filed under. */
+    gstin: text("gstin").notNull(),
+    deducteeGstin: text("deductee_gstin").notNull(),
+    deducteeName: text("deductee_name").notNull(),
+    paidOn: date("paid_on").notNull(),
+    /** Paid without GST: what the TDS is worked out on. */
+    amountPaid: numeric("amount_paid", { precision: 14, scale: 2 }).notNull(),
+    interState: boolean("inter_state").notNull(),
+    igst: numeric("igst", { precision: 14, scale: 2 }).notNull().default("0"),
+    cgst: numeric("cgst", { precision: 14, scale: 2 }).notNull().default("0"),
+    sgst: numeric("sgst", { precision: 14, scale: 2 }).notNull().default("0"),
+    reference: text("reference"),
+    notes: text("notes"),
+    createdByUserId: uuid("created_by_user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_billing_tds_workspace_period").on(t.workspaceId, t.gstin, t.paidOn),
+    check("billing_tds_deductions_amount_paid_check", sql`${t.amountPaid} > 0`),
+  ]
+);
+
+/**
  * The last number handed out, per workspace, document type and financial year.
  * Superseded by `billingOrgSequences`; still kept up to date so older code on
  * the same database does not hand out a number the org series already used.

@@ -12,10 +12,11 @@ import {
   IdentityVerificationDetails,
   IdentityVerificationSummary,
 } from "@/lib/identity/types";
+import { GSTIN_CHECKSUM_MESSAGE, gstinChecksumOkOrEmpty } from "@/lib/gstin";
 
 /**
  * GSTIN validation regex - 15-character Indian GSTIN format
- * Example: 27AAICB3918J1CT
+ * Example: 27AAPFU0939F1ZV
  */
 const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][A-Z][0-9A-Z]$/;
 
@@ -200,9 +201,10 @@ export const companyProfileSchema = z.object({
     .refine(
       (val) => !val || val === "" || gstinRegex.test(val.toUpperCase()),
       {
-        message: "Invalid GSTIN format (e.g., 27AAICB3918J1CT)",
+        message: "Invalid GSTIN format (e.g., 27AAPFU0939F1ZV)",
       }
     )
+    .refine((val) => gstinChecksumOkOrEmpty(val, gstinRegex), { message: GSTIN_CHECKSUM_MESSAGE })
     .optional()
     .nullable(),
   panNumber: z

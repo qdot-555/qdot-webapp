@@ -19,7 +19,7 @@ describe("delegating organization card", () => {
           companyName: "Apple Industries Pvt Ltd",
           email: "accounts@apple.example",
           phoneNumber: "+91 90000 00001",
-          gstin: "29ABCDE1234F1Z5",
+          gstin: "29ABCDE1234F1ZW",
         },
       })
     );
@@ -28,7 +28,7 @@ describe("delegating organization card", () => {
     expect(card.getByText("Apple Industries Pvt Ltd")).toBeTruthy();
     expect(card.getByText("Shared this task with you")).toBeTruthy();
     expect(card.getByRole("link", { name: /accounts@apple\.example/ }).getAttribute("href")).toBe("mailto:accounts@apple.example");
-    expect(card.getByText("29ABCDE1234F1Z5")).toBeTruthy();
+    expect(card.getByText("29ABCDE1234F1ZW")).toBeTruthy();
     expect(card.queryByRole("button", { name: /view apple details/i })).toBeNull();
     expect(screen.queryByText("No customers linked")).toBeNull();
   });

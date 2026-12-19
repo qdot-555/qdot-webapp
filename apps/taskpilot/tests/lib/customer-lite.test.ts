@@ -33,7 +33,7 @@ describe("toCustomerLite", () => {
           customerName: "Acme",
           email: "acme@example.com",
           companyName: "Acme Pvt Ltd",
-          gstin: "29ABCDE1234F1Z5",
+          gstin: "29ABCDE1234F1ZW",
         })
       )
     ).toEqual({
@@ -42,7 +42,7 @@ describe("toCustomerLite", () => {
       email: "acme@example.com",
       phoneNumber: "9999999999",
       companyName: "Acme Pvt Ltd",
-      gstin: "29ABCDE1234F1Z5",
+      gstin: "29ABCDE1234F1ZW",
     });
   });
 });
@@ -66,7 +66,7 @@ describe("filterCustomers", () => {
         customerName: "Ravi Kumar",
         email: "ravi@example.com",
         companyName: "Kumar Associates",
-        gstin: "29ABCDE1234F1Z5",
+        gstin: "29ABCDE1234F1ZW",
       })
     ),
     toCustomerLite(

@@ -246,7 +246,7 @@ function CreateCustomerSheet({
               value={form.gstin}
               onChange={set("gstin")}
               maxLength={15}
-              placeholder="29AABCU9603R1ZM"
+              placeholder="29AABCU9603R1ZJ"
             />
           </label>
           <label className="block text-sm font-medium">

@@ -240,7 +240,8 @@ describe("askGemini", () => {
     for (const topic of HELP_TOPICS) {
       expect(system, topic.id).toContain(`id: ${topic.id}`);
     }
-    // Billing's topics took the index past 20k; still small for the model.
-    expect(system.length).toBeLessThan(32_000);
+    // Billing's topics took the index past 20k, and GST returns past 32k
+    // (about 8k tokens); still small for the model.
+    expect(system.length).toBeLessThan(40_000);
   });
 });

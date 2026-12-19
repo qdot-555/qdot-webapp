@@ -21,6 +21,7 @@ import { documentFileName } from "@/lib/billing/types";
 import type { BillingDocumentInput, BillingPaymentInput } from "@/lib/billing/validation";
 import type { CopyKind } from "./templates/model";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
+import { saveBlob } from "@/lib/save-file";
 
 export const billingKeys = {
   all: ["billing"] as const,
@@ -360,14 +361,7 @@ export async function triggerDocumentDownload({
 
   try {
     const file = await apiClient.blob(downloadUrl, `Could not download ${format.toUpperCase()}`);
-    const url = URL.createObjectURL(file);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 15_000);
+    saveBlob(file, fileName);
 
     toast.success(successMsg, { id: toastId });
   } catch (e: unknown) {

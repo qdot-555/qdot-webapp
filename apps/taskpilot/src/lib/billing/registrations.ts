@@ -12,7 +12,7 @@ export interface BillingRegistration {
   id: string | null;
   gstin: string | null;
   stateCode: string | null;
-  /** "29ABCDE1234F1Z5 (Karnataka)", for pickers and messages. */
+  /** "29ABCDE1234F1ZW (Karnataka)", for pickers and messages. */
   label: string;
   eInvoiceApplicable: boolean;
 }

@@ -248,7 +248,7 @@ export default function CustomerFormDialog({
                 <Label htmlFor="gstin">GSTIN (GST Identification Number)</Label>
                 <Input
                   id="gstin"
-                  placeholder="e.g., 22AAAAA0000A1Z5"
+                  placeholder="e.g., 22AAAAA0000A1ZC"
                   className="font-mono uppercase"
                   {...register("gstin")}
                 />

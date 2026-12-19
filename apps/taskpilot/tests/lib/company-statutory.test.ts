@@ -63,7 +63,7 @@ describe("company statutory helpers", () => {
     const good = gstRegistrationSchema.safeParse({
       state: "Karnataka",
       registrationType: "Regular",
-      gstin: "29AAICB3918J1CT",
+      gstin: "29AAICB3918J1CO",
     });
     expect(good.success).toBe(true);
   });

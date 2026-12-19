@@ -3,6 +3,7 @@
  */
 
 import { z } from "zod";
+import { GSTIN_CHECKSUM_MESSAGE, gstinChecksumOkOrEmpty } from "@/lib/gstin";
 import { isIndianState } from "@/lib/location/india-states";
 
 const yesNoSchema = z.enum(["true", "false"]);
@@ -214,6 +215,7 @@ export const gstRegistrationSchema = z.object({
       (val) => !val || val === "" || gstinRegex.test(val.toUpperCase()),
       { message: "Invalid GSTIN format" }
     )
+    .refine((val) => gstinChecksumOkOrEmpty(val, gstinRegex), { message: GSTIN_CHECKSUM_MESSAGE })
     .optional()
     .nullable()
     .or(z.literal("")),

@@ -31,7 +31,7 @@ const sampleIdentity = (overrides: Partial<VerifiedIdentity> = {}): VerifiedIden
 
 describe("extractPanFromGstin", () => {
   it("extracts the embedded PAN from a valid GSTIN", () => {
-    expect(extractPanFromGstin("27AAICB3918J1CT")).toBe("AAICB3918J");
+    expect(extractPanFromGstin("27AAICB3918J1CS")).toBe("AAICB3918J");
   });
 
   it("returns null for invalid GSTIN", () => {
@@ -43,17 +43,17 @@ describe("extractPanFromGstin", () => {
 describe("gstinMatchesPan", () => {
   it("returns true when either value is empty", () => {
     expect(gstinMatchesPan("", "AAICB3918J")).toBe(true);
-    expect(gstinMatchesPan("27AAICB3918J1CT", "")).toBe(true);
+    expect(gstinMatchesPan("27AAICB3918J1CS", "")).toBe(true);
     expect(gstinMatchesPan(null, null)).toBe(true);
   });
 
   it("returns true when GSTIN embeds the same PAN", () => {
-    expect(gstinMatchesPan("27AAICB3918J1CT", "AAICB3918J")).toBe(true);
+    expect(gstinMatchesPan("27AAICB3918J1CS", "AAICB3918J")).toBe(true);
     expect(gstinMatchesPan("27aaicb3918j1ct", "aaicb3918j")).toBe(true);
   });
 
   it("returns false when GSTIN embeds a different PAN", () => {
-    expect(gstinMatchesPan("27AAICB3918J1CT", "ABCDE1234F")).toBe(false);
+    expect(gstinMatchesPan("27AAICB3918J1CS", "ABCDE1234F")).toBe(false);
   });
 
   it("returns true when values are present but invalid (no conflict check)", () => {

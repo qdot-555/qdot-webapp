@@ -3,20 +3,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, Eye, FileCode, FileSpreadsheet, FileText, IndianRupee, MoreHorizontal, Plus, Search, Send } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, FileSpreadsheet, IndianRupee, Plus, Search, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/format-currency";
 import { toPaise, formatPaise, scaleToInrPaise } from "@/lib/billing/calc";
@@ -32,19 +23,20 @@ import {
   type BillingDocType,
   type BillingDocumentSummary,
 } from "@/lib/billing/types";
+import { toast } from "sonner";
 import { DocumentPreviewDialog } from "./DocumentPreviewDialog";
 import { RecordPaymentDialog } from "./RecordPaymentDialog";
 import { EditDateDialog } from "./EditDateDialog";
 import { StatusBadge } from "./StatusBadge";
+import { DocumentRowActions } from "./DocumentRowActions";
+import { BulkDownloadBar, ListActionsMenu, MAX_BULK_PDFS } from "./ListDownloads";
 import { formatDate } from "./format";
-import { toast } from "sonner";
 import {
   useBillingDocuments,
   useBillingSettings,
   useDownloadPdf,
   useDuplicateDocument,
   useExportDocument,
-  useIsDocumentDownloading,
   type DocumentCounts,
 } from "./hooks";
 
@@ -148,6 +140,9 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [paying, setPaying] = useState<BillingDocumentSummary | null>(null);
   const [editingDateDoc, setEditingDateDoc] = useState<BillingDocumentSummary | null>(null);
+  // Picking documents for a bulk PDF download, as Swipe's Bulk actions.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
   const duplicate = useDuplicateDocument();
   const downloadPdf = useDownloadPdf();
   const exportDoc = useExportDocument();
@@ -163,6 +158,8 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   if (pageFor !== filterKey) {
     setPageFor(filterKey);
     setPage(0);
+    // Picks from another tab or search would be downloaded unseen.
+    setSelected([]);
   }
 
   const { data, isLoading, error } = useBillingDocuments(type, {
@@ -210,11 +207,35 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   const tabCount = counts[TABS[type].find((t) => t.value === status)?.count ?? "all"];
   const truncated = documents.length >= ROW_LIMIT && tabCount !== undefined && tabCount > documents.length;
 
+  // Drafts have no PDF until they are issued.
+  const pickable = shown.filter((d) => d.status !== "draft");
+  const allPicked = pickable.length > 0 && pickable.every((d) => selected.includes(d.id));
+  const pick = (ids: string[], on: boolean) =>
+    setSelected((cur) => {
+      if (!on) return cur.filter((id) => !ids.includes(id));
+      const next = [...cur, ...ids.filter((id) => !cur.includes(id))];
+      if (next.length > MAX_BULK_PDFS) toast.info(`Up to ${MAX_BULK_PDFS} at a time; the first ${MAX_BULK_PDFS} are picked.`);
+      return next.slice(0, MAX_BULK_PDFS);
+    });
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected([]);
+  };
+  const tabLabel = TABS[type].find((t) => t.value === status)?.label ?? "All";
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">{LIST_TITLE[type]}</h2>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {type !== "quotation" && (
+            <Button variant="outline" asChild><Link href="/billing/gst-returns"><FileSpreadsheet className="mr-1.5 h-4 w-4" /> GST returns (monthly)</Link></Button>
+          )}
+          <ListActionsMenu
+            filters={{ type, status, q: debouncedQ, fy, tabLabel }}
+            selecting={selecting}
+            onSelect={() => setSelecting(true)}
+          />
           <Button variant="outline" asChild>
             <Link href="/billing/settings">Document settings</Link>
           </Button>
@@ -279,6 +300,10 @@ export function DocumentList({ type }: { type: BillingDocType }) {
         />
       </div>
 
+      {selecting && (
+        <BulkDownloadBar type={type} selectedIds={selected} onClear={stopSelecting} onDone={stopSelecting} />
+      )}
+
       {error ? (
         <p className="text-sm text-destructive">{(error as Error).message}</p>
       ) : isLoading ? (
@@ -288,6 +313,18 @@ export function DocumentList({ type }: { type: BillingDocType }) {
           <table className="w-full text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
+                {selecting && (
+                  <th className="w-10 px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-primary"
+                      aria-label="Select all on this page"
+                      checked={allPicked}
+                      disabled={pickable.length === 0}
+                      onChange={(e) => pick(pickable.map((d) => d.id), e.target.checked)}
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-2.5 text-right font-medium">Amount</th>
                 <th className="px-4 py-2.5 font-medium">Status</th>
                 {isInvoice && <th className="px-4 py-2.5 font-medium">Mode</th>}
@@ -304,7 +341,20 @@ export function DocumentList({ type }: { type: BillingDocType }) {
                 const payable = isInvoice && canEdit && d.status === "active" && Number(due) > 0;
                 const draft = d.status === "draft";
                 return (
-                  <tr key={d.id} className="hover:bg-muted/30">
+                  <tr key={d.id} className={cn("hover:bg-muted/30", selected.includes(d.id) && "bg-primary/5")}>
+                    {selecting && (
+                      <td className="px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-primary"
+                          aria-label={`Select ${draft ? "draft" : d.number}`}
+                          title={draft ? "A draft has no PDF until it is issued" : undefined}
+                          disabled={draft}
+                          checked={selected.includes(d.id)}
+                          onChange={(e) => pick([d.id], e.target.checked)}
+                        />
+                      </td>
+                    )}
                     <td className="whitespace-nowrap px-4 py-2.5 text-right">
                       <div className="font-medium tabular-nums">{formatCurrency(d.total, d.currency)}</div>
                       {isInvoice && d.status === "active" && Number(due) > 0 && (
@@ -491,141 +541,5 @@ function LedgerStat({ label, value, tone }: { label: string; value: string; tone
       <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</div>
       <div className={cn("font-semibold tabular-nums", tone)}>{value}</div>
     </div>
-  );
-}
-
-function DocumentRowActions({
-  d,
-  base,
-  label,
-  type,
-  canEdit,
-  duplicate,
-  router,
-  setEditingDateDoc,
-  downloadPdf,
-  exportDoc,
-}: {
-  d: BillingDocumentSummary;
-  base: string;
-  label: string;
-  type: BillingDocType;
-  canEdit: boolean;
-  duplicate: ReturnType<typeof useDuplicateDocument>;
-  router: ReturnType<typeof useRouter>;
-  setEditingDateDoc: (doc: BillingDocumentSummary) => void;
-  downloadPdf: ReturnType<typeof useDownloadPdf>;
-  exportDoc: ReturnType<typeof useExportDocument>;
-}) {
-  const isDownloading = useIsDocumentDownloading(d.id);
-  const draft = d.status === "draft";
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="More actions"
-          aria-busy={isDownloading}
-          className="relative"
-        >
-          {isDownloading ? (
-            <LoadingSpinner size="sm" className="text-primary" />
-          ) : (
-            <MoreHorizontal className="h-4 w-4" />
-          )}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuItem asChild>
-          <Link href={`${base}/${d.id}`}>Open</Link>
-        </DropdownMenuItem>
-        {canEdit && (draft || ["active", "open", "declined", "delivered"].includes(d.status)) && (
-          <DropdownMenuItem asChild>
-            <Link href={`${base}/${d.id}/edit`}>Edit</Link>
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem
-          disabled={isDownloading}
-          onClick={() =>
-            downloadPdf.mutate({
-              doc: d,
-              copies: type === "delivery_challan" && !draft ? ["original", "transport", "supplier"] : ["original"],
-            })
-          }
-        >
-          <FileText className="mr-2 h-4 w-4 text-muted-foreground" />
-          Download PDF
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href={`${base}/${d.id}?print=1`}>Print preview</Link>
-        </DropdownMenuItem>
-        {type !== "quotation" && type !== "delivery_challan" && d.status !== "draft" && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
-              GST Compliance & Exports
-            </DropdownMenuLabel>
-            <DropdownMenuItem
-              disabled={isDownloading}
-              onClick={() => exportDoc.mutate({ doc: d, format: "excel" })}
-            >
-              <FileSpreadsheet className="mr-2 h-4 w-4 text-emerald-600" />
-              Download GST Excel (.xlsx)
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={isDownloading}
-              onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "einvoice" })}
-            >
-              <FileCode className="mr-2 h-4 w-4 text-blue-600" />
-              Download e-Invoice JSON
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={isDownloading}
-              onClick={() => exportDoc.mutate({ doc: d, format: "json", kind: "gstr1" })}
-            >
-              <FileCode className="mr-2 h-4 w-4 text-amber-600" />
-              Download GSTR-1 JSON
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={isDownloading}
-              onClick={() => exportDoc.mutate({ doc: d, format: "xml" })}
-            >
-              <FileCode className="mr-2 h-4 w-4 text-purple-600" />
-              Download GST XML
-            </DropdownMenuItem>
-          </>
-        )}
-        {(canEdit && (type === "invoice" || type === "quotation" || type === "delivery_challan")) ||
-        (canEdit && d.status !== "cancelled") ? (
-          <DropdownMenuSeparator />
-        ) : null}
-        {canEdit && (type === "invoice" || type === "quotation" || type === "delivery_challan") && (
-          <DropdownMenuItem
-            disabled={duplicate.isPending}
-            onClick={() =>
-              duplicate.mutate(d.id, {
-                onSuccess: (res) => {
-                  toast.success(
-                    res.number
-                      ? `${label} duplicated as ${res.number}`
-                      : `${label} duplicated`
-                  );
-                  router.push(`${base}/${res.id}`);
-                },
-              })
-            }
-          >
-            Duplicate
-          </DropdownMenuItem>
-        )}
-        {canEdit && d.status !== "cancelled" && (
-          <DropdownMenuItem onClick={() => setEditingDateDoc(d)}>
-            Edit date
-          </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }

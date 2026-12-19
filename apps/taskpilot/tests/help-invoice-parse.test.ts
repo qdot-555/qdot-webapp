@@ -45,14 +45,14 @@ describe("parseInvoiceRequest", () => {
 
   it("reads a quotation, and the customer's contact details", () => {
     const r = parseInvoiceRequest(
-      "create quotation for Meena Stores phone 9876543210 email meena@example.com gstin 29ABCDE1234F1Z5, 4 hours consulting at 2000"
+      "create quotation for Meena Stores phone 9876543210 email meena@example.com gstin 29ABCDE1234F1ZW, 4 hours consulting at 2000"
     );
     expect(r).toMatchObject({
       docType: "quotation",
       customer: "Meena Stores",
       customerPhone: "9876543210",
       customerEmail: "meena@example.com",
-      customerGstin: "29ABCDE1234F1Z5",
+      customerGstin: "29ABCDE1234F1ZW",
       lines: [{ name: "consulting", quantity: "4", unit: "hr", price: "2000" }],
     });
   });

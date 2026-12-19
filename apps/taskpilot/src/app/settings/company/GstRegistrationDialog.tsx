@@ -226,7 +226,7 @@ export function GstRegistrationDialog({
               value={form.gstin}
               maxLength={15}
               onChange={(e) => set("gstin", e.target.value.toUpperCase())}
-              placeholder="27AAICB3918J1CT"
+              placeholder="27AAICB3918J1CS"
             />
           </div>
 

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "@/data/store";
 import { companyProfiles, organizations } from "@/db/schema";
 import { GSTIN_PATTERN } from "@/lib/billing/gst-states";
+import { GSTIN_CHECKSUM_MESSAGE, gstinChecksumOk } from "@/lib/gstin";
 import { billingError, billingFailure, loadCompany, requireBillingContext } from "@/lib/billing/server";
 
 const answerSchema = z.discriminatedUnion("registered", [
@@ -13,7 +14,8 @@ const answerSchema = z.discriminatedUnion("registered", [
       .string()
       .trim()
       .transform((v) => v.toUpperCase())
-      .refine((v) => GSTIN_PATTERN.test(v), "Enter a valid 15-character GSTIN, like 29ABCDE1234F1Z5."),
+      .refine((v) => GSTIN_PATTERN.test(v), "Enter a valid 15-character GSTIN, like 29ABCDE1234F1ZW.")
+      .refine((v) => !GSTIN_PATTERN.test(v) || gstinChecksumOk(v), GSTIN_CHECKSUM_MESSAGE),
   }),
   z.object({ registered: z.literal(false) }),
 ]);

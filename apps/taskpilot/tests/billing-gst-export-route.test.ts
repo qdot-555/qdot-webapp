@@ -42,7 +42,7 @@ const validDoc: ExportDocument = {
   customer: {
     name: "Customer A",
     contactName: null,
-    gstin: "27AABCU9603R1ZM",
+    gstin: "27AABCU9603R1ZN",
     address: "123 Street, Mumbai 400001",
     phone: "9876543210",
     email: "cust@a.com",
@@ -51,7 +51,7 @@ const validDoc: ExportDocument = {
   seller: {
     name: "Seller X",
     tradeName: null,
-    gstin: "29AABCS1429B1ZB",
+    gstin: "29AABCS1429B1ZQ",
     pan: "AABCS1429B",
     address: "456 Avenue, Bengaluru 560001",
     phone: "9123456780",
@@ -119,7 +119,7 @@ describe("GET /api/billing/documents/[id]/export", () => {
     expect(res.headers.get("content-disposition")).toBe('attachment; filename="INV-26-27-0001-gstr1.json"');
 
     const body = await res.json();
-    expect(body.gstin).toBe("29AABCS1429B1ZB");
+    expect(body.gstin).toBe("29AABCS1429B1ZQ");
     expect(body.b2b).toBeDefined();
   });
 

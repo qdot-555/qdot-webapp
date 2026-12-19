@@ -244,8 +244,8 @@ describe("helpers", () => {
   });
 
   it("reads the state off a GSTIN", () => {
-    expect(stateCodeFromGstin("29ABCDE1234F1Z5")).toBe("29");
-    expect(stateCodeFromGstin("99ABCDE1234F1Z5")).toBeNull();
+    expect(stateCodeFromGstin("29ABCDE1234F1ZW")).toBe("29");
+    expect(stateCodeFromGstin("99ABCDE1234F1ZP")).toBeNull();
   });
 
   it("falls back to defaults for a bad settings blob", () => {
