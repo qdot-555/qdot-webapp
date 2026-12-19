@@ -84,6 +84,20 @@ const BY_SECTION: { prefix: string; starters: PageStarter[] }[] = [
   },
 ];
 
+/**
+ * Every suggestion that can be sent as written — one of each, across all pages —
+ * for the dashboard mascot to offer. Drafts are left out: they name a customer
+ * or an email that is only an example, and belong in the box to be edited.
+ */
+export function askableStarters(): PageStarter[] {
+  const seen = new Set<string>();
+  return [...GENERAL, ...BY_SECTION.flatMap((s) => s.starters)].filter((s) => {
+    if (s.draft || seen.has(s.text)) return false;
+    seen.add(s.text);
+    return true;
+  });
+}
+
 /** The suggestions for a page, by its path. */
 export function startersFor(pathname: string): PageStarter[] {
   const section = BY_SECTION.find(

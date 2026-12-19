@@ -1,3 +1,5 @@
+"use client";
+
 /**
  * Four lines under the ask box saying how it works.
  *
@@ -11,6 +13,8 @@
  * Shown only while nothing has been asked yet. Once there is an answer on screen
  * these four cards are in the way of it.
  */
+
+import { CARD_TONES, trackSpotlight } from "@/components/dashboard/spotlight";
 
 const STEPS = [
   {
@@ -38,7 +42,8 @@ export default function HowItWorks() {
     <section className="mt-12" aria-labelledby="assistant-how-heading">
       <h2
         id="assistant-how-heading"
-        className="text-center text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground"
+        className="home-rise text-center text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground"
+        style={{ "--i": 8 } as React.CSSProperties}
       >
         How it works
       </h2>
@@ -46,11 +51,14 @@ export default function HowItWorks() {
         {STEPS.map((step, index) => (
           <li
             key={step.title}
-            className="flex flex-col items-start gap-2.5 rounded-2xl border border-border/60 bg-card/50 p-4"
+            onPointerMove={trackSpotlight}
+            style={{ "--i": 9 + index, "--tone": CARD_TONES[index % CARD_TONES.length].tone } as React.CSSProperties}
+            className="home-rise spotlight glow-border flex flex-col items-start gap-2.5 rounded-2xl bg-card p-4"
           >
             <span
               aria-hidden
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-sm font-semibold text-primary"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold text-white shadow-md"
+              style={{ background: `linear-gradient(135deg, ${CARD_TONES[index % CARD_TONES.length].tone}, #38bdf8)` }}
             >
               {index + 1}
             </span>
