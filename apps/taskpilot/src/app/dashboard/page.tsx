@@ -1,4 +1,3 @@
-import Image from "next/image";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AlertCircle, Building2, CheckSquare, Clock, ShieldCheck, LayoutGrid, Plus, ArrowRight, RefreshCw } from "lucide-react";
@@ -11,6 +10,10 @@ import { getDashboardGreeting } from "@/lib/dashboard-greeting";
 import { liveDelegationEdgeCondition, taskAssigneeVisibilityCondition } from "@/lib/tasks/visibility";
 import { excludeArchivedClonesCondition } from "@/lib/tasks/clone-exclusion";
 import HomeAssistant from "@/components/dashboard/HomeAssistant";
+import { AssistantMascot } from "@/components/dashboard/AssistantMascot";
+import { CARD_TONES } from "@/components/dashboard/spotlight";
+import { HeroBackdrop } from "@/components/dashboard/HeroBackdrop";
+import { GreetingRotator } from "@/components/dashboard/GreetingRotator";
 import PendingInvitationsBanner from "@/components/invitations/PendingInvitationsBanner";
 import PendingDelegationsBanner from "@/components/collaborators/PendingDelegationsBanner";
 import { DelegatedTasksSection } from "@/components/collaborators/DelegatedTasksSection";
@@ -45,6 +48,7 @@ export default async function DashboardPage() {
   const rawName =
     ctx?.profile?.displayName?.trim() || ctx?.email?.split("@")[0] || "";
   const fullName = formatDisplayName(rawName);
+  const firstName = fullName.split(/\s+/)[0] ?? "";
   const greeting = getDashboardGreeting();
 
   const activeWs = ctx?.activeWorkspace;
@@ -275,51 +279,49 @@ export default async function DashboardPage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6 lg:py-8">
-      <header
-        className="pt-10 text-center sm:pt-14"
-        data-tour="dashboard-greeting"
-      >
-        <div className="relative mx-auto mb-7 flex h-24 w-24 items-center justify-center">
-          <span
-            aria-hidden
-            className="absolute inset-2 rounded-full bg-primary/25 blur-2xl"
-          />
-          <span className="relative flex h-24 w-24 items-center justify-center rounded-full border border-primary/30 bg-card ring-4 ring-primary/10">
-            <Image
-              src="/assistant-bot.png"
-              alt=""
-              width={256}
-              height={256}
-              priority
-              className="h-16 w-16 select-none"
-            />
-          </span>
-        </div>
-        <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-5xl sm:leading-[1.08]">
-          {fullName ? `${greeting}, ${fullName}` : greeting}
-        </h1>
-        <p className="mx-auto mt-5 max-w-lg text-balance text-base leading-relaxed text-muted-foreground sm:text-lg">
-          Ask a question and get the page that answers it. Say what you want made,
-          and see it before it happens.
-        </p>
-        {/* The workspace's name is in the switcher at the top of every page, so
-            it is only worth a line here when there isn't one yet. */}
-        {!activeWs && (
-          <p className="mt-4 flex items-center justify-center gap-1.5 text-sm text-muted-foreground">
-            <Building2 className="h-3.5 w-3.5" aria-hidden />
-            Choose a workspace from the header to get started.
-          </p>
-        )}
-      </header>
+      <div className="relative isolate">
+        <HeroBackdrop />
+        <header
+          className="pt-12 text-center sm:pt-20"
+          data-tour="dashboard-greeting"
+        >
+          <div className="home-rise mb-5 flex justify-center" style={{ "--i": 0 } as React.CSSProperties}>
+            <AssistantMascot name={fullName} />
+          </div>
+          <h1 className="font-display text-balance text-[28px] font-normal leading-[1.15] tracking-[-0.02em] text-foreground sm:text-[36px] lg:text-[42px]">
+            <span className="home-rise inline-block" style={{ "--i": 1 } as React.CSSProperties}>
+              {firstName ? `Hey ${firstName},` : `${greeting},`}
+            </span>{" "}
+            <span className="home-rise inline-block" style={{ "--i": 2 } as React.CSSProperties}>
+              <GreetingRotator />
+            </span>
+          </h1>
+          {/* The workspace's name is in the switcher at the top of every page, so
+              it is only worth a line here when there isn't one yet. */}
+          {!activeWs && (
+            <p
+              className="home-rise mt-4 flex items-center justify-center gap-1.5 text-sm text-muted-foreground"
+              style={{ "--i": 3 } as React.CSSProperties}
+            >
+              <Building2 className="h-3.5 w-3.5" aria-hidden />
+              Choose a workspace from the header to get started.
+            </p>
+          )}
+        </header>
 
-      <section className="mt-10 sm:mt-12" aria-label="Ask about this app">
-        <HomeAssistant name={fullName} userId={ctx?.id} />
-      </section>
+        <section
+          className="home-rise mt-8 sm:mt-10"
+          style={{ "--i": 3 } as React.CSSProperties}
+          aria-label="Ask about this app"
+        >
+          <HomeAssistant name={fullName} userId={ctx?.id} />
+        </section>
+      </div>
 
       {/* Workspace Boards section */}
       {workspaceBoards.length > 0 && (
         <section className="mt-12 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="home-rise flex items-center justify-between" style={{ "--i": 5 } as React.CSSProperties}>
             <h2 className="text-lg font-semibold tracking-tight flex items-center gap-2">
               <LayoutGrid className="h-5 w-5 text-primary" />
               Workspace Boards
@@ -331,17 +333,24 @@ export default async function DashboardPage() {
             </Button>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
-            {workspaceBoards.map((b) => (
+            {workspaceBoards.map((b, i) => (
               <Link
                 key={b.id}
                 href={`/board/${b.id}`}
-                className="group flex flex-col justify-between rounded-xl border border-border bg-card p-4 transition-all hover:border-primary/40 hover:shadow-md min-h-[90px]"
+                style={{ "--i": 6 + i, "--tone": CARD_TONES[i % CARD_TONES.length].tone } as React.CSSProperties}
+                className="home-rise glow-border group flex min-h-[90px] items-center gap-3.5 rounded-2xl bg-card p-4"
               >
-                <h3 className="font-semibold text-foreground group-hover:text-primary transition-colors line-clamp-1">
-                  {b.name}
-                </h3>
-                <span className="text-[11px] text-muted-foreground mt-2 flex items-center gap-1">
-                  <Clock className="h-3 w-3" /> Updated {new Date(b.updatedAt).toLocaleDateString()}
+                <span
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-semibold ${CARD_TONES[i % CARD_TONES.length].tile}`}
+                  aria-hidden
+                >
+                  {boardInitials(b.name)}
+                </span>
+                <span className="min-w-0">
+                  <span className="line-clamp-1 block font-semibold capitalize text-foreground">{b.name}</span>
+                  <span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+                    <Clock className="h-3 w-3" aria-hidden /> Updated {updatedAgo(new Date(b.updatedAt))}
+                  </span>
                 </span>
               </Link>
             ))}
@@ -390,4 +399,23 @@ export default async function DashboardPage() {
       </div>
     </div>
   );
+}
+
+/** Up to two letters for a board's tile: "Site Work" -> "SW". */
+function boardInitials(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return ((words[0]?.[0] ?? "") + (words[1]?.[0] ?? "")).toUpperCase() || "B";
+}
+
+/** "2 hours ago", "yesterday", "12 Nov": how long since a board changed. */
+function updatedAgo(date: Date, now: Date = new Date()) {
+  const minutes = Math.round((now.getTime() - date.getTime()) / 60000);
+  const rtf = new Intl.RelativeTimeFormat("en-IN", { numeric: "auto" });
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return rtf.format(-minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return rtf.format(-hours, "hour");
+  const days = Math.round(hours / 24);
+  if (days < 7) return rtf.format(-days, "day");
+  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }).format(date);
 }

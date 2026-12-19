@@ -104,7 +104,7 @@ export function AskComposer({
           "border border-border/70 bg-card transition-colors focus-within:border-primary/50",
           compact
             ? "rounded-2xl bg-background px-3.5 pb-2 pt-2.5 shadow-sm"
-            : "rounded-2xl px-5 pb-4 pt-5 shadow-[0_8px_32px_rgba(0,0,0,0.06)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.4)]"
+            : "ask-glow rounded-3xl bg-card px-5 pb-4 pt-5 shadow-[0_8px_32px_rgba(0,0,0,0.06)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.4)]"
         )}
       >
         <label htmlFor={inputId} className="sr-only">
