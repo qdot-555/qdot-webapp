@@ -91,7 +91,7 @@ describe("base templates", () => {
     const t = text(doc, hidden);
     expect(t).not.toContain("6205");
     expect(t).not.toContain("Slim fit, full sleeves");
-    expect(t).not.toContain("29AAACY1234K1Z2");
+    expect(t).not.toContain("29AAACY1234K1Z7");
     expect(t).not.toContain("381001234567");
     expect(t).not.toContain("KA01AB1234");
     expect(t).not.toContain("Due date");
@@ -109,7 +109,7 @@ describe("base templates", () => {
     expect(m.columns.some((c) => c.id === "hsn")).toBe(false);
     expect(m.hsnRows.map((r) => r.key.split("|")[0])).toContain("6205");
     const t = text(sampleDocument(), hidden);
-    expect(t).toContain("29AAACY1234K1Z2");
+    expect(t).toContain("29AAACY1234K1Z7");
     expect(t).toContain("6205");
   });
 

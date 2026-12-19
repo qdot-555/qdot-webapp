@@ -46,7 +46,7 @@ function createMockDoc(overrides: Partial<ExportDocument> = {}): ExportDocument 
     customer: {
       name: "Acme Enterprises Ltd",
       contactName: "Rahul Sharma",
-      gstin: "27AABCU9603R1ZM",
+      gstin: "27AABCU9603R1ZN",
       address: "Bandra Kurla Complex, Mumbai, Maharashtra 400051",
       phone: "9876543210",
       email: "rahul@acme.com",
@@ -55,7 +55,7 @@ function createMockDoc(overrides: Partial<ExportDocument> = {}): ExportDocument 
     seller: {
       name: "TaskPilot Technologies LLP",
       tradeName: "TaskPilot",
-      gstin: "29AABCS1429B1ZB",
+      gstin: "29AABCS1429B1ZQ",
       pan: "AABCS1429B",
       address: "Indiranagar, Bengaluru, Karnataka 560038",
       phone: "9123456780",
@@ -636,7 +636,7 @@ describe("Deep SDET Review: GST Export Feature Edge Cases", () => {
         customer: {
           name: 'AT&T & "Johnson" <Pvt> Ltd \'HQ\'',
           contactName: "Rahul & Sons <Director>",
-          gstin: "27AABCU9603R1ZM",
+          gstin: "27AABCU9603R1ZN",
           address: 'Suite #4 & 5, "Alpha & Omega" Tower, <Opposite> Tech Park, Mumbai 400051',
           phone: "9876543210",
           email: "legal@att-johnson.com",
@@ -891,7 +891,7 @@ describe("Deep SDET Review: GST Export Feature Edge Cases", () => {
         customer: {
           name: "Minimal Buyer Enterprise",
           contactName: null,
-          gstin: "27AABCU9603R1ZM",
+          gstin: "27AABCU9603R1ZN",
           address: "Shop No 1, Main Market Road", // No PIN in address text
           phone: null,
           email: null,

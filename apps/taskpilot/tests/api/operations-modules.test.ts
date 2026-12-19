@@ -76,7 +76,7 @@ describe("Operational Modules Validation & Rules", () => {
       expect(panRegex.test("ABCDE1234F")).toBe(true);
       expect(panRegex.test("invalid")).toBe(false);
 
-      expect(gstinRegex.test("27AABCU9603R1ZM")).toBe(true);
+      expect(gstinRegex.test("27AABCU9603R1ZN")).toBe(true);
       expect(gstinRegex.test("bad-gstin")).toBe(false);
     });
   });

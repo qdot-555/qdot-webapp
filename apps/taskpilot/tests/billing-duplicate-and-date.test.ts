@@ -90,6 +90,7 @@ const sampleDoc = {
   roundOff: "0.00",
   extraDiscount: "0.00",
   charges: [],
+  expenses: [],
   transport: null,
   total: "1180.00",
   amountPaid: "0.00",
@@ -164,7 +165,7 @@ describe("POST /api/billing/documents/[id]/duplicate", () => {
     fake.queue.push(
       [{ settings: { billing: {} } }],
       [{ id: CUSTOMER_ID, customerName: "Acme Corp", companyName: null, gstin: null }],
-      [{ gstNumber: "29AAAAA0000A1Z5" }],
+      [{ gstNumber: "29AAAAA0000A1ZY" }],
       [{ name: "Seller Co" }],
       []
     );

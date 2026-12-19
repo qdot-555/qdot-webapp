@@ -4,6 +4,7 @@
  */
 
 import { API_ERRORS } from "@/lib/constants";
+import { fileNameOf } from "./save-file";
 
 /** Must match `WORKSPACE_HEADER_NAME` in workspace-middleware (avoid importing server modules). */
 const WORKSPACE_HEADER_NAME = "X-Workspace-Id";
@@ -144,5 +145,27 @@ export const apiClient = {
       throw new ApiError(data?.error ?? errorMessage, res.status, data);
     }
     return res.blob();
+  },
+
+  /**
+   * A file from a GET, or from a POST when `body` is given, with the name the
+   * server gave it. A failure still answers with the usual JSON error.
+   */
+  async file(
+    path: string,
+    body?: unknown,
+    errorMessage: string = API_ERRORS.FAILED_TO_FETCH
+  ): Promise<{ blob: Blob; fileName: string | null }> {
+    const res = await fetch(path, {
+      ...withDefaultHeaders(),
+      method: body === undefined ? "GET" : "POST",
+      cache: "no-store",
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (!res.ok) {
+      const data = await parseResponse(res);
+      throw new ApiError(data?.error ?? errorMessage, res.status, data);
+    }
+    return { blob: await res.blob(), fileName: fileNameOf(res.headers.get("content-disposition")) };
   },
 };

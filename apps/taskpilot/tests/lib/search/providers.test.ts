@@ -21,7 +21,7 @@ describe("search normalize", () => {
   });
 
   it("normalizes identifiers to uppercase alphanumeric", () => {
-    expect(normalizeIdentifier("27aab-cu9603r1zm")).toBe("27AABCU9603R1ZM");
+    expect(normalizeIdentifier("27aab-cu9603r1zn")).toBe("27AABCU9603R1ZN");
   });
 });
 
@@ -31,12 +31,12 @@ describe("search-fields", () => {
       customerSearchFields({
         phoneNumber: "+91 98765 43210",
         companyPhone: "(022) 1234-5678",
-        gstin: "27aab-cu9603r1zm",
+        gstin: "27aab-cu9603r1zn",
       })
     ).toEqual({
       phoneDigits: "919876543210",
       companyPhoneDigits: "02212345678",
-      gstinNormalized: "27AABCU9603R1ZM",
+      gstinNormalized: "27AABCU9603R1ZN",
     });
   });
 
@@ -81,7 +81,7 @@ describe("detectMatchedField", () => {
   it("detects normalized GSTIN matches", () => {
     expect(
       detectMatchedField("cu9603", [
-        { label: "GSTIN", value: "27AABCU9603R1ZM", normalize: "identifier" },
+        { label: "GSTIN", value: "27AABCU9603R1ZN", normalize: "identifier" },
         { label: "Name", value: "Acme" },
       ])
     ).toBe("GSTIN");

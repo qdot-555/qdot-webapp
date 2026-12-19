@@ -415,10 +415,10 @@ describe("registration labels", () => {
       reverseChargeApplicable: null,
       registrations: [
         { id: "r1", gstin: "29AANCB3744N1Z0", state: "Assam", isPrimary: "true", registrationStatus: "Active", eInvoiceApplicable: "true" },
-        { id: "r2", gstin: "27AANCB3744N1Z1", state: "", isPrimary: null, registrationStatus: "Active", eInvoiceApplicable: null },
+        { id: "r2", gstin: "27AANCB3744N1Z4", state: "", isPrimary: null, registrationStatus: "Active", eInvoiceApplicable: null },
       ],
     });
     expect(primary).toMatchObject({ stateCode: "29", label: "29AANCB3744N1Z0 (Karnataka)", eInvoiceApplicable: true });
-    expect(other).toMatchObject({ stateCode: "27", label: "27AANCB3744N1Z1 (Maharashtra)" });
+    expect(other).toMatchObject({ stateCode: "27", label: "27AANCB3744N1Z4 (Maharashtra)" });
   });
 });

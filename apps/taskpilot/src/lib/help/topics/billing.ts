@@ -353,6 +353,15 @@ export const billingTopics: HelpTopic[] = [
     keywords: ["additional charges", "charges", "charge", "freight", "packing", "shipping charges", "delivery charges", "transport charges", "installation", "labour charges"],
   },
   {
+    id: "billing-expenses",
+    question: "How do I add cab fare or fees I paid for the customer?",
+    answer:
+      "In the invoice editor, Expenses paid on behalf of customer (non-GST): add each with its amount. They are added to the total after GST, so no GST is charged on them. To charge GST on it, use Additional charges.",
+    href: "/billing/invoices/new",
+    linkLabel: "Create an invoice",
+    keywords: ["additional expenses", "expenses", "expense", "auto fare", "cab fare", "taxi", "conveyance", "reimbursement"],
+  },
+  {
     id: "billing-round-off",
     question: "How does round off work?",
     answer:
@@ -407,12 +416,30 @@ export const billingTopics: HelpTopic[] = [
     keywords: ["logo", "company logo", "brand", "branding", "letterhead", "image on invoice", "add logo", "logo on invoice", "upload logo"],
   },
   {
-    id: "billing-not-built",
-    question: "Can Billing file GST returns, send reminders or do recurring invoices?",
+    id: "billing-gst-returns",
+    question: "How do I download GSTR-1 and GSTR-3B for a month or quarter?",
     answer:
-      "Not yet. Billing does not file GSTR-1 or GSTR-3B, generate e-invoice IRNs, make recurring invoices, send automatic payment reminders, record purchase bills or expenses, or download your invoice data as an Excel sheet or for Tally. It raises sales invoices, quotations and notes, records payments received, and prints or shares them; Email and WhatsApp on an invoice open a message you send yourself.",
+      "Billing → GST returns: pick Monthly or Quarterly (QRMP), the financial year, the month or quarter, and the GSTIN if you have more than one. GSTR-1 shows each table (B2B, B2CL, B2CS, CDNR, CDNUR, Export, Nil, HSN, documents issued) with its invoices, and anything to fix; tick Include cancelled documents to see cancelled ones too. GSTR-3B (in the menu on the left, with GSTR-7 and Sale summary by HSN) shows the form table by table — 3.1, 3.1.1, 3.2, 4, 5, 5.1 and the tax payable before ITC — worked out from GSTR-1, and downloads as Excel or PDF. GSTR-7 is monthly, for those who deduct GST TDS (section 51, 2%) from payments to suppliers: Record TDS deducted with the supplier's GSTIN, date and amount without GST, and Billing works out IGST, or CGST and SGST, shows table 3 by supplier and the tax to pay, and downloads it as Excel. Download ZIP gives the month's folder, like 7.October-26: the GST working sheet and GSTR-3B summary in Excel, and a GST folder with the GSTR-1 JSON and every bill as Bill-34.pdf and so on. Upload the JSON on gst.gov.in under Returns Dashboard → GSTR-1 → Prepare offline. ITC comes from GSTR-2B on the portal.",
+    href: "/billing/gst-returns",
+    linkLabel: "Open GST returns",
+    keywords: ["gstr", "gstr1", "gstr 1", "gstr-1", "gstr3b", "gstr 3b", "gstr-3b", "gst return", "gst returns", "qrmp", "file gst", "gst json", "gst excel", "gst zip"],
+  },
+  {
+    id: "billing-list-downloads",
+    question: "How do I download my invoices as Excel, PDF or a ZIP of bills?",
+    answer:
+      "Billing → Invoices (or Quotations, Credit notes, Debit notes) → Actions. Download report: pick This week, This month, Last month, This quarter, the financial year or your own dates, then Download Excel or Download PDF. The Excel has a bill-wise sheet (customer, GSTIN, taxable value, CGST, SGST, IGST, total, paid, balance, payment mode) and an item-wise sheet (HSN, quantity, rate, tax); the open tab and search narrow it, and cancelled bills are listed but not totalled. Select … to download PDFs: tick up to 50 bills (or the box at the top for the whole page), choose Original, Duplicate or Triplicate copies, and Download ZIP gives one PDF per bill named by its number. Drafts have no PDF until they are issued.",
+    href: "/billing/invoices",
+    linkLabel: "Open Invoices",
+    keywords: ["excel", "export to excel", "download excel", "sales report", "sales register", "invoice report", "csv", "export invoices", "download invoices", "bulk download", "download all invoices", "zip", "multiple pdf", "export data"],
+  },
+  {
+    id: "billing-not-built",
+    question: "Can Billing file GST returns for me, send reminders or do recurring invoices?",
+    answer:
+      "Not yet. Billing does not file returns on the GST portal for you (it prepares the GSTR-1 file to upload and the GSTR-3B figures to enter), generate e-invoice IRNs, make recurring invoices, send automatic payment reminders, record purchase bills, or export your data for Tally. It raises sales invoices, quotations and notes, records payments received, and prints or shares them; Email and WhatsApp on an invoice open a message you send yourself.",
     href: "/billing",
     linkLabel: "Open Billing",
-    keywords: ["gstr", "gstr1", "gstr 1", "gstr-1", "gstr3b", "gst return", "file gst", "returns", "recurring", "repeat invoice", "subscription", "reminder", "reminders", "purchase", "purchase bill", "expense", "expenses", "excel", "export to excel", "csv", "tally", "export data"],
+    keywords: ["irn", "recurring", "repeat invoice", "subscription", "reminder", "reminders", "purchase", "purchase bill", "tally", "tally export"],
   },
 ];

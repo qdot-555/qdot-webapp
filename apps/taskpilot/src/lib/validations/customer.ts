@@ -4,6 +4,7 @@
  */
 
 import { z } from "zod";
+import { GSTIN_CHECKSUM_MESSAGE, gstinChecksumOkOrEmpty } from "@/lib/gstin";
 
 // ============================================================================
 // GSTIN Validation
@@ -71,6 +72,7 @@ export const customerSchema = z.object({
     .refine((val) => !val || val === "" || gstinRegex.test(val.toUpperCase()), {
       message: "Invalid GSTIN format (e.g., 27AAPFU0939F1ZV)",
     })
+    .refine((val) => gstinChecksumOkOrEmpty(val, gstinRegex), { message: GSTIN_CHECKSUM_MESSAGE })
     .optional()
     .nullable()
     .or(z.literal("")),

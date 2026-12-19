@@ -81,6 +81,7 @@ import {
 } from "@/lib/hooks/useOfficeBranches";
 import { CompanyStatutoryPanel } from "./company/CompanyStatutoryPanel";
 import { CompanyFeaturesPanel } from "./company/CompanyFeaturesPanel";
+import { gstinChecksumOk } from "@/lib/gstin";
 
 interface OfficeFormData {
   name: string;
@@ -421,9 +422,8 @@ export default function CompanyProfileForm() {
   const panConsentGiven = watch("panConsentGiven");
   const watchedValues = watch();
 
-  const gstinIsValid = GSTIN_REGEX.test(
-    (watchedGstin ?? "").trim().toUpperCase()
-  );
+  const gstinIsValid =
+    GSTIN_REGEX.test((watchedGstin ?? "").trim().toUpperCase()) && gstinChecksumOk(watchedGstin ?? "");
   const panIsValid = PAN_REGEX.test((watchedPan ?? "").trim().toUpperCase());
   const isVerified = identityVerification.status === "verified";
   const isPanVerified = panVerification.status === "verified";
@@ -1496,7 +1496,7 @@ export default function CompanyProfileForm() {
                       <div className="flex flex-col sm:flex-row sm:items-stretch gap-3">
                         <Input
                           id="gstNumber"
-                          placeholder="27AAICB3918J1CT"
+                          placeholder="27AAICB3918J1CS"
                           {...register("gstNumber", {
                             onChange: (e) => {
                               const next = e.target.value.toUpperCase();
@@ -1529,7 +1529,7 @@ export default function CompanyProfileForm() {
                         </p>
                       ) : (
                         <p className="text-xs text-muted-foreground">
-                          15 characters, e.g. 27AAICB3918J1CT.
+                          15 characters, e.g. 27AAICB3918J1CS.
                         </p>
                       )}
                     </div>

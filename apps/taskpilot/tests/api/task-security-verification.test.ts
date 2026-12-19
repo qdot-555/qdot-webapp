@@ -426,7 +426,7 @@ describe("PHASE 3 SECURITY VERIFICATION AUDIT", () => {
       companyName: "Acme Holdings LLC",
       customerEmail: "acme-ceo@acme.com",
       customerPhone: "+1-555-0199",
-      customerGstin: "29AAAAA0000A1Z5",
+      customerGstin: "29AAAAA0000A1ZY",
       customerId: "cust-1",
       customerIds: ["cust-1"],
       customers: [
@@ -436,7 +436,7 @@ describe("PHASE 3 SECURITY VERIFICATION AUDIT", () => {
           companyName: "Acme Holdings LLC",
           email: "acme-ceo@acme.com",
           phoneNumber: "+1-555-0199",
-          gstin: "29AAAAA0000A1Z5",
+          gstin: "29AAAAA0000A1ZY",
         },
       ],
     };
@@ -450,7 +450,7 @@ describe("PHASE 3 SECURITY VERIFICATION AUDIT", () => {
     expect(sanitizedForA.companyName).toBe("Acme Holdings LLC");
     expect(sanitizedForA.customerEmail).toBe("acme-ceo@acme.com");
     expect(sanitizedForA.customerPhone).toBe("+1-555-0199");
-    expect(sanitizedForA.customerGstin).toBe("29AAAAA0000A1Z5");
+    expect(sanitizedForA.customerGstin).toBe("29AAAAA0000A1ZY");
     expect(sanitizedForA.customerIds).toEqual(["cust-1"]);
 
     // B (Direct Delegate): Customer identity masked

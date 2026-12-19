@@ -103,13 +103,13 @@ describe("matching", () => {
   it("matches a customer by company, name, phone or GSTIN", () => {
     const customers = [
       { id: "c1", customerName: "Ravi Kumar", companyName: "Ravi Traders", phoneNumber: "9876543210", gstin: null },
-      { id: "c2", customerName: "Meena", companyName: null, phoneNumber: "9000000001", gstin: "29ABCDE1234F1Z5" },
+      { id: "c2", customerName: "Meena", companyName: null, phoneNumber: "9000000001", gstin: "29ABCDE1234F1ZW" },
       { id: "c3", customerName: "Old Ravi", companyName: null, phoneNumber: "9000000002", gstin: null, removedAt: "2026-01-01" },
     ];
     expect(matchCustomer(customers, { name: "ravi traders" })).toMatchObject({ id: "c1" });
     expect(matchCustomer(customers, { name: "Ravi" })).toMatchObject({ id: "c1" });
     expect(matchCustomer(customers, { name: "", phone: "9000000001" })).toMatchObject({ id: "c2" });
-    expect(matchCustomer(customers, { name: "x", gstin: "29abcde1234f1z5" })).toMatchObject({ id: "c2" });
+    expect(matchCustomer(customers, { name: "x", gstin: "29abcde1234f1zw" })).toMatchObject({ id: "c2" });
     expect(matchCustomer(customers, { name: "Suresh" })).toEqual([]);
   });
 });

@@ -550,7 +550,7 @@ describe("phrase bank: numbers that are part of a catalogue name", () => {
 });
 
 describe("phrase bank: customers", () => {
-  const ravi = { id: "k", customerName: "Ravi Kumar", companyName: "Ravi Kumar Enterprises", phoneNumber: "9000000000", email: "", gstin: "29ABCDE1234F1Z5", removedAt: null, isActive: true };
+  const ravi = { id: "k", customerName: "Ravi Kumar", companyName: "Ravi Kumar Enterprises", phoneNumber: "9000000000", email: "", gstin: "29ABCDE1234F1ZW", removedAt: null, isActive: true };
 
   it("finds part of a customer's name only in whole words", () => {
     const person = (n: string) => ({ ...ravi, id: n, customerName: n, companyName: "", phoneNumber: "", gstin: "" });
@@ -596,7 +596,7 @@ describe("phrase bank: customers", () => {
 
   it("does not pick a customer by part of the name when the phone or GSTIN found no one", () => {
     expect(matchCustomer([ravi] as never[], { name: "Ravi", phone: "9876543210" })).toEqual([]);
-    expect(matchCustomer([ravi] as never[], { name: "Ravi", gstin: "27ABCDE1234F1Z5" })).toEqual([]);
+    expect(matchCustomer([ravi] as never[], { name: "Ravi", gstin: "27ABCDE1234F1Z0" })).toEqual([]);
     expect(matchCustomer([ravi] as never[], { name: "Ravi" })).toMatchObject({ id: "k" });
     expect(matchCustomer([ravi] as never[], { name: "Ravi Kumar Enterprises", phone: "9876543210" })).toMatchObject({ id: "k" });
   });

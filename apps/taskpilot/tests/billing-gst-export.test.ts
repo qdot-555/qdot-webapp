@@ -37,7 +37,7 @@ function mockDoc(overrides: Partial<ExportDocument> = {}): ExportDocument {
     customer: {
       name: "Acme Infotech Pvt Ltd",
       contactName: "John Doe",
-      gstin: "27AABCU9603R1ZM",
+      gstin: "27AABCU9603R1ZN",
       address: "123 Business Park, Andheri East, Mumbai, Maharashtra 400069",
       phone: "9876543210",
       email: "billing@acme.com",
@@ -46,7 +46,7 @@ function mockDoc(overrides: Partial<ExportDocument> = {}): ExportDocument {
     seller: {
       name: "My Great Company LLP",
       tradeName: "SuperCorp",
-      gstin: "29AABCS1429B1ZB",
+      gstin: "29AABCS1429B1ZQ",
       pan: "AABCS1429B",
       address: "456 Tech Park, Indiranagar, Bengaluru, Karnataka 560038",
       phone: "9123456780",
@@ -226,7 +226,7 @@ describe("GST Export - GSTR-1 Register & JSON", () => {
 
     const json = gstr1Json(register) as { b2b: Array<{ ctin: string; inv: unknown[] }>; hsn: { hsn_b2b: unknown[] } };
     expect(json.b2b).toBeDefined();
-    expect(json.b2b[0].ctin).toBe("27AABCU9603R1ZM");
+    expect(json.b2b[0].ctin).toBe("27AABCU9603R1ZN");
     expect(json.hsn.hsn_b2b).toHaveLength(1);
   });
 
@@ -335,7 +335,7 @@ describe("GST Export - Excel workbook generation", () => {
 
     const b2bSheet = XLSX.utils.sheet_to_json(wb.Sheets["b2b"]) as Array<Record<string, unknown>>;
     expect(b2bSheet.length).toBe(1);
-    expect(b2bSheet[0]["GSTIN/UIN of Recipient"]).toBe("27AABCU9603R1ZM");
+    expect(b2bSheet[0]["GSTIN/UIN of Recipient"]).toBe("27AABCU9603R1ZN");
     expect(b2bSheet[0]["Invoice Number"]).toBe("INV-26-27-0001");
     expect(b2bSheet[0]["Rate"]).toBe(18);
     expect(b2bSheet[0]["Taxable Value"]).toBe(10000);
@@ -354,8 +354,8 @@ describe("GST Export - e-Invoice JSON and XML", () => {
     expect(data.TranDtls.SupTyp).toBe("B2B");
     expect(data.DocDtls.Typ).toBe("INV");
     expect(data.DocDtls.No).toBe("INV-26-27-0001");
-    expect(data.SellerDtls.Gstin).toBe("29AABCS1429B1ZB");
-    expect(data.BuyerDtls.Gstin).toBe("27AABCU9603R1ZM");
+    expect(data.SellerDtls.Gstin).toBe("29AABCS1429B1ZQ");
+    expect(data.BuyerDtls.Gstin).toBe("27AABCU9603R1ZN");
     expect(data.ItemList).toHaveLength(1);
     expect(data.ItemList[0].AssAmt).toBe(10000);
     expect(data.ValDtls.TotInvVal).toBe(11800);
@@ -375,9 +375,9 @@ describe("GST Export - e-Invoice JSON and XML", () => {
     expect(xml).toContain("<Typ>INV</Typ>");
     expect(xml).toContain("<No>INV-26-27-0001</No>");
     expect(xml).toContain("<SellerDtls>");
-    expect(xml).toContain("<Gstin>29AABCS1429B1ZB</Gstin>");
+    expect(xml).toContain("<Gstin>29AABCS1429B1ZQ</Gstin>");
     expect(xml).toContain("<BuyerDtls>");
-    expect(xml).toContain("<Gstin>27AABCU9603R1ZM</Gstin>");
+    expect(xml).toContain("<Gstin>27AABCU9603R1ZN</Gstin>");
     expect(xml).toContain("<ItemList>");
     expect(xml).toContain("<AssAmt>10000</AssAmt>");
     expect(xml).toContain("<ValDtls>");

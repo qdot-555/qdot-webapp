@@ -42,7 +42,7 @@ describe("keptSeller", () => {
   });
 
   it("reads a missing state from the snapshot's own GSTIN", () => {
-    expect(keptSeller(seller({ gstin: "27ABCDE1234F1Z5" })).stateCode).toBe("27");
+    expect(keptSeller(seller({ gstin: "27ABCDE1234F1Z0" })).stateCode).toBe("27");
   });
 
   it("never fills one in from today's settings", () => {

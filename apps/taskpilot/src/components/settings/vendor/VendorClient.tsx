@@ -280,7 +280,7 @@ export function VendorClient() {
                 <Label htmlFor="vgstin">GSTIN</Label>
                 <Input
                   id="vgstin"
-                  placeholder="e.g. 27AABCU9603R1ZM"
+                  placeholder="e.g. 27AABCU9603R1ZN"
                   value={gstin}
                   onChange={(e) => setGstin(e.target.value)}
                 />

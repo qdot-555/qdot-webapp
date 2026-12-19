@@ -14,9 +14,28 @@ export const API = {
     `/api/billing/documents/${id}/pdf${copies.length > 0 ? `?copies=${copies.join(",")}` : ""}`,
   BILLING_DOCUMENT_EXPORT: (id: string, format: string, kind?: string) =>
     `/api/billing/documents/${id}/export?format=${encodeURIComponent(format)}${kind ? `&kind=${encodeURIComponent(kind)}` : ""}`,
+  /** The list as a register, under the list's own filters. */
+  BILLING_DOCUMENTS_REPORT: (q: Record<string, string>, format: "excel" | "pdf") =>
+    `/api/billing/documents/report?${new URLSearchParams({ ...q, format }).toString()}`,
+  BILLING_DOCUMENTS_BULK_PDF: "/api/billing/documents/bulk-pdf",
   BILLING_PAYMENTS: "/api/billing/payments",
   BILLING_PAYMENT: (id: string) => `/api/billing/payments/${id}`,
+  BILLING_TDS: (q?: { period: string; gstin?: string; format?: "summary" | "excel" }) =>
+    q
+      ? `/api/billing/tds?${new URLSearchParams({ period: q.period, ...(q.gstin ? { gstin: q.gstin } : {}), ...(q.format ? { format: q.format } : {}) }).toString()}`
+      : "/api/billing/tds",
+  BILLING_TDS_ITEM: (id: string) => `/api/billing/tds/${id}`,
+  VENDORS: (q: string) => `/api/vendors?${new URLSearchParams({ q }).toString()}`,
   BILLING_SUMMARY: "/api/billing/summary",
+  BILLING_GSTR3B_FILE: (q: { period: string; months: 1 | 3; gstin: string }, format: "excel" | "pdf") =>
+    `/api/billing/gst-returns/gstr3b?${new URLSearchParams({ period: q.period, months: String(q.months), gstin: q.gstin, format }).toString()}`,
+  BILLING_GSTR1: (q: { period: string; months: 1 | 3; gstin?: string; format?: "summary" | "zip" | "json" | "excel" }) =>
+    `/api/billing/gst-returns/gstr1?${new URLSearchParams({
+      period: q.period,
+      months: String(q.months),
+      format: q.format ?? "summary",
+      ...(q.gstin ? { gstin: q.gstin } : {}),
+    }).toString()}`,
   BILLING_SETTINGS: "/api/billing/settings",
   BILLING_ITEMS: "/api/billing/items",
   BILLING_SERIES: "/api/billing/series",

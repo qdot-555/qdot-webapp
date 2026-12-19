@@ -88,7 +88,7 @@ const body = (over: Record<string, unknown> = {}) => ({
 });
 
 /** A seller registered under GST in Karnataka. */
-const REGISTERED = { gstNumber: "29AAAAA0000A1Z5" };
+const REGISTERED = { gstNumber: "29AAAAA0000A1ZY" };
 
 /**
  * What a save reads before its transaction: settings, customer, company
@@ -190,7 +190,7 @@ describe("PUT /api/billing/documents/[id]", () => {
     signedIn("member");
     const draft = { ...issued, status: "draft", number: "DRAFT-ABCD1234" };
     // A GSTIN whose first two digits are no state.
-    const noState = { gstNumber: "00AAAAA0000A1Z5" };
+    const noState = { gstNumber: "00AAAAA0000A1ZI" };
     queueGather({}, noState);
     fake.queue.push([draft]);
     const res = await put(body());

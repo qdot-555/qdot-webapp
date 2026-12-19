@@ -143,15 +143,15 @@ describe("seriesFor", () => {
     expect(seriesFor("invoice", withLists)).toMatchObject({ key: "primary|INV", suffix: "-A" });
     expect(seriesFor("invoice", withLists, PRIMARY_REGISTRATION, { prefixId: "px_shop", suffixId: SUFFIX_NONE }))
       .toMatchObject({ key: "primary|SHOP", prefix: "SHOP", suffix: "", legacy: false });
-    expect(seriesFor("invoice", withLists, { id: "reg-ka", label: "29ABCDE1234F1Z5" })).toMatchObject({
+    expect(seriesFor("invoice", withLists, { id: "reg-ka", label: "29ABCDE1234F1ZW" })).toMatchObject({
       key: "reg-ka|KA",
       prefix: "KA",
     });
   });
 
   it("asks for a prefix when a GSTIN has none", () => {
-    expect(() => seriesFor("invoice", settings, { id: "reg-x", label: "27ABCDE1234F1Z5" })).toThrow(
-      "Add an invoice prefix for 27ABCDE1234F1Z5 under Prefixes in invoice settings."
+    expect(() => seriesFor("invoice", settings, { id: "reg-x", label: "27ABCDE1234F1Z0" })).toThrow(
+      "Add an invoice prefix for 27ABCDE1234F1Z0 under Prefixes in invoice settings."
     );
   });
 
