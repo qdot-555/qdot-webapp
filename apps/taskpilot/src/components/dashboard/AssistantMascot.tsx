@@ -200,13 +200,14 @@ export function AssistantMascot({ name, className }: { name?: string; className?
         </svg>
       </button>
 
-      {/* What it offers to ask. */}
+      {/* What it offers to ask. Not a live region: the offer changes every few
+          seconds, and a screen reader would read each one out. Keyboard users
+          hear it when they tab to it. */}
       <div
         className={cn(
           "mascot-offer absolute bottom-[62%] left-[78%] z-20 w-max max-w-[min(250px,42vw)] origin-bottom-left text-left",
           offerOpen && offer ? "is-open" : "pointer-events-none"
         )}
-        aria-live="polite"
       >
         {offer && (
           <button

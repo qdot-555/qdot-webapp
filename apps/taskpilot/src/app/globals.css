@@ -499,7 +499,9 @@
 }
 .home-rise {
   animation: home-rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  animation-delay: calc(var(--i, 0) * 110ms + 60ms);
+  /* Capped, so a long list of boards does not keep its last cards hidden for
+     seconds: everything past the twelfth comes in together. */
+  animation-delay: calc(min(var(--i, 0), 12) * 110ms + 60ms);
 }
 
 @keyframes hero-drift {
@@ -581,11 +583,7 @@
    neutral near-white; in dark mode near-black and neutral, like a cinema
    screen, rather than the app's navy. */
 .dashboard-night {
-  --background: oklch(0.985 0.002 270);
-  --card: oklch(1 0 0);
-  --muted: oklch(0.965 0.003 270);
-  --border: oklch(0.91 0.004 270);
-  --input: oklch(0.91 0.004 270);
+  /* Light mode uses the app's own neutral theme (:root). */
   background-color: var(--background);
   color: var(--foreground);
 }
