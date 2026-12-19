@@ -16,7 +16,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 /** As many as one request can print in time. */
-export const MAX_BULK_PDFS = 50;
+const MAX_BULK_PDFS = 50;
 
 const bodySchema = z.object({
   ids: z
