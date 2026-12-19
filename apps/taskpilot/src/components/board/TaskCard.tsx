@@ -11,13 +11,14 @@ import {
   CalendarDays,
   ChevronDown,
   Handshake,
+  KeyRound,
   MessageSquare,
   Repeat,
 } from "lucide-react";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { formatDueDateOnCard } from "@/lib/due-date-display";
 import { formatDurationShort } from "@/lib/worklog/utils";
-import type { TaskDTO } from "./board-types";
+import type { TaskCustomerDTO, TaskDTO } from "./board-types";
 import {
   PRIORITY_DOT,
   PRIORITY_LABELS,
@@ -129,6 +130,7 @@ export function TaskCard({
   expanded = false,
   onToggleExpanded,
   dragTourAnchor = false,
+  onOpenCustomerCredentials,
 }: {
   readonly task: TaskDTO;
   readonly onClick?: () => void;
@@ -139,6 +141,12 @@ export function TaskCard({
   readonly onToggleExpanded?: () => void;
   /** Marks this card's handle as the onboarding tour anchor. */
   readonly dragTourAnchor?: boolean;
+  /** Opens the quick credentials modal for this task's customer(s). */
+  readonly onOpenCustomerCredentials?: (
+    customers: TaskCustomerDTO[],
+    initialCustomerId: string,
+    taskTitle?: string
+  ) => void;
 }) {
   const {
     id,
@@ -242,6 +250,43 @@ export function TaskCard({
     taskCustomers.length > 0
       ? taskCustomers.map((c) => c.customerName).join(", ")
       : undefined;
+  const credentialsShortcutLabel =
+    taskCustomers.length === 1
+      ? `Open ${firstCustomerName} credentials`
+      : `Open customer credentials (${taskCustomers.length})`;
+
+  const handleOpenCredentials = (e: React.MouseEvent | React.KeyboardEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (!onOpenCustomerCredentials || taskCustomers.length === 0) return;
+    onOpenCustomerCredentials(taskCustomers, taskCustomers[0].id, title);
+  };
+
+  const renderCredentialsButton = (sizeClass = "h-4 w-4") =>
+    onOpenCustomerCredentials && taskCustomers.length > 0 ? (
+      <button
+        type="button"
+        className={cn(
+          "inline-flex shrink-0 items-center justify-center rounded text-muted-foreground transition-colors",
+          "hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          sizeClass
+        )}
+        title={credentialsShortcutLabel}
+        aria-label={credentialsShortcutLabel}
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={handleOpenCredentials}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            handleOpenCredentials(e);
+          } else {
+            e.stopPropagation();
+          }
+        }}
+      >
+        <KeyRound className="h-3 w-3" aria-hidden />
+      </button>
+    ) : null;
 
   const hasCompactMeta =
     isEscalated ||
@@ -386,8 +431,11 @@ export function TaskCard({
                 </span>
               ) : null}
               {customerDisplayLabel ? (
-                <span className="min-w-0 max-w-[140px] truncate" title={customerTitle}>
-                  {customerDisplayLabel}
+                <span className="inline-flex min-w-0 max-w-[160px] items-center gap-0.5">
+                  <span className="min-w-0 truncate" title={customerTitle}>
+                    {customerDisplayLabel}
+                  </span>
+                  {renderCredentialsButton("h-4 w-4")}
                 </span>
               ) : null}
               {conversationCountValue > 0 ? (
@@ -464,10 +512,13 @@ export function TaskCard({
                   </MetaChip>
                 ) : null}
                 {customerDisplayLabel ? (
-                  <MetaChip title={customerTitle} className="max-w-[180px]">
-                    <Building2 className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                    <span className="truncate">{customerDisplayLabel}</span>
-                  </MetaChip>
+                  <span className="inline-flex min-w-0 max-w-[205px] items-center gap-1">
+                    <MetaChip title={customerTitle} className="min-w-0 max-w-[180px]">
+                      <Building2 className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
+                      <span className="truncate">{customerDisplayLabel}</span>
+                    </MetaChip>
+                    {renderCredentialsButton("h-5 w-5 rounded-md ring-1 ring-inset ring-border/50 bg-muted/70")}
+                  </span>
                 ) : null}
                 {dueDisplay ? (
                   <MetaChip

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { Building2, ChevronRight, Mail } from "lucide-react";
+import { Building2, ChevronRight, KeyRound, Mail } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { TaskSheetSectionLabel } from "@/components/board/task-sheet-ui";
 import { CustomerPhoneQr } from "@/components/customers/CustomerPhoneQr";
 import { cn } from "@/lib/utils";
@@ -12,6 +13,8 @@ interface TaskCustomersSectionProps {
   picker?: ReactNode;
   /** Opens full customer details when a summary card is activated. */
   onViewCustomer?: (customerId: string) => void;
+  /** Opens the quick credentials modal for a customer. */
+  onOpenCredentials?: (customerId: string) => void;
   /** For a collaborator: its immediate upstream organization, shown as its customer (read only). */
   upstreamOrganization?: UpstreamCustomerCard | null;
   className?: string;
@@ -36,6 +39,7 @@ function CustomerSummaryCard({
   phoneNumber,
   note,
   onOpen,
+  onOpenCredentials,
   testId,
   detailsHidden = false,
 }: {
@@ -47,6 +51,7 @@ function CustomerSummaryCard({
   /** A short line under the name (the delegating organization's role). */
   note?: string;
   onOpen?: () => void;
+  onOpenCredentials?: () => void;
   testId?: string;
   detailsHidden?: boolean;
 }) {
@@ -114,8 +119,26 @@ function CustomerSummaryCard({
           </dl>
           )}
         </div>
-        {phone && !detailsHidden ? <CustomerPhoneQr phoneNumber={phone} customerName={name} size={48} className="pointer-events-auto" /> : null}
-        {interactive ? <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden /> : null}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onOpenCredentials && !detailsHidden ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="pointer-events-auto h-7 w-7 text-muted-foreground hover:bg-primary/10 hover:text-primary"
+              title="View credentials"
+              aria-label={`Open ${name} credentials`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenCredentials();
+              }}
+            >
+              <KeyRound className="h-3.5 w-3.5" aria-hidden />
+            </Button>
+          ) : null}
+          {phone && !detailsHidden ? <CustomerPhoneQr phoneNumber={phone} customerName={name} size={48} className="pointer-events-auto" /> : null}
+          {interactive ? <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden /> : null}
+        </div>
       </div>
     </div>
   );
@@ -125,6 +148,7 @@ export function TaskCustomersSection({
   customers,
   picker,
   onViewCustomer,
+  onOpenCredentials,
   upstreamOrganization = null,
   className,
 }: TaskCustomersSectionProps) {
@@ -159,6 +183,9 @@ export function TaskCustomersSection({
                 gstin={customer.gstin}
                 phoneNumber={customer.phoneNumber}
                 onOpen={onViewCustomer ? () => onViewCustomer(customer.id) : undefined}
+                onOpenCredentials={
+                  onOpenCredentials ? () => onOpenCredentials(customer.id) : undefined
+                }
               />
             </li>
           ))}

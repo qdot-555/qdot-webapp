@@ -6,6 +6,7 @@ export const PatchPreferencesSchema = z
     credential_manager: z
       .object({
         nav_layout: z.enum(["sidebar", "dropdown"]).optional(),
+        view_mode: z.enum(["by_customer", "by_type"]).optional(),
       })
       .optional(),
     /** App IDs pinned as shortcuts in the navbar */

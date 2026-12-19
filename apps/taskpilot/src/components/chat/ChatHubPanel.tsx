@@ -180,6 +180,8 @@ interface ChatHubPanelProps {
   isPortal: boolean;
   currentUserId: string;
   initialThreadId?: string | null;
+  /** External launch request (e.g. from customer credentials dialog) to open a thread with a draft. */
+  externalLaunch?: { threadId: string; draft?: string; nonce: number } | null;
   /** Bootstrapped active inbox threads from host so opening the hub is instant. */
   initialThreads?: InboxThread[];
   members: MemberOption[];
@@ -586,6 +588,7 @@ export default function ChatHubPanel({
   isPortal,
   currentUserId,
   initialThreadId,
+  externalLaunch,
   initialThreads,
   members,
   onNeedMembers,
@@ -1071,6 +1074,49 @@ export default function ChatHubPanel({
       setActiveId(initialThreadId);
     }
   }, [initialThreadId, open, markLocalThreadRead]);
+
+  useEffect(() => {
+    if (!open || !externalLaunch?.threadId) return;
+    const { threadId, draft: launchDraft } = externalLaunch;
+    markLocalThreadRead(threadId);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- external launch opens thread with optional draft
+    setCompose(null);
+    setPeopleQuery("");
+    setConfirm(null);
+    setError(null);
+    if (typeof launchDraft === "string" && launchDraft.length > 0) {
+      drafts.current[threadId] = launchDraft;
+      setDraft(launchDraft);
+    } else {
+      setDraft(drafts.current[threadId] ?? "");
+    }
+    const cached = messagesCache.current[threadId];
+    if (cached?.length) {
+      setMessages(cached);
+      setMessagesLoading(false);
+    } else {
+      setMessages([]);
+      setMessagesLoading(true);
+    }
+    setHasMore(false);
+    setDetachedFromLatest(false);
+    setUnseenBelowCount(0);
+    isAtBottomRef.current = true;
+    setIsAtBottom(true);
+    scrollIntentRef.current = "instant";
+    setActiveId(threadId);
+    void loadInboxRef.current({ silent: true });
+
+    const focusTimer = window.setTimeout(() => {
+      const box = composerRef.current;
+      if (!box) return;
+      box.focus();
+      grow(box);
+      const len = box.value.length;
+      box.setSelectionRange(len, len);
+    }, 60);
+    return () => window.clearTimeout(focusTimer);
+  }, [externalLaunch, open, markLocalThreadRead]);
 
   // Recorded transcript from REST when opening/switching a thread.
   // Keep cached messages on screen so reopen doesn't flash empty.

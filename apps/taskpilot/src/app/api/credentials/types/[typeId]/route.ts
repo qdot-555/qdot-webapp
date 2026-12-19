@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { credentialTypes } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { credentialTypes, memberships } from "@/db/schema";
+import { and, eq, inArray } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { z } from "zod";
 
@@ -14,11 +14,31 @@ const UpdateCredentialTypeSchema = z.object({
 /**
  * PATCH /api/credentials/types/[typeId]
  * Update fields on a credential type (e.g. its default site URL).
+ * Restricted to active organization owners and admins.
  */
 export async function PATCH(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();
   if (!user?.id) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const [adminMembership] = await db
+    .select({ role: memberships.role })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.userId, user.id),
+        eq(memberships.status, "active"),
+        inArray(memberships.role, ["owner", "admin"])
+      )
+    )
+    .limit(1);
+
+  if (!adminMembership) {
+    return NextResponse.json(
+      { ok: false, error: "Access denied. Only owners and admins can update credential types." },
+      { status: 403 }
+    );
   }
 
   const { typeId } = await context.params;
@@ -34,7 +54,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   if (!parse.success) {
     return NextResponse.json(
       { ok: false, error: parse.error.issues[0]?.message ?? "Validation failed" },
-      { status: 400 },
+      { status: 400 }
     );
   }
 
@@ -64,7 +84,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     console.error("Error updating credential type:", error);
     return NextResponse.json(
       { ok: false, error: "Failed to update credential type" },
-      { status: 500 },
+      { status: 500 }
     );
   }
 }

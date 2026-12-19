@@ -60,7 +60,11 @@ export async function rateLimit(
 
   const keyHash = await hashKey(key);
   const resetAt = new Date(now + opts.windowMs);
-  const nowDate = new Date(now);
+  // Drizzle does not run column serializers inside raw sql`` expressions;
+  // passing a Date directly makes postgres.js stringify it in the host TZ (e.g. GMT+0530),
+  // which Postgres rejects. Pass explicit ISO-8601 strings cast to timestamptz.
+  const nowIso = new Date(now).toISOString();
+  const resetAtIso = resetAt.toISOString();
   const rows = await db
     .insert(apiRateLimitBuckets)
     .values({ keyHash, hitCount: 1, resetAt })
@@ -69,13 +73,13 @@ export async function rateLimit(
       set: {
         hitCount: sql<number>`
           CASE
-            WHEN ${apiRateLimitBuckets.resetAt} <= ${nowDate} THEN 1
+            WHEN ${apiRateLimitBuckets.resetAt} <= ${nowIso}::timestamptz THEN 1
             ELSE ${apiRateLimitBuckets.hitCount} + 1
           END
         `,
         resetAt: sql<Date>`
           CASE
-            WHEN ${apiRateLimitBuckets.resetAt} <= ${nowDate} THEN ${resetAt}
+            WHEN ${apiRateLimitBuckets.resetAt} <= ${nowIso}::timestamptz THEN ${resetAtIso}::timestamptz
             ELSE ${apiRateLimitBuckets.resetAt}
           END
         `,
