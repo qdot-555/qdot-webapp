@@ -188,6 +188,10 @@ describe("what a bill may be saved with", () => {
   it("checks a payment", () => {
     expect(purchasePaymentSchema.parse({ amount: "1,180", paidOn: "2026-10-20", mode: "upi" }).amount).toBe("1180");
     expect(purchasePaymentSchema.safeParse({ amount: "0", paidOn: "2026-10-20", mode: "upi" }).success).toBe(false);
+    // Forms the tax maths reads as 0 but the database as a number: refused.
+    for (const amount of ["1e6", ".5", "+5", "0x10", "-1"]) {
+      expect(purchasePaymentSchema.safeParse({ amount, paidOn: "2026-10-20", mode: "upi" }).success, amount).toBe(false);
+    }
   });
 
   it("works out what is left to pay on a bill, and nothing on a note", () => {

@@ -140,7 +140,7 @@ export async function listPurchases(
     if (status === "overdue") conditions.push(eq(p.kind, "bill"), sql`${balanceSql} > 0 AND ${p.dueDate} < ${today}`);
   }
 
-  const [rows, [agg]] = await Promise.all([
+  const [rows, [agg], [sums]] = await Promise.all([
     db
       .select(summaryColumns)
       .from(p)
@@ -157,25 +157,25 @@ export async function listPurchases(
       })
       .from(p)
       .where(and(...shared)),
+    // Over every bill the filters pick, not just the rows shown.
+    db
+      .select({
+        total: sql<string>`coalesce(sum(case when ${p.kind} = 'credit_note' then -${p.total} else ${p.total} end), 0)::text`,
+        due: sql<string>`coalesce(sum(greatest(${balanceSql}, 0)) filter (where ${p.kind} = 'bill'), 0)::text`,
+        itc: sql<string>`coalesce(sum((${p.igstTotal} + ${p.cgstTotal} + ${p.sgstTotal} + ${p.cessTotal}) * case when ${p.kind} = 'credit_note' then -1 else 1 end) filter (where ${p.itc} = 'eligible'), 0)::text`,
+      })
+      .from(p)
+      .where(and(...conditions, eq(p.status, "active"))),
   ]);
 
-  const bills = rows.map(toSummary);
-  let total = 0;
-  let due = 0;
-  let itc = 0;
-  for (const b of bills) {
-    if (b.status !== "active") continue;
-    const sign = b.kind === "credit_note" ? -1 : 1;
-    total += toPaise(b.total) * sign;
-    if (b.kind === "bill") due += Math.max(0, toPaise(b.total) - toPaise(b.amountPaid));
-    if (b.itc === "eligible") {
-      itc += (toPaise(b.igstTotal) + toPaise(b.cgstTotal) + toPaise(b.sgstTotal) + toPaise(b.cessTotal)) * sign;
-    }
-  }
+  const money = (v: string | null | undefined) => {
+    const n = Number(v ?? 0);
+    return formatPaise(Math.round((Number.isFinite(n) ? n : 0) * 100));
+  };
   return {
-    bills,
+    bills: rows.map(toSummary),
     counts: agg,
-    totals: { total: formatPaise(total), due: formatPaise(due), itc: formatPaise(itc) },
+    totals: { total: money(sums?.total), due: money(sums?.due), itc: money(sums?.itc) },
   };
 }
 
@@ -251,7 +251,7 @@ async function prepare(scope: PurchaseScope, input: PurchaseInput, exceptId?: st
     const [bill] = await db
       .select({ id: p.id, kind: p.kind })
       .from(p)
-      .where(and(eq(p.id, input.adjustsBillId), eq(p.workspaceId, scope.workspaceId), ne(p.status, "draft")))
+      .where(and(eq(p.id, input.adjustsBillId), eq(p.workspaceId, scope.workspaceId), eq(p.status, "active")))
       .limit(1);
     if (!bill || bill.kind !== "bill") throw new PurchaseInputError("Pick the purchase bill this note is against.");
   }
@@ -294,24 +294,34 @@ export async function createPurchase(scope: PurchaseScope, input: PurchaseInput)
 }
 
 export async function updatePurchase(scope: PurchaseScope, id: string, input: PurchaseInput): Promise<void> {
-  const [current] = await db
-    .select({ status: p.status, amountPaid: p.amountPaid })
-    .from(p)
-    .where(and(eq(p.id, id), eq(p.workspaceId, scope.workspaceId)))
-    .limit(1);
-  if (!current) throw new PurchaseInputError("That bill was not found.", 404);
-  if (current.status === "cancelled") throw new PurchaseInputError("A cancelled bill cannot be edited.");
-  if (current.status === "active" && input.status === "draft") {
-    throw new PurchaseInputError("A saved bill cannot go back to a draft.");
-  }
   const { values, lines } = await prepare(scope, input, id);
-  if (toPaise(current.amountPaid) > toPaise(values.total)) {
-    throw new PurchaseInputError("More has been paid on this bill than its new total. Remove a payment first.");
-  }
-  if (toPaise(current.amountPaid) > 0 && values.kind !== "bill") {
-    throw new PurchaseInputError("A bill with payments cannot be changed into a note.");
-  }
   await db.transaction(async (tx) => {
+    // Locked, so a payment or a cancel at the same moment waits and then
+    // sees the new total, and this edit sees theirs.
+    const [current] = await tx
+      .select({ status: p.status, kind: p.kind, amountPaid: p.amountPaid })
+      .from(p)
+      .where(and(eq(p.id, id), eq(p.workspaceId, scope.workspaceId)))
+      .for("update");
+    if (!current) throw new PurchaseInputError("That bill was not found.", 404);
+    if (current.status === "cancelled") throw new PurchaseInputError("A cancelled bill cannot be edited.");
+    if (current.status === "active" && input.status === "draft") {
+      throw new PurchaseInputError("A saved bill cannot go back to a draft.");
+    }
+    if (toPaise(current.amountPaid) > toPaise(values.total)) {
+      throw new PurchaseInputError("More has been paid on this bill than its new total. Remove a payment first.");
+    }
+    if (toPaise(current.amountPaid) > 0 && values.kind !== "bill") {
+      throw new PurchaseInputError("A bill with payments cannot be changed into a note.");
+    }
+    if (current.kind === "bill" && values.kind !== "bill") {
+      const [note] = await tx
+        .select({ id: p.id })
+        .from(p)
+        .where(and(eq(p.adjustsBillId, id), eq(p.workspaceId, scope.workspaceId), ne(p.status, "cancelled")))
+        .limit(1);
+      if (note) throw new PurchaseInputError("Credit or debit notes are recorded against this bill, so it cannot become a note.");
+    }
     await tx
       .update(p)
       .set({ ...values, updatedAt: new Date() })
@@ -323,31 +333,34 @@ export async function updatePurchase(scope: PurchaseScope, id: string, input: Pu
 
 /** A draft is deleted; a saved bill is cancelled, once nothing is paid on it. */
 export async function removePurchase(scope: PurchaseScope, id: string): Promise<"deleted" | "cancelled"> {
-  const [current] = await db
-    .select({ status: p.status, amountPaid: p.amountPaid })
-    .from(p)
-    .where(and(eq(p.id, id), eq(p.workspaceId, scope.workspaceId)))
-    .limit(1);
-  if (!current) throw new PurchaseInputError("That bill was not found.", 404);
-  if (current.status === "draft") {
-    await db.delete(p).where(and(eq(p.id, id), eq(p.workspaceId, scope.workspaceId)));
-    return "deleted";
-  }
-  if (current.status === "cancelled") return "cancelled";
-  if (toPaise(current.amountPaid) > 0) {
-    throw new PurchaseInputError("Remove the payments on this bill before cancelling it.");
-  }
-  const [note] = await db
-    .select({ id: p.id })
-    .from(p)
-    .where(and(eq(p.adjustsBillId, id), eq(p.workspaceId, scope.workspaceId), ne(p.status, "cancelled")))
-    .limit(1);
-  if (note) throw new PurchaseInputError("Cancel the credit or debit notes against this bill first.");
-  await db
-    .update(p)
-    .set({ status: "cancelled", updatedAt: new Date() })
-    .where(and(eq(p.id, id), eq(p.workspaceId, scope.workspaceId)));
-  return "cancelled";
+  return db.transaction(async (tx) => {
+    // Locked, so a payment cannot land between the check and the cancel.
+    const [current] = await tx
+      .select({ status: p.status, amountPaid: p.amountPaid })
+      .from(p)
+      .where(and(eq(p.id, id), eq(p.workspaceId, scope.workspaceId)))
+      .for("update");
+    if (!current) throw new PurchaseInputError("That bill was not found.", 404);
+    if (current.status === "draft") {
+      await tx.delete(p).where(and(eq(p.id, id), eq(p.workspaceId, scope.workspaceId)));
+      return "deleted" as const;
+    }
+    if (current.status === "cancelled") return "cancelled" as const;
+    if (toPaise(current.amountPaid) > 0) {
+      throw new PurchaseInputError("Remove the payments on this bill before cancelling it.");
+    }
+    const [note] = await tx
+      .select({ id: p.id })
+      .from(p)
+      .where(and(eq(p.adjustsBillId, id), eq(p.workspaceId, scope.workspaceId), ne(p.status, "cancelled")))
+      .limit(1);
+    if (note) throw new PurchaseInputError("Cancel the credit or debit notes against this bill first.");
+    await tx
+      .update(p)
+      .set({ status: "cancelled", updatedAt: new Date() })
+      .where(and(eq(p.id, id), eq(p.workspaceId, scope.workspaceId)));
+    return "cancelled" as const;
+  });
 }
 
 export async function addPurchasePayment(scope: PurchaseScope, billId: string, input: PurchasePaymentInput) {
@@ -481,7 +494,8 @@ export async function loadBooksForMatch(
         or(between(p.billDate, from, range.to), inArray(p.itcPeriod, months))
       )
     )
-    .limit(20_000);
+    .orderBy(desc(p.billDate))
+    .limit(50_000);
   return rows.map((r) => {
     const v = r.vendor as VendorSnapshot;
     return {

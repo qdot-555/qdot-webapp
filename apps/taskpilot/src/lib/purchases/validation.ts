@@ -42,7 +42,9 @@ const decimal = (label: string, { min = 0, places = 2 }: { min?: number; places?
   z
     .union([z.string(), z.number()])
     .transform((v) => (typeof v === "number" ? String(v) : v.replace(/[,\s₹]/g, "")))
-    .refine((v) => v !== "" && Number.isFinite(Number(v)), `Enter the ${label}.`)
+    // Digits and a point only: "1e3" or ".5" would be read one way by the
+    // tax maths and another by the database.
+    .refine((v) => /^\d{1,12}(\.\d+)?$/.test(v), `Enter the ${label} as a number, like 1200.50.`)
     .refine((v) => Number(v) >= min, `The ${label} cannot be below ${min}.`)
     .refine((v) => Number(v) < 1e12, `The ${label} is too large.`)
     .refine((v) => (v.split(".")[1]?.length ?? 0) <= places, `Use at most ${places} decimals in the ${label}.`);

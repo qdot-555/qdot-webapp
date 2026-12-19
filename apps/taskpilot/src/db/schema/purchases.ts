@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, date, index, integer, jsonb, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, date, index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { vendors } from "./vendors";
 
 /**
@@ -35,7 +35,7 @@ export const purchaseBills = pgTable(
     itc: text("itc").notNull().default("eligible"),
     /** MMYYYY: the return the credit is claimed in. */
     itcPeriod: text("itc_period").notNull(),
-    adjustsBillId: uuid("adjusts_bill_id"),
+    adjustsBillId: uuid("adjusts_bill_id").references((): AnyPgColumn => purchaseBills.id, { onDelete: "set null" }),
     taxableTotal: numeric("taxable_total", { precision: 14, scale: 2 }).notNull().default("0"),
     cgstTotal: numeric("cgst_total", { precision: 14, scale: 2 }).notNull().default("0"),
     sgstTotal: numeric("sgst_total", { precision: 14, scale: 2 }).notNull().default("0"),
@@ -53,6 +53,16 @@ export const purchaseBills = pgTable(
     index("idx_purchase_bills_workspace_date").on(t.workspaceId, t.billDate),
     index("idx_purchase_bills_workspace_itc_period").on(t.workspaceId, t.itcPeriod),
     index("idx_purchase_bills_vendor").on(t.vendorId),
+    // One bill number per supplier, kind and year; as in 0086_purchase_bills.sql.
+    uniqueIndex("uq_purchase_bills_supplier_number")
+      .on(
+        t.workspaceId,
+        t.kind,
+        sql`upper(${t.billNumber})`,
+        sql`coalesce(upper(${t.vendor}->>'gstin'), lower(${t.vendor}->>'name'))`,
+        t.fy
+      )
+      .where(sql`${t.status} <> 'cancelled'`),
   ]
 );
 

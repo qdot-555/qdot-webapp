@@ -22,6 +22,9 @@ export async function POST(req: NextRequest) {
   const { ctx, response } = await requireBillingContext();
   if (!ctx) return response;
 
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BYTES) {
+    return billingError("That file is too large to be a GSTR-2B download.", 413);
+  }
   const text = await req.text().catch(() => "");
   if (!text) return billingError("Pick the JSON file downloaded from the GST portal.", 400);
   if (text.length > MAX_BYTES) return billingError("That file is too large to be a GSTR-2B download.", 413);

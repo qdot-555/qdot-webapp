@@ -36,6 +36,10 @@ export interface Gstr2Entry {
   supplierGstin: string | null;
   supplierName: string;
   number: string;
+  /** For an amendment (B2BA, CDNRA): the number it was first filed under. */
+  originalNumber: string | null;
+  /** An SEZ unit's invoice (SEZWP, SEZWOP): integrated tax, whatever the States. */
+  sez: boolean;
   /** ISO date. */
   date: string;
   pos: string | null;
@@ -110,7 +114,7 @@ function entryOf(
   kind: PurchaseKind,
   supplier: Obj | null,
   doc: Obj,
-  fields: { number: unknown; date: unknown; rev: unknown }
+  fields: { number: unknown; date: unknown; rev: unknown; original?: unknown }
 ): Gstr2Entry | null {
   const number = str(fields.number);
   const date = portalDate(fields.date);
@@ -125,6 +129,8 @@ function entryOf(
     supplierGstin: gstin,
     supplierName: (supplier && str(supplier.trdnm)) || gstin || "Customs (bill of entry)",
     number,
+    originalNumber: str(fields.original) || null,
+    sez: /^SEZ/i.test(str(doc.typ ?? doc.inv_typ)),
     date,
     pos: str(doc.pos) || null,
     reverseCharge: str(fields.rev).toUpperCase() === "Y",
@@ -158,19 +164,31 @@ export function parseGstr2(raw: unknown): ParsedGstr2 {
     const d = isObj(data.docdata) ? data.docdata : {};
     for (const section of ["b2b", "b2ba"] as const) {
       for (const s of arr(d[section])) {
-        for (const inv of arr(s.inv)) push(entryOf(section, "bill", s, inv, { number: inv.inum, date: inv.dt, rev: inv.rev }));
+        for (const inv of arr(s.inv)) {
+          push(entryOf(section, "bill", s, inv, { number: inv.inum, date: inv.dt, rev: inv.rev, original: inv.oinum }));
+        }
       }
     }
     for (const section of ["cdnr", "cdnra"] as const) {
       for (const s of arr(d[section])) {
-        for (const nt of arr(s.nt)) push(entryOf(section, noteKind(nt.typ), s, nt, { number: nt.ntnum, date: nt.dt, rev: nt.rev }));
+        for (const nt of arr(s.nt)) {
+          // A note's "typ" is C or D; its supply type is in "suptyp".
+          push(
+            entryOf(section, noteKind(nt.typ), s, { ...nt, typ: nt.suptyp }, {
+              number: nt.ntnum,
+              date: nt.dt,
+              rev: nt.rev,
+              original: nt.ontnum,
+            })
+          );
+        }
       }
     }
-    for (const section of ["impg", "impgsez"] as const) {
-      for (const b of arr(d[section])) {
-        const supplier = section === "impgsez" && str(b.ctin) ? b : null;
-        push(entryOf(section, "bill", supplier, b, { number: b.boenum, date: b.boedt, rev: "N" }));
-      }
+    for (const b of arr(d.impg)) push(entryOf("impg", "bill", null, b, { number: b.boenum, date: b.boedt, rev: "N" }));
+    // From an SEZ unit: grouped under the unit, its bills of entry in "boe".
+    for (const s of arr(d.impgsez)) {
+      const boes = arr(s.boe).length ? arr(s.boe) : [s];
+      for (const b of boes) push(entryOf("impgsez", "bill", str(s.ctin) ? s : null, b, { number: b.boenum, date: b.boedt, rev: "N" }));
     }
     for (const other of ["isd", "isda", "ecom", "ecoma"]) {
       if (arr(d[other]).length) notes.push(`${other.toUpperCase()} entries are not matched here; check them on the portal.`);
@@ -184,10 +202,14 @@ export function parseGstr2(raw: unknown): ParsedGstr2 {
   // GSTR-2A
   if (Array.isArray(data.b2b) || Array.isArray(data.cdn) || str(data.fp)) {
     for (const s of arr(data.b2b)) {
-      for (const inv of arr(s.inv)) push(entryOf("b2b", "bill", s, inv, { number: inv.inum, date: inv.idt, rev: inv.rchrg }));
+      for (const inv of arr(s.inv)) {
+        push(entryOf("b2b", "bill", s, { ...inv, typ: inv.inv_typ }, { number: inv.inum, date: inv.idt, rev: inv.rchrg }));
+      }
     }
     for (const s of arr(data.cdn)) {
-      for (const nt of arr(s.nt)) push(entryOf("cdnr", noteKind(nt.ntty), s, nt, { number: nt.nt_num, date: nt.nt_dt, rev: nt.rchrg }));
+      for (const nt of arr(s.nt)) {
+        push(entryOf("cdnr", noteKind(nt.ntty), s, { ...nt, typ: nt.inv_typ }, { number: nt.nt_num, date: nt.nt_dt, rev: nt.rchrg }));
+      }
     }
     for (const other of ["b2ba", "cdna", "isd", "tds", "tcs", "impg"]) {
       if (arr(data[other]).length) notes.push(`${other.toUpperCase()} entries are not matched here; check them on the portal.`);
@@ -282,14 +304,20 @@ export function reconcile(parsed: ParsedGstr2, books: BookBill[], months: string
   const rows: MatchRow[] = [];
   for (const e of parsed.entries) {
     const g = (e.supplierGstin ?? "").toUpperCase();
-    const bill =
-      take(byStrict.get(`${g}|${strictNumber(e.number)}`), e.kind) ?? take(byLoose.get(`${g}|${looseNumber(e.number)}`), e.kind);
+    const find = (n: string) =>
+      take(byStrict.get(`${g}|${strictNumber(n)}`), e.kind) ?? take(byLoose.get(`${g}|${looseNumber(n)}`), e.kind);
+    let bill = find(e.number);
+    // An amendment is the same bill under its new number: in the books it may
+    // still have the old one. It is never a second bill to add.
+    const viaOriginal = !bill && !!e.originalNumber;
+    if (viaOriginal) bill = find(e.originalNumber!);
     if (!bill) {
       rows.push({ status: "only_2b", entry: e, bill: null, differences: [] });
       continue;
     }
     used.add(bill.id);
     const differences = differencesOf(e, bill);
+    if (viaOriginal) differences.unshift(`Amended by the supplier: number ${e.originalNumber} is now ${e.number}`);
     rows.push({ status: differences.length ? "mismatch" : "matched", entry: e, bill, differences });
   }
   const inPeriod = new Set(months);
@@ -311,9 +339,71 @@ export function reconcile(parsed: ParsedGstr2, books: BookBill[], months: string
   return { rows, summary };
 }
 
+/** GST rates a bill can carry; a blended rate is split between two of them. */
+const GST_RATES = [0, 0.1, 0.25, 1, 1.5, 3, 5, 6, 7.5, 12, 18, 28, 40];
+
+interface Piece {
+  taxable: number;
+  rate: number;
+  cessRate: number;
+}
+
 /**
- * A purchase bill to save from a 2B entry: one line per tax rate, priced at
- * the taxable value, so the tax works out as the supplier filed it.
+ * Splits `taxable` paise between rates `lo` and `hi` (percent) so the tax on
+ * the two parts adds up to `amount` paise: a = (T·hi − 100·X) / (hi − lo).
+ */
+function splitBetween(taxable: number, amount: number, lo: number, hi: number): Array<{ taxable: number; rate: number }> {
+  if (hi === lo || taxable <= 0) return [{ taxable, rate: lo }];
+  const a = Math.min(taxable, Math.max(0, Math.round((taxable * hi - 100 * amount) / (hi - lo))));
+  return [
+    { taxable: a, rate: lo },
+    { taxable: taxable - a, rate: hi },
+  ].filter((x) => x.taxable > 0);
+}
+
+const near = (taxable: number, rate: number, amount: number) => Math.abs(Math.round((taxable * rate) / 100) - amount) <= 1;
+
+/** The rate pieces of one filed row, so both GST and cess come out as filed. */
+function piecesOf(r: Gstr2RateRow): Piece[] {
+  const tax = r.igst + r.cgst + r.sgst;
+  let gst: Array<{ taxable: number; rate: number }>;
+  if (r.taxable <= 0) gst = [{ taxable: r.taxable, rate: r.rate }];
+  else if (near(r.taxable, r.rate, tax)) gst = [{ taxable: r.taxable, rate: r.rate }];
+  else {
+    // No rate on the row (a bill of entry), or a blended one: two standard rates.
+    const blended = (tax * 100) / r.taxable;
+    const lo = [...GST_RATES].reverse().find((x) => x <= blended) ?? 0;
+    const hi = GST_RATES.find((x) => x >= blended) ?? GST_RATES[GST_RATES.length - 1];
+    gst = splitBetween(r.taxable, tax, lo, hi);
+  }
+  // Cess goes to each piece in proportion; a rate per piece is in 0.01%
+  // steps, so a piece whose cess falls between two steps is split again.
+  const out: Piece[] = [];
+  let cessLeft = r.cess;
+  gst.forEach((g, i) => {
+    const cess = i === gst.length - 1 ? cessLeft : Math.round((r.cess * g.taxable) / (r.taxable || 1));
+    cessLeft -= cess;
+    if (cess === 0 || g.taxable <= 0) {
+      out.push({ ...g, cessRate: 0 });
+      return;
+    }
+    const c = (cess * 100) / g.taxable;
+    const lo = Math.floor(c * 100) / 100;
+    if (near(g.taxable, lo, cess)) {
+      out.push({ ...g, cessRate: lo });
+      return;
+    }
+    for (const part of splitBetween(g.taxable, cess, lo, Math.round((lo + 0.01) * 100) / 100)) {
+      out.push({ taxable: part.taxable, rate: g.rate, cessRate: part.rate });
+    }
+  });
+  return out;
+}
+
+/**
+ * A purchase bill to save from a 2B entry: lines priced at the taxable value
+ * at the filed rates, so its tax adds up to what the supplier filed (to the
+ * paisa per line).
  */
 export function entryToPurchase(
   e: Gstr2Entry,
@@ -322,6 +412,7 @@ export function entryToPurchase(
   const imported = e.section === "impg" || e.section === "impgsez";
   const ourState = options.ourGstin.slice(0, 2);
   const rows = e.rates.filter((r) => r.taxable !== 0 || r.igst + r.cgst + r.sgst !== 0);
+  const pieces = (rows.length ? rows : e.rates.slice(0, 1)).flatMap(piecesOf);
   return {
     kind: e.kind,
     status: "active",
@@ -339,14 +430,16 @@ export function entryToPurchase(
     gstin: options.ourGstin,
     placeOfSupply: e.pos && /^\d{2}$/.test(e.pos) ? e.pos : ourState,
     reverseCharge: !imported && e.reverseCharge,
-    supplyType: e.section === "impg" ? "import_goods" : e.section === "impgsez" ? "sez" : "regular",
+    // A bill of entry, from abroad or from an SEZ unit, is an import of goods
+    // (4(A)(1)); an SEZ unit's invoice is an inter-State supply (4(A)(5)).
+    supplyType: imported ? "import_goods" : e.sez ? "sez" : "regular",
     itc: e.itcAvailable ? "eligible" : "not_claimed",
     itcPeriod: options.period,
     adjustsBillId: null,
     roundOff: false,
     notes: `Imported from GSTR-2B ${options.period.slice(0, 2)}/${options.period.slice(2)}.`,
-    lines: (rows.length ? rows : e.rates.slice(0, 1)).map((r) => ({
-      name: `As filed by the supplier (${r.rate}% GST)`,
+    lines: pieces.map((r) => ({
+      name: `As filed by the supplier (${r.rate}% GST${r.cessRate ? `, ${r.cessRate}% cess` : ""})`,
       hsn: null,
       unit: null,
       quantity: "1",
@@ -354,7 +447,7 @@ export function entryToPurchase(
       priceIncludesTax: false,
       discountPercent: "0",
       taxRate: String(r.rate),
-      cessRate: r.taxable ? String(Math.round((r.cess / r.taxable) * 10000) / 100) : "0",
+      cessRate: String(r.cessRate),
     })),
   };
 }

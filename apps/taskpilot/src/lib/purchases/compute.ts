@@ -56,8 +56,14 @@ export function computePurchase(input: ComputeInput): ComputedPurchase {
       cessRate: l.cessRate,
     })),
     // Under reverse charge the supplier's bill is without tax: we pay the tax
-    // to the government ourselves, and take it back as credit.
-    { interstate: isInterstate, roundOff: input.roundOff, reverseCharge: input.reverseCharge }
+    // to the government ourselves, and take it back as credit. Imports too:
+    // IGST on goods goes to customs, on services we pay it under reverse
+    // charge; neither is owed to the supplier abroad.
+    {
+      interstate: isInterstate,
+      roundOff: input.roundOff,
+      reverseCharge: input.reverseCharge || input.supplyType === "import_goods" || input.supplyType === "import_services",
+    }
   );
   return {
     isInterstate,

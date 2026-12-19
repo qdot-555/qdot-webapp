@@ -138,6 +138,8 @@ export function PurchaseEditor({
 
   const pickVendor = (id: string) => {
     setVendorId(id);
+    // A note is against one of this supplier's bills, not the last one's.
+    if (id !== vendorId) setAdjustsBillId("");
     if (id === OTHER_VENDOR) return;
     const v = vendors.find((x) => x.id === id);
     if (!v) return;
@@ -474,6 +476,16 @@ export function PurchaseEditor({
                         searchPlaceholder="Rate…"
                         aria-label={`GST rate ${i + 1}`}
                       />
+                      <label className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                        Cess %
+                        <Input
+                          value={l.cessRate}
+                          inputMode="decimal"
+                          className="h-7 w-16 px-2 text-xs"
+                          onChange={(e) => update(l.key, { cessRate: e.target.value })}
+                          aria-label={`Cess rate ${i + 1}`}
+                        />
+                      </label>
                     </td>
                     <td className="px-2 py-3 text-right tabular-nums">
                       {formatCurrency(a?.total ?? "0")}

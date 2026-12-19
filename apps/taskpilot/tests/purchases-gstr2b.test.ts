@@ -233,3 +233,64 @@ describe("importing a 2B entry as a purchase bill", () => {
     expect(computePurchase(boe).totals.igstTotal).toBe("1800.00");
   });
 });
+
+describe("review fixes", () => {
+  const file = (docdata: Record<string, unknown>) => ({ data: { gstin: OURS, rtnprd: "102026", docdata } });
+  const save = (e: ReturnType<typeof parseGstr2>["entries"][number]) =>
+    purchaseInputSchema.parse(entryToPurchase(e, { ourGstin: OURS, period: "102026", vendorId: null }));
+
+  it("reads IMPGSEZ bills of entry under their SEZ unit, as imports of goods", () => {
+    const r = parseGstr2(
+      file({ impgsez: [{ ctin: "29AAACS1234F1ZO", trdnm: "SEZ Unit", boe: [{ boenum: "77", boedt: "09-10-2026", txval: 1000, igst: 180, cess: 0 }] }] })
+    );
+    expect(r.entries).toHaveLength(1);
+    expect(r.entries[0]).toMatchObject({ section: "impgsez", supplierGstin: "29AAACS1234F1ZO", number: "77" });
+    expect(save(r.entries[0]).supplyType).toBe("import_goods");
+  });
+
+  it("keeps an SEZ unit's invoice as IGST even in our own State", () => {
+    const r = parseGstr2(
+      file({
+        b2b: [{ ctin: "29AAACS1234F1ZO", inv: [{ inum: "S1", typ: "SEZWP", dt: "05-10-2026", val: 1180, pos: "29", rev: "N", itcavl: "Y", items: [{ rt: 18, txval: 1000, igst: 180 }] }] }],
+      })
+    );
+    const input = save(r.entries[0]);
+    expect(input.supplyType).toBe("sez");
+    expect(computePurchase(input).totals).toMatchObject({ igstTotal: "180.00", cgstTotal: "0.00" });
+  });
+
+  it("saves exactly the filed tax on a mixed-rate bill of entry and on per-quantity cess", () => {
+    // ₹1,00,000 at 5% and ₹50,000 at 18%: IGST ₹14,000 in total.
+    const r = parseGstr2(file({ impg: [{ boenum: "88", boedt: "09-10-2026", txval: 150000, igst: 14000, cess: 0 }] }));
+    const c = computePurchase(save(r.entries[0]));
+    expect(c.totals).toMatchObject({ taxableTotal: "150000.00", igstTotal: "14000.00" });
+    const cess = parseGstr2(
+      file({ b2b: [{ ctin: MH, inv: [{ inum: "C1", dt: "05-10-2026", val: 1, pos: "29", rev: "N", itcavl: "Y", items: [{ rt: 28, txval: 1000000, igst: 280000, cess: 123456.78 }] }] }] })
+    );
+    const t = computePurchase(save(cess.entries[0])).totals;
+    expect(Math.abs(Number(t.cessTotal) - 123456.78)).toBeLessThanOrEqual(0.02);
+    expect(t.igstTotal).toBe("280000.00");
+  });
+
+  it("matches an amendment to the bill under its original number, never offering it again", () => {
+    const r = parseGstr2(
+      file({ b2ba: [{ ctin: MH, inv: [{ oinum: "OLD-1", oidt: "05-09-2026", inum: "NEW-1", dt: "05-10-2026", val: 1180, pos: "29", rev: "N", itcavl: "Y", items: [{ rt: 18, txval: 1000, igst: 180 }] }] }] })
+    );
+    const m = reconcile(r, [book({ billNumber: "OLD-1", billDate: "2026-10-05", itcPeriod: "092026" })], ["102026"]);
+    expect(m.rows).toHaveLength(1);
+    expect(m.rows[0].status).toBe("mismatch");
+    expect(m.rows[0].differences[0]).toMatch(/OLD-1 is now NEW-1/);
+  });
+
+  it("does not show import IGST as owed to the supplier", () => {
+    const c = computePurchase({
+      supplyType: "import_services",
+      vendor: { name: "Abroad", gstin: null, stateCode: null },
+      placeOfSupply: "29",
+      reverseCharge: false,
+      roundOff: false,
+      lines: [{ name: "SaaS", hsn: null, unit: null, quantity: "1", unitPrice: "83000", priceIncludesTax: false, discountPercent: "0", taxRate: "18", cessRate: "0" }],
+    } as Parameters<typeof computePurchase>[0]);
+    expect(c.totals).toMatchObject({ igstTotal: "14940.00", total: "83000.00" });
+  });
+});
