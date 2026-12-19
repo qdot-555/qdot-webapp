@@ -6,6 +6,7 @@
 import * as XLSX from "xlsx";
 import { rupees, templateStateLabel } from "./common";
 import type { Gstr3b, TaxCells } from "./gstr3b";
+import type { TaxHeads } from "@/lib/purchases/itc";
 
 const HEAD = ["Nature of supplies", "Total taxable value", "Integrated tax", "Central tax", "State/UT tax", "Cess"];
 
@@ -16,20 +17,39 @@ function cells(label: string, t: TaxCells, only: Array<keyof TaxCells> = ["taxab
 
 const valueOnly = (label: string, taxable: number) => [label, rupees(taxable), "", "", "", ""];
 
+const heads = (label: string, t: TaxHeads) => [label, "", rupees(t.igst), rupees(t.cgst), rupees(t.sgst), rupees(t.cess)];
+
+function itcRows(r: Gstr3b): Array<Array<string | number>> {
+  if (!r.inward) return [["No purchases were read: take the ITC from GSTR-2B on the portal."]];
+  const i = r.inward.itc;
+  return [
+    ["(A) ITC available (whether in full or part)"],
+    heads("(1) Import of goods", i.importGoods),
+    heads("(2) Import of services", i.importServices),
+    heads("(3) Inward supplies liable to reverse charge (other than 1 & 2)", i.reverseCharge),
+    heads("(4) Inward supplies from ISD", { igst: 0, cgst: 0, sgst: 0, cess: 0 }),
+    heads("(5) All other ITC", i.others),
+    ["(B) ITC reversed"],
+    heads("(1) As per rules 38, 42 & 43 of CGST Rules and section 17(5)", i.reversed),
+    heads("(2) Others", { igst: 0, cgst: 0, sgst: 0, cess: 0 }),
+    heads("(C) Net ITC available (A) - (B)", i.net),
+  ];
+}
+
 export function buildGstr3bExcel(r: Gstr3b, periodLabel: string): Uint8Array {
   const o = r.outward;
   const rows: Array<Array<string | number>> = [
     ["GSTR-3B summary", "", "", "", "", ""],
     ["GSTIN", r.gstin],
     ["Return period", periodLabel],
-    ["Worked out from the sales invoices and notes in Billing. ITC (table 4) and purchases come from GSTR-2B on the portal."],
+    ["Worked out from the sales and purchases in Billing. Check table 4 against GSTR-2B on the portal before filing."],
     [],
     ["3.1 Details of outward supplies and inward supplies liable to reverse charge"],
     HEAD,
     cells("(a) Outward taxable supplies (other than zero rated, nil rated and exempted)", o.taxable),
     cells("(b) Outward taxable supplies (zero rated)", o.zeroRated, ["taxable", "igst", "cess"]),
     valueOnly("(c) Other outward supplies (nil rated, exempted)", o.nilExempt),
-    cells("(d) Inward supplies (liable to reverse charge) — from GSTR-2B", o.inwardReverseCharge),
+    cells("(d) Inward supplies (liable to reverse charge)", o.inwardReverseCharge),
     valueOnly("(e) Non-GST outward supplies", o.nonGst),
   ];
   if (r.reverseChargeTaxable !== 0) {
@@ -47,13 +67,22 @@ export function buildGstr3bExcel(r: Gstr3b, periodLabel: string): Uint8Array {
   rows.push(
     [],
     ["4 Eligible ITC"],
-    ["Take the ITC from GSTR-2B on the portal: Billing records sales only."],
+    ["Details", "", "Integrated tax", "Central tax", "State/UT tax", "Cess"],
+    ...itcRows(r),
     [],
     ["6.1 Tax on outward supplies (before ITC)"],
     ["Description", "", "Integrated tax", "Central tax", "State/UT tax", "Cess"],
     ["Tax payable", "", rupees(r.payable.igst), rupees(r.payable.cgst), rupees(r.payable.sgst), rupees(r.payable.cess)],
     ["Total", rupees(r.payable.total)]
   );
+  if (r.setOff) {
+    const c = r.setOff.cash;
+    rows.push(
+      ["Cash to pay after ITC (with reverse-charge tax)", "", rupees(c.igst), rupees(c.cgst), rupees(c.sgst), rupees(c.cess)],
+      ["Total cash", rupees(c.total)],
+      ["An indication; the portal's own set-off decides."]
+    );
+  }
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   ws["!cols"] = [{ wch: 70 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 12 }];

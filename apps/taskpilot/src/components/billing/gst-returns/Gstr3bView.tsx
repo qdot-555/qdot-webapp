@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Info } from "lucide-react";
 import { gstStateLabel } from "@/lib/billing/gst-states";
 import type { Gstr3b, TaxCells } from "@/lib/billing/gst-export/gstr3b";
+import type { TaxHeads } from "@/lib/purchases/itc";
 import { cn } from "@/lib/utils";
 import { money } from "./Gstr1Tables";
 
@@ -89,14 +90,16 @@ function Row({
 }
 
 const valueOnly = (taxable: number): TaxCells => ({ taxable, igst: 0, cgst: 0, sgst: 0, cess: 0 });
+const taxOnly = (t: TaxHeads | undefined): TaxCells | null => (t ? { taxable: 0, ...t } : null);
 
 /**
  * GSTR-3B laid out as the form on the portal, table by table: what Billing
- * works out from the sales (3.1, 3.2, 6.1), and dashes where the figure comes
- * from purchases, GSTR-2B or the portal itself.
+ * works out from the sales (3.1, 3.2, 6.1) and purchases (3.1(d), 4), and
+ * dashes where the figure comes from the portal itself.
  */
 export function Gstr3bView({ r }: { r: Gstr3b }) {
   const o = r.outward;
+  const itc = r.inward?.itc;
   const unregistered = r.interStateUnregistered.reduce(
     (s, p) => ({ taxable: s.taxable + p.taxable, igst: s.igst + p.igst }),
     { taxable: 0, igst: 0 }
@@ -118,8 +121,8 @@ export function Gstr3bView({ r }: { r: Gstr3b }) {
           <Row label="(c) Other outward supplies (nil rated, exempted)" t={valueOnly(o.nilExempt)} only={["taxable"]} />
           <Row
             label="(d) Inward supplies (liable to reverse charge)"
-            hint="From your purchases: fill on the portal from GSTR-2B"
-            t={null}
+            hint={r.inward ? "From your purchase bills on reverse charge and imports of services" : "From your purchases"}
+            t={r.inward ? o.inwardReverseCharge : null}
           />
           <Row label="(e) Non-GST outward supplies" t={valueOnly(o.nonGst)} only={["taxable"]} />
         </Table>
@@ -188,7 +191,11 @@ export function Gstr3bView({ r }: { r: Gstr3b }) {
       <Section
         id="g3b-4"
         title="4. Eligible ITC"
-        note="Input tax credit comes from your purchases, which the portal fills from GSTR-2B. Billing records sales only, so check and claim it there."
+        note={
+          r.inward
+            ? `From the purchase bills claimed in this period (${r.inward.counted} counted). Check it against GSTR-2B on the portal before filing: credit can only be claimed for bills your suppliers have filed.`
+            : "Input tax credit comes from your purchases, which the portal fills from GSTR-2B."
+        }
       >
         <Table first="Details" cols={TAX}>
           <tr className="bg-muted/20">
@@ -196,19 +203,24 @@ export function Gstr3bView({ r }: { r: Gstr3b }) {
               (A) ITC available (whether in full or part)
             </td>
           </tr>
-          <Row label="(1) Import of goods" t={null} cols={TAX} />
-          <Row label="(2) Import of services" t={null} cols={TAX} />
-          <Row label="(3) Inward supplies liable to reverse charge (other than 1 and 2)" t={null} cols={TAX} />
+          <Row label="(1) Import of goods" t={taxOnly(itc?.importGoods)} cols={TAX} />
+          <Row label="(2) Import of services" t={taxOnly(itc?.importServices)} cols={TAX} />
+          <Row label="(3) Inward supplies liable to reverse charge (other than 1 and 2)" t={taxOnly(itc?.reverseCharge)} cols={TAX} />
           <Row label="(4) Inward supplies from ISD" t={null} cols={TAX} />
-          <Row label="(5) All other ITC" t={null} cols={TAX} />
+          <Row label="(5) All other ITC" t={taxOnly(itc?.others)} cols={TAX} />
           <tr className="bg-muted/20">
             <td colSpan={5} className={cn(td, "text-xs font-semibold uppercase tracking-wider text-muted-foreground")}>
               (B) ITC reversed
             </td>
           </tr>
-          <Row label="(1) As per rules 38, 42 and 43 of CGST Rules and section 17(5)" t={null} cols={TAX} />
+          <Row
+            label="(1) As per rules 38, 42 and 43 of CGST Rules and section 17(5)"
+            hint={itc ? "Bills marked blocked under section 17(5)" : undefined}
+            t={taxOnly(itc?.reversed)}
+            cols={TAX}
+          />
           <Row label="(2) Others" t={null} cols={TAX} />
-          <Row label="(C) Net ITC available (A) − (B)" t={null} cols={TAX} strong />
+          <Row label="(C) Net ITC available (A) − (B)" t={taxOnly(itc?.net)} cols={TAX} strong />
           <tr className="bg-muted/20">
             <td colSpan={5} className={cn(td, "text-xs font-semibold uppercase tracking-wider text-muted-foreground")}>
               (D) Other details
@@ -276,10 +288,51 @@ export function Gstr3bView({ r }: { r: Gstr3b }) {
             </div>
           ))}
         </div>
-        <p className="mt-3 flex gap-2 text-xs text-muted-foreground">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          The cash to pay is this tax less the ITC you claim in table 4, plus any reverse-charge tax in 3.1(d).
-        </p>
+        {r.setOff ? (
+          <>
+            <h4 className="mt-5 text-sm font-semibold">Cash to pay after ITC</h4>
+            <p className="text-xs text-muted-foreground">
+              Net ITC set off in the order the law requires (IGST credit first), plus the reverse-charge tax in 3.1(d),
+              which is paid in cash.
+            </p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-5">
+              {(
+                [
+                  ["IGST", r.setOff.cash.igst],
+                  ["CGST", r.setOff.cash.cgst],
+                  ["SGST/UTGST", r.setOff.cash.sgst],
+                  ["Cess", r.setOff.cash.cess],
+                  ["Total cash", r.setOff.cash.total],
+                ] as const
+              ).map(([label, v]) => (
+                <div
+                  key={label}
+                  className={cn("rounded-lg border p-3", label === "Total cash" && "border-primary/40 bg-primary/5")}
+                >
+                  <div className="text-xs text-muted-foreground">{label}</div>
+                  <div className="mt-1 text-lg font-semibold tabular-nums">{money(v)}</div>
+                </div>
+              ))}
+            </div>
+            {r.setOff.carryForward.igst + r.setOff.carryForward.cgst + r.setOff.carryForward.sgst + r.setOff.carryForward.cess >
+              0 && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                ITC left to carry forward: IGST {money(r.setOff.carryForward.igst)}, CGST {money(r.setOff.carryForward.cgst)},
+                SGST {money(r.setOff.carryForward.sgst)}, cess {money(r.setOff.carryForward.cess)}.
+              </p>
+            )}
+            <p className="mt-3 flex gap-2 text-xs text-muted-foreground">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              An indication for planning the payment: the portal works out the final set-off, with any credit already in
+              your ledger.
+            </p>
+          </>
+        ) : (
+          <p className="mt-3 flex gap-2 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            The cash to pay is this tax less the ITC you claim in table 4, plus any reverse-charge tax in 3.1(d).
+          </p>
+        )}
       </section>
     </div>
   );

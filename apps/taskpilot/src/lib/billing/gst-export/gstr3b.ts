@@ -9,13 +9,12 @@
  *           the buyer's to pay, so only its taxable value is counted here.
  *  - 3.1(b) zero-rated: exports (6A) and the notes on them.
  *  - 3.1(c) nil-rated and exempt: table 8.
- *  - 3.1(d) inward supplies on reverse charge: from purchases (GSTR-2B), which
- *           Billing does not record, so left at zero to fill on the portal.
+ *  - 3.1(d) inward supplies on reverse charge: from purchases (lib/purchases/itc).
  *  - 3.1(e) non-GST outward: table 8, non-GST column.
  *  - 3.2    inter-State supplies to unregistered buyers, by place of supply:
  *           GSTR-1 tables 5, 7B (inter-State) and their notes. Since November
  *           2025 the portal fills this from GSTR-1 and it cannot be edited.
- *  - 4      ITC comes from GSTR-2B on the portal, not from sales.
+ *  - 4      ITC: from purchases, with its set-off against 6.1 (lib/purchases/itc).
  *  - 6.1    tax payable: 3.1(a) and 3.1(b), before ITC.
  *
  * Credit notes are netted in, so a figure can be negative, as the portal allows.
@@ -24,6 +23,7 @@
 
 import type { RateBucket } from "./common";
 import type { Gstr1Entry, Gstr1Register } from "./gstr1";
+import { setOffItc, type Gstr3bInward, type SetOff } from "@/lib/purchases/itc";
 
 export interface TaxCells {
   taxable: number;
@@ -49,7 +49,7 @@ export interface Gstr3b {
     zeroRated: TaxCells;
     /** 3.1(c): taxable value only */
     nilExempt: number;
-    /** 3.1(d): from purchases; always zero here */
+    /** 3.1(d): from purchases */
     inwardReverseCharge: TaxCells;
     /** 3.1(e): taxable value only */
     nonGst: number;
@@ -60,6 +60,10 @@ export interface Gstr3b {
   payable: Omit<TaxCells, "taxable"> & { total: number };
   /** Taxable value of reverse-charge supplies in 3.1(a), whose tax the buyer pays. */
   reverseChargeTaxable: number;
+  /** From purchases: 3.1(d) and table 4. Null when purchases were not read. */
+  inward: Gstr3bInward | null;
+  /** The net ITC set off against 6.1, and the cash left to pay (with 3.1(d)'s tax). */
+  setOff: SetOff | null;
 }
 
 const zero = (): TaxCells => ({ taxable: 0, igst: 0, cgst: 0, sgst: 0, cess: 0 });
@@ -80,7 +84,7 @@ const signOf = (e: Gstr1Entry) => (e.noteType === "C" ? -1 : 1);
 /** Whether a note in CDNUR is on an export rather than a B2C (large) invoice. */
 const onExport = (e: Gstr1Entry) => e.subType === "EXPWP" || e.subType === "EXPWOP";
 
-export function buildGstr3b(register: Gstr1Register): Gstr3b {
+export function buildGstr3b(register: Gstr1Register, inward: Gstr3bInward | null = null): Gstr3b {
   const taxable = zero();
   const zeroRated = zero();
   const byPos = new Map<string, Gstr3bPosRow>();
@@ -127,11 +131,13 @@ export function buildGstr3b(register: Gstr1Register): Gstr3b {
   return {
     gstin: register.gstin,
     fp: register.fp,
-    outward: { taxable, zeroRated, nilExempt, inwardReverseCharge: zero(), nonGst },
+    outward: { taxable, zeroRated, nilExempt, inwardReverseCharge: inward?.inwardReverseCharge ?? zero(), nonGst },
     interStateUnregistered: [...byPos.values()]
       .filter((r) => r.taxable !== 0 || r.igst !== 0)
       .sort((a, b) => a.pos.localeCompare(b.pos)),
     payable: { ...payable, total: payable.igst + payable.cgst + payable.sgst + payable.cess },
     reverseChargeTaxable,
+    inward,
+    setOff: inward ? setOffItc(payable, inward.itc.net, inward.inwardReverseCharge) : null,
   };
 }

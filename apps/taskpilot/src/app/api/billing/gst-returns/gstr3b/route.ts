@@ -2,12 +2,12 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { billingError, billingFailure, requireBillingContext } from "@/lib/billing/server";
 import { GstExportError } from "@/lib/billing/gst-export";
-import { buildGstr3b } from "@/lib/billing/gst-export/gstr3b";
 import { buildGstr3bExcel } from "@/lib/billing/gst-export/gstr3b-excel";
 import { loadPeriodReturn } from "@/lib/billing/gst-export/period-return";
 import { periodLabel, periodTag } from "@/lib/billing/gst-export/summary";
 import { PdfUnavailableError, renderPdf } from "@/lib/billing/pdf";
 import { unavailableReason } from "@/lib/billing/pdf-batch";
+import { gstr3bWithPurchases } from "@/lib/purchases/gstr3b-server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -15,9 +15,9 @@ export const maxDuration = 60;
 /**
  * GET /api/billing/gst-returns/gstr3b?period=YYYY-MM&months=1|3&gstin=…&format=summary|excel
  *
- * GSTR-3B's outward figures for the period, worked out from the same register
- * as GSTR-1: 3.1, 3.2 by place of supply, and the tax payable before ITC.
- * ITC and inward reverse charge come from GSTR-2B on the portal.
+ * GSTR-3B for the period: outward figures from the same register as GSTR-1
+ * (3.1, 3.2 by place of supply, 6.1), and from purchases the inward reverse
+ * charge (3.1(d)), the ITC (table 4) and its set-off.
  */
 export async function GET(req: NextRequest) {
   const { ctx, response } = await requireBillingContext();
@@ -32,8 +32,8 @@ export async function GET(req: NextRequest) {
   try {
     const loaded = await loadPeriodReturn(ctx, params);
     if ("error" in loaded) return billingError(loaded.error, 400);
-    const { period, months, range, gstin, gstins, register, issues } = loaded;
-    const gstr3b = buildGstr3b(register);
+    const { period, months, range, gstin, gstins, issues } = loaded;
+    const gstr3b = await gstr3bWithPurchases(ctx.workspaceId, loaded);
 
     if (format === "pdf") {
       const q = new URLSearchParams({ period, months: String(months), gstin });

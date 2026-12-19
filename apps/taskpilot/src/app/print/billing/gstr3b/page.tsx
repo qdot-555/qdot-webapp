@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Gstr3bView } from "@/components/billing/gst-returns/Gstr3bView";
 import { loadCompany } from "@/lib/billing/company";
-import { buildGstr3b } from "@/lib/billing/gst-export/gstr3b";
 import { loadPeriodReturn } from "@/lib/billing/gst-export/period-return";
 import { periodLabel } from "@/lib/billing/gst-export/summary";
 import { requireBillingContext } from "@/lib/billing/server";
 import { istNow } from "@/lib/billing/report/register-server";
+import { gstr3bWithPurchases } from "@/lib/purchases/gstr3b-server";
 
 export const metadata: Metadata = { title: "Print · TaskPilot", robots: { index: false } };
 
@@ -31,7 +31,7 @@ export default async function Gstr3bPrintPage({ searchParams }: PageProps) {
   if (!ctx) notFound();
   const [loaded, company] = await Promise.all([loadPeriodReturn(ctx, params), loadCompany(ctx.orgId)]);
   if ("error" in loaded) notFound();
-  const g3 = buildGstr3b(loaded.register);
+  const g3 = await gstr3bWithPurchases(ctx.workspaceId, loaded);
   const name = company.profile?.companyName || company.orgName;
 
   return (
@@ -51,15 +51,15 @@ export default async function Gstr3bPrintPage({ searchParams }: PageProps) {
           <p className="text-right text-[10px] text-neutral-500">
             Made on {istNow(new Date())}
             <br />
-            From the sales invoices and notes in Billing
+            From the sales and purchases in Billing
           </p>
         </header>
         <div className="rounded-lg border">
           <Gstr3bView r={g3} />
         </div>
         <p className="mt-3 text-[10px] text-neutral-500">
-          A working copy to check against the portal before filing; it is not the filed return. Dashes are figures from
-          purchases, GSTR-2B or the portal.
+          A working copy to check against the portal before filing; it is not the filed return. Dashes are figures the
+          portal works out or Billing does not record.
         </p>
       </main>
     </>

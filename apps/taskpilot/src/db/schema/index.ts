@@ -32,4 +32,5 @@ export * from "./task-settings";
 export * from "./vendors";
 export * from "./employee-profiles";
 export * from "./billing";
+export * from "./purchases";
 export * from "./catalogue-collections";
