@@ -10,6 +10,7 @@ import {
   UserPlus,
   MoreHorizontal,
   FolderOpen,
+  KeyRound,
   Pencil,
   Trash2,
   Mail,
@@ -142,6 +143,7 @@ interface CustomerRowProps {
   onDelete: (customer: CustomerData) => void;
   onInvitePortal: (customer: CustomerData) => void;
   onRestore?: (customer: CustomerData) => void;
+  hrefFor: (path: string) => string;
   canManage: boolean;
   isRemoved?: boolean;
   isInviting?: boolean;
@@ -153,6 +155,7 @@ function CustomerRow({
   onDelete,
   onInvitePortal,
   onRestore,
+  hrefFor,
   canManage,
   isRemoved,
   isInviting,
@@ -236,6 +239,14 @@ function CustomerRow({
                     </Link>
                   </DropdownMenuItem>
                 ) : null}
+                {canManage ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={hrefFor(`${APP_ROUTES.ORG_CREDENTIALS}?customerId=${customer.id}`)}>
+                      <KeyRound className="mr-2 h-4 w-4" />
+                      Credentials
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem
                   onClick={() => onInvitePortal(customer)}
                   disabled={!!customer.userId || isInviting}
@@ -263,6 +274,14 @@ function CustomerRow({
                     <Link href={APP_ROUTES.FILES_CUSTOMER(customer.id)}>
                       <FolderOpen className="mr-2 h-4 w-4" />
                       Browse files
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
+                {canManage ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={hrefFor(`${APP_ROUTES.ORG_CREDENTIALS}?customerId=${customer.id}`)}>
+                      <KeyRound className="mr-2 h-4 w-4" />
+                      Credentials
                     </Link>
                   </DropdownMenuItem>
                 ) : null}
@@ -560,6 +579,7 @@ export default function CustomerManagement() {
                   onDelete={handleDeleteClick}
                   onInvitePortal={handleInvitePortal}
                   onRestore={handleRestore}
+                  hrefFor={hrefFor}
                   canManage={canManage}
                   isRemoved={isRemoved}
                   isInviting={invitingCustomerId === customer.id}

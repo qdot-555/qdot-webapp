@@ -17,7 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { DroppableColumn } from "@/components/board/DroppableColumn";
 import { TaskCard } from "@/components/board/TaskCard";
-import type { ColumnDTO, TaskDTO } from "@/components/board/board-types";
+import type { ColumnDTO, TaskCustomerDTO, TaskDTO } from "@/components/board/board-types";
 import {
   BOARD_SORT_KINDS,
   BOARD_SORT_LABELS,
@@ -73,6 +73,12 @@ type BoardColumnProps = {
    * server checks). Nothing else becomes editable.
    */
   allowStatusDrag?: boolean;
+  /** Opens the quick credentials modal for a task card's customer(s). */
+  onOpenCustomerCredentials?: (
+    customers: TaskCustomerDTO[],
+    initialCustomerId: string,
+    taskTitle?: string
+  ) => void;
 };
 
 export function BoardColumn({
@@ -109,6 +115,7 @@ export function BoardColumn({
   restrictedToAssigned = false,
   sortOnlyMenu = false,
   allowStatusDrag = false,
+  onOpenCustomerCredentials,
 }: BoardColumnProps) {
   const showQuickAddFooter =
     !readOnly &&
@@ -357,6 +364,7 @@ export function BoardColumn({
                 expanded={isTaskExpanded(t.id)}
                 onToggleExpanded={() => onToggleTaskExpanded(t.id)}
                 dragTourAnchor={tourAnchor && taskIndex === 0 && !sortBlocksDrag && !readOnly}
+                onOpenCustomerCredentials={onOpenCustomerCredentials}
               />
             ))
           )}

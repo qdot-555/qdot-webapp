@@ -49,11 +49,17 @@ import { BoardColumn } from "@/components/board/BoardColumn";
 import { BoardDragOverlay } from "@/components/board/BoardDragOverlay";
 import type { DelegationUploadedFile } from "@/components/board/DelegateTaskConfirmDialog";
 import { TaskFormSheet } from "@/components/board/TaskFormSheet";
+import { CustomerCredentialsDialog } from "@/components/credentials";
 import { useCollaborators } from "@/lib/hooks/useCollaborators";
-import type { OrgMembershipRole } from "@/lib/auth/roles";
+import {
+  canManageCredentials,
+  canViewCredentials,
+  type OrgMembershipRole,
+} from "@/lib/auth/roles";
 import { FILE_EXPLORER_ENABLED_PUBLIC } from "@/lib/files/feature";
 import type {
   ColumnDTO,
+  TaskCustomerDTO,
   TaskDTO,
   Member,
   TaskSheetTab,
@@ -181,6 +187,10 @@ export default function BoardClient({
   readonly autoOpenSettingsTab?: "task-creation" | "move-rules";
 }) {
   const isCollaborator = currentUserRole === "collaborator";
+  const canViewBoardCredentials =
+    !readOnly && !isCollaborator && Boolean(boardOrgId) && canViewCredentials(currentUserRole);
+  const canEditBoardCredentials =
+    canViewBoardCredentials && canManageCredentials(currentUserRole);
   const [cols, setCols] = useState(columns);
   const [items, setItems] = useState(tasks);
   const [localBoardName, setLocalBoardName] = useState(boardName);
@@ -219,6 +229,11 @@ export default function BoardClient({
   const [openCreate, setOpenCreate] = useState(false);
   const [createSheetColumnId, setCreateSheetColumnId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<TaskDTO | null>(null);
+  const [credentialsModal, setCredentialsModal] = useState<{
+    customers: TaskCustomerDTO[];
+    initialCustomerId: string;
+    taskTitle?: string;
+  } | null>(null);
   const pendingTaskIdRef = useRef<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [openAddColumn, setOpenAddColumn] = useState(false);
@@ -1533,6 +1548,8 @@ export default function BoardClient({
         showKeyboardHints={!readOnly && !isCollaborator}
         cardDensity={cardDensity}
         onCardDensityChange={setBoardCardDensity}
+        showPortalsMenu={canViewBoardCredentials}
+        canManagePortals={canEditBoardCredentials}
       />
 
       {/* Columns */}
@@ -1618,6 +1635,12 @@ export default function BoardClient({
                 canMoveTo={canMoveTo}
                 persistingMoveTaskId={persistingMoveTaskId}
                 onOpenTask={openTaskSheet}
+                onOpenCustomerCredentials={
+                  canViewBoardCredentials
+                    ? (customers, initialCustomerId, taskTitle) =>
+                        setCredentialsModal({ customers, initialCustomerId, taskTitle })
+                    : undefined
+                }
                 isTaskExpanded={isTaskExpanded}
                 onToggleTaskExpanded={toggleTaskExpanded}
                 onSortChange={(k) => {
@@ -1783,6 +1806,21 @@ export default function BoardClient({
             void loadRelocateBoards();
             setRelocateTask(editingTask);
           }}
+        />
+      )}
+
+      {canViewBoardCredentials && (
+        <CustomerCredentialsDialog
+          open={Boolean(credentialsModal)}
+          onOpenChange={(next) => {
+            if (!next) setCredentialsModal(null);
+          }}
+          orgId={boardOrgId}
+          workspaceId={boardWorkspaceId}
+          customers={credentialsModal?.customers ?? []}
+          initialCustomerId={credentialsModal?.initialCustomerId ?? null}
+          taskTitle={credentialsModal?.taskTitle ?? null}
+          canEdit={canEditBoardCredentials}
         />
       )}
 

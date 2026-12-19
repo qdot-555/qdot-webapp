@@ -10,6 +10,7 @@ import {
   Building2,
   Copy,
   FolderOpen,
+  KeyRound,
   ListTodo,
   Mail,
   Phone,
@@ -44,6 +45,10 @@ type CustomerDetailDialogProps = {
   currentTaskId?: string | null;
   /** Show Browse files header icon (owner/admin + feature flag). */
   canBrowseFiles?: boolean;
+  /** Show View credentials header icon (owner/admin/member). */
+  canViewCredentials?: boolean;
+  /** Opens quick credentials dialog for this customer. */
+  onOpenCredentials?: (customerId: string) => void;
 };
 
 function SectionHeading({
@@ -154,6 +159,8 @@ function CustomerDetailBody({
   onEdit,
   canBrowseFiles,
   onBrowseFiles,
+  canViewCredentials,
+  onOpenCredentials,
 }: {
   customer: CustomerData;
   tasks: CustomerLinkedTask[] | undefined;
@@ -163,6 +170,8 @@ function CustomerDetailBody({
   onEdit: () => void;
   canBrowseFiles?: boolean;
   onBrowseFiles?: () => void;
+  canViewCredentials?: boolean;
+  onOpenCredentials?: () => void;
 }) {
   const balanceLabel = balanceTypeOptions.find((o) => o.value === customer.balanceType)?.label;
   const showFinancial = Boolean(customer.openingBalance || customer.balanceType);
@@ -209,6 +218,19 @@ function CustomerDetailBody({
               title="Browse files"
             >
               <FolderOpen className="h-4 w-4" />
+            </Button>
+          ) : null}
+          {canViewCredentials && onOpenCredentials ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              onClick={onOpenCredentials}
+              aria-label="View customer credentials"
+              title="View credentials"
+            >
+              <KeyRound className="h-4 w-4" />
             </Button>
           ) : null}
           {customer.phoneNumber ? (
@@ -366,6 +388,8 @@ export function CustomerDetailDialog({
   onOpenChange,
   currentTaskId,
   canBrowseFiles = false,
+  canViewCredentials = false,
+  onOpenCredentials,
 }: CustomerDetailDialogProps) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
@@ -434,6 +458,15 @@ export function CustomerDetailDialog({
                 onOpenChange(false);
                 router.push(APP_ROUTES.FILES_CUSTOMER(customer.id));
               }}
+              canViewCredentials={canViewCredentials && Boolean(onOpenCredentials)}
+              onOpenCredentials={
+                onOpenCredentials
+                  ? () => {
+                      onOpenChange(false);
+                      onOpenCredentials(customer.id);
+                    }
+                  : undefined
+              }
             />
           )}
         </DialogContent>

@@ -14,12 +14,14 @@ const CREDENTIAL_TYPES: Array<{
   name: string;
   slug: string;
   position: number;
+  siteUrl?: string;
   columns: Array<{ columnName: string; columnKey: string; columnType: string; position: number; isPasswordColumn?: boolean }>;
 }> = [
   {
     name: "Income Tax",
     slug: "income-tax",
     position: 0,
+    siteUrl: "https://eportal.incometax.gov.in/iec/foservices/#/login",
     columns: [
       { columnName: "Company / Assessee Name", columnKey: "companyName", columnType: "text", position: 0 },
       { columnName: "User ID / PAN", columnKey: "userIdValue", columnType: "text", position: 1 },
@@ -34,6 +36,7 @@ const CREDENTIAL_TYPES: Array<{
     name: "TDS",
     slug: "tds",
     position: 1,
+    siteUrl: "https://www.tdscpc.gov.in/app/login.xhtml",
     columns: [
       { columnName: "Company Name", columnKey: "companyName", columnType: "text", position: 0 },
       { columnName: "User ID", columnKey: "userIdValue", columnType: "text", position: 1 },
@@ -48,6 +51,7 @@ const CREDENTIAL_TYPES: Array<{
     name: "GST",
     slug: "gst",
     position: 2,
+    siteUrl: "https://services.gst.gov.in/services/login",
     columns: [
       { columnName: "Legal Name / Trade Name", columnKey: "companyName", columnType: "text", position: 0 },
       { columnName: "User ID", columnKey: "userIdValue", columnType: "text", position: 1 },
@@ -62,6 +66,7 @@ const CREDENTIAL_TYPES: Array<{
     name: "FSSAI",
     slug: "fssai",
     position: 3,
+    siteUrl: "https://foscos.fssai.gov.in/",
     columns: [
       { columnName: "Company / Firm Name", columnKey: "companyName", columnType: "text", position: 0 },
       { columnName: "User ID", columnKey: "userIdValue", columnType: "text", position: 1 },
@@ -77,6 +82,7 @@ const CREDENTIAL_TYPES: Array<{
     name: "LEI",
     slug: "lei",
     position: 4,
+    siteUrl: "https://www.ccilindia-lei.co.in/",
     columns: [
       { columnName: "Legal Entity Name", columnKey: "companyName", columnType: "text", position: 0 },
       { columnName: "User ID", columnKey: "userIdValue", columnType: "text", position: 1 },
@@ -91,6 +97,7 @@ const CREDENTIAL_TYPES: Array<{
     name: "MCA",
     slug: "mca",
     position: 5,
+    siteUrl: "https://www.mca.gov.in/content/mca/global/en/foportal/fologin.html",
     columns: [
       { columnName: "Company Name", columnKey: "companyName", columnType: "text", position: 0 },
       { columnName: "User ID", columnKey: "userIdValue", columnType: "text", position: 1 },
@@ -124,6 +131,7 @@ async function main() {
       name: typeDef.name,
       slug: typeDef.slug,
       position: typeDef.position,
+      siteUrl: typeDef.siteUrl ?? null,
     });
 
     for (const col of typeDef.columns) {

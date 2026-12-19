@@ -76,3 +76,19 @@ export function canEditBilling(role: OrgMembershipRole): boolean {
 export function canManageBilling(role: OrgMembershipRole): boolean {
   return role === "owner" || role === "admin";
 }
+
+/**
+ * True if the role may view customer-linked credentials (owner, admin, member).
+ * Viewers and external collaborators cannot access credentials.
+ */
+export function canViewCredentials(role: OrgMembershipRole | string | null | undefined): boolean {
+  return role === "owner" || role === "admin" || role === "member";
+}
+
+/**
+ * True if the role may create, edit, delete, import, export, or manage
+ * customer credentials (owner and admin only).
+ */
+export function canManageCredentials(role: OrgMembershipRole | string | null | undefined): boolean {
+  return role === "owner" || role === "admin";
+}
