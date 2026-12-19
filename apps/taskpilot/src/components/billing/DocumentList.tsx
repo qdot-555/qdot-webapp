@@ -158,6 +158,8 @@ export function DocumentList({ type }: { type: BillingDocType }) {
   if (pageFor !== filterKey) {
     setPageFor(filterKey);
     setPage(0);
+    // Picks from another tab or search would be downloaded unseen.
+    setSelected([]);
   }
 
   const { data, isLoading, error } = useBillingDocuments(type, {

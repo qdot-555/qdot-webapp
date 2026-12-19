@@ -449,3 +449,37 @@ describe("GSTR-1 tables on screen", () => {
     expect(body.nil).toEqual([]);
   });
 });
+
+describe("review fixes", () => {
+  it("converts a foreign-currency export to rupees at its exchange rate", () => {
+    const usd = doc(5, {
+      customer: { name: "Overseas Ltd", gstin: null, stateCode: "96" },
+      placeOfSupply: "96",
+      supplyType: "export_lut",
+      igstTotal: "0.00",
+      total: "1000.00",
+      currency: "USD",
+      exchangeRate: "83",
+      lines: [{ ...doc(5).lines[0], igst: "0.00", total: "1000.00" }],
+    });
+    const g = buildGstr3b(buildGstr1Register([usd], { gstin: SELLER, fp: "102026" }).register);
+    // USD 1,000 at 83 is ₹83,000.
+    expect(g.outward.zeroRated.taxable).toBe(83_000_00);
+  });
+
+  it("counts delivery challans under Documents issued, and in no supply table", () => {
+    const challan = doc(4, { docType: "delivery_challan", number: "DC/26-27/0004", challanType: "job_work" });
+    const { register } = buildGstr1Register([doc(1), challan], { gstin: SELLER, fp: "102026" });
+    expect(register.entries).toHaveLength(1);
+    const natures = register.docIssue.map((r) => r.nature);
+    expect(natures).toContain(1);
+    expect(natures.length).toBe(2);
+  });
+
+  it("leaves a reverse-charge sale's tax out of the GSTR-1 liability, as 3B 6.1 does", () => {
+    const rcm = doc(6, { supplyType: "reverse_charge" });
+    const without = gstr1Summary(buildGstr1Register([doc(1)], { gstin: SELLER, fp: "102026" }).register);
+    const withRcm = gstr1Summary(buildGstr1Register([doc(1), rcm], { gstin: SELLER, fp: "102026" }).register);
+    expect(withRcm.liability.total).toBe(without.liability.total);
+  });
+});

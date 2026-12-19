@@ -262,3 +262,14 @@ describe("changing a deduction", () => {
     );
   });
 });
+
+describe("a TDS deductor's own registration", () => {
+  it("is accepted with D as its 14th character, while a supplier's must have Z", async () => {
+    const { gstinCheckChar } = await import("@/lib/gstin");
+    const first14 = "29BLRA12345B1D";
+    const tdsGstin = first14 + gstinCheckChar(first14);
+    const base = { gstin: tdsGstin, deducteeGstin: OTHER, deducteeName: "X", paidOn: "2026-10-15", amountPaid: "3,00,000" };
+    expect(tdsDeductionSchema.safeParse(base).success).toBe(true);
+    expect(tdsDeductionSchema.safeParse({ ...base, gstin: OTHER, deducteeGstin: tdsGstin }).success).toBe(false);
+  });
+});

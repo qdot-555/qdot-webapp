@@ -221,7 +221,10 @@ export function BulkDownloadBar({
   onClear: () => void;
   onDone: () => void;
 }) {
-  const [copies, setCopies] = useState<string[]>(["original"]);
+  // A challan travels in three copies, as its row menu downloads it.
+  const [copies, setCopies] = useState<string[]>(() =>
+    type === "delivery_challan" ? ["original", "transport", "supplier"] : ["original"]
+  );
   const [busy, setBusy] = useState(false);
   const n = selectedIds.length;
 

@@ -80,7 +80,11 @@ export async function POST(req: NextRequest) {
     });
     const notes = batch.failed.map((n) => `${n}: the PDF could not be made. Download it from its page.`);
     const skipped = ids.length - docs.length;
-    if (skipped > 0) notes.push(`${skipped} draft${skipped === 1 ? " was" : "s were"} left out: a draft has no PDF until it is issued.`);
+    if (skipped > 0) {
+      notes.push(
+        `${skipped} document${skipped === 1 ? " was" : "s were"} left out: drafts have no PDF until they are issued, and deleted documents cannot be downloaded.`
+      );
+    }
     if (notes.length > 0) entries.push({ name: "Read me.txt", data: notes.join("\r\n") + "\r\n" });
 
     const fileName = `${ZIP_LABEL[docs[0].docType as BillingDocType]} ${dmy(todayIst())}.zip`;

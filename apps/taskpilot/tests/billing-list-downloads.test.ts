@@ -223,8 +223,10 @@ describe("the register", () => {
     const items = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["Item-wise"], { header: 1, raw: true });
     const itemHeader = items[5] as string[];
     expect(itemHeader).toContain("HSN/SAC");
-    // The cancelled bill's lines are left out.
-    expect(items.slice(6, -1)).toHaveLength(2);
+    // The cancelled bill's lines are left out; the foot adds the bills' non-GST expenses.
+    expect(items.slice(6, -3)).toHaveLength(2);
+    expect((items.at(-2) as unknown[])[0]).toBe("Expenses (non-GST)");
+    expect((items.at(-2) as unknown[])[itemHeader.indexOf("Amount")]).toBe(470.5);
     expect((items[6] as unknown[])[itemHeader.indexOf("Qty")]).toBe(4);
     expect((items.at(-1) as unknown[])[itemHeader.indexOf("Amount")]).toBe(33040);
   });
@@ -376,7 +378,8 @@ describe("GET /api/billing/documents/report", () => {
     expect(bills[1]).toEqual(["Shashi Traders · GSTIN 29AABCU9603R1ZJ"]);
     expect(bills.slice(6, -1)).toHaveLength(2);
     const items = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets["Item-wise"], { header: 1 });
-    expect(items.slice(6, -1).map((r) => (r as unknown[])[4])).toEqual(["Widget", "Cab fare (charge)", "Widget"]);
+    // Item rows, then Total, Expenses (non-GST) and Total of bills.
+    expect(items.slice(6, -3).map((r) => (r as unknown[])[4])).toEqual(["Widget", "Cab fare (charge)", "Widget"]);
   });
 
   it("prints the PDF from the register page as the caller, with the same filters", async () => {
@@ -429,7 +432,7 @@ describe("POST /api/billing/documents/bulk-pdf", () => {
     const files = readZip(new Uint8Array(await (await postBulk({ ids: [ID(1), ID(2), ID(3)] })).arrayBuffer()));
     expect([...files.keys()]).toEqual(["INV-26-27-0002.pdf", "Read me.txt"]);
     expect(files.get("Read me.txt")!.toString()).toMatch(/INV\/26-27\/0001: the PDF could not be made/);
-    expect(files.get("Read me.txt")!.toString()).toMatch(/1 draft was left out/);
+    expect(files.get("Read me.txt")!.toString()).toMatch(/1 document was left out/);
   });
 
   it("asks for between 1 and 50, and says when nothing can be printed", async () => {
@@ -451,5 +454,15 @@ describe("file names from the server", () => {
     expect(fileNameOf("attachment; filename=report.xlsx")).toBe("report.xlsx");
     expect(fileNameOf("attachment; filename*=UTF-8''Sales%20register.pdf")).toBe("Sales register.pdf");
     expect(fileNameOf(null)).toBeNull();
+  });
+});
+
+describe("register amounts in rupees", () => {
+  it("converts a foreign-currency bill's charges at its exchange rate", async () => {
+    const { chargeLines } = await import("@/lib/billing/report/register-server");
+    const [line] = chargeLines([{ name: "Freight", amount: "10.00", taxRate: "0", cgst: "0", sgst: "0", igst: "0", total: "10.00" }], "83");
+    // USD 10 at 83 is ₹830.
+    expect(line.total).toBe(830_00);
+    expect(line.taxable).toBe(830_00);
   });
 });

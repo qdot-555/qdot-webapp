@@ -17,14 +17,16 @@ import type {
 } from "../types";
 import type { AdjustedInvoice, ExportDocument } from "./common";
 
-const REPORTED_TYPES: BillingDocType[] = ["invoice", "credit_note", "debit_note"];
+// Delivery challans count only in GSTR-1 Table 13 (Documents issued); the register keeps
+// them out of every supply table.
+const REPORTED_TYPES: BillingDocType[] = ["invoice", "credit_note", "debit_note", "delivery_challan"];
 
 interface PeriodScope {
   workspaceId: string;
 }
 
 /**
- * The invoices, credit notes and debit notes dated `from`–`to` (inclusive),
+ * The invoices, credit and debit notes and delivery challans dated `from`–`to` (inclusive),
  * cancelled ones too: GSTR-1 counts them under Documents issued. Drafts have no
  * number and are left out.
  */
@@ -60,6 +62,8 @@ export async function loadPeriodDocuments(scope: PeriodScope, from: string, to: 
             total: billingDocuments.total,
             supplyType: billingDocuments.supplyType,
             isInterstate: billingDocuments.isInterstate,
+            currency: billingDocuments.currency,
+            exchangeRate: billingDocuments.exchangeRate,
           })
           .from(billingDocuments)
           .where(and(eq(billingDocuments.workspaceId, scope.workspaceId), inArray(billingDocuments.id, adjustedIds)))
@@ -79,6 +83,8 @@ export async function loadPeriodDocuments(scope: PeriodScope, from: string, to: 
           total: inv.total,
           supplyType: (inv.supplyType ?? "tax_invoice") as SupplyType,
           isInterstate: inv.isInterstate,
+          currency: inv.currency ?? "INR",
+          exchangeRate: String(inv.exchangeRate ?? "1"),
         }
       : null;
     return {
@@ -96,6 +102,10 @@ export async function loadPeriodDocuments(scope: PeriodScope, from: string, to: 
       placeOfSupply: row.placeOfSupply,
       isInterstate: row.isInterstate,
       supplyType: (row.supplyType ?? "tax_invoice") as SupplyType,
+      // Foreign-currency documents are converted to INR for the return.
+      currency: row.currency ?? "INR",
+      exchangeRate: String(row.exchangeRate ?? "1"),
+      challanType: row.challanType ?? null,
       total: row.total,
       roundOff: row.roundOff,
       taxableTotal: row.taxableTotal,

@@ -105,6 +105,8 @@ const STATUS_WORD: Record<string, string> = {
   open: "Open",
   converted: "Converted",
   declined: "Declined",
+  delivered: "Delivered",
+  returned: "Returned",
 };
 
 export function statusWord(r: Pick<RegisterRow, "docType" | "status" | "dueDate" | "payable" | "paid">, today: string) {
@@ -307,13 +309,15 @@ export function buildRegisterExcel(rows: RegisterRow[], meta: RegisterMeta, toda
   }
   const sum = (k: keyof RegisterLine) => rs(rows.filter(counts).flatMap((r) => r.lines).reduce((s, l) => s + (l[k] as number), 0));
   const itemFoot = ["Total", "", "", "", "", "", "", "", "", sum("discount"), sum("taxable"), "", sum("cgst"), sum("sgst"), sum("igst"), sum("cess"), sum("total")];
-  // With the bills' round off, the item rows come to the bill-wise total.
-  const itemTail = t.roundOff
-    ? [
-        ["Round off on bills", ...Array(15).fill(""), rs(t.roundOff)],
-        ["Total of bills", ...Array(15).fill(""), rs(t.total)],
-      ]
-    : [];
+  // With the bills' non-GST expenses and round off, the item rows come to the bill-wise total.
+  const itemTail =
+    t.roundOff || t.expenses
+      ? [
+          ...(t.expenses ? [["Expenses (non-GST)", ...Array(15).fill(""), rs(t.expenses)]] : []),
+          ...(t.roundOff ? [["Round off on bills", ...Array(15).fill(""), rs(t.roundOff)]] : []),
+          ["Total of bills", ...Array(15).fill(""), rs(t.total)],
+        ]
+      : [];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheetOf(head, billHeader, bills, rows.length ? [billFoot] : [], billWidths), "Bill-wise");

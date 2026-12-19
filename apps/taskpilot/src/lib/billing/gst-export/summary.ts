@@ -49,6 +49,9 @@ function addBuckets(into: ReturnType<typeof zero>, buckets: RateBucket[], sign: 
 export function gstr1Summary(register: Gstr1Register): Gstr1Summary {
   const rows: Gstr1SummaryRow[] = [];
 
+  // On a reverse-charge supply the buyer pays the tax, so it is not the seller's
+  // liability (GSTR-3B 6.1 leaves it out the same way).
+  const reverseChargeTax = zero();
   const entryRow = (key: "b2b" | "b2cl" | "exp" | "cdnr" | "cdnur", table: string, label: string) => {
     const of = register.entries.filter((e) => e.section === key);
     const t = zero();
@@ -57,6 +60,7 @@ export function gstr1Summary(register: Gstr1Register): Gstr1Summary {
       // A credit note takes value and tax off; a debit note adds them.
       const sign = e.noteType === "C" ? -1 : 1;
       addBuckets(t, e.buckets, sign);
+      if (e.reverseCharge) addBuckets(reverseChargeTax, e.buckets, sign);
       value += e.value * sign;
     }
     rows.push({ key, table, label, count: of.length, unit: "documents", ...t, value });
@@ -110,6 +114,10 @@ export function gstr1Summary(register: Gstr1Register): Gstr1Summary {
     liability.sgst += r.sgst;
     liability.cess += r.cess;
   }
+  liability.igst -= reverseChargeTax.igst;
+  liability.cgst -= reverseChargeTax.cgst;
+  liability.sgst -= reverseChargeTax.sgst;
+  liability.cess -= reverseChargeTax.cess;
 
   return {
     rows,

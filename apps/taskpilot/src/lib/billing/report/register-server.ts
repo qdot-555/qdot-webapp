@@ -6,7 +6,9 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/data/store";
 import { billingDocumentLines, billingDocuments, billingPayments } from "@/db/schema";
-import { toPaise } from "../calc";
+import { scaleToInrPaise, toPaise } from "../calc";
+import { docInrRate } from "../gst-export/common";
+import { isIsoDate } from "../validation";
 import { loadCompany } from "../company";
 import { listFilter } from "../list-filter";
 import type { BillingCharge, PartySnapshot } from "../types";
@@ -26,9 +28,11 @@ const TAB_WORD: Record<string, string> = {
   open: "Open",
   converted: "Converted",
   declined: "Declined",
+  delivered: "Delivered",
+  returned: "Returned",
+  to_return: "Returnable, still out",
 };
 
-/** "29-11-2026 01:14", India time. */
 /** "29-11-2026 01:14", in India. */
 export function istNow(at: Date): string {
   const ist = new Date(at.getTime() + 330 * 60_000).toISOString();
@@ -40,8 +44,9 @@ export function istNow(at: Date): string {
  * up to the bills. Each is taxed like a line, on its value after its share of
  * the extra discount.
  */
-export function chargeLines(raw: unknown): RegisterRow["lines"] {
+export function chargeLines(raw: unknown, rate: string = "1"): RegisterRow["lines"] {
   if (!Array.isArray(raw)) return [];
+  const toPaise = (v: string | null | undefined) => inrPaise(v, rate);
   return (raw as BillingCharge[]).map((c) => {
     const amount = toPaise(c.amount);
     const taxable = toPaise(c.taxableValue ?? c.amount);
@@ -94,6 +99,8 @@ export async function loadRegister(
         amountPaid: d.amountPaid,
         expenses: d.expenses,
         charges: d.charges,
+        currency: d.currency,
+        exchangeRate: d.exchangeRate,
         adjustsDocumentId: d.adjustsDocumentId,
       })
       .from(d)
@@ -129,8 +136,14 @@ export async function loadRegister(
       ])
     : [[], [], []];
 
+  // Every amount in rupees: a foreign-currency bill at its own exchange rate.
+  const rateOf = new Map(
+    docs.map((r) => [r.id, docInrRate({ currency: r.currency ?? "INR", exchangeRate: String(r.exchangeRate ?? "1") })])
+  );
   const linesOf = new Map<string, RegisterRow["lines"]>();
   for (const l of lines) {
+    const rate = rateOf.get(l.documentId) ?? "1";
+    const toPaise = (v: string | null | undefined) => inrPaise(v, rate);
     const list = linesOf.get(l.documentId) ?? [];
     list.push({
       name: l.name,
@@ -159,6 +172,8 @@ export async function loadRegister(
 
   const rows: RegisterRow[] = docs.map((r) => {
     const c = r.customer as PartySnapshot;
+    const rate = rateOf.get(r.id) ?? "1";
+    const toPaise = (v: string | null | undefined) => inrPaise(v, rate);
     return {
       id: r.id,
       docType: r.docType as RegisterRow["docType"],
@@ -180,8 +195,8 @@ export async function loadRegister(
       payable: toPaise(r.total) + toPaise(r.netAdjustment ?? "0"),
       paid: toPaise(r.amountPaid),
       modes: modesOf.get(r.id) ?? [],
-      expenses: expensesPaise(r.expenses),
-      lines: [...(linesOf.get(r.id) ?? []), ...chargeLines(r.charges)],
+      expenses: expensesPaise(r.expenses, rate),
+      lines: [...(linesOf.get(r.id) ?? []), ...chargeLines(r.charges, rate)],
     };
   });
 
@@ -192,8 +207,9 @@ export async function loadRegister(
     ...(q ? [`Matching "${q}"`] : []),
   ];
   const fy = params.get("fy");
-  const from = params.get("from") || (fy && /^\d{4}-\d{2}$/.test(fy) ? `${fy.slice(0, 4)}-04-01` : null);
-  const to = params.get("to") || (fy && /^\d{4}-\d{2}$/.test(fy) ? `${Number(fy.slice(0, 4)) + 1}-03-31` : null);
+  const okDate = (v: string | null) => (v && isIsoDate(v) ? v : null);
+  const from = okDate(params.get("from")) || (fy && /^\d{4}-\d{2}$/.test(fy) ? `${fy.slice(0, 4)}-04-01` : null);
+  const to = okDate(params.get("to")) || (fy && /^\d{4}-\d{2}$/.test(fy) ? `${Number(fy.slice(0, 4)) + 1}-03-31` : null);
   const primary = company.registrations.find((x) => x.id === null) ?? company.registrations[0];
 
   return {
@@ -211,7 +227,12 @@ export async function loadRegister(
 }
 
 /** The invoice's non-GST expenses (Rule 33 disbursements), summed in paise. */
-function expensesPaise(value: unknown): number {
+function expensesPaise(value: unknown, rate: string): number {
   if (!Array.isArray(value)) return 0;
-  return value.reduce((sum: number, e) => sum + toPaise(String((e as { amount?: unknown })?.amount ?? "0")), 0);
+  return value.reduce((sum: number, e) => sum + inrPaise(String((e as { amount?: unknown })?.amount ?? "0"), rate), 0);
+}
+
+/** A stored amount in rupee paise, at the bill's exchange rate ("1" for INR). */
+function inrPaise(value: string | null | undefined, rate: string): number {
+  return scaleToInrPaise(toPaise(value ?? "0"), rate);
 }

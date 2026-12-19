@@ -50,14 +50,20 @@ export function isInterState(deductorGstin: string, deducteeGstin: string): bool
   return deductorGstin.slice(0, 2) !== deducteeGstin.slice(0, 2);
 }
 
+/**
+ * A supplier's GSTIN has "Z" as its 14th character. A TDS deductor's registration
+ * (built on its TAN) has "D" there instead, so the deductor may have either.
+ */
 const GSTIN_RE = /^[0-9]{2}[A-Z0-9]{10}[0-9A-Z]Z[0-9A-Z]$/;
+const DEDUCTOR_GSTIN_RE = /^[0-9]{2}[A-Z0-9]{10}[0-9A-Z][ZD][0-9A-Z]$/;
 
-const gstin = z
-  .string()
-  .trim()
-  .transform((v) => v.toUpperCase())
-  .refine((v) => GSTIN_RE.test(v), "Enter a 15-character GSTIN, like 29AABCU9603R1ZJ.")
-  .refine(gstinChecksumOk, GSTIN_CHECKSUM_MESSAGE);
+const gstinOf = (pattern: RegExp) =>
+  z
+    .string()
+    .trim()
+    .transform((v) => v.toUpperCase())
+    .refine((v) => pattern.test(v), "Enter a 15-character GSTIN, like 29AABCU9603R1ZJ.")
+    .refine(gstinChecksumOk, GSTIN_CHECKSUM_MESSAGE);
 
 const rupees = z
   .union([z.string(), z.number()])
@@ -78,8 +84,8 @@ const optionalText = (max: number) =>
 export const tdsDeductionSchema = z
   .object({
     /** The deductor's GSTIN: one of the company's. */
-    gstin,
-    deducteeGstin: gstin,
+    gstin: gstinOf(DEDUCTOR_GSTIN_RE),
+    deducteeGstin: gstinOf(GSTIN_RE),
     deducteeName: z.string().trim().min(1, "Enter the supplier's name.").max(200),
     paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick the date of payment."),
     amountPaid: rupees,
