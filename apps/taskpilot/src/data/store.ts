@@ -48,6 +48,12 @@ function createClient() {
     max_lifetime: 60 * 30,
   });
 
+  // drizzle() turns off postgres-js's own JSON and date (de)serialisation by editing these objects
+  // in place on the client it is given (queryClient). Share them, or values written inside
+  // db.transaction() are serialised twice (jsonb stored as a JSON string).
+  txClient.options.parsers = queryClient.options.parsers;
+  txClient.options.serializers = queryClient.options.serializers;
+
   queryClient.begin = txClient.begin.bind(txClient);
 
   const endQuery = queryClient.end.bind(queryClient);
