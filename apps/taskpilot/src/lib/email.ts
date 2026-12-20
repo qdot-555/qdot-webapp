@@ -1,3 +1,4 @@
+import { after } from "next/server";
 /**
  * Email Service for Invitation Notifications
  *
@@ -172,6 +173,29 @@ export async function sendInvitationEmail(data: InvitationEmailData): Promise<Em
     html: generateInvitationEmailHtml(inviterName, organizationName, role, invitationUrl, expiresInDays),
     text: generateInvitationEmailText(inviterName, organizationName, role, invitationUrl, expiresInDays),
   });
+}
+
+/**
+ * Sends the invitation email after the response, without delaying it, while keeping the serverless
+ * function alive until the email has been handed to the mail server (a bare un-awaited promise
+ * can be frozen when the response ends on Vercel, and the email is then never sent).
+ * A failure is logged: sendInvitationEmail reports it in its result rather than throwing.
+ */
+export function sendInvitationEmailAfterResponse(data: InvitationEmailData, label = "invitation"): void {
+  const send = async () => {
+    try {
+      const result = await sendInvitationEmail(data);
+      if (!result.success) console.error(`[Email] Failed to send ${label} email to ${data.recipientEmail}: ${result.error}`);
+    } catch (err) {
+      console.error(`[Email] Failed to send ${label} email to ${data.recipientEmail}:`, err);
+    }
+  };
+  try {
+    after(send);
+  } catch {
+    // Outside a request (scripts, tests): send now.
+    void send();
+  }
 }
 
 export interface TaskCreatedEmailData {

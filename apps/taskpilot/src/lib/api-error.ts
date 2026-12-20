@@ -12,15 +12,29 @@ export function sanitizeApiError(
   if (error instanceof ZodError) {
     return error.issues[0]?.message ?? "Invalid request";
   }
-  if (
-    error &&
-    typeof error === "object" &&
-    "code" in error &&
-    error.code === "23505"
-  ) {
+  // Also finds the PostgreSQL error inside Drizzle's "Failed query: …" wrapper (its `cause`).
+  if (isUniqueViolation(error)) {
     return "A record with this identifier already exists.";
   }
   return fallbackMessage;
+}
+
+/** The PostgreSQL error behind a (possibly wrapped) database error, if any. */
+export function postgresErrorOf(error: unknown): { code?: string; constraint_name?: string; constraint?: string } | null {
+  let e: unknown = error;
+  for (let i = 0; i < 5 && e && typeof e === "object"; i++) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return e as { code?: string };
+    e = (e as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+/** A unique-constraint violation, optionally on a given constraint or index. */
+export function isUniqueViolation(error: unknown, constraint?: string): boolean {
+  const pg = postgresErrorOf(error);
+  if (pg?.code !== "23505") return false;
+  return !constraint || (pg.constraint_name ?? pg.constraint) === constraint;
 }
 
 /**

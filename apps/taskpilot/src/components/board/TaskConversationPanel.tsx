@@ -253,8 +253,11 @@ export function TaskConversationPanel({
   autoFocusComposer = false,
   onAutoFocusConsumed,
   focusMessageId,
+  audienceHint,
 }: {
   readonly taskId: string;
+  /** Shown instead of the audience picker when there is only one audience (e.g. a collaboration). */
+  readonly audienceHint?: string;
   readonly readOnly?: boolean;
   readonly currentUserId?: string | null;
   readonly canManageWorkspace?: boolean;
@@ -327,7 +330,10 @@ export function TaskConversationPanel({
       const list = (data.messages ?? []) as ConversationMessageDto[];
       setMessages(list);
       if (data.audienceOptions && Array.isArray(data.audienceOptions)) {
-        setAudienceOptions(data.audienceOptions);
+        const options = data.audienceOptions as AudienceOption[];
+        setAudienceOptions(options);
+        // An audience that is no longer offered (e.g. the customer was removed) falls back to everyone.
+        setSelectedAudience((cur) => (options.some((o) => o.value === cur) ? cur : "all"));
       }
       setHasMoreBefore(Boolean(data.hasMoreBefore));
       setNextBefore(data.nextBefore ?? null);
@@ -894,6 +900,8 @@ export function TaskConversationPanel({
                   </SelectContent>
                 </Select>
               </div>
+            ) : audienceHint ? (
+              <span className="ml-auto text-[11px] text-muted-foreground">{audienceHint}</span>
             ) : null}
             <span className="text-xs text-muted-foreground">
               Or drag and drop files here

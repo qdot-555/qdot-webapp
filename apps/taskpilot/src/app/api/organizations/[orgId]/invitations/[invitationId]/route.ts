@@ -19,7 +19,7 @@ import {
   MAX_INVITATIONS_PER_ORG_PER_HOUR,
   type InvitationStatus,
 } from "@/lib/invitation-tokens";
-import { sendInvitationEmail } from "@/lib/email";
+import { sendInvitationEmailAfterResponse } from "@/lib/email";
 
 type RouteContext = {
   params: Promise<{ orgId: string; invitationId: string }>;
@@ -324,16 +324,14 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     const inviterName = inviterProfile[0]?.displayName || inviterProfile[0]?.email || "A team member";
     const organizationName = org[0]?.name || "Organization";
 
-    sendInvitationEmail({
+    sendInvitationEmailAfterResponse({
       recipientEmail: current.email,
       inviterName,
       organizationName,
       role: current.role,
       token,
       expiresAt: nextExpiresAt,
-    }).catch((err) => {
-      console.error("Failed to send invitation email:", err);
-    });
+    }, "resent invitation");
 
     return NextResponse.json({
       ok: true,

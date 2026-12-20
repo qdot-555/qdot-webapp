@@ -192,3 +192,31 @@ export async function acceptedTaskInvitationsAwaitingOrg(
     );
   return rows.filter((r): r is { id: string; orgId: string; invitedByUserId: string } => Boolean(r.orgId && r.invitedByUserId));
 }
+
+/**
+ * An open (pending, unexpired) collaborator invitation from `orgId` to `email` for the same task
+ * (or, with no task, one that carries none). Inviting the same person again re-sends it instead
+ * of adding a duplicate; a different task needs its own invitation (one task per invitation).
+ */
+export async function findOpenCollaboratorInvitation(
+  db: DbExecutor,
+  args: { orgId: string; email: string; taskId: string | null }
+): Promise<{ id: string } | null> {
+  const withTasks = await taskInvitationAvailable(db);
+  const [row] = await db
+    .select({ id: invitationTask.id })
+    .from(invitationTask)
+    .where(
+      and(
+        eq(invitationTask.orgId, args.orgId),
+        eq(invitationTask.email, args.email),
+        eq(invitationTask.role, "collaborator"),
+        eq(invitationTask.status, "pending"),
+        gt(invitationTask.expiresAt, new Date()),
+        withTasks ? (args.taskId ? eq(invitationTask.taskId, args.taskId) : isNull(invitationTask.taskId)) : undefined
+      )
+    )
+    .orderBy(desc(invitationTask.createdAt))
+    .limit(1);
+  return row ?? null;
+}

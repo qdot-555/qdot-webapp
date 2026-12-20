@@ -722,8 +722,9 @@ describe("collaboration routes on real PostgreSQL", () => {
     as("C1");
     await delegationAction(s1.body.subtaskId, s1.body.delegation.id, "accept");
 
-    // C1 posts in its collaboration: one message for both organizations, and one for its own
-    // downstream partners only, which the owner cannot read.
+    // C1 posts in its collaboration: one message for both organizations. A collaboration offers no
+    // other audience, so an older message for C1's downstream partners only (which the owner
+    // cannot read) is written directly.
     const { POST: postMessage } = await import("@/app/api/tasks/[taskId]/conversation/messages/route");
     const post = async (text: string, targetAudience: string) => {
       const res = await postMessage(req({ body: `<p>${text}</p>`, targetAudience, attachments: [] }), { params: Promise.resolve({ taskId: s1.body.subtaskId }) });
@@ -732,7 +733,14 @@ describe("collaboration routes on real PostgreSQL", () => {
       return body.message.id as string;
     };
     const shared = await post("Delivery note attached", "all");
-    const internal = await post("Our margin sheet", "downstream");
+    const notOffered = await postMessage(req({ body: "<p>Our margin sheet</p>", targetAudience: "downstream", attachments: [] }), {
+      params: Promise.resolve({ taskId: s1.body.subtaskId }),
+    });
+    expect(notOffered.status).toBe(400);
+    const internal = (
+      await db.raw`insert into task_conversation_messages (task_id, author_user_id, body, target_audience)
+        values (${s1.body.subtaskId}, ${orgs.C1.adminUserId}, '<p>Our margin sheet</p>', 'downstream') returning id`
+    )[0].id as string;
     const attach = async (messageId: string, fileName: string) =>
       (await db.raw`insert into task_conversation_attachment (message_id, storage_path, file_name, size_bytes, uploaded_by_user_id)
         values (${messageId}, ${`p/${crypto.randomUUID()}.pdf`}, ${fileName}, 2048, ${orgs.C1.adminUserId}) returning id`)[0].id as string;

@@ -163,7 +163,7 @@ CREATE TABLE organizations (
 CREATE INDEX org_name_idx ON organizations(name);
 CREATE INDEX idx_org_owner ON organizations(owner_user_id);  -- Index for owner lookups
 CREATE INDEX idx_organizations_slug ON organizations(slug);
-CREATE UNIQUE INDEX organizations_organization_code_key ON organizations(organization_code);  -- migration 0085
+CREATE UNIQUE INDEX organizations_organization_code_key ON organizations(organization_code);  -- migration 0087
 -- CHECK organization_code ~ '^[A-Z]{2}[0-9]{13}$', CHECK country_code ~ '^[A-Z]{2}$'
 -- SQL helpers: generate_organization_code(country), is_valid_organization_code(code)
 CREATE UNIQUE INDEX idx_org_identifier ON organizations(org_identifier);  -- Unique index for deep links

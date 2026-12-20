@@ -166,6 +166,36 @@ describe("inviting an organization that is not a partner yet", () => {
   });
 });
 
+describe("inviting someone without an organization", () => {
+  const rowsFor = async (email: string) =>
+    await db.raw`select id, status, task_id from invitations where org_id = ${o.A.orgId} and email = ${email} order by created_at`;
+
+  it("inviting the same address again for the same task re-sends the open invitation", async () => {
+    const email = `nobody-${crypto.randomUUID().slice(0, 8)}@example.test`;
+    const taskId = await board.newTask("Invite twice");
+    expect((await inviteByEmail("adminA", o.A.orgId, email, taskId)).status).toBe(200);
+    expect((await inviteByEmail("adminA", o.A.orgId, email.toUpperCase(), taskId)).status).toBe(200);
+    expect((await rowsFor(email)).map((r) => r.task_id)).toEqual([taskId]);
+
+    // A different task needs its own invitation (one task per invitation).
+    const other = await board.newTask("Invite twice, other task");
+    await inviteByEmail("adminA", o.A.orgId, email, other);
+    expect((await rowsFor(email)).map((r) => r.task_id)).toEqual([taskId, other]);
+
+    // Once it has expired, inviting again makes a new one.
+    await db.raw`update invitations set expires_at = now() - interval '1 day' where org_id = ${o.A.orgId} and email = ${email}`;
+    await inviteByEmail("adminA", o.A.orgId, email, taskId);
+    expect((await rowsFor(email)).length).toBe(3);
+  });
+
+  it("from settings (no task), inviting the same address twice keeps one invitation", async () => {
+    const email = `nobody-${crypto.randomUUID().slice(0, 8)}@example.test`;
+    await inviteByEmail("adminA", o.A.orgId, email, undefined as unknown as string);
+    await inviteByEmail("adminA", o.A.orgId, email, undefined as unknown as string);
+    expect((await rowsFor(email)).map((r) => r.task_id)).toEqual([null]);
+  });
+});
+
 describe("declining or cancelling withdraws the request it came with", () => {
   it("declining the task declines the partnership request too", async () => {
     const t = await board.newTask("Decline");

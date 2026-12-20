@@ -109,3 +109,43 @@ describe("compatibility and safety rules", () => {
     expect(canPostWithAudience(V.staffA, "customer", false)).toBe(true);
   });
 });
+
+describe("composer options depend on the task", () => {
+  const values = (v: ViewerSeat, ctx: { isCollaborationTask: boolean; hasCustomer: boolean; hasCollaborators: boolean }) =>
+    audienceOptionsForSeat(v, ctx).map((o) => o.value);
+  const task = (over: Partial<{ isCollaborationTask: boolean; hasCustomer: boolean; hasCollaborators: boolean }> = {}) => ({
+    isCollaborationTask: false,
+    hasCustomer: false,
+    hasCollaborators: false,
+    ...over,
+  });
+
+  it("a collaboration task offers no choice to either organization: every message goes to both", () => {
+    expect(values(V.staffA, task({ isCollaborationTask: true }))).toEqual(["all"]);
+    expect(values(V.adminB, task({ isCollaborationTask: true }))).toEqual(["all"]);
+    // The options that hid messages from the partner are refused.
+    expect(canPostWithAudience(V.staffA, "customer", false, task({ isCollaborationTask: true }))).toBe(false);
+    expect(canPostWithAudience(V.staffA, "internal", false, task({ isCollaborationTask: true }))).toBe(false);
+    expect(canPostWithAudience(V.adminB, "downstream", false, task({ isCollaborationTask: true }))).toBe(false);
+    expect(canPostWithAudience(V.adminB, "all", false, task({ isCollaborationTask: true }))).toBe(true);
+  });
+
+  it("main task: everyone and internal team when there is a customer; nothing to choose without one", () => {
+    const withCustomer = audienceOptionsForSeat(V.staffA, task({ hasCustomer: true }));
+    expect(withCustomer.map((o) => o.value)).toEqual(["all", "internal"]);
+    expect(withCustomer[1].label).toBe("Internal Team");
+    expect(withCustomer[0].description).toBe("Visible to the customer and your team");
+    expect(values(V.staffA, task())).toEqual(["all"]);
+  });
+
+  it("collaborator options only where there are collaborators (old-style delegations, legacy role)", () => {
+    expect(values(V.staffA, task({ hasCustomer: true, hasCollaborators: true }))).toEqual(["all", "internal", "customer", "downstream"]);
+    expect(values(V.staffA, task({ hasCollaborators: true }))).toEqual(["all", "downstream"]);
+    expect(values(V.adminB, task())).toEqual(["all", "upstream"]);
+    expect(values(V.adminB, task({ hasCollaborators: true }))).toEqual(["all", "upstream", "downstream"]);
+  });
+
+  it("customers keep their options", () => {
+    expect(values(V.customer, task({ hasCustomer: true }))).toEqual(["all", "customer"]);
+  });
+});

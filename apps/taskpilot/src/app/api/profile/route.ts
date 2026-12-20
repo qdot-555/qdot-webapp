@@ -4,7 +4,7 @@ import { getServerUser } from "@/lib/auth";
 import { db } from "@/data/store";
 import { profiles } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { handleApiError } from "@/lib/api-error";
+import { handleApiError, isUniqueViolation } from "@/lib/api-error";
 import { API_ERRORS } from "@/lib/constants";
 import {
   IdentityVerificationDetails,
@@ -336,6 +336,12 @@ export async function PATCH(req: NextRequest) {
       });
     }
   } catch (e) {
+    if (isUniqueViolation(e, "idx_profiles_phone_digits_unique")) {
+      return NextResponse.json(
+        { ok: false, error: "This phone number is already used by another account. Use a different number." },
+        { status: 409 }
+      );
+    }
     return handleApiError(e, API_ERRORS.PROFILE_UPDATE);
   }
 }

@@ -180,19 +180,66 @@ export function isMessageVisibleTo(
   return seats.every((s) => seatAllows(s, audience, viewer));
 }
 
-/** The composer's options for a viewer seat (labels and descriptions unchanged). */
-export function audienceOptionsForSeat(viewer: ViewerSeat): AudienceOption[] {
-  return computeAllowedAudienceOptions({
+/**
+ * What the task has, which decides which composer options mean anything on it.
+ * Without it (older callers), every option for the seat is offered.
+ */
+export type AudienceTaskContext = {
+  /** A collaboration task (subtask): a space for exactly two organizations, with no customer. */
+  isCollaborationTask: boolean;
+  /** The task has at least one customer. */
+  hasCustomer: boolean;
+  /**
+   * The viewer's organization has someone below it on this task: an open delegation to another
+   * organization, or (for the owner organization) members with the legacy collaborator role.
+   */
+  hasCollaborators: boolean;
+};
+
+/**
+ * The composer's options for a viewer seat. With a task context, only options that reach someone
+ * different are offered: none on a collaboration task (every message goes to both organizations;
+ * the composer then hides its picker), no customer option without a customer, and no collaborator
+ * option without collaborators.
+ */
+export function audienceOptionsForSeat(viewer: ViewerSeat, ctx?: AudienceTaskContext): AudienceOption[] {
+  const all = computeAllowedAudienceOptions({
     isCustomer: viewer.kind === "customer",
     isCollaboratorRole: viewer.kind === "delegate" || viewer.kind === "legacy",
   });
+  if (!ctx || viewer.kind === "customer") return all;
+  if (ctx.isCollaborationTask) return all.filter((o) => o.value === "all");
+  if (viewer.kind === "owner") {
+    const { hasCustomer, hasCollaborators } = ctx;
+    const keep = new Set<string>(["all"]);
+    if (hasCustomer) keep.add("internal");
+    if (hasCustomer && hasCollaborators) keep.add("customer");
+    if (hasCollaborators) keep.add("downstream");
+    return all
+      .filter((o) => keep.has(o.value))
+      .map((o) => {
+        if (o.value === "all" && !hasCollaborators)
+          return { ...o, description: hasCustomer ? "Visible to the customer and your team" : "Visible to your team" };
+        if (o.value === "internal" && !hasCollaborators)
+          return { ...o, label: "Internal Team", description: "Visible only to your team (hidden from customer)" };
+        return o;
+      });
+  }
+  // A collaborator organization on an old-style delegated task. A legacy collaborator has no
+  // organization below it, so its "downstream" messages would reach no one.
+  return ctx.hasCollaborators && viewer.kind === "delegate" ? all : all.filter((o) => o.value !== "downstream");
 }
 
 /** True when the sender may post with this audience (only the options they are offered). */
-export function canPostWithAudience(viewer: ViewerSeat, audience: string | null | undefined, hasTarget: boolean): boolean {
+export function canPostWithAudience(
+  viewer: ViewerSeat,
+  audience: string | null | undefined,
+  hasTarget: boolean,
+  ctx?: AudienceTaskContext
+): boolean {
   if (hasTarget) return (audience ?? "direct") === "direct" || audience === "all";
   const value = audience ?? "all";
-  return audienceOptionsForSeat(viewer).some((o) => o.value === value);
+  return audienceOptionsForSeat(viewer, ctx).some((o) => o.value === value);
 }
 
 /** The seat a sender writes from now (for validating mentions and recipients of a new message). */

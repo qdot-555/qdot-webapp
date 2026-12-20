@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
 import {
   customers,
   memberships,
@@ -27,6 +27,7 @@ import {
   seatFromAttribution,
   type StoredAttribution,
   type AudienceOption,
+  type AudienceTaskContext,
   type AuthorSeat,
   type PolicyMessage,
   type ViewerSeat,
@@ -234,9 +235,45 @@ export type ConversationAudienceContext = {
   taskId: string;
   viewer: ViewerSeat;
   audienceOptions: AudienceOption[];
+  /** What the task has (decides which audiences the viewer may write to). */
+  taskContext: AudienceTaskContext;
   seatsByAuthor: Map<string, AuthorSeat[]>;
   isVisible: (message: PolicyMessage) => boolean;
 };
+
+/** What the task has, for the composer's options (see audienceOptionsForSeat). */
+export async function loadAudienceTaskContext(db: DbExecutor, taskId: string, viewer: ViewerSeat): Promise<AudienceTaskContext> {
+  const [task] = await db.select({ parentTaskId: tasks.parentTaskId }).from(tasks).where(eq(tasks.id, taskId)).limit(1);
+  const isCollaborationTask = Boolean(task?.parentTaskId);
+  if (isCollaborationTask || viewer.kind === "customer") return { isCollaborationTask, hasCustomer: false, hasCollaborators: false };
+  const [customer] = await db
+    .select({ id: taskCustomers.customerId })
+    .from(taskCustomers)
+    .innerJoin(customers, eq(customers.id, taskCustomers.customerId))
+    .where(and(eq(taskCustomers.taskId, taskId), isNull(customers.removedAt)))
+    .limit(1);
+  const [edge] = await db
+    .select({ id: taskDelegations.id })
+    .from(taskDelegations)
+    .where(
+      and(
+        eq(taskDelegations.taskId, taskId),
+        eq(taskDelegations.delegatedByOrgId, viewer.orgId),
+        notInArray(taskDelegations.status, ["declined", "revoked"])
+      )
+    )
+    .limit(1);
+  let hasCollaborators = Boolean(edge);
+  if (!hasCollaborators && viewer.kind === "owner") {
+    const [legacy] = await db
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(and(eq(memberships.orgId, viewer.orgId), eq(memberships.role, "collaborator"), eq(memberships.status, "active")))
+      .limit(1);
+    hasCollaborators = Boolean(legacy);
+  }
+  return { isCollaborationTask, hasCustomer: Boolean(customer), hasCollaborators };
+}
 
 export async function resolveConversationAudience(
   db: DbExecutor,
@@ -252,10 +289,12 @@ export async function resolveConversationAudience(
     .groupBy(taskConversationMessages.authorUserId);
   const book = await loadSeatBook(db, { taskIds: [taskId], authorIds: authorRows.map((r) => r.authorUserId) });
   const seatsByAuthor = book.inferred.get(taskId) ?? new Map<string, AuthorSeat[]>();
+  const taskContext = await loadAudienceTaskContext(db, taskId, viewer);
   return {
     taskId,
     viewer,
-    audienceOptions: audienceOptionsForSeat(viewer),
+    audienceOptions: audienceOptionsForSeat(viewer, taskContext),
+    taskContext,
     seatsByAuthor,
     isVisible: (message) => isMessageVisibleTo(viewer, message, seatsForMessage(book, taskId, message)),
   };

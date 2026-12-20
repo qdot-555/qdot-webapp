@@ -139,10 +139,11 @@ describe("posting: each audience reaches exactly its readers", () => {
     });
   }
 
-  it("owner staff get the four owner options; collaborators the three collaborator options", async () => {
+  it("owner staff get the four owner options; collaborators get To Assigned Collaborators only when they have some", async () => {
     expect((await list("adminA")).options).toEqual(["all", "internal", "customer", "downstream"]);
-    expect((await list("legacyA")).options).toEqual(["all", "upstream", "downstream"]);
-    expect((await list("staffD")).options).toEqual(["all", "upstream", "downstream"]);
+    expect((await list("adminB")).options).toEqual(["all", "upstream", "downstream"]);
+    expect((await list("legacyA")).options).toEqual(["all", "upstream"]);
+    expect((await list("staffD")).options).toEqual(["all", "upstream"]);
   });
 
   it("an audience the sender is not offered is refused", async () => {
