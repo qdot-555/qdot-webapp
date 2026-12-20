@@ -99,6 +99,7 @@ import {
   copyToClipboard,
   formatLoginPack,
   openUrlInNewTab,
+  resolveEntryLaunchUrl,
   resolveLaunchUrl,
 } from "./credentialRowActions";
 import { cn } from "@/lib/utils";
@@ -426,12 +427,15 @@ export function CredentialDataGrid({ orgId, initialCustomerId = null }: Credenti
     }
   };
 
-  const handleOpenSiteForType = (type: CredentialType | null | undefined) => {
+  const handleOpenSiteForType = (
+    type: CredentialType | null | undefined,
+    entry?: CredentialEntry | null
+  ) => {
     if (!type) {
       toast.error("No portal type assigned to this credential");
       return;
     }
-    const url = resolveLaunchUrl(type);
+    const url = resolveEntryLaunchUrl(entry, type);
     if (url) {
       if (!openUrlInNewTab(url)) {
         toast.error("Couldn't open the site. Check your popup blocker.");
@@ -783,7 +787,7 @@ export function CredentialDataGrid({ orgId, initialCustomerId = null }: Credenti
   const renderRowActions = (entry: CredentialEntry, rowType: CredentialType | null | undefined) => {
     const hasUsername = !!entry.userIdValue;
     const hasLoginInfo = hasUsername || entry.hasPassword;
-    const rowSiteUrl = resolveLaunchUrl(rowType);
+    const rowSiteUrl = resolveEntryLaunchUrl(entry, rowType);
     const openSiteLabel = rowSiteUrl ? "Open site" : "Configure & open site";
     return (
       <div className="flex items-center justify-end">
@@ -795,7 +799,7 @@ export function CredentialDataGrid({ orgId, initialCustomerId = null }: Credenti
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
             <DropdownMenuItem
-              onClick={() => handleOpenSiteForType(rowType)}
+              onClick={() => handleOpenSiteForType(rowType, entry)}
               disabled={!rowType}
             >
               <ExternalLink className="mr-2 h-4 w-4" />

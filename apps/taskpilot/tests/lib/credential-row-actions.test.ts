@@ -4,6 +4,7 @@ import {
   buildWhatsAppOtpUrl,
   DEFAULT_PORTAL_URLS,
   matchPortalSlugsForTaskTitle,
+  resolveEntryLaunchUrl,
   resolveLaunchUrl,
 } from "@/components/credentials/credentialRowActions";
 import {
@@ -35,6 +36,54 @@ describe("credentialRowActions auditor workflow helpers", () => {
     it("returns null for unknown slugs without a configured siteUrl", () => {
       expect(resolveLaunchUrl({ slug: "grocery-list", siteUrl: null })).toBeNull();
       expect(resolveLaunchUrl(null)).toBeNull();
+    });
+  });
+
+  describe("resolveEntryLaunchUrl", () => {
+    it("prefers a per-entry url column value over the type default", () => {
+      expect(
+        resolveEntryLaunchUrl(
+          { customValues: { "url-col": "portal.custom-vendor.example/login" } },
+          {
+            slug: "custom-site",
+            siteUrl: null,
+            columns: [
+              {
+                id: "url-col",
+                typeId: "t1",
+                columnName: "Website URL",
+                columnKey: "custom",
+                columnType: "url",
+                position: 2,
+                isPasswordColumn: false,
+              },
+            ],
+          }
+        )
+      ).toBe("https://portal.custom-vendor.example/login");
+    });
+
+    it("falls back to the credential type launch URL when no entry URL is set", () => {
+      expect(
+        resolveEntryLaunchUrl(
+          { customValues: { "url-col": "  " } },
+          {
+            slug: "gst",
+            siteUrl: null,
+            columns: [
+              {
+                id: "url-col",
+                typeId: "t1",
+                columnName: "Website URL",
+                columnKey: "custom",
+                columnType: "url",
+                position: 2,
+                isPasswordColumn: false,
+              },
+            ],
+          }
+        )
+      ).toBe(DEFAULT_PORTAL_URLS.gst);
     });
   });
 

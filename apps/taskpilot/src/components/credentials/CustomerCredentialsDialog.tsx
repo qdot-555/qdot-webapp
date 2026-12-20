@@ -64,6 +64,7 @@ import {
   formatLoginPack,
   matchPortalSlugsForTaskTitle,
   openUrlInNewTab,
+  resolveEntryLaunchUrl,
   resolveLaunchUrl,
 } from "./credentialRowActions";
 import { toast } from "sonner";
@@ -868,28 +869,32 @@ function CustomerCredentialsDialogBody({
                                 </div>
                               </div>
                               <div className="flex shrink-0 flex-wrap items-center gap-1">
-                                {type && launchUrl && entry.userIdValue ? (
-                                  <Button
-                                    type="button"
-                                    variant="secondary"
-                                    size="sm"
-                                    className="h-7 gap-1 px-2 text-xs"
-                                    onClick={() =>
-                                      void handleCopyIdAndOpen(entry, type, launchUrl)
-                                    }
-                                    title={`Copy User ID and open ${type.name}`}
-                                  >
-                                    {copiedKey === `open:${entry.id}` ? (
-                                      <Check
-                                        className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
-                                        aria-hidden
-                                      />
-                                    ) : (
-                                      <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                                    )}
-                                    Copy ID &amp; Open
-                                  </Button>
-                                ) : null}
+                                {(() => {
+                                  const entryLaunchUrl =
+                                    resolveEntryLaunchUrl(entry, type) ?? launchUrl;
+                                  return type && entryLaunchUrl && entry.userIdValue ? (
+                                    <Button
+                                      type="button"
+                                      variant="secondary"
+                                      size="sm"
+                                      className="h-7 gap-1 px-2 text-xs"
+                                      onClick={() =>
+                                        void handleCopyIdAndOpen(entry, type, entryLaunchUrl)
+                                      }
+                                      title={`Copy User ID and open ${type.name}`}
+                                    >
+                                      {copiedKey === `open:${entry.id}` ? (
+                                        <Check
+                                          className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
+                                          aria-hidden
+                                        />
+                                      ) : (
+                                        <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                                      )}
+                                      Copy ID &amp; Open
+                                    </Button>
+                                  ) : null;
+                                })()}
                                 {entry.userIdValue || entry.hasPassword ? (
                                   <Button
                                     type="button"

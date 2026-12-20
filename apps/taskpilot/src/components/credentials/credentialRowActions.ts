@@ -63,6 +63,26 @@ export function resolveLaunchUrl(
 }
 
 /**
+ * Resolves the launch URL for a specific credential entry.
+ * Prefers any per-entry URL column value (e.g. "Website URL" on Custom Website
+ * credentials) and falls back to the credential type's launch URL.
+ */
+export function resolveEntryLaunchUrl(
+  entry: { customValues?: Record<string, string | null> | null } | null | undefined,
+  type: Pick<CredentialType, "siteUrl" | "slug" | "columns"> | null | undefined
+): string | null {
+  if (entry?.customValues && type?.columns?.length) {
+    for (const col of type.columns) {
+      if (col.columnType !== "url") continue;
+      const raw = entry.customValues[col.id];
+      const normalized = normalizeUrl(raw);
+      if (normalized) return normalized;
+    }
+  }
+  return resolveLaunchUrl(type);
+}
+
+/**
  * Matches a task title to relevant Indian compliance portal slugs so the
  * credentials modal can surface the right portal at the top of the list.
  */
