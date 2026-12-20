@@ -67,7 +67,7 @@ export function GovernmentPortalsMenu({ canManagePortals = false }: GovernmentPo
         </PopoverTrigger>
         <PopoverContent className="w-72 p-0" align="end">
           <Command>
-            <CommandInput placeholder="Search portals (ITR, GST, TRACES, MCA)..." />
+            <CommandInput placeholder="Search portals (ITR, GST, MCA)..." />
             <CommandList className="max-h-80">
               {isLoading ? (
                 <div className="space-y-1.5 p-2">

@@ -38,6 +38,10 @@ WHERE c."type_id" = t."id"
     OR (t."slug" = 'tds-correction' AND LOWER(BTRIM(c."column_name")) IN (
       'site url', 'date of birth', 'father name'
     ))
+    -- Trade Mark: personal KYC not needed for login
+    OR (t."slug" = 'trade-mark' AND LOWER(BTRIM(c."column_name")) IN (
+      'date of birth'
+    ))
     -- GST: annual return filing tracking
     OR (t."slug" = 'gst' AND LOWER(BTRIM(c."column_name")) IN (
       'gst annual return filing'

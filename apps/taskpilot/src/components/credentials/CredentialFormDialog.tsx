@@ -214,7 +214,11 @@ function CredentialFormFields({
     buildInitialFormData(credential, activeTypeColumns, initialCustomerObj, activeType?.slug)
   );
   const [changePassword, setChangePassword] = useState(false);
-  const [errors, setErrors] = useState<{ phoneNumber?: string; customerId?: string }>({});
+  const [errors, setErrors] = useState<{
+    phoneNumber?: string;
+    customerId?: string;
+    companyName?: string;
+  }>({});
   const [touched, setTouched] = useState<{ phoneNumber?: boolean }>({});
 
   const effectiveLockedCustomerName =
@@ -264,6 +268,11 @@ function CredentialFormFields({
       return;
     }
 
+    if (hasCompanyNameColumn && !formData.companyName.trim()) {
+      setErrors((prev) => ({ ...prev, companyName: "This field is required." }));
+      return;
+    }
+
     const phoneError = validatePhoneNumber(formData.phoneNumber);
     if (phoneError) {
       setErrors((prev) => ({ ...prev, phoneNumber: phoneError }));
@@ -272,12 +281,7 @@ function CredentialFormFields({
     }
 
     try {
-      const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
-      const effectiveCompanyName =
-        formData.companyName.trim() ||
-        selectedCustomer?.companyName ||
-        selectedCustomer?.customerName ||
-        "-";
+      const effectiveCompanyName = formData.companyName.trim();
 
       if (isEditing) {
         const updateData: UpdateCredentialInput = {
@@ -327,6 +331,10 @@ function CredentialFormFields({
 
   const updateField = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
+
+    if (field === "companyName" && value.trim()) {
+      setErrors((prev) => ({ ...prev, companyName: undefined }));
+    }
 
     if (field === "phoneNumber") {
       const error = validatePhoneNumber(value);
@@ -582,13 +590,23 @@ function CredentialFormFields({
                       required={isCompanyName}
                     />
                   ) : (
-                    <Input
-                      id={col.id}
-                      value={val}
-                      onChange={(e) => onChange(e.target.value)}
-                      placeholder={col.columnName}
-                      required={isCompanyName}
-                    />
+                    <>
+                      <Input
+                        id={col.id}
+                        value={val}
+                        onChange={(e) => onChange(e.target.value)}
+                        placeholder={col.columnName}
+                        required={isCompanyName}
+                        className={cn(
+                          isCompanyName &&
+                            errors.companyName &&
+                            "border-destructive focus-visible:ring-destructive"
+                        )}
+                      />
+                      {isCompanyName && errors.companyName && (
+                        <p className="text-sm text-destructive">{errors.companyName}</p>
+                      )}
+                    </>
                   )}
                 </div>
               );

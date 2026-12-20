@@ -728,33 +728,41 @@ function CustomerCredentialsDialogBody({
                               Chat for OTP
                             </Button>
                           ) : null}
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 gap-1.5 px-2 text-xs"
-                            disabled={!launchUrl && !canEdit}
-                            title={
-                              launchUrl
-                                ? `Open ${type.name} portal`
-                                : canEdit
-                                  ? "Configure portal URL"
-                                  : "Portal URL not configured"
-                            }
-                            onClick={() => handleOpenPortal(type)}
-                          >
-                            {launchUrl ? (
-                              <>
-                                <ExternalLink className="h-3.5 w-3.5" />
-                                Open Portal
-                              </>
-                            ) : (
-                              <>
-                                <Globe className="h-3.5 w-3.5" />
-                                {canEdit ? "Set URL" : "No URL"}
-                              </>
-                            )}
-                          </Button>
+                          {(() => {
+                            const hasEntryUrlColumn = Boolean(
+                              type.columns?.some((c) => c.columnType === "url")
+                            );
+                            if (!launchUrl && hasEntryUrlColumn) return null;
+                            return (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 gap-1.5 px-2 text-xs"
+                                disabled={!launchUrl && !canEdit}
+                                title={
+                                  launchUrl
+                                    ? `Open ${type.name} portal`
+                                    : canEdit
+                                      ? "Configure portal URL"
+                                      : "Portal URL not configured"
+                                }
+                                onClick={() => handleOpenPortal(type)}
+                              >
+                                {launchUrl ? (
+                                  <>
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                    Open Portal
+                                  </>
+                                ) : (
+                                  <>
+                                    <Globe className="h-3.5 w-3.5" />
+                                    {canEdit ? "Set URL" : "No URL"}
+                                  </>
+                                )}
+                              </Button>
+                            );
+                          })()}
                           {canEdit && launchUrl ? (
                             <Button
                               type="button"

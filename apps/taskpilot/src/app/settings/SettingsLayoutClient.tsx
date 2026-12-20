@@ -97,11 +97,11 @@ export default function SettingsLayoutClient({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="border-b border-border/80 bg-background/90 px-4 backdrop-blur-md lg:px-8">
           <div className="flex h-12 items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 shrink items-center gap-3 overflow-hidden">
               <Button
                 variant="ghost"
                 size="icon"
-                className="md:hidden"
+                className="shrink-0 md:hidden"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label={`Open ${navSheetTitle}`}
               >
@@ -113,12 +113,18 @@ export default function SettingsLayoutClient({
               {!isOverview ? (
                 <nav
                   aria-label="Breadcrumb"
-                  className="hidden min-w-0 items-center gap-1 text-xs text-muted-foreground sm:flex"
+                  className="hidden min-w-0 items-center gap-1 overflow-hidden text-xs text-muted-foreground sm:flex"
                 >
                   {pageMeta.breadcrumbs.map((crumb, index) => {
                     const isLast = index === pageMeta.breadcrumbs.length - 1;
                     return (
-                      <span key={`${crumb.label}-${index}`} className="flex items-center gap-1">
+                      <span
+                        key={`${crumb.label}-${index}`}
+                        className={cn(
+                          "flex min-w-0 items-center gap-1",
+                          isLast ? "shrink-0" : "shrink"
+                        )}
+                      >
                         {index > 0 ? (
                           <ChevronRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
                         ) : null}
