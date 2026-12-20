@@ -28,6 +28,8 @@ function StatusPill({ b, today }: { b: PurchaseBillSummary; today: string }) {
   if (b.status === "draft") return <Pill tone="muted">Draft</Pill>;
   if (b.status === "cancelled") return <Pill tone="muted">Cancelled</Pill>;
   if (b.kind !== "bill") return <Pill tone="info">{b.kind === "credit_note" ? "Credit note" : "Debit note"}</Pill>;
+  // Credit from our ISD: nothing to pay.
+  if (b.supplyType === "isd") return <Pill tone="info">ISD credit</Pill>;
   const due = purchaseBalance(b);
   if (due <= 0) return <Pill tone="good">Paid</Pill>;
   if (b.dueDate && b.dueDate < today) return <Pill tone="bad">Overdue</Pill>;

@@ -4,7 +4,7 @@
  * did. Client-safe.
  */
 
-import { computeDocument } from "@/lib/billing/calc";
+import { computeDocument, formatPaise, toPaise } from "@/lib/billing/calc";
 import type { PurchaseInput } from "./validation";
 import type { PurchaseLine, PurchaseSupplyType, VendorSnapshot } from "./types";
 
@@ -23,6 +23,7 @@ export function isInterstatePurchase(
   vendor: Pick<VendorSnapshot, "gstin" | "stateCode">,
   placeOfSupply: string
 ): boolean {
+  if (supplyType === "isd") return false; // decided by the tax distributed: see computeIsd
   if (supplyType !== "regular") return true;
   const from = supplierState(vendor);
   return !!from && from !== placeOfSupply;
@@ -44,7 +45,56 @@ export interface ComputedPurchase {
 
 type ComputeInput = Pick<PurchaseInput, "supplyType" | "vendor" | "placeOfSupply" | "reverseCharge" | "roundOff" | "lines">;
 
+/**
+ * ISD credit: the tax as the distributor's document states it, line by line.
+ * No taxable value, and nothing is owed to anyone: the total is 0.
+ */
+function computeIsd(input: ComputeInput): ComputedPurchase {
+  const amt = (v: string | null | undefined) => toPaise(v || "0");
+  const sum = { igst: 0, cgst: 0, sgst: 0, cess: 0 };
+  const lines: PurchaseLine[] = input.lines.map((l) => {
+    const t = { igst: amt(l.igst), cgst: amt(l.cgst), sgst: amt(l.sgst), cess: amt(l.cess) };
+    sum.igst += t.igst;
+    sum.cgst += t.cgst;
+    sum.sgst += t.sgst;
+    sum.cess += t.cess;
+    return {
+      name: l.name,
+      hsn: l.hsn,
+      unit: l.unit,
+      quantity: "1",
+      unitPrice: "0",
+      priceIncludesTax: false,
+      discountPercent: "0",
+      discountAmount: "0.00",
+      taxableValue: "0.00",
+      taxRate: "0",
+      cessRate: "0",
+      cgst: formatPaise(t.cgst),
+      sgst: formatPaise(t.sgst),
+      igst: formatPaise(t.igst),
+      cess: formatPaise(t.cess),
+      total: "0.00",
+    };
+  });
+  return {
+    // IGST only: from another State. A document with CGST/SGST too is local.
+    isInterstate: sum.igst > 0 && sum.cgst === 0 && sum.sgst === 0,
+    lines,
+    totals: {
+      taxableTotal: "0.00",
+      cgstTotal: formatPaise(sum.cgst),
+      sgstTotal: formatPaise(sum.sgst),
+      igstTotal: formatPaise(sum.igst),
+      cessTotal: formatPaise(sum.cess),
+      roundOff: "0.00",
+      total: "0.00",
+    },
+  };
+}
+
 export function computePurchase(input: ComputeInput): ComputedPurchase {
+  if (input.supplyType === "isd") return computeIsd(input);
   const isInterstate = isInterstatePurchase(input.supplyType, input.vendor, input.placeOfSupply);
   const computed = computeDocument(
     input.lines.map((l) => ({
@@ -86,6 +136,7 @@ export function computePurchase(input: ComputeInput): ComputedPurchase {
         igst: a.igst,
         cess: a.cess,
         total: a.total,
+        gstTreatment: l.gstTreatment ?? null,
       };
     }),
     totals: {

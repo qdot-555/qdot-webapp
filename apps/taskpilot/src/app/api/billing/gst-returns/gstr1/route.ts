@@ -11,7 +11,7 @@ import {
   noteSection,
   type ExportDocument,
 } from "@/lib/billing/gst-export";
-import { buildGstr3b } from "@/lib/billing/gst-export/gstr3b";
+import { gstr3bWithPurchases } from "@/lib/purchases/gstr3b-server";
 import { loadPeriodReturn } from "@/lib/billing/gst-export/period-return";
 import { buildPeriodZip } from "@/lib/billing/gst-export/period-zip";
 import { gstr1FileBase, gstr1Summary } from "@/lib/billing/gst-export/summary";
@@ -54,6 +54,7 @@ export async function GET(req: NextRequest) {
       const cookies = req.cookies.getAll();
       const { fileName, zip } = await buildPeriodZip({
         register,
+        gstr3b: await gstr3bWithPurchases(ctx.workspaceId, loaded),
         period,
         months,
         documents: ofGstin,
@@ -126,8 +127,10 @@ export async function GET(req: NextRequest) {
         gstin,
         gstins,
         summary: gstr1Summary(register),
-        // GSTR-3B from the same register, so the screen shows both returns from one read.
-        gstr3b: buildGstr3b(register),
+        // GSTR-3B from the same register, so the screen shows both returns from
+        // one read, with what purchases put in 3.1(d) and table 4, as the
+        // Excel and PDF downloads have it.
+        gstr3b: await gstr3bWithPurchases(ctx.workspaceId, loaded),
         issues: notes,
         documents: ofGstin.map((d) => ({
           id: d.id,

@@ -90,6 +90,8 @@ export const purchaseBillLines = pgTable(
     igst: numeric("igst", { precision: 14, scale: 2 }).notNull().default("0"),
     cess: numeric("cess", { precision: 14, scale: 2 }).notNull().default("0"),
     total: numeric("total", { precision: 14, scale: 2 }).notNull(),
+    /** "nil", "exempt" or "non_gst" for GSTR-3B table 5 (0092); null: from the rate. */
+    gstTreatment: text("gst_treatment"),
   },
   (t) => [index("idx_purchase_bill_lines_bill").on(t.billId, t.position)]
 );

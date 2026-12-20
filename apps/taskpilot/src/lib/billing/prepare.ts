@@ -193,6 +193,7 @@ export function prepare(a: PrepareArgs) {
     igst: computed.lines[i].igst,
     cess: computed.lines[i].cess,
     total: computed.lines[i].total,
+    gstTreatment: l.gstTreatment ?? null,
     section: l.section,
     period: l.period,
     customFields: lineFields[i],

@@ -10,6 +10,7 @@ import type { SupplyType } from "../supply";
 import type {
   BillingCharge,
   BillingDocType,
+  GstTreatment,
   PartySnapshot,
   SellerSnapshot,
   ShipToDetails,
@@ -135,6 +136,7 @@ export async function loadPeriodDocuments(scope: PeriodScope, from: string, to: 
         igst: l.igst,
         cess: l.cess ?? "0",
         total: l.total,
+        gstTreatment: (l.gstTreatment as GstTreatment | null) ?? null,
       })),
       // A note whose invoice cannot be found is reported by its own facts, with a warning.
       adjusts,

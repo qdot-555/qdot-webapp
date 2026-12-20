@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const fake = vi.hoisted(() => ({ loadPeriodDocuments: vi.fn(), loadCompany: vi.fn(), renderPdf: vi.fn() }));
+const fake = vi.hoisted(() => ({ loadPeriodDocuments: vi.fn(), loadCompany: vi.fn(), renderPdf: vi.fn(), purchases: vi.fn() }));
 
 vi.mock("@/lib/billing/server", async () => {
   const { NextResponse } = await import("next/server");
@@ -16,8 +16,8 @@ vi.mock("@/lib/billing/server", async () => {
 
 vi.mock("@/lib/billing/company", () => ({ loadCompany: fake.loadCompany }));
 vi.mock("@/lib/billing/gst-export/period-server", () => ({ loadPeriodDocuments: fake.loadPeriodDocuments }));
-// No purchases: 3B's table 4 and 3.1(d) stay at zero here (see tests/purchases.test.ts).
-vi.mock("@/lib/purchases/server", () => ({ loadPurchasesForReturn: async () => [] }));
+// No purchases unless a test gives some: 3B's table 4 and 3.1(d) stay at zero (see tests/purchases.test.ts).
+vi.mock("@/lib/purchases/server", () => ({ loadPurchasesForReturn: fake.purchases }));
 vi.mock("@/lib/billing/pdf", () => {
   class PdfUnavailableError extends Error {}
   return { PdfUnavailableError, renderPdf: fake.renderPdf };
@@ -127,6 +127,33 @@ beforeEach(() => {
   fake.loadCompany.mockReset().mockResolvedValue({ registrations: [{ id: null, gstin: SELLER }] });
   fake.loadPeriodDocuments.mockReset().mockResolvedValue([doc(1), doc(2), b2c(3), creditNote]);
   fake.renderPdf.mockReset().mockImplementation(async ({ path }: { path: string }) => new TextEncoder().encode(`%PDF ${path}`));
+  fake.purchases.mockReset().mockResolvedValue([]);
+});
+
+describe("GSTR-3B on the returns screen", () => {
+  it("has the credit from purchase bills, as the Excel and PDF do", async () => {
+    fake.purchases.mockResolvedValue([
+      {
+        kind: "bill",
+        status: "active",
+        gstin: SELLER,
+        billDate: "2026-10-05",
+        itcPeriod: "102026",
+        reverseCharge: false,
+        supplyType: "regular",
+        itc: "eligible",
+        taxableTotal: "500.00",
+        igstTotal: "90.00",
+        cgstTotal: "0.00",
+        sgstTotal: "0.00",
+        cessTotal: "0.00",
+      },
+    ]);
+    const body = await (await get("period=2026-10&months=1")).json();
+    expect(fake.purchases).toHaveBeenCalledWith("ws-1", expect.objectContaining({ from: "2026-10-01" }), ["102026"]);
+    expect(body.gstr3b.inward.itc.others.igst).toBe(9000);
+    expect(body.gstr3b.inward.itc.net.igst).toBe(9000);
+  });
 });
 
 describe("GSTR-1 for a month", () => {

@@ -7,6 +7,7 @@ import { and, asc, between, desc, eq, gte, ilike, inArray, lte, ne, or, sql, typ
 import { db } from "@/data/store";
 import { purchaseBillLines, purchaseBills, purchasePayments, vendors } from "@/db/schema";
 import { formatPaise, toPaise } from "@/lib/billing/calc";
+import type { GstTreatment } from "@/lib/billing/types";
 import { loadCompany } from "@/lib/billing/company";
 import { fyOf } from "@/lib/billing/numbering";
 import { NextResponse } from "next/server";
@@ -135,7 +136,8 @@ export async function listPurchases(
   if (status === "draft" || status === "cancelled") conditions.push(eq(p.status, status));
   else {
     conditions.push(eq(p.status, "active"));
-    if (status === "paid") conditions.push(eq(p.kind, "bill"), sql`${balanceSql} <= 0`);
+    // ISD credit owes nothing to anyone: it is never "paid".
+    if (status === "paid") conditions.push(eq(p.kind, "bill"), sql`${balanceSql} <= 0`, sql`${p.supplyType} <> 'isd'`);
     if (status === "unpaid") conditions.push(eq(p.kind, "bill"), sql`${balanceSql} > 0`);
     if (status === "overdue") conditions.push(eq(p.kind, "bill"), sql`${balanceSql} > 0 AND ${p.dueDate} < ${today}`);
   }
@@ -151,7 +153,7 @@ export async function listPurchases(
       .select({
         all: sql<number>`count(*) filter (where ${p.status} = 'active')::int`,
         unpaid: sql<number>`count(*) filter (where ${p.status} = 'active' and ${p.kind} = 'bill' and ${balanceSql} > 0)::int`,
-        paid: sql<number>`count(*) filter (where ${p.status} = 'active' and ${p.kind} = 'bill' and ${balanceSql} <= 0)::int`,
+        paid: sql<number>`count(*) filter (where ${p.status} = 'active' and ${p.kind} = 'bill' and ${balanceSql} <= 0 and ${p.supplyType} <> 'isd')::int`,
         draft: sql<number>`count(*) filter (where ${p.status} = 'draft')::int`,
         cancelled: sql<number>`count(*) filter (where ${p.status} = 'cancelled')::int`,
       })
@@ -219,6 +221,7 @@ export async function getPurchase(scope: PurchaseScope, id: string): Promise<Pur
       igst: l.igst,
       cess: l.cess,
       total: l.total,
+      gstTreatment: (l.gstTreatment as GstTreatment | null) ?? null,
     })),
     payments: payments.map((x) => ({
       id: x.id,
@@ -442,6 +445,13 @@ export async function loadPurchasesForReturn(
       cgstTotal: p.cgstTotal,
       sgstTotal: p.sgstTotal,
       cessTotal: p.cessTotal,
+      isInterstate: p.isInterstate,
+      // GSTR-3B table 5: the bill's nil-rated / exempt and non-GST lines. A 0%
+      // line with no treatment chosen is nil-rated or exempt.
+      nilExemptValue: sql<string>`coalesce((select sum(l.taxable_value) from ${purchaseBillLines} l
+        where l.bill_id = ${p.id} and (l.gst_treatment in ('nil', 'exempt') or (l.gst_treatment is null and l.tax_rate = 0))), 0)::text`,
+      nonGstValue: sql<string>`coalesce((select sum(l.taxable_value) from ${purchaseBillLines} l
+        where l.bill_id = ${p.id} and l.gst_treatment = 'non_gst'), 0)::text`,
     })
     .from(p)
     .where(

@@ -6,7 +6,7 @@ import { customFieldValuesInputSchema } from "./custom-fields";
 import { isGstStateCode } from "./gst-states";
 import { MAX_DOCUMENT_NUMBER_LENGTH } from "./settings";
 import { SUPPLY_TYPES } from "./supply";
-import { PAYMENT_MODES } from "./types";
+import { GST_TREATMENTS, PAYMENT_MODES, untaxedTreatment } from "./types";
 
 /** Compensation cess runs past 100% on a few goods, such as tobacco. */
 export const MAX_CESS_PERCENT = 300;
@@ -39,7 +39,7 @@ const optionalText = (max: number) =>
     .nullable()
     .transform((v) => (v?.trim() ? v.trim() : null));
 
-export const billingLineSchema = z.object({
+const billingLineFields = z.object({
   itemId: z.string().max(100).optional().nullable(),
   name: z.string().trim().min(1, "Every line needs an item name").max(200),
   description: optionalText(1000),
@@ -76,6 +76,17 @@ export const billingLineSchema = z.object({
    */
   stored: z.number().int().min(0).max(199).nullable().optional(),
   customFields: customFieldValuesInputSchema,
+  gstTreatment: z.enum(GST_TREATMENTS).nullable().optional().default(null),
+});
+
+/**
+ * A nil-rated, exempt or non-GST line carries no GST: its rates are 0. A
+ * "taxable" line at 0% is not taxable: it is left to the rate, as nil-rated.
+ */
+export const billingLineSchema = billingLineFields.transform((l) => {
+  if (untaxedTreatment(l.gstTreatment)) return { ...l, taxRate: "0", cessRate: "0" };
+  if (l.gstTreatment === "taxable" && Number(l.taxRate) === 0) return { ...l, gstTreatment: null };
+  return l;
 });
 
 export const billingPaymentInputSchema = z.object({

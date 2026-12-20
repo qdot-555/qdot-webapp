@@ -11,6 +11,14 @@ const yesNoSchema = z.enum(["true", "false"]);
 const gstinRegex =
   /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][A-Z][0-9A-Z]$/;
 
+/**
+ * A GST TDS deductor's GSTIN: State code, the deductor's TAN (four letters,
+ * five digits, a letter), an entity digit, "D", and the check character.
+ */
+const deductorGstinRegex = /^[0-9]{2}[A-Z]{4}[0-9]{5}[A-Z][1-9A-Z]D[0-9A-Z]$/;
+const anyGstin = (v: string) => gstinRegex.test(v) || deductorGstinRegex.test(v);
+const anyGstinPattern = { test: anyGstin } as RegExp;
+
 const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 
 const optionalDateSchema = z
@@ -206,16 +214,16 @@ export const gstRegistrationSchema = z.object({
     .string()
     .min(1, "State is required")
     .refine((val) => isIndianState(val), { message: "Select a valid Indian state" }),
-  registrationType: z.enum(["Regular", "Composition", "Regular - SEZ"]),
+  registrationType: z.enum(["Regular", "Composition", "Regular - SEZ", "Tax Deductor"]),
   assesseeOfOtherTerritory: yesNoSchema.default("false"),
   gstin: z
     .string()
     .max(15)
     .refine(
-      (val) => !val || val === "" || gstinRegex.test(val.toUpperCase()),
+      (val) => !val || val === "" || anyGstin(val.toUpperCase()),
       { message: "Invalid GSTIN format" }
     )
-    .refine((val) => gstinChecksumOkOrEmpty(val, gstinRegex), { message: GSTIN_CHECKSUM_MESSAGE })
+    .refine((val) => gstinChecksumOkOrEmpty(val, anyGstinPattern), { message: GSTIN_CHECKSUM_MESSAGE })
     .optional()
     .nullable()
     .or(z.literal("")),
@@ -229,7 +237,40 @@ export const gstRegistrationSchema = z.object({
   eWayBillIntrastate: yesNoSchema.default("false"),
   isPrimary: yesNoSchema.default("false"),
   deactivatedFrom: optionalDateSchema,
-});
+})
+  .superRefine((v, ctx) => {
+    const gstin = (v.gstin ?? "").trim().toUpperCase();
+    if (v.registrationType === "Tax Deductor") {
+      if (!gstin) {
+        ctx.addIssue({ code: "custom", path: ["gstin"], message: "Enter the TDS registration's GSTIN (it has D as its 14th character)." });
+      } else if (!deductorGstinRegex.test(gstin)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["gstin"],
+          message: "A Tax Deductor GSTIN is built on the TAN and has D as its 14th character, like 29BLRA12345B1DP.",
+        });
+      }
+      if (v.isPrimary === "true") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["isPrimary"],
+          message: "A Tax Deductor registration cannot be the primary one: invoices are never issued under it.",
+        });
+      }
+    } else if (deductorGstinRegex.test(gstin)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["registrationType"],
+        message: "This is a TDS deductor GSTIN (D as the 14th character). Choose 'Tax Deductor' as the registration type.",
+      });
+    }
+  })
+  // A deductor files GSTR-7 only: it issues no invoices or e-way bills.
+  .transform((v) =>
+    v.registrationType === "Tax Deductor"
+      ? { ...v, eInvoiceApplicable: "false" as const, eWayBillApplicable: "false" as const, eWayBillIntrastate: "false" as const }
+      : v
+  );
 
 export const priceLevelSchema = z.object({
   name: z.string().min(1, "Name is required").max(100),

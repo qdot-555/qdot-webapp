@@ -6,10 +6,13 @@
  *           cash; credit cannot pay it.
  *  - 4(A)   ITC available, by the month it is claimed in (`itcPeriod`):
  *           (1) import of goods, (2) import of services, (3) inward reverse
- *           charge, (5) all other ITC. (4) ISD is not recorded here.
+ *           charge, (4) credit distributed by our ISD, (5) all other ITC.
  *  - 4(B)(1) ITC reversed: what is blocked under section 17(5) is reported in
  *           4(A) and taken back out here, as the portal expects since 2022.
  *  - 4(C)   net ITC: 4(A) − 4(B).
+ *  - 5      exempt, nil-rated and non-GST inward supplies, by bill date, split
+ *           inter-State and intra-State. Bills from India only: not imports
+ *           (their tax goes elsewhere) or ISD credit (tax, no supply).
  *
  * A credit note from a supplier takes credit off; a debit note adds it. Bills
  * marked "not claimed" are left out of table 4.
@@ -43,6 +46,17 @@ export interface PurchaseForReturn {
   cgstTotal: string;
   sgstTotal: string;
   cessTotal: string;
+  /** For table 5; left out, nothing is counted there. */
+  isInterstate?: boolean;
+  nilExemptValue?: string;
+  nonGstValue?: string;
+}
+
+/** Table 5: values only, inter-State and intra-State. */
+export interface ExemptInward {
+  /** Supplies from a composition dealer, exempt and nil-rated. */
+  nilExempt: { inter: number; intra: number };
+  nonGst: { inter: number; intra: number };
 }
 
 export interface Gstr3bInward {
@@ -55,6 +69,8 @@ export interface Gstr3bInward {
     importServices: TaxHeads;
     /** 4(A)(3) */
     reverseCharge: TaxHeads;
+    /** 4(A)(4) */
+    isd: TaxHeads;
     /** 4(A)(5) */
     others: TaxHeads;
     /** 4(A) total */
@@ -64,6 +80,8 @@ export interface Gstr3bInward {
     /** 4(C) */
     net: TaxHeads;
   };
+  /** 5 */
+  exemptInward: ExemptInward;
   /** How many bills went into the figures. */
   counted: number;
 }
@@ -102,8 +120,10 @@ export function buildGstr3bInward(bills: PurchaseForReturn[], scope: InwardScope
   const importGoods = heads();
   const importServices = heads();
   const reverseCharge = heads();
+  const isd = heads();
   const others = heads();
   const reversed = heads();
+  const exemptInward: ExemptInward = { nilExempt: { inter: 0, intra: 0 }, nonGst: { inter: 0, intra: 0 } };
   const months = new Set(scope.months);
   const counted = new Set<PurchaseForReturn>();
   const ours = scope.gstin.trim().toUpperCase();
@@ -115,7 +135,16 @@ export function buildGstr3bInward(bills: PurchaseForReturn[], scope: InwardScope
     const t = taxOf(b);
     const rcm = b.reverseCharge || b.supplyType === "import_services";
 
-    if (rcm && b.billDate >= scope.from && b.billDate <= scope.to) {
+    const inPeriod = b.billDate >= scope.from && b.billDate <= scope.to;
+    if (inPeriod && (b.supplyType === "regular" || b.supplyType === "sez")) {
+      const side = b.isInterstate ? "inter" : "intra";
+      const nilExempt = toPaise(b.nilExemptValue ?? "0") * sign;
+      const nonGst = toPaise(b.nonGstValue ?? "0") * sign;
+      exemptInward.nilExempt[side] += nilExempt;
+      exemptInward.nonGst[side] += nonGst;
+      if (nilExempt !== 0 || nonGst !== 0) counted.add(b);
+    }
+    if (rcm && inPeriod) {
       inwardReverseCharge.taxable += t.taxable * sign;
       addHeads(inwardReverseCharge, t, sign);
       counted.add(b);
@@ -127,23 +156,26 @@ export function buildGstr3bInward(bills: PurchaseForReturn[], scope: InwardScope
         ? importGoods
         : b.supplyType === "import_services"
           ? importServices
-          : b.reverseCharge
-            ? reverseCharge
-            : others;
+          : b.supplyType === "isd"
+            ? isd
+            : b.reverseCharge
+              ? reverseCharge
+              : others;
     addHeads(bucket, t, sign);
     if (b.itc === "blocked") addHeads(reversed, t, sign);
     counted.add(b);
   }
 
   const available = heads();
-  for (const h of [importGoods, importServices, reverseCharge, others]) addHeads(available, h);
+  for (const h of [importGoods, importServices, reverseCharge, isd, others]) addHeads(available, h);
   const net = heads();
   addHeads(net, available);
   addHeads(net, reversed, -1);
 
   return {
     inwardReverseCharge,
-    itc: { importGoods, importServices, reverseCharge, others, available, reversed, net },
+    itc: { importGoods, importServices, reverseCharge, isd, others, available, reversed, net },
+    exemptInward,
     counted: counted.size,
   };
 }

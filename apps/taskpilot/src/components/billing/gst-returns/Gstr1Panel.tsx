@@ -100,7 +100,17 @@ export function Gstr1Panel({
         {view === "summary" && <SummaryTable rows={data.summary.rows} />}
         {SECTIONS.map(([key]) =>
           view === key ? (
-            <SectionDocuments key={key} section={key} documents={data.documents} includeCancelled={showCancelled} />
+            <SectionDocuments
+              key={key}
+              section={key}
+              documents={data.documents}
+              includeCancelled={showCancelled}
+              emptyNote={
+                key === "nil" && data.nil.length > 0
+                  ? "No invoice is only nil-rated, exempt or non-GST. Such items on invoices that also have taxed items are listed under B2B or B2C, and their amounts are below."
+                  : undefined
+              }
+            />
           ) : null
         )}
         {view === "b2cs" && <B2csRows rows={data.b2cs} />}

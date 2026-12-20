@@ -62,6 +62,7 @@ export const storedGoodsServiceRecordSchema = z.object({
   sellingPrice: amount.optional(),
   sellingPriceTaxMode: z.enum(["without", "with"]).optional(),
   taxRate: text(10).optional(),
+  gstTreatment: z.enum(["", "nil", "exempt", "non_gst"]).optional(),
   primaryUnit: text(50).optional(),
   hsn: text(20),
   purchasePrice: amount.optional(),

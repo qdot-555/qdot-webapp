@@ -21,7 +21,7 @@ import { documentFileName } from "../types";
 import type { ExportDocument } from "./common";
 import { buildGstr1Excel } from "./excel";
 import { gstr1Json, type Gstr1Register } from "./gstr1";
-import { buildGstr3b } from "./gstr3b";
+import { buildGstr3b, type Gstr3b } from "./gstr3b";
 import { buildGstr3bExcel } from "./gstr3b-excel";
 import { gstr1FileBase, periodLabel, periodTag, periodZipName } from "./summary";
 
@@ -69,6 +69,8 @@ export function billFileNames(docs: Array<Pick<ExportDocument, "docType" | "numb
 
 export interface PeriodZipArgs {
   register: Gstr1Register;
+  /** GSTR-3B with the purchases (ITC, 3.1(d), table 5); from the sales only when left out. */
+  gstr3b?: Gstr3b;
   /** "2026-10": the month, or the quarter's first month. */
   period: string;
   months: 1 | 3;
@@ -90,7 +92,7 @@ export async function buildPeriodZip(a: PeriodZipArgs): Promise<{ fileName: stri
     { name: `GST working sheet-${shortTag(tag)}.xlsx`, data: buildGstr1Excel(a.register) },
     {
       name: `GSTR-3B summary-${shortTag(tag)}.xlsx`,
-      data: buildGstr3bExcel(buildGstr3b(a.register), periodLabel(a.period, a.months)),
+      data: buildGstr3bExcel(a.gstr3b ?? buildGstr3b(a.register), periodLabel(a.period, a.months)),
     },
     {
       name: `${GST_FOLDER}/${base}_${istStamp(a.generatedAt ?? new Date())}.json`,

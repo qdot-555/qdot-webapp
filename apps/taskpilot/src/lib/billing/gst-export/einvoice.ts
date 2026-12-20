@@ -254,6 +254,14 @@ export function buildEInvoice(doc: ExportDocument): { data: EInvoicePayload; iss
   }
 
   const rows = taxRows(doc, issues);
+  // Non-GST supplies (petrol, alcohol for drinking) are outside e-invoicing.
+  const nonGst = rows.filter((r) => r.treatment === "non_gst");
+  if (nonGst.length > 0) {
+    issues.warn(
+      `${nonGst.map((r) => `"${r.name}"`).join(", ")} ${nonGst.length === 1 ? "is a non-GST supply" : "are non-GST supplies"}, outside e-invoicing. Bill ${nonGst.length === 1 ? "it" : "them"} on a separate bill of supply, or the IRP may reject this invoice.`,
+      where
+    );
+  }
   noteForeignConversion(doc, issues);
   const supTyp = einvoiceSupplyType(doc);
 

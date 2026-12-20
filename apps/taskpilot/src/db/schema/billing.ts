@@ -214,6 +214,11 @@ export const billingDocumentLines = pgTable(
     cessRate: numeric("cess_rate", { precision: 5, scale: 2 }).notNull().default("0"),
     cess: numeric("cess", { precision: 14, scale: 2 }).notNull().default("0"),
     total: numeric("total", { precision: 14, scale: 2 }).notNull(),
+    /**
+     * "taxable", "nil", "exempt" or "non_gst" (0091). Null: worked out as
+     * before (a 0% line is nil-rated, a bill of supply exempt).
+     */
+    gstTreatment: text("gst_treatment"),
     section: text("section"),
     period: text("period"),
     /** `CustomFieldValue[]` for the fields printed on every line. */

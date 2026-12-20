@@ -8,6 +8,7 @@ import { formatCurrency } from "@/lib/format-currency";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TAX_RATE_OPTIONS } from "@/lib/tax-rates";
 import type { LineAmounts } from "@/lib/billing/calc";
+import { GST_TREATMENT_LABEL, GST_TREATMENTS, untaxedTreatment, type GstTreatment } from "@/lib/billing/types";
 import type { CustomFieldDefinition } from "@/lib/billing/custom-fields";
 import type { EditorLine } from "../editor-lines";
 import { CustomFieldInputs } from "./CustomFieldInputs";
@@ -17,7 +18,13 @@ const fieldClass =
 
 /** Whether a line has anything typed in its extra details, so they open by themselves. */
 function hasDetails(l: EditorLine) {
-  return !!(l.section || l.period || (l.cessRate && Number(l.cessRate) > 0) || Object.values(l.customFields).some(Boolean));
+  return !!(
+    l.section ||
+    l.period ||
+    l.gstTreatment ||
+    (l.cessRate && Number(l.cessRate) > 0) ||
+    Object.values(l.customFields).some(Boolean)
+  );
 }
 
 /** The lines as typed, with the amounts each comes to. */
@@ -176,10 +183,23 @@ export function EditorLinesTable({
                         className={fieldClass}
                         value={l.taxRate}
                         aria-label={`GST rate, line ${i + 1}`}
-                        onValueChange={(taxRate) => onUpdate(l.key, { taxRate })}
+                        onValueChange={(taxRate) =>
+                          // A rate above 0% makes the line taxed again.
+                          onUpdate(
+                            l.key,
+                            Number(taxRate) > 0 && untaxedTreatment(l.gstTreatment || null)
+                              ? { taxRate, gstTreatment: "" }
+                              : { taxRate }
+                          )
+                        }
                         options={TAX_RATE_OPTIONS}
                         searchPlaceholder="Rate…"
                       />
+                      {untaxedTreatment(l.gstTreatment || null) && (
+                        <div className="mt-1 text-xs text-muted-foreground">
+                          {GST_TREATMENT_LABEL[l.gstTreatment as GstTreatment]}
+                        </div>
+                      )}
                     </td>
                   )}
                   <td className="px-2 py-2 pt-4 text-right tabular-nums">
@@ -227,7 +247,35 @@ export function EditorLinesTable({
                             onChange={(e) => onUpdate(l.key, { period: e.target.value })}
                           />
                         </label>
-                        {taxed && (
+                        <label className="block text-xs font-medium">
+                          GST treatment
+                          <select
+                            className={`${fieldClass} mt-1 h-8 text-xs`}
+                            value={l.gstTreatment}
+                            onChange={(e) => {
+                              const gstTreatment = e.target.value as GstTreatment | "";
+                              // Nil-rated, exempt and non-GST carry no GST: the rate goes to 0.
+                              onUpdate(
+                                l.key,
+                                untaxedTreatment(gstTreatment || null)
+                                  ? { gstTreatment, taxRate: "0", cessRate: "0" }
+                                  : { gstTreatment }
+                              );
+                            }}
+                          >
+                            <option value="">Automatic (from the rate)</option>
+                            {/* Above 0% a line is taxable anyway; at 0% "taxable" means nothing. */}
+                            {GST_TREATMENTS.filter((t) => t !== "taxable").map((t) => (
+                              <option key={t} value={t}>
+                                {GST_TREATMENT_LABEL[t]}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="mt-1 block font-normal text-muted-foreground">
+                            For GSTR-1 table 8 and GSTR-3B 3.1(c)/(e). Non-GST: petrol, alcohol for drinking.
+                          </span>
+                        </label>
+                        {taxed && !untaxedTreatment(l.gstTreatment || null) && (
                           <label className="block text-xs font-medium">
                             Cess %
                             <input

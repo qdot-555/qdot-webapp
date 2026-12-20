@@ -125,6 +125,23 @@ export interface BankDetails {
   upiId: string;
 }
 
+/**
+ * What a line is for GST returns: taxed, or one of the three kinds of supply
+ * GSTR-1 table 8 and GSTR-3B 3.1(c)/(e) count apart. Nil-rated: GST at 0%
+ * (fresh vegetables). Exempt: exempted by notification (healthcare,
+ * education). Non-GST: outside GST altogether (petrol, alcohol for drinking).
+ */
+export const GST_TREATMENTS = ["taxable", "nil", "exempt", "non_gst"] as const;
+export type GstTreatment = (typeof GST_TREATMENTS)[number];
+export const GST_TREATMENT_LABEL: Record<GstTreatment, string> = {
+  taxable: "Taxable",
+  nil: "Nil-rated",
+  exempt: "Exempt",
+  non_gst: "Non-GST",
+};
+/** Treatments that carry no GST: the line is taxed at 0%. */
+export const untaxedTreatment = (t: GstTreatment | null | undefined) => t === "nil" || t === "exempt" || t === "non_gst";
+
 export interface BillingLine {
   id: string;
   position: number;
@@ -146,6 +163,8 @@ export interface BillingLine {
   igst: string;
   cess: string;
   total: string;
+  /** Null on lines saved before it existed, or never chosen: see GstTreatment. */
+  gstTreatment?: GstTreatment | null;
   /** A heading the line is grouped under on the print. */
   section: string | null;
   /** The period a service covers, like "Apr 2026". */

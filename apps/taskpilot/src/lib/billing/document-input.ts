@@ -41,6 +41,7 @@ export function inputFromDocument(doc: BillingDocument): BillingDocumentInput {
       discountPercent: l.discountPercent,
       taxRate: l.taxRate,
       cessRate: l.cessRate,
+      gstTreatment: l.gstTreatment ?? null,
       section: l.section,
       period: l.period,
       customFields: valuesById(l.customFields),

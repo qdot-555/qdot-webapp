@@ -1,3 +1,4 @@
+import type { GstTreatment } from "@/lib/billing/types";
 /**
  * Purchases: bills received from suppliers, and their credit and debit notes.
  * Client-safe. Amounts are decimal strings in rupees, as stored.
@@ -12,7 +13,7 @@ export const PURCHASE_KIND_LABEL: Record<PurchaseKind, string> = {
   debit_note: "Debit note from supplier",
 };
 
-export const PURCHASE_SUPPLY_TYPES = ["regular", "import_goods", "import_services", "sez"] as const;
+export const PURCHASE_SUPPLY_TYPES = ["regular", "import_goods", "import_services", "sez", "isd"] as const;
 export type PurchaseSupplyType = (typeof PURCHASE_SUPPLY_TYPES)[number];
 
 export const PURCHASE_SUPPLY_LABEL: Record<PurchaseSupplyType, string> = {
@@ -20,6 +21,7 @@ export const PURCHASE_SUPPLY_LABEL: Record<PurchaseSupplyType, string> = {
   import_goods: "Import of goods (bill of entry)",
   import_services: "Import of services",
   sez: "From an SEZ unit",
+  isd: "Credit from our Input Service Distributor (ISD)",
 };
 
 /**
@@ -49,6 +51,8 @@ export interface VendorSnapshot {
 }
 
 export interface PurchaseLine {
+  /** Nil-rated, exempt or non-GST, for GSTR-3B table 5; null: from the rate. */
+  gstTreatment?: GstTreatment | null;
   name: string;
   hsn: string | null;
   unit: string | null;

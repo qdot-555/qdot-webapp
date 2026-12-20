@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { billingError, requireBillingContext } from "@/lib/billing/server";
-import type { Gstr2Entry } from "@/lib/purchases/gstr2b";
+import { GSTR2_SECTIONS, type Gstr2Entry } from "@/lib/purchases/gstr2b";
 import { importGstr2Entries, purchaseFailure } from "@/lib/purchases/server";
 
 export const runtime = "nodejs";
@@ -12,7 +12,7 @@ const paise = z.number().int().finite();
 const rateRow = z.object({ rate: z.number().min(0).max(100), taxable: paise, igst: paise, cgst: paise, sgst: paise, cess: paise });
 const entry = z.object({
   key: z.string().max(200),
-  section: z.enum(["b2b", "b2ba", "cdnr", "cdnra", "impg", "impgsez"]),
+  section: z.enum(GSTR2_SECTIONS),
   kind: z.enum(["bill", "credit_note", "debit_note"]),
   supplierGstin: z.string().max(15).nullable(),
   supplierName: z.string().max(300),

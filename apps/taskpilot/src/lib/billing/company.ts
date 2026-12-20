@@ -10,6 +10,7 @@ import { stateCodeFromGstin } from "./gst-states";
 import { BillingInputError } from "./numbering";
 import {
   billingRegistrations,
+  deductorGstins,
   gstStatusOf,
   type BillingRegistration,
   type CompanyFacts,
@@ -23,6 +24,8 @@ export interface CompanyContext {
   profile: typeof companyProfiles.$inferSelect | undefined;
   orgName: string;
   registrations: BillingRegistration[];
+  /** TDS deductor GSTINs ("D" as the 14th character): for GSTR-7 only. */
+  deductorGstins: string[];
   gstStatus: GstStatus;
   reverseChargeAllowed: boolean;
 }
@@ -47,6 +50,7 @@ export async function loadCompany(orgId: string): Promise<CompanyContext> {
       isPrimary: companyGstRegistrations.isPrimary,
       registrationStatus: companyGstRegistrations.registrationStatus,
       eInvoiceApplicable: companyGstRegistrations.eInvoiceApplicable,
+      registrationType: companyGstRegistrations.registrationType,
     })
     .from(companyGstRegistrations)
     .where(eq(companyGstRegistrations.orgId, orgId));
@@ -60,6 +64,7 @@ export async function loadCompany(orgId: string): Promise<CompanyContext> {
     profile,
     orgName: org?.name ?? "",
     registrations: billingRegistrations(facts),
+    deductorGstins: deductorGstins(facts),
     gstStatus: gstStatusOf(facts),
     reverseChargeAllowed: facts.reverseChargeApplicable === "true",
   };
