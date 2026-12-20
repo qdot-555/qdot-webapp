@@ -2555,10 +2555,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:duration-0 motion-reduce:transition-none",
               "[transition-property:max-width,width]",
               isCreate
-                ? "lg:max-w-3xl"
+                ? "max-w-[100vw] sm:max-w-3xl lg:max-w-[min(48rem,calc(100vw-2rem))]"
                 : fullWindow
                   ? "max-w-[100vw] sm:max-w-[100vw] lg:max-w-[100vw]"
-                  : "lg:max-w-4xl",
+                  : "max-w-[100vw] sm:max-w-4xl lg:max-w-[min(56rem,calc(100vw-2rem))]",
               "[&>button]:top-3.5"
             )}
           >

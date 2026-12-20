@@ -97,7 +97,7 @@ export default function SettingsLayoutClient({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="border-b border-border/80 bg-background/90 px-4 backdrop-blur-md lg:px-8">
           <div className="flex h-12 items-center justify-between gap-4">
-            <div className="flex min-w-0 shrink items-center gap-3 overflow-hidden">
+            <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
               <Button
                 variant="ghost"
                 size="icon"
@@ -120,10 +120,7 @@ export default function SettingsLayoutClient({
                     return (
                       <span
                         key={`${crumb.label}-${index}`}
-                        className={cn(
-                          "flex min-w-0 items-center gap-1",
-                          isLast ? "shrink-0" : "shrink"
-                        )}
+                        className="flex min-w-0 shrink items-center gap-1 overflow-hidden"
                       >
                         {index > 0 ? (
                           <ChevronRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
@@ -150,7 +147,7 @@ export default function SettingsLayoutClient({
                   })}
                 </nav>
               ) : (
-                <h1 className="text-base font-semibold">{shellTitle}</h1>
+                <h1 className="truncate text-base font-semibold">{shellTitle}</h1>
               )}
             </div>
 

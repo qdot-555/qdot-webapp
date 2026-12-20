@@ -44,10 +44,10 @@ export const customerSearchProvider: SearchProvider = {
   async search(ctx, query, limit): Promise<SearchResult[]> {
     if (ctx.workspaceType !== "organization") return [];
 
-    const scopeCondition = ctx.workspaceId
-      ? eq(customers.workspaceId, ctx.workspaceId)
-      : ctx.orgId
-        ? eq(customers.orgId, ctx.orgId)
+    const scopeCondition = ctx.orgId
+      ? eq(customers.orgId, ctx.orgId)
+      : ctx.workspaceId
+        ? eq(customers.workspaceId, ctx.workspaceId)
         : null;
 
     if (!scopeCondition) return [];

@@ -97,7 +97,7 @@ function CustomerSummaryCard({
                     onClick={(e) => e.stopPropagation()}
                   >
                     <Mail className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                    <span className="break-all">{email}</span>
+                    <span className="truncate" title={email}>{email}</span>
                   </a>
                 ) : (
                   <span className="text-muted-foreground">No email</span>

@@ -216,7 +216,7 @@ export default function OrganizationHub() {
       data-tour="settings-page-content"
     >
       <motion.div variants={fadeInUp}>
-        <h2 className="text-lg font-semibold tracking-tight">{organizationName}</h2>
+        <h2 className="text-lg font-semibold tracking-tight text-foreground">{organizationName}</h2>
         <p className="text-sm text-muted-foreground">
           Configure this organization without changing your active workspace.
         </p>
