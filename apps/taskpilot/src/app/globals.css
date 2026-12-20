@@ -50,7 +50,7 @@
 :root {
   --radius: 0.625rem;
   color-scheme: light;
-  --background: oklch(0.99 0.01 250);
+  --background: oklch(0.985 0.002 270);
   --foreground: oklch(0.141 0.005 285.823);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.141 0.005 285.823);
@@ -58,28 +58,28 @@
   --popover-foreground: oklch(0.141 0.005 285.823);
   --primary: oklch(0.488 0.243 264.376);
   --primary-foreground: oklch(0.97 0.014 254.604);
-  --secondary: oklch(0.96 0.02 254);
+  --secondary: oklch(0.965 0.003 270);
   --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.96 0.015 254);
+  --muted: oklch(0.965 0.003 270);
   --muted-foreground: oklch(0.552 0.016 285.938);
   --accent: oklch(0.94 0.03 254);
   --accent-foreground: oklch(0.424 0.199 265.638);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.91 0.02 254);
-  --input: oklch(0.91 0.02 254);
+  --border: oklch(0.91 0.004 270);
+  --input: oklch(0.91 0.004 270);
   --ring: oklch(0.623 0.214 259.815);
   --chart-1: oklch(0.809 0.105 251.813);
   --chart-2: oklch(0.623 0.214 259.815);
   --chart-3: oklch(0.546 0.245 262.881);
   --chart-4: oklch(0.488 0.243 264.376);
   --chart-5: oklch(0.424 0.199 265.638);
-  --sidebar: oklch(0.98 0.015 254);
+  --sidebar: oklch(0.975 0.003 270);
   --sidebar-foreground: oklch(0.141 0.005 285.823);
   --sidebar-primary: oklch(0.546 0.245 262.881);
   --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
   --sidebar-accent: oklch(0.94 0.03 254);
   --sidebar-accent-foreground: oklch(0.424 0.199 265.638);
-  --sidebar-border: oklch(0.91 0.02 254);
+  --sidebar-border: oklch(0.91 0.004 270);
   --sidebar-ring: oklch(0.623 0.214 259.815);
 
   /* Elevation ramp — tinted with the brand hue so shadows read as depth rather
@@ -94,36 +94,36 @@
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.18 0.025 264);
-  --foreground: oklch(0.98 0.01 250);
-  --card: oklch(0.22 0.028 264);
-  --card-foreground: oklch(0.98 0.01 250);
-  --popover: oklch(0.22 0.028 264);
-  --popover-foreground: oklch(0.98 0.01 250);
+  --background: oklch(0.145 0.004 270);
+  --foreground: oklch(0.97 0.003 270);
+  --card: oklch(0.195 0.005 270);
+  --card-foreground: oklch(0.97 0.003 270);
+  --popover: oklch(0.2 0.005 270);
+  --popover-foreground: oklch(0.97 0.003 270);
   --primary: oklch(0.68 0.18 264);
   --primary-foreground: oklch(0.18 0.03 264);
-  --secondary: oklch(0.28 0.03 264);
-  --secondary-foreground: oklch(0.97 0.01 250);
-  --muted: oklch(0.28 0.025 264);
-  --muted-foreground: oklch(0.74 0.025 264);
-  --accent: oklch(0.30 0.04 264);
-  --accent-foreground: oklch(0.96 0.02 264);
+  --secondary: oklch(0.24 0.005 270);
+  --secondary-foreground: oklch(0.97 0.003 270);
+  --muted: oklch(0.24 0.005 270);
+  --muted-foreground: oklch(0.7 0.01 270);
+  --accent: oklch(0.26 0.01 270);
+  --accent-foreground: oklch(0.97 0.003 270);
   --destructive: oklch(0.70 0.19 22);
-  --border: oklch(0.45 0.03 264 / 38%);
-  --input: oklch(0.45 0.03 264 / 42%);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 12%);
   --ring: oklch(0.68 0.18 264);
   --chart-1: oklch(0.68 0.18 264);
   --chart-2: oklch(0.72 0.14 162);
   --chart-3: oklch(0.76 0.15 70);
   --chart-4: oklch(0.68 0.20 303);
   --chart-5: oklch(0.70 0.18 16);
-  --sidebar: oklch(0.20 0.03 264);
-  --sidebar-foreground: oklch(0.98 0.01 250);
+  --sidebar: oklch(0.17 0.005 270);
+  --sidebar-foreground: oklch(0.97 0.003 270);
   --sidebar-primary: oklch(0.68 0.18 264);
   --sidebar-primary-foreground: oklch(0.18 0.03 264);
-  --sidebar-accent: oklch(0.28 0.035 264);
-  --sidebar-accent-foreground: oklch(0.96 0.02 264);
-  --sidebar-border: oklch(0.45 0.03 264 / 38%);
+  --sidebar-accent: oklch(0.26 0.01 270);
+  --sidebar-accent-foreground: oklch(0.97 0.003 270);
+  --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.68 0.18 264);
 
   /* Shadows carry less weight on dark surfaces; lean on deeper blacks. */
@@ -370,38 +370,13 @@
 }
 
 @layer utilities {
-  /* Soft branded page backdrop — two faint primary washes instead of a flat
-     fill. Used by the catalogue and shop page shells. */
+  /* Page backdrop for the app's shells (billing, boards, catalogue, files,
+     reports, portal…): the same plain neutral surface as the dashboard, so
+     every section reads as one app. It once carried faint blue washes; they
+     tinted every page navy in dark mode. */
   .bg-app-gradient {
-    background-image:
-      radial-gradient(
-        62rem 32rem at 12% -8%,
-        color-mix(in srgb, var(--primary) 9%, transparent),
-        transparent
-      ),
-      radial-gradient(
-        50rem 28rem at 96% 4%,
-        color-mix(in srgb, var(--chart-1) 11%, transparent),
-        transparent
-      );
-    background-repeat: no-repeat;
-    background-attachment: fixed;
-  }
-
-  /* The same washes read as almost nothing against a dark canvas, so they are
-     mixed stronger there. */
-  .dark .bg-app-gradient {
-    background-image:
-      radial-gradient(
-        62rem 32rem at 12% -8%,
-        color-mix(in srgb, var(--primary) 16%, transparent),
-        transparent
-      ),
-      radial-gradient(
-        50rem 28rem at 96% 4%,
-        color-mix(in srgb, var(--chart-1) 12%, transparent),
-        transparent
-      );
+    background-color: var(--background);
+    background-image: none;
   }
 
   .shadow-elevation-1 {
@@ -511,3 +486,280 @@
     opacity: 0.6;
   }
 }
+
+/* ── Dashboard hero motion ─────────────────────────────────────────────────
+   Items rise in one after another (`home-rise` with `--i` as its place in
+   line), the card wall behind the greeting drifts, the assistant floats and
+   blinks, and the ask box's border glows. All of it stops under
+   prefers-reduced-motion. */
+
+@keyframes home-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+.home-rise {
+  /* backwards, not both: hidden during the delay, then released, so a
+     card's own hover lift (.glow-border) still works afterwards. */
+  animation: home-rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  /* Capped, so a long list of boards does not keep its last cards hidden for
+     seconds: everything past the twelfth comes in together. */
+  animation-delay: calc(min(var(--i, 0), 12) * 110ms + 60ms);
+}
+
+@keyframes hero-drift {
+  from { transform: translateY(0); }
+  to { transform: translateY(-28px); }
+}
+.hero-drift { animation: hero-drift 14s ease-in-out infinite alternate; }
+.hero-drift-alt { animation-duration: 17s; animation-direction: alternate-reverse; }
+
+.mascot { --mascot-a: var(--primary); --mascot-b: #38bdf8; --look-x: 0px; --look-y: 0px; }
+.mascot-halo {
+  background: radial-gradient(circle, color-mix(in srgb, var(--primary) 45%, transparent), transparent 70%);
+  filter: blur(14px);
+  animation: mascot-halo 4s ease-in-out infinite;
+}
+.mascot-body { animation: mascot-float 4.5s ease-in-out infinite; }
+.mascot-eyes { transform-box: fill-box; transform-origin: center; animation: mascot-blink 5.5s infinite; }
+.mascot-pupils { transform: translate(var(--look-x), var(--look-y)); transition: transform 0.25s ease-out; }
+@keyframes mascot-float {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-6px) rotate(2deg); }
+}
+@keyframes mascot-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.1); }
+}
+@keyframes mascot-halo {
+  0%, 100% { opacity: 0.55; transform: scale(0.95); }
+  50% { opacity: 0.9; transform: scale(1.08); }
+}
+
+@property --glow-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+.ask-glow { position: relative; isolation: isolate; transition: box-shadow 0.3s ease; }
+.ask-glow::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--glow-angle),
+    transparent 0deg,
+    color-mix(in srgb, var(--primary) 85%, transparent) 70deg,
+    #38bdf8 140deg,
+    transparent 210deg,
+    transparent 360deg
+  );
+  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  -webkit-mask-clip: content-box, border-box;
+  -webkit-mask-composite: xor;
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-clip: content-box, border-box;
+  mask-composite: exclude;
+  --glow-angle: 120deg;
+  opacity: 0.4;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+/* The light circles the border only while someone is typing. */
+.ask-glow:focus-within::before { opacity: 1; animation: glow-spin 6s linear infinite; }
+.ask-glow:focus-within {
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent),
+    0 18px 50px -18px color-mix(in srgb, var(--primary) 55%, transparent);
+}
+/* A full turn from the resting 120deg, so each loop starts where the last ended. */
+@keyframes glow-spin {
+  from { --glow-angle: 120deg; }
+  to { --glow-angle: 480deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-rise, .hero-drift, .mascot-halo, .mascot-body, .mascot-eyes, .ask-glow::before { animation: none; }
+  .mascot-pupils { transition: none; }
+}
+
+/* The dashboard's surface (app/dashboard/layout.tsx): the app's own neutral
+   theme in both modes (:root and .dark). */
+.dashboard-night {
+  /* Light mode uses the app's own neutral theme (:root). */
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+
+/* Fades for the dashboard's card wall: clear in the middle where the greeting
+   sits, and gone well before the wall's bottom edge. */
+.hero-fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 92%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 92%);
+}
+.hero-fade-centre {
+  -webkit-mask-image: radial-gradient(ellipse 34% 58% at 50% 40%, transparent 40%, #000 95%);
+  mask-image: radial-gradient(ellipse 34% 58% at 50% 40%, transparent 40%, #000 95%);
+}
+
+/* Dashboard cards: a soft light that follows the pointer (`.spotlight`, moved
+   by trackSpotlight) and a gradient edge on hover (`.glow-border`). */
+.spotlight { position: relative; overflow: hidden; isolation: isolate; }
+.spotlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 50%),
+    color-mix(in srgb, var(--tone, var(--primary)) 20%, transparent),
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+.spotlight:hover::before { opacity: 1; }
+
+.glow-border {
+  border: 1px solid var(--border);
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+.glow-border:hover {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--card), var(--card)) padding-box,
+    linear-gradient(135deg, var(--tone, var(--primary)), #38bdf8, #a78bfa) border-box;
+  box-shadow: 0 14px 34px -16px color-mix(in srgb, var(--tone, var(--primary)) 60%, transparent);
+  transform: translateY(-2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .glow-border, .glow-border:hover { transform: none; }
+}
+
+/* The mascot's moods (AssistantMascot `data-mood`): idle, near (the pointer
+   came close: eyes wide, cheeks, a hop) and happy (a question was picked: a
+   grin and a jump). Plus the bubble it offers questions in. */
+.mascot-face { transform-box: fill-box; transform-origin: center; transition: transform 0.3s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.mascot-cheeks { opacity: 0; transition: opacity 0.3s ease; }
+.mascot-grin { opacity: 0; transition: opacity 0.2s ease; }
+.mascot-smile { transition: opacity 0.2s ease; }
+.mascot[data-mood="near"] .mascot-face,
+.mascot[data-mood="happy"] .mascot-face { transform: scale(1.12); }
+.mascot[data-mood="near"] .mascot-cheeks,
+.mascot[data-mood="happy"] .mascot-cheeks { opacity: 1; }
+.mascot[data-mood="happy"] .mascot-grin { opacity: 0.95; }
+.mascot[data-mood="happy"] .mascot-smile { opacity: 0; }
+.mascot[data-mood="near"] .mascot-body {
+  animation: mascot-hop 0.55s cubic-bezier(0.3, 1.5, 0.5, 1), mascot-float 4.5s 0.55s ease-in-out infinite;
+}
+.mascot[data-mood="happy"] .mascot-body { animation: mascot-jump 0.8s cubic-bezier(0.3, 1.4, 0.5, 1); }
+.mascot[data-mood="near"] .mascot-halo,
+.mascot[data-mood="happy"] .mascot-halo { opacity: 1; filter: blur(18px); }
+@keyframes mascot-hop {
+  0% { transform: translateY(0) scale(1, 1); }
+  30% { transform: translateY(2px) scale(1.08, 0.92); }
+  60% { transform: translateY(-10px) scale(0.96, 1.05); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+@keyframes mascot-jump {
+  0% { transform: translateY(0) rotate(0); }
+  35% { transform: translateY(-16px) rotate(-8deg) scale(1.06); }
+  65% { transform: translateY(-6px) rotate(6deg); }
+  100% { transform: translateY(0) rotate(0); }
+}
+
+.mascot-offer { opacity: 0; transform: translateY(8px) scale(0.85); transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.3, 1.5, 0.5, 1); }
+.mascot-offer.is-open { opacity: 1; transform: none; }
+.mascot-offer-card { animation: mascot-offer-in 0.4s cubic-bezier(0.3, 1.4, 0.5, 1); }
+@keyframes mascot-offer-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.94); filter: blur(3px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot[data-mood] .mascot-body, .mascot-offer-card { animation: none; }
+  .mascot-offer, .mascot-face { transition: opacity 0.2s ease; transform: none !important; }
+}
+
+/* The sign-in pages keep the colours they were designed with (AuthLayout puts
+   `auth-classic` on their root); everywhere else uses the neutral theme above. */
+.auth-classic {
+  --background: oklch(0.99 0.01 250);
+  --secondary: oklch(0.96 0.02 254);
+  --muted: oklch(0.96 0.015 254);
+  --border: oklch(0.91 0.02 254);
+  --input: oklch(0.91 0.02 254);
+  --sidebar: oklch(0.98 0.015 254);
+  --sidebar-border: oklch(0.91 0.02 254);
+}
+
+.dark .auth-classic {
+  --background: oklch(0.18 0.025 264);
+  --foreground: oklch(0.98 0.01 250);
+  --card: oklch(0.22 0.028 264);
+  --card-foreground: oklch(0.98 0.01 250);
+  --popover: oklch(0.22 0.028 264);
+  --popover-foreground: oklch(0.98 0.01 250);
+  --secondary: oklch(0.28 0.03 264);
+  --secondary-foreground: oklch(0.97 0.01 250);
+  --muted: oklch(0.28 0.025 264);
+  --muted-foreground: oklch(0.74 0.025 264);
+  --accent: oklch(0.30 0.04 264);
+  --accent-foreground: oklch(0.96 0.02 264);
+  --border: oklch(0.45 0.03 264 / 38%);
+  --input: oklch(0.45 0.03 264 / 42%);
+  --sidebar: oklch(0.20 0.03 264);
+  --sidebar-foreground: oklch(0.98 0.01 250);
+  --sidebar-accent: oklch(0.28 0.035 264);
+  --sidebar-accent-foreground: oklch(0.96 0.02 264);
+  --sidebar-border: oklch(0.45 0.03 264 / 38%);
+}
+
+/* Every page's content rises in as it opens (the dashboard has its own). */
+@keyframes page-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+/* Screen only: print pages and PDFs (rendered by headless Chrome straight
+   away) must never catch content mid-fade. backwards, not both, so the
+   elements' own transforms apply once it ends. */
+@media screen {
+  main:not(.no-page-rise) > * {
+    animation: page-rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+  main:not(.no-page-rise) > *:nth-child(2) { animation-delay: 60ms; }
+  main:not(.no-page-rise) > *:nth-child(3) { animation-delay: 120ms; }
+}
+
+/* Clickable cards: a card that is a link, or sits directly in one, lifts and
+   gets the dashboard's gradient edge on hover. */
+a[data-slot="card"],
+a > [data-slot="card"]:only-child {
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+a[data-slot="card"]:hover,
+a:hover > [data-slot="card"]:only-child {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--card), var(--card)) padding-box,
+    linear-gradient(135deg, var(--primary), #38bdf8, #a78bfa) border-box;
+  box-shadow: 0 14px 34px -16px color-mix(in srgb, var(--primary) 55%, transparent);
+  transform: translateY(-2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  main:not(.no-page-rise) > * { animation: none; }
+  a[data-slot="card"]:hover, a:hover > [data-slot="card"]:only-child { transform: none; }
+}
+
+/* Each new phrase of the dashboard greeting slides up into place. */
+@keyframes greeting-swap {
+  from { opacity: 0; transform: translateY(0.4em); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+.greeting-swap { animation: greeting-swap 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) { .greeting-swap { animation: none; } }

@@ -46,7 +46,7 @@ export function AuthLayout({
   const heightClass = embedded ? "min-h-full" : "min-h-screen";
 
   return (
-    <div className={cn("relative overflow-hidden", heightClass)}>
+    <div className={cn("auth-classic relative overflow-hidden", heightClass)}>
       <AuthGradientBackground />
 
       <div className={cn("relative z-10 grid grid-cols-1", heightClass, "md:grid-cols-2")}>
@@ -76,7 +76,7 @@ export function AuthLayout({
 
 export function AuthLayoutFallback() {
   return (
-    <div className="relative min-h-screen overflow-hidden">
+    <div className="auth-classic relative min-h-screen overflow-hidden">
       <AuthGradientBackground />
 
       <div className="relative z-10 grid min-h-screen grid-cols-1 md:grid-cols-2">

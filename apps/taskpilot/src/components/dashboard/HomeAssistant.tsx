@@ -56,6 +56,7 @@ import { ChatActions, useChatView } from "@/components/dashboard/assistant/ChatA
 import { ChatHistory } from "@/components/dashboard/assistant/ChatHistory";
 import { ShareChat } from "@/components/dashboard/assistant/ShareChat";
 import HowItWorks from "@/components/dashboard/assistant/HowItWorks";
+import { CARD_TONES, trackSpotlight } from "@/components/dashboard/spotlight";
 
 /** The starters' icons, named in the registry and drawn here. */
 const CHIP_ICONS: Record<StarterQuestion["icon"], LucideIcon> = {
@@ -96,20 +97,24 @@ export default function HomeAssistant({ name, userId }: { name?: string; userId?
           answer is the thing being read. */}
       {exchanges.length === 0 && view === "chat" && (
         <div className="mt-10">
-          <h2 className="text-center text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
+          <h2 className="home-rise text-center text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground" style={{ "--i": 4 } as React.CSSProperties}>
             Try asking
           </h2>
           <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            {STARTER_QUESTIONS.map((starter) => {
+            {STARTER_QUESTIONS.map((starter, i) => {
               const Icon = CHIP_ICONS[starter.icon];
               return (
                 <button
                   key={starter.question}
                   type="button"
+                  style={{ "--i": 4 + i, "--tone": CARD_TONES[i % CARD_TONES.length].tone } as React.CSSProperties}
                   onClick={() => void askAssistant(starter.question, { name })}
-                  className="flex h-full flex-col items-start gap-2 rounded-2xl border border-border/60 bg-card/60 p-3 text-left transition-colors hover:border-primary/40 hover:bg-accent"
+                  onPointerMove={trackSpotlight}
+                  className="home-rise spotlight glow-border flex h-full flex-col items-start gap-2.5 rounded-2xl bg-card p-3.5 text-left"
                 >
-                  <Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                  <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${CARD_TONES[i % CARD_TONES.length].tile}`}>
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                  </span>
                   <span className="text-sm font-medium leading-snug">
                     {starter.label}
                   </span>

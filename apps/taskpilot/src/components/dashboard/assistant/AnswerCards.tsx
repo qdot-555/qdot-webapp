@@ -24,7 +24,7 @@ import type { ActionPlan, ActionResult } from "@/lib/help/run-action";
 
 /** The one shell every answer sits in. */
 const CARD =
-  "rounded-2xl border border-border/60 bg-card/70 p-4 text-left shadow-sm backdrop-blur-sm";
+  "rounded-2xl border border-border/60 bg-card p-4 text-left shadow-sm";
 
 const LINK =
   "inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline";

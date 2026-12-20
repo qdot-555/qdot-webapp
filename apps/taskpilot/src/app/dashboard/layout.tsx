@@ -26,7 +26,7 @@ export default async function DashboardLayout({
   const displayName = profileRow?.displayName || user.email;
 
   return (
-    <div className="flex min-h-screen flex-col bg-app-gradient">
+    <div className="dashboard-night flex min-h-screen flex-col">
       {/* Top Navigation Bar */}
       <DashboardHeader
         userId={user.id}
@@ -36,7 +36,7 @@ export default async function DashboardLayout({
       />
 
       {/* Page Content */}
-      <main className="flex-1">{children}</main>
+      <main className="no-page-rise flex-1 overflow-x-clip">{children}</main>
     </div>
   );
 }
