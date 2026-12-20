@@ -220,7 +220,9 @@ export async function POST(req: NextRequest) {
         .where(eq(companyGstRegistrations.companyProfileId, profile.id))
     ).length;
 
-    const makePrimary = data.isPrimary === "true" || existingCount === 0;
+    // The first registration becomes primary, unless it is a TDS deductor's:
+    // invoices never go out under that one.
+    const makePrimary = data.isPrimary === "true" || (existingCount === 0 && data.registrationType !== "Tax Deductor");
     if (makePrimary) {
       await clearOtherPrimaries(profile.id);
     }

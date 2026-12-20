@@ -74,6 +74,8 @@ export function GstRegistrationDialog({
 }: GstRegistrationDialogProps) {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<GstRegistrationInput>(DEFAULT_GST_REGISTRATION);
+  // A GST TDS deductor's registration: GSTR-7 only, never invoices.
+  const deductor = form.registrationType === "Tax Deductor";
   const [createAnother, setCreateAnother] = useState<YesNo>("false");
   const isEdit = Boolean(initial);
 
@@ -194,12 +196,15 @@ export function GstRegistrationDialog({
             <Label>Registration type</Label>
             <Select
               value={form.registrationType}
-              onValueChange={(v) =>
-                set(
-                  "registrationType",
-                  v as GstRegistrationInput["registrationType"]
-                )
-              }
+              onValueChange={(v) => {
+                const type = v as GstRegistrationInput["registrationType"];
+                // A deductor issues nothing: no e-invoices or e-way bills, never primary.
+                setForm((f) =>
+                  type === "Tax Deductor"
+                    ? { ...f, registrationType: type, isPrimary: "false", eInvoiceApplicable: "false", eWayBillApplicable: "false" }
+                    : { ...f, registrationType: type }
+                );
+              }}
             >
               <SelectTrigger className="w-full">
                 <SelectValue />
@@ -208,8 +213,15 @@ export function GstRegistrationDialog({
                 <SelectItem value="Regular">Regular</SelectItem>
                 <SelectItem value="Composition">Composition</SelectItem>
                 <SelectItem value="Regular - SEZ">Regular - SEZ</SelectItem>
+                <SelectItem value="Tax Deductor">Tax Deductor (GST TDS)</SelectItem>
               </SelectContent>
             </Select>
+            {deductor && (
+              <p className="text-xs text-muted-foreground">
+                For deducting GST TDS under section 51 and filing GSTR-7. Its GSTIN is built on your TAN, with D as the 14th
+                character. Invoices are never issued under it.
+              </p>
+            )}
           </div>
 
           <YesNoField
@@ -226,7 +238,7 @@ export function GstRegistrationDialog({
               value={form.gstin}
               maxLength={15}
               onChange={(e) => set("gstin", e.target.value.toUpperCase())}
-              placeholder="27AAICB3918J1CS"
+              placeholder={deductor ? "29BLRA12345B1DP" : "27AAICB3918J1CS"}
             />
           </div>
 
@@ -279,6 +291,8 @@ export function GstRegistrationDialog({
             </Select>
           </div>
 
+          {!deductor && (
+          <>
           <YesNoField
             id="e-invoice"
             label="e-Invoicing applicable"
@@ -321,6 +335,8 @@ export function GstRegistrationDialog({
             value={form.isPrimary}
             onChange={(v) => set("isPrimary", v)}
           />
+          </>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="deactivateFrom">Deactivate from</Label>

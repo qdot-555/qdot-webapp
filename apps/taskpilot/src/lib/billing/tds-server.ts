@@ -26,13 +26,17 @@ export function toDeduction(r: Row): TdsDeduction {
   };
 }
 
-/** The company's GSTINs, upper-cased: the ones a GSTR-7 can be filed under. */
+/**
+ * The company's GSTINs, upper-cased: the ones a GSTR-7 can be filed under.
+ * Its TDS deductor registrations first, then its supply ones (a body may
+ * deduct under its normal GSTIN too).
+ */
 export async function companyGstins(orgId: string): Promise<{ gstins: string[]; company: string }> {
   const c = await loadCompany(orgId);
   const gstins = [
     ...new Set(
-      c.registrations
-        .map((r) => r.gstin?.trim().toUpperCase())
+      [...(c.deductorGstins ?? []), ...c.registrations.map((r) => r.gstin)]
+        .map((g) => g?.trim().toUpperCase())
         .filter((g): g is string => !!g)
     ),
   ];

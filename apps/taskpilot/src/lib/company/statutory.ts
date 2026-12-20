@@ -275,7 +275,7 @@ export const DEFAULT_SERVICE_TAX_DETAILS: ServiceTaxDetails = {
   deactivateFrom: null,
 };
 
-export type GstRegistrationType = "Regular" | "Composition" | "Regular - SEZ";
+export type GstRegistrationType = "Regular" | "Composition" | "Regular - SEZ" | "Tax Deductor";
 export type Gstr1Periodicity = "Monthly" | "Quarterly";
 export type GstModeOfFiling = "Not Applicable" | "DSC" | "EVC";
 export type GstRegistrationStatus = "Active" | "Inactive" | "Cancelled";

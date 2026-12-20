@@ -17,7 +17,7 @@ import type {
   BillingPayment,
   SellerSnapshot,
 } from "@/lib/billing/types";
-import { documentFileName } from "@/lib/billing/types";
+import { documentFileName, type GstTreatment } from "@/lib/billing/types";
 import type { BillingDocumentInput, BillingPaymentInput } from "@/lib/billing/validation";
 import type { CopyKind } from "./templates/model";
 import type { GoodsServiceRecord } from "@/lib/validations/goods-service";
@@ -78,6 +78,8 @@ export interface BillingItemOption {
   taxRate: string;
   sellingPrice: string | null;
   priceIncludesTax: boolean;
+  /** A 0% item's GST treatment, copied onto the line. */
+  gstTreatment?: GstTreatment | null;
 }
 
 export interface PaymentRow extends BillingPayment {

@@ -379,12 +379,19 @@ function addDocument(doc: ExportDocument, acc: Acc) {
     );
   }
 
-  // Nil-rated lines on a taxed supply go to table 8, not with the taxed ones;
-  // exports keep theirs, being zero-rated rather than nil-rated.
+  // Nil-rated, exempt and non-GST lines go to table 8, not with the taxed
+  // ones. A line's own treatment decides; one that never chose is nil-rated
+  // at 0%, exempt on a bill of supply, and zero-rated on an export.
   const exempt = section === "nil";
   const zeroRated = isExport(doc.supplyType);
-  const taxed = exempt ? [] : rows.filter((r) => zeroRated || r.rate > 0);
-  const nilRows = exempt ? rows : rows.filter((r) => !zeroRated && r.rate === 0);
+  const untaxed = (r: TaxRow) =>
+    r.treatment === "nil" || r.treatment === "exempt" || r.treatment === "non_gst";
+  const inTable8 = (r: TaxRow) =>
+    exempt || untaxed(r) || (r.treatment !== "taxable" && !zeroRated && r.rate === 0);
+  const taxed = rows.filter((r) => !inTable8(r) && (zeroRated || r.rate > 0 || r.treatment === "taxable"));
+  const nilRows = rows.filter(inTable8);
+  const columnOf = (r: TaxRow): "nil" | "exempt" | "nonGst" =>
+    r.treatment === "non_gst" ? "nonGst" : r.treatment === "exempt" ? "exempt" : r.treatment === "nil" ? "nil" : exempt ? "exempt" : "nil";
 
   for (const r of rows) {
     addHsn(hsn, r, sign);
@@ -404,13 +411,12 @@ function addDocument(doc: ExportDocument, acc: Acc) {
   if (nilRows.length > 0) {
     const splyTy: NilSupplyType = `${doc.isInterstate ? "INTR" : "INTRA"}${ctin ? "B2B" : "B2C"}` as NilSupplyType;
     const n = acc.nil.get(splyTy) ?? { splyTy, nil: 0, exempt: 0, nonGst: 0 };
-    const value = nilRows.reduce((s, r) => s + r.taxable, 0) * sign;
-    if (exempt) n.exempt += value;
-    else n.nil += value;
+    for (const r of nilRows) n[columnOf(r)] += r.taxable * sign;
     acc.nil.set(splyTy, n);
-    if (exempt) {
+    // Only worth saying when a line left it to the default.
+    if (exempt && nilRows.some((r) => !r.treatment)) {
       issues.info(
-        "A bill of supply is reported as an exempt supply in table 8. If it is nil-rated or a non-GST supply, move the amount to that column.",
+        "A bill of supply is reported as an exempt supply in table 8. If an item is nil-rated or non-GST, set that on the item (GST treatment) and it is reported in that column.",
         where
       );
     }

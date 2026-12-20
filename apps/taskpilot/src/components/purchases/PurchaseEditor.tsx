@@ -47,6 +47,13 @@ interface EditorLine {
   discountPercent: string;
   taxRate: string;
   cessRate: string;
+  /** At 0%: "" (nil-rated or exempt) or non_gst, for GSTR-3B table 5. */
+  gstTreatment: "" | "nil" | "exempt" | "non_gst";
+  /** ISD credit only: the tax as distributed. */
+  igst: string;
+  cgst: string;
+  sgst: string;
+  cess: string;
 }
 
 let seq = 0;
@@ -62,6 +69,11 @@ const blankLine = (taxRate = "18"): EditorLine => ({
   discountPercent: "0",
   taxRate,
   cessRate: "0",
+  gstTreatment: "",
+  igst: "",
+  cgst: "",
+  sgst: "",
+  cess: "",
 });
 
 const OTHER_VENDOR = "__other__";
@@ -123,6 +135,11 @@ export function PurchaseEditor({
           discountPercent: l.discountPercent,
           taxRate: l.taxRate,
           cessRate: l.cessRate,
+          gstTreatment: l.gstTreatment === "nil" || l.gstTreatment === "exempt" || l.gstTreatment === "non_gst" ? l.gstTreatment : "",
+          igst: existing.supplyType === "isd" ? l.igst : "",
+          cgst: existing.supplyType === "isd" ? l.cgst : "",
+          sgst: existing.supplyType === "isd" ? l.sgst : "",
+          cess: existing.supplyType === "isd" ? l.cess : "",
         }))
       : [blankLine()]
   );
@@ -175,11 +192,17 @@ export function PurchaseEditor({
           discountPercent: num(l.discountPercent),
           taxRate: num(l.taxRate),
           cessRate: num(l.cessRate),
+          gstTreatment: l.gstTreatment || null,
+          igst: num(l.igst),
+          cgst: num(l.cgst),
+          sgst: num(l.sgst),
+          cess: num(l.cess),
         })),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [supplyType, vendor.gstin, vendor.stateCode, placeOfSupply, reverseCharge, roundOff, lines]
   );
+  const isd = supplyType === "isd";
   const interstate = isInterstatePurchase(supplyType, vendor, placeOfSupply);
   const t = computed.totals;
   const taxTotal = Number(t.igstTotal) + Number(t.cgstTotal) + Number(t.sgstTotal) + Number(t.cessTotal);
@@ -197,7 +220,7 @@ export function PurchaseEditor({
       vendor,
       billNumber,
       billDate,
-      dueDate: kind === "bill" && dueDate ? dueDate : null,
+      dueDate: kind === "bill" && supplyType !== "isd" && dueDate ? dueDate : null,
       gstin: gstin || null,
       placeOfSupply,
       reverseCharge: supplyType === "regular" && reverseCharge,
@@ -215,8 +238,12 @@ export function PurchaseEditor({
         unitPrice: l.unitPrice,
         priceIncludesTax: l.priceIncludesTax,
         discountPercent: l.discountPercent || "0",
-        taxRate: l.taxRate,
-        cessRate: l.cessRate || "0",
+        taxRate: isd ? "0" : l.taxRate,
+        cessRate: isd ? "0" : l.cessRate || "0",
+        gstTreatment: !isd && Number(l.taxRate) === 0 ? l.gstTreatment || null : null,
+        ...(isd
+          ? { quantity: "1", unitPrice: "0", discountPercent: "0", igst: num(l.igst), cgst: num(l.cgst), sgst: num(l.sgst), cess: num(l.cess) }
+          : {}),
       })),
     };
     setSaving(status);
@@ -324,7 +351,7 @@ export function PurchaseEditor({
           <Label htmlFor="b-date">{kind === "bill" ? "Bill date" : "Note date"}</Label>
           <Input id="b-date" type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} />
         </div>
-        {kind === "bill" ? (
+        {kind === "bill" && supplyType === "isd" ? null : kind === "bill" ? (
           <div className={field}>
             <Label htmlFor="b-due">Pay by</Label>
             <Input id="b-due" type="date" value={dueDate} min={billDate} onChange={(e) => setDueDate(e.target.value)} />
@@ -369,7 +396,7 @@ export function PurchaseEditor({
           <Label>Place of supply</Label>
           <SearchableSelect value={placeOfSupply} onValueChange={setPlaceOfSupply} options={stateOptions} aria-label="Place of supply" />
           <p className="text-xs text-muted-foreground">
-            {interstate ? "Inter-State: IGST" : "Within the State: CGST + SGST"}
+            {isd ? "As the ISD document states the tax" : interstate ? "Inter-State: IGST" : "Within the State: CGST + SGST"}
           </p>
         </div>
         <div className={field}>
@@ -412,6 +439,11 @@ export function PurchaseEditor({
           />
           <p className="text-xs text-muted-foreground">The bill&apos;s month, unless you claim it later.</p>
         </div>
+        {isd && (
+          <p className="self-end text-xs text-muted-foreground sm:col-span-2">
+            Credit your Input Service Distributor passed on (ISD invoice, GSTR-6). Nothing is payable; it goes to GSTR-3B 4(A)(4).
+          </p>
+        )}
         {supplyType === "regular" && (
           <div className="flex items-start gap-3 pt-6">
             <Switch id="b-rcm" checked={reverseCharge} onCheckedChange={setReverseCharge} />
@@ -431,11 +463,19 @@ export function PurchaseEditor({
                 <th className="w-8 px-3 py-2.5">#</th>
                 <th className="px-2 py-2.5">Item</th>
                 <th className="w-28 px-2 py-2.5">HSN/SAC</th>
-                <th className="w-24 px-2 py-2.5">Qty</th>
-                <th className="w-32 px-2 py-2.5">Price</th>
-                <th className="w-20 px-2 py-2.5">Disc %</th>
-                <th className="w-28 px-2 py-2.5">GST</th>
-                <th className="w-32 px-2 py-2.5 text-right">Amount</th>
+                {isd ? (
+                  <th colSpan={4} className="px-2 py-2.5">
+                    Credit distributed (IGST, or CGST + SGST; cess)
+                  </th>
+                ) : (
+                  <>
+                    <th className="w-24 px-2 py-2.5">Qty</th>
+                    <th className="w-32 px-2 py-2.5">Price</th>
+                    <th className="w-20 px-2 py-2.5">Disc %</th>
+                    <th className="w-28 px-2 py-2.5">GST</th>
+                  </>
+                )}
+                <th className="w-32 px-2 py-2.5 text-right">{isd ? "Credit" : "Amount"}</th>
                 <th className="w-10" />
               </tr>
             </thead>
@@ -451,6 +491,26 @@ export function PurchaseEditor({
                     <td className="px-2 py-2">
                       <Input value={l.hsn} onChange={(e) => update(l.key, { hsn: e.target.value })} aria-label={`HSN ${i + 1}`} />
                     </td>
+                    {isd ? (
+                      <td colSpan={4} className="px-2 py-2">
+                        <div className="grid grid-cols-4 gap-2">
+                          {(["igst", "cgst", "sgst", "cess"] as const).map((h) => (
+                            <label key={h} className="text-xs text-muted-foreground">
+                              {h.toUpperCase()}
+                              <Input
+                                value={l[h]}
+                                inputMode="decimal"
+                                placeholder="0.00"
+                                className="mt-1"
+                                onChange={(e) => update(l.key, { [h]: e.target.value })}
+                                aria-label={`${h.toUpperCase()} ${i + 1}`}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      </td>
+                    ) : (
+                      <>
                     <td className="px-2 py-2">
                       <Input value={l.quantity} inputMode="decimal" onChange={(e) => update(l.key, { quantity: e.target.value })} aria-label={`Quantity ${i + 1}`} />
                     </td>
@@ -471,11 +531,24 @@ export function PurchaseEditor({
                     <td className="px-2 py-2">
                       <SearchableSelect
                         value={l.taxRate}
-                        onValueChange={(taxRate) => update(l.key, { taxRate })}
+                        onValueChange={(taxRate) => update(l.key, Number(taxRate) > 0 ? { taxRate, gstTreatment: "" } : { taxRate })}
                         options={TAX_RATE_OPTIONS}
                         searchPlaceholder="Rate…"
                         aria-label={`GST rate ${i + 1}`}
                       />
+                      {Number(l.taxRate) === 0 && (
+                        <select
+                          className="mt-1 h-7 w-full rounded-md border bg-background px-1 text-xs"
+                          value={l.gstTreatment}
+                          onChange={(e) => update(l.key, { gstTreatment: e.target.value as EditorLine["gstTreatment"] })}
+                          aria-label={`GST treatment ${i + 1}`}
+                          title="For GSTR-3B table 5"
+                        >
+                          <option value="">Nil-rated</option>
+                          <option value="exempt">Exempt</option>
+                          <option value="non_gst">Non-GST</option>
+                        </select>
+                      )}
                       <label className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                         Cess %
                         <Input
@@ -487,9 +560,13 @@ export function PurchaseEditor({
                         />
                       </label>
                     </td>
+                      </>
+                    )}
                     <td className="px-2 py-3 text-right tabular-nums">
-                      {formatCurrency(a?.total ?? "0")}
-                      <div className="text-xs text-muted-foreground">Taxable {formatCurrency(a?.taxableValue ?? "0")}</div>
+                      {isd
+                        ? formatCurrency(String(Number(a?.igst ?? 0) + Number(a?.cgst ?? 0) + Number(a?.sgst ?? 0) + Number(a?.cess ?? 0)))
+                        : formatCurrency(a?.total ?? "0")}
+                      {!isd && <div className="text-xs text-muted-foreground">Taxable {formatCurrency(a?.taxableValue ?? "0")}</div>}
                     </td>
                     <td className="px-1 py-2">
                       <Button
@@ -541,11 +618,15 @@ export function PurchaseEditor({
                 <dd className="text-right tabular-nums">{formatCurrency(t.cessTotal)}</dd>
               </>
             )}
-            <dt className="flex items-center gap-2 text-muted-foreground">
-              <input id="b-round" type="checkbox" checked={roundOff} onChange={(e) => setRoundOff(e.target.checked)} />
-              <label htmlFor="b-round">Round off</label>
-            </dt>
-            <dd className="text-right tabular-nums">{formatCurrency(t.roundOff)}</dd>
+            {!isd && (
+              <>
+                <dt className="flex items-center gap-2 text-muted-foreground">
+                  <input id="b-round" type="checkbox" checked={roundOff} onChange={(e) => setRoundOff(e.target.checked)} />
+                  <label htmlFor="b-round">Round off</label>
+                </dt>
+                <dd className="text-right tabular-nums">{formatCurrency(t.roundOff)}</dd>
+              </>
+            )}
             <dt className="border-t pt-1 font-semibold">{reverseCharge && supplyType === "regular" ? "Payable to supplier" : "Total"}</dt>
             <dd className="border-t pt-1 text-right font-semibold tabular-nums">{formatCurrency(t.total)}</dd>
             {itc !== "not_claimed" && taxTotal > 0 && (

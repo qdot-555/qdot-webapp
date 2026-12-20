@@ -84,10 +84,13 @@ export function SectionDocuments({
   section,
   documents,
   includeCancelled,
+  emptyNote,
 }: {
   section: SectionKey;
   documents: Gstr1DocumentRow[];
   includeCancelled: boolean;
+  /** Said instead of "Nothing in this table" when the table has amounts but no document of its own. */
+  emptyNote?: string;
 }) {
   const rows = documents.filter((d) => d.section === section && (includeCancelled || d.status !== "cancelled"));
   const hidden = includeCancelled
@@ -99,7 +102,7 @@ export function SectionDocuments({
   if (rows.length === 0) {
     return (
       <p className="p-6 text-sm text-muted-foreground">
-        Nothing in this table for the period.
+        {emptyNote ?? "Nothing in this table for the period."}
         {hidden > 0 && ` ${hidden} cancelled document${hidden === 1 ? " is" : "s are"} hidden.`}
       </p>
     );

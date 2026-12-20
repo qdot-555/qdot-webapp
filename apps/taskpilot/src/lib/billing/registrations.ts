@@ -35,8 +35,24 @@ export interface CompanyFacts {
     isPrimary: string | null;
     registrationStatus: string | null;
     eInvoiceApplicable: string | null;
+    registrationType?: string | null;
   }>;
 }
+
+/** The registration type a government body or notified person deducting GST TDS (section 51) holds. */
+export const TDS_DEDUCTOR_TYPE = "Tax Deductor";
+
+/**
+ * A TDS deductor's GSTIN: built on its TAN, with "D" as the 14th character
+ * (a supplier's has "Z").
+ */
+export function isDeductorGstin(gstin: string | null | undefined): boolean {
+  const g = gstin?.trim().toUpperCase() ?? "";
+  return g.length === 15 && g.charAt(13) === "D";
+}
+
+const isDeductor = (r: { registrationType?: string | null; gstin: string | null }) =>
+  r.registrationType === TDS_DEDUCTOR_TYPE || isDeductorGstin(r.gstin);
 
 function labelOf(gstin: string | null, stateCode: string | null) {
   if (!gstin) return "No GSTIN";
@@ -51,11 +67,13 @@ function labelOf(gstin: string | null, stateCode: string | null) {
  * lends it its e-invoice flag. Inactive or cancelled ones are left out.
  */
 export function billingRegistrations(facts: CompanyFacts): BillingRegistration[] {
+  // A TDS deductor registration supplies nothing: it files GSTR-7 only, so it
+  // is never a GSTIN an invoice or GSTR-1 goes out under.
   const active = facts.registrations.filter(
-    (r) => (r.registrationStatus ?? "Active") === "Active" && r.gstin?.trim()
+    (r) => (r.registrationStatus ?? "Active") === "Active" && r.gstin?.trim() && !isDeductor(r)
   );
   const norm = (g: string | null) => g?.trim().toUpperCase() || null;
-  const profileGstin = norm(facts.profileGstin);
+  const profileGstin = isDeductorGstin(facts.profileGstin) ? null : norm(facts.profileGstin);
   const primaryRow =
     active.find((r) => profileGstin && norm(r.gstin) === profileGstin) ??
     (profileGstin ? undefined : active.find((r) => r.isPrimary === "true"));
@@ -85,6 +103,15 @@ export function billingRegistrations(facts: CompanyFacts): BillingRegistration[]
     });
   }
   return out;
+}
+
+/** Active TDS deductor GSTINs: what a GSTR-7 can be filed under besides the supply ones. */
+export function deductorGstins(facts: CompanyFacts): string[] {
+  const out = facts.registrations
+    .filter((r) => (r.registrationStatus ?? "Active") === "Active" && r.gstin?.trim() && isDeductor(r))
+    .map((r) => r.gstin!.trim().toUpperCase());
+  if (isDeductorGstin(facts.profileGstin)) out.push(facts.profileGstin!.trim().toUpperCase());
+  return [...new Set(out)];
 }
 
 export function gstStatusOf(facts: CompanyFacts): GstStatus {

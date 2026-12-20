@@ -206,7 +206,7 @@ export function Gstr3bView({ r }: { r: Gstr3b }) {
           <Row label="(1) Import of goods" t={taxOnly(itc?.importGoods)} cols={TAX} />
           <Row label="(2) Import of services" t={taxOnly(itc?.importServices)} cols={TAX} />
           <Row label="(3) Inward supplies liable to reverse charge (other than 1 and 2)" t={taxOnly(itc?.reverseCharge)} cols={TAX} />
-          <Row label="(4) Inward supplies from ISD" t={null} cols={TAX} />
+          <Row label="(4) Inward supplies from ISD" t={taxOnly(itc?.isd)} cols={TAX} />
           <Row label="(5) All other ITC" t={taxOnly(itc?.others)} cols={TAX} />
           <tr className="bg-muted/20">
             <td colSpan={5} className={cn(td, "text-xs font-semibold uppercase tracking-wider text-muted-foreground")}>
@@ -231,7 +231,11 @@ export function Gstr3bView({ r }: { r: Gstr3b }) {
         </Table>
       </Section>
 
-      <Section id="g3b-5" title="5. Values of exempt, nil-rated and non-GST inward supplies" note="From your purchases.">
+      <Section
+        id="g3b-5"
+        title="5. Values of exempt, nil-rated and non-GST inward supplies"
+        note="From your purchase bills dated in the period: items at 0% (nil-rated or exempt) and items marked non-GST. Purchases from composition dealers are not told apart, so add them on the portal."
+      >
         <table className="w-full text-sm">
           <thead className={head}>
             <tr>
@@ -241,15 +245,16 @@ export function Gstr3bView({ r }: { r: Gstr3b }) {
             </tr>
           </thead>
           <tbody className="divide-y">
-            {["From a supplier under composition scheme, exempt and nil rated supply", "Non-GST supply"].map((label) => (
+            {(
+              [
+                ["From a supplier under composition scheme, exempt and nil rated supply", r.inward?.exemptInward.nilExempt],
+                ["Non-GST supply", r.inward?.exemptInward.nonGst],
+              ] as const
+            ).map(([label, v]) => (
               <tr key={label}>
                 <td className={cn(td, "font-medium")}>{label}</td>
-                <td className={num}>
-                  <Dash />
-                </td>
-                <td className={num}>
-                  <Dash />
-                </td>
+                <td className={num}>{v ? money(v.inter) : <Dash />}</td>
+                <td className={num}>{v ? money(v.intra) : <Dash />}</td>
               </tr>
             ))}
           </tbody>

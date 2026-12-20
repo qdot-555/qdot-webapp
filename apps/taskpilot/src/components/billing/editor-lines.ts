@@ -1,7 +1,7 @@
 import { TAX_RATE_VALUES } from "@/lib/tax-rates";
 import { parseScaled } from "@/lib/billing/calc";
 import { valuesById, type CustomFieldDefinition } from "@/lib/billing/custom-fields";
-import type { BillingLine } from "@/lib/billing/types";
+import { untaxedTreatment, type BillingLine, type GstTreatment } from "@/lib/billing/types";
 import type { BillingItemOption } from "./hooks";
 
 /** One row of the document editor, as typed. */
@@ -18,6 +18,8 @@ export interface EditorLine {
   discountPercent: string;
   taxRate: string;
   cessRate: string;
+  /** "" when never chosen: worked out from the rate and the document. */
+  gstTreatment: GstTreatment | "";
   section: string;
   period: string;
   /** Line custom field values by field id. */
@@ -50,6 +52,7 @@ export function blankLine(fields: Record<string, string> = {}): EditorLine {
     discountPercent: "0",
     taxRate: "18",
     cessRate: "0",
+    gstTreatment: "",
     section: "",
     period: "",
     customFields: { ...fields },
@@ -70,6 +73,7 @@ export function lineFromItem(item: BillingItemOption, quantity = "1", fields: Re
     discountPercent: "0",
     taxRate: TAX_RATE_VALUES.includes(item.taxRate) ? item.taxRate : "0",
     cessRate: "0",
+    gstTreatment: item.gstTreatment ?? "",
     section: "",
     period: "",
     customFields: { ...fields },
@@ -91,6 +95,7 @@ export function lineFromDocument(l: BillingLine, position: number): EditorLine {
     discountPercent: trimNumber(l.discountPercent),
     taxRate: l.taxRate,
     cessRate: trimNumber(l.cessRate ?? "0"),
+    gstTreatment: l.gstTreatment ?? "",
     section: l.section ?? "",
     period: l.period ?? "",
     customFields: valuesById(l.customFields ?? []),
@@ -111,8 +116,9 @@ export function calcSafe(line: EditorLine) {
     unitPrice: ok(line.unitPrice, 2),
     priceIncludesTax: line.priceIncludesTax,
     discountPercent: ok(line.discountPercent, 2),
-    taxRate: line.taxRate,
-    cessRate: ok(line.cessRate, 2),
+    // Nil-rated, exempt and non-GST lines carry no GST, whatever rate was picked.
+    taxRate: untaxedTreatment(line.gstTreatment || null) ? "0" : line.taxRate,
+    cessRate: untaxedTreatment(line.gstTreatment || null) ? "0" : ok(line.cessRate, 2),
   };
 }
 
@@ -130,6 +136,7 @@ export function linesInput(lines: EditorLine[], taxed: boolean) {
     discountPercent: l.discountPercent.trim() || "0",
     taxRate: l.taxRate,
     cessRate: taxed ? l.cessRate.trim() || "0" : "0",
+    gstTreatment: l.gstTreatment || null,
     section: l.section,
     period: l.period,
     customFields: l.customFields,

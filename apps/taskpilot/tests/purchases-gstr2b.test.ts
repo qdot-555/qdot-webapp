@@ -84,7 +84,7 @@ const TWO_B = {
         },
       ],
       impg: [{ refdt: "10-10-2026", portcode: "INBOM4", boenum: "1234567", boedt: "09-10-2026", txval: 10000, igst: 1800, cess: 0 }],
-      isd: [{ ctin: "x" }],
+      ecom: [{ ctin: "x" }],
     },
   },
 };
@@ -147,7 +147,7 @@ describe("reading the portal's files", () => {
     expect(rcm.rates[0].rate).toBe(18);
     expect(note).toMatchObject({ section: "cdnr", kind: "credit_note", number: "CN-5", igst: 1800 });
     expect(boe).toMatchObject({ section: "impg", supplierGstin: null, number: "1234567", date: "2026-10-09", igst: 180000 });
-    expect(r.notes.join(" ")).toMatch(/ISD/);
+    expect(r.notes.join(" ")).toMatch(/ECOM/);
   });
 
   it("reads GSTR-2A, notes as credit or debit", () => {

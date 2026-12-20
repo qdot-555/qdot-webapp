@@ -250,11 +250,32 @@ export default function GoodsServiceFormDialog({
                       setValue("taxRate", rate, { shouldDirty: true })
                     }
                   />
-                  <p className="text-xs font-medium text-primary">
-                    {taxRate === "0"
-                      ? "Zero Rated (Default)"
-                      : `${taxBreakdown(Number(taxRate))}`}
-                  </p>
+                  {taxRate === "0" ? (
+                    <div className="space-y-1">
+                      <Label htmlFor="gstTreatment" className="text-xs">
+                        GST treatment at 0%
+                      </Label>
+                      <select
+                        id="gstTreatment"
+                        className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                        value={watch("gstTreatment") ?? ""}
+                        onChange={(e) =>
+                          setValue("gstTreatment", e.target.value as GoodsServiceFormValues["gstTreatment"], {
+                            shouldDirty: true,
+                          })
+                        }
+                      >
+                        <option value="">Nil-rated (default)</option>
+                        <option value="exempt">Exempt</option>
+                        <option value="non_gst">Non-GST (outside GST)</option>
+                      </select>
+                      <p className="text-xs text-muted-foreground">
+                        Copied onto invoice lines, for GSTR-1 table 8 and GSTR-3B 3.1(c)/(e).
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs font-medium text-primary">{taxBreakdown(Number(taxRate))}</p>
+                  )}
                 </div>
 
                 <div className="space-y-2">

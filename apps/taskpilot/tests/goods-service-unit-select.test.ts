@@ -8,6 +8,13 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import GoodsServiceFormDialog from "@/app/catalogue/products-and-services/GoodsServiceFormDialog";
 
+/** The unit list's options; the form's native selects (GST treatment) have no aria-label. */
+const unitOptions = () =>
+  screen
+    .getAllByRole("option")
+    .map((o) => o.getAttribute("aria-label"))
+    .filter((n): n is string => n !== null);
+
 function renderForm() {
   return render(
     createElement(GoodsServiceFormDialog, {
@@ -38,18 +45,14 @@ describe("primary unit picker", () => {
       "PAC PACKS",
       "EACH EACH",
     ];
-    await waitFor(() => expect(screen.getAllByRole("option").length).toBeGreaterThan(0));
-    const names = screen
-      .getAllByRole("option")
-      .map((o) => o.getAttribute("aria-label"));
+    await waitFor(() => expect(unitOptions().length).toBeGreaterThan(0));
+    const names = unitOptions();
     expect(names.slice(0, first.length)).toEqual(first);
 
     // Typing narrows the list by code or long form.
     await user.type(field, "kilo");
     await waitFor(() =>
-      expect(
-        screen.getAllByRole("option").map((o) => o.getAttribute("aria-label"))
-      ).toEqual(["KGS KILOGRAMS", "KLR KILOLITRE", "KME KILOMETRE"])
+      expect(unitOptions()).toEqual(["KGS KILOGRAMS", "KLR KILOLITRE", "KME KILOMETRE"])
     );
 
     await user.click(screen.getByRole("option", { name: /KILOGRAMS/ }));

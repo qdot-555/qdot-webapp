@@ -1,3 +1,4 @@
+import { GST_TREATMENTS, untaxedTreatment } from "@/lib/billing/types";
 import { z } from "zod";
 import { GSTIN_CHECKSUM_MESSAGE, gstinChecksumOk } from "@/lib/gstin";
 import { isIsoDate } from "@/lib/billing/validation";
@@ -49,7 +50,7 @@ const decimal = (label: string, { min = 0, places = 2 }: { min?: number; places?
     .refine((v) => Number(v) < 1e12, `The ${label} is too large.`)
     .refine((v) => (v.split(".")[1]?.length ?? 0) <= places, `Use at most ${places} decimals in the ${label}.`);
 
-export const purchaseLineSchema = z.object({
+const purchaseLineFields = z.object({
   name: z.string().trim().min(1, "Name each item.").max(300),
   hsn: optionalText(12),
   unit: optionalText(20),
@@ -59,6 +60,22 @@ export const purchaseLineSchema = z.object({
   discountPercent: decimal("discount").default("0").refine((v) => Number(v) <= 100, "A discount is at most 100%."),
   taxRate: decimal("GST rate").refine((v) => Number(v) <= 100, "Pick a GST rate."),
   cessRate: decimal("cess rate").default("0").refine((v) => Number(v) <= 400, "The cess rate is too large."),
+  /**
+   * ISD credit only: the tax distributed, as the ISD's document states it. An
+   * ISD document carries tax amounts, no taxable value or rate to work from.
+   */
+  igst: decimal("IGST").nullable().optional().transform((v) => v ?? null),
+  cgst: decimal("CGST").nullable().optional().transform((v) => v ?? null),
+  sgst: decimal("SGST").nullable().optional().transform((v) => v ?? null),
+  cess: decimal("cess").nullable().optional().transform((v) => v ?? null),
+  gstTreatment: z.enum(GST_TREATMENTS).nullable().optional().transform((v) => v ?? null),
+});
+
+/** A nil-rated, exempt or non-GST line carries no GST; "taxable" at 0% is left to the rate. */
+export const purchaseLineSchema = purchaseLineFields.transform((l) => {
+  if (untaxedTreatment(l.gstTreatment)) return { ...l, taxRate: "0", cessRate: "0" };
+  if (l.gstTreatment === "taxable" && Number(l.taxRate) === 0) return { ...l, gstTreatment: null };
+  return l;
 });
 
 export const purchaseInputSchema = z
@@ -105,6 +122,20 @@ export const purchaseInputSchema = z
     }
     // A note names its bill when it is typed in; one read from GSTR-2B may not
     // (the portal does not link a note to its invoice), so it is optional.
+    if (v.supplyType === "isd") {
+      if (v.reverseCharge) {
+        ctx.addIssue({ code: "custom", path: ["reverseCharge"], message: "ISD credit is never under reverse charge." });
+      }
+      v.lines.forEach((l, i) => {
+        const tax = [l.igst, l.cgst, l.sgst, l.cess].reduce((s, x) => s + Number(x ?? 0), 0);
+        if (!(tax > 0)) {
+          ctx.addIssue({ code: "custom", path: ["lines", i, "igst"], message: "Enter the tax the ISD distributed." });
+        }
+        if (Number(l.igst ?? 0) > 0 && Number(l.cgst ?? 0) + Number(l.sgst ?? 0) > 0) {
+          ctx.addIssue({ code: "custom", path: ["lines", i, "igst"], message: "A line is either IGST, or CGST and SGST." });
+        }
+      });
+    }
     if (v.supplyType === "regular" && !v.vendor.stateCode && !v.vendor.gstin) {
       ctx.addIssue({ code: "custom", path: ["vendor", "stateCode"], message: "Pick the supplier's State." });
     }

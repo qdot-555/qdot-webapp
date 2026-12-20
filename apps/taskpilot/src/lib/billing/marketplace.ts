@@ -109,6 +109,7 @@ export function orderLineInput(line: OrderLineData, entry: CatalogueRate | undef
     quantity: quantityOf(line.quantity),
     discountPercent: "0",
     cessRate: "0",
+    gstTreatment: null,
     section: null,
     period: null,
     customFields: {},

@@ -32,6 +32,11 @@ export const goodsServiceSchema = z.object({
   /** Whether `sellingPrice` already includes tax. */
   sellingPriceTaxMode: z.enum(["without", "with"]),
   taxRate: z.string().refine((v) => TAX_RATE_VALUES.includes(v), "Pick a tax rate"),
+  /**
+   * What a 0% item is for GST returns: nil-rated, exempt or non-GST. Copied
+   * onto invoice lines; "" when the rate is above 0% or never chosen.
+   */
+  gstTreatment: z.enum(["", "nil", "exempt", "non_gst"]),
   primaryUnit: z.string().max(20, "Use 20 characters or less"),
 
   // --- Additional information ---------------------------------------------
@@ -102,6 +107,7 @@ type AddedLater =
   | "sellingPrice"
   | "sellingPriceTaxMode"
   | "taxRate"
+  | "gstTreatment"
   | "primaryUnit"
   | "purchasePrice"
   | "purchasePriceTaxMode"
@@ -142,6 +148,7 @@ export const goodsServiceFormDefaults: GoodsServiceFormValues = {
   sellingPrice: "",
   sellingPriceTaxMode: "without",
   taxRate: DEFAULT_TAX_RATE,
+  gstTreatment: "",
   primaryUnit: "",
   hsn: "",
   purchasePrice: "",

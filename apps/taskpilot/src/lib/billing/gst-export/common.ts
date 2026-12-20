@@ -16,6 +16,7 @@ import type {
   BillingDocType,
   BillingExpense,
   BillingLine,
+  GstTreatment,
   PartySnapshot,
   SellerSnapshot,
   ShipToDetails,
@@ -37,6 +38,7 @@ export type ExportLine = Pick<
   | "discountAmount"
   | "taxRate"
   | "cessRate"
+  | "gstTreatment"
   | "taxableValue"
   | "cgst"
   | "sgst"
@@ -401,6 +403,8 @@ export interface TaxRow {
   sgst: number;
   igst: number;
   cess: number;
+  /** As chosen on the line; null on charges and on lines that never chose. */
+  treatment?: GstTreatment | null;
 }
 
 /** The line a charge is filed under: the largest one that has an HSN. */
@@ -479,6 +483,7 @@ export function taxRows(doc: ExportDocument, issues: ExportIssues): TaxRow[] {
       sgst: scaleToInrPaise(toPaise(l.sgst), fxRateStr),
       igst: scaleToInrPaise(toPaise(l.igst), fxRateStr),
       cess: scaleToInrPaise(toPaise(l.cess), fxRateStr),
+      treatment: l.gstTreatment ?? null,
     });
   });
 

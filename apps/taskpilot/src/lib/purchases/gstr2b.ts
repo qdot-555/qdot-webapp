@@ -4,9 +4,11 @@
  * amounts are in paise.
  *
  * GSTR-2B (static, per month): `data.docdata.{b2b, b2ba, cdnr, cdnra, impg,
- * impgsez}`, each invoice with `inum`, `dt` (dd-mm-yyyy), `val`, `pos`, `rev`,
+ * impgsez, isd, isda}`, each invoice with `inum`, `dt` (dd-mm-yyyy), `val`, `pos`, `rev`,
  * `itcavl`, and its tax in `items[]` (`rt`, `txval`, `igst`, `cgst`, `sgst`,
- * `cess`) or on the invoice itself.
+ * `cess`) or on the invoice itself. ISD credit: `isd[]` per distributor
+ * (`ctin`, `trdnm`), its documents in `doclist[]` (`doctyp` I or C, `docnum`,
+ * `docdt`, `itcelg`, and the tax distributed: `igst`, `cgst`, `sgst`, `cess`).
  * GSTR-2A (dynamic): `b2b[].inv[]` with `idt`, `rchrg` and `itms[].itm_det`
  * (`iamt`, `camt`, `samt`, `csamt`); notes in `cdn[].nt[]`.
  */
@@ -17,7 +19,10 @@ import type { PurchaseInputRaw } from "./validation";
 
 export class Gstr2ParseError extends Error {}
 
-export type Gstr2Section = "b2b" | "b2ba" | "cdnr" | "cdnra" | "impg" | "impgsez";
+export const GSTR2_SECTIONS = ["b2b", "b2ba", "cdnr", "cdnra", "impg", "impgsez", "isd", "isda"] as const;
+export type Gstr2Section = (typeof GSTR2_SECTIONS)[number];
+/** Credit distributed by our Input Service Distributor: GSTR-3B 4(A)(4). */
+export const isIsdSection = (s: Gstr2Section) => s === "isd" || s === "isda";
 
 export interface Gstr2RateRow {
   rate: number;
@@ -134,7 +139,7 @@ function entryOf(
     date,
     pos: str(doc.pos) || null,
     reverseCharge: str(fields.rev).toUpperCase() === "Y",
-    itcAvailable: str(doc.itcavl).toUpperCase() !== "N",
+    itcAvailable: str(doc.itcavl ?? doc.itcelg).toUpperCase() !== "N",
     reason: str(doc.rsn) || null,
     supplierFiledOn: supplier ? portalDate(supplier.supfildt ?? supplier.fldtr1) || null : null,
     value: paise(doc.val) || sum("taxable") + sum("igst") + sum("cgst") + sum("sgst") + sum("cess"),
@@ -190,7 +195,22 @@ export function parseGstr2(raw: unknown): ParsedGstr2 {
       const boes = arr(s.boe).length ? arr(s.boe) : [s];
       for (const b of boes) push(entryOf("impgsez", "bill", str(s.ctin) ? s : null, b, { number: b.boenum, date: b.boedt, rev: "N" }));
     }
-    for (const other of ["isd", "isda", "ecom", "ecoma"]) {
+    // ISD credit: tax amounts only, no taxable value. A credit note (C) takes credit back.
+    for (const section of ["isd", "isda"] as const) {
+      for (const s of arr(d[section])) {
+        for (const doc of arr(s.doclist)) {
+          push(
+            entryOf(section, str(doc.doctyp).toUpperCase() === "C" ? "credit_note" : "bill", s, { ...doc, txval: 0 }, {
+              number: doc.docnum,
+              date: doc.docdt,
+              rev: "N",
+              original: doc.odocnum ?? doc.oinvnum,
+            })
+          );
+        }
+      }
+    }
+    for (const other of ["ecom", "ecoma"]) {
       if (arr(d[other]).length) notes.push(`${other.toUpperCase()} entries are not matched here; check them on the portal.`);
     }
     const gstin = str(data.gstin).toUpperCase();
@@ -409,6 +429,7 @@ export function entryToPurchase(
   e: Gstr2Entry,
   options: { ourGstin: string; period: string; vendorId: string | null }
 ): PurchaseInputRaw {
+  if (isIsdSection(e.section)) return isdToPurchase(e, options);
   const imported = e.section === "impg" || e.section === "impgsez";
   const ourState = options.ourGstin.slice(0, 2);
   const rows = e.rates.filter((r) => r.taxable !== 0 || r.igst + r.cgst + r.sgst !== 0);
@@ -449,5 +470,54 @@ export function entryToPurchase(
       taxRate: String(r.rate),
       cessRate: String(r.cessRate),
     })),
+  };
+}
+
+/** An ISD document as a purchase: the tax distributed, nothing payable. */
+function isdToPurchase(
+  e: Gstr2Entry,
+  options: { ourGstin: string; period: string; vendorId: string | null }
+): PurchaseInputRaw {
+  const r = (p: number) => (Math.abs(p) / 100).toFixed(2);
+  return {
+    kind: e.kind,
+    status: "active",
+    vendorId: options.vendorId,
+    vendor: {
+      name: e.supplierName.slice(0, 200),
+      gstin: e.supplierGstin,
+      stateCode: e.supplierGstin?.slice(0, 2) ?? null,
+      address: null,
+      phone: null,
+    },
+    billNumber: e.number.slice(0, 40),
+    billDate: e.date,
+    dueDate: null,
+    gstin: options.ourGstin,
+    placeOfSupply: options.ourGstin.slice(0, 2),
+    reverseCharge: false,
+    supplyType: "isd",
+    itc: e.itcAvailable ? "eligible" : "not_claimed",
+    itcPeriod: options.period,
+    adjustsBillId: null,
+    roundOff: false,
+    notes: `ISD credit imported from GSTR-2B ${options.period.slice(0, 2)}/${options.period.slice(2)}.`,
+    lines: [
+      {
+        name: "Input tax credit distributed by the ISD",
+        hsn: null,
+        unit: null,
+        quantity: "1",
+        unitPrice: "0",
+        priceIncludesTax: false,
+        discountPercent: "0",
+        taxRate: "0",
+        cessRate: "0",
+        igst: r(e.igst),
+        cgst: r(e.cgst),
+        sgst: r(e.sgst),
+        cess: r(e.cess),
+      },
+    ],
   };
 }
