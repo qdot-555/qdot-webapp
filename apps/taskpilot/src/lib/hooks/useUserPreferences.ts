@@ -17,6 +17,7 @@ import type { NotificationPreferences } from "@/lib/notifications/categories";
 /** Credential Manager preferences */
 export interface CredentialManagerPreferences {
   nav_layout?: "sidebar" | "dropdown";
+  view_mode?: "by_customer" | "by_type";
 }
 
 /** Product tour completion state */

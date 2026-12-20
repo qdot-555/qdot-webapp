@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   buckets: new Map<string, { hitCount: number; resetAt: number }>(),
+  lastConflictSet: null as Record<string, unknown> | null,
 }));
 
 vi.mock("@/data/store", () => ({
@@ -9,21 +10,24 @@ vi.mock("@/data/store", () => ({
     delete: () => ({ where: async () => undefined }),
     insert: () => ({
       values: (value: { keyHash: string; resetAt: Date }) => ({
-        onConflictDoUpdate: () => ({
-          returning: async () => {
-            const now = Date.now();
-            let bucket = state.buckets.get(value.keyHash);
-            if (!bucket || bucket.resetAt <= now) {
-              bucket = { hitCount: 0, resetAt: value.resetAt.getTime() };
-            }
-            bucket.hitCount += 1;
-            state.buckets.set(value.keyHash, bucket);
-            return [{
-              hitCount: bucket.hitCount,
-              resetAt: new Date(bucket.resetAt),
-            }];
-          },
-        }),
+        onConflictDoUpdate: (config: { set: Record<string, unknown> }) => {
+          state.lastConflictSet = config.set;
+          return {
+            returning: async () => {
+              const now = Date.now();
+              let bucket = state.buckets.get(value.keyHash);
+              if (!bucket || bucket.resetAt <= now) {
+                bucket = { hitCount: 0, resetAt: value.resetAt.getTime() };
+              }
+              bucket.hitCount += 1;
+              state.buckets.set(value.keyHash, bucket);
+              return [{
+                hitCount: bucket.hitCount,
+                resetAt: new Date(bucket.resetAt),
+              }];
+            },
+          };
+        },
       }),
     }),
   },
@@ -40,6 +44,7 @@ import {
 describe("auth/rate-limit", () => {
   beforeEach(() => {
     state.buckets.clear();
+    state.lastConflictSet = null;
     _resetRateLimitForTests();
   });
 
@@ -87,6 +92,27 @@ describe("auth/rate-limit", () => {
       expect(storedKeys).toHaveLength(2);
       expect(storedKeys).toContain(await hashKey("a"));
       expect(storedKeys).toContain(await hashKey("b"));
+    });
+
+    it("does not interpolate raw Date instances in onConflictDoUpdate SQL expressions", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-19T12:45:00.000Z"));
+      await rateLimit("tz-check", { limit: 5, windowMs: 60_000 });
+
+      const conflictSet = state.lastConflictSet as {
+        hitCount?: { queryChunks?: unknown[] };
+        resetAt?: { queryChunks?: unknown[] };
+      } | null;
+      expect(conflictSet).not.toBeNull();
+
+      const hitChunks = conflictSet?.hitCount?.queryChunks ?? [];
+      const resetChunks = conflictSet?.resetAt?.queryChunks ?? [];
+
+      expect(hitChunks.some((chunk) => chunk instanceof Date)).toBe(false);
+      expect(resetChunks.some((chunk) => chunk instanceof Date)).toBe(false);
+      expect(hitChunks).toContain("2026-12-19T12:45:00.000Z");
+      expect(resetChunks).toContain("2026-12-19T12:45:00.000Z");
+      expect(resetChunks).toContain("2026-12-19T12:46:00.000Z");
     });
   });
 

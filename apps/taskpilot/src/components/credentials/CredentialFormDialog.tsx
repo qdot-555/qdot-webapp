@@ -1,7 +1,15 @@
 "use client";
 
-import { useState } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { useMemo, useState } from "react";
+import { Building2 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,10 +17,22 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PasswordInput } from "@/components/ui/password-input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { CustomerPicker } from "@/components/customers/CustomerPicker";
+import { useCustomers } from "@/lib/hooks/useCustomers";
+import { toCustomerLite, sortCustomersByName, type CustomerLite } from "@/lib/customer-lite";
+import {
   useCreateCredential,
   useUpdateCredential,
   type CredentialEntry,
   type CustomColumn,
+  type CredentialType,
   type CredentialTypeColumn,
   type CreateCredentialInput,
   type UpdateCredentialInput,
@@ -29,6 +49,16 @@ interface CredentialFormDialogProps {
   credentialTypeId?: string | null;
   typeColumns?: CredentialTypeColumn[];
   customColumns: CustomColumn[];
+  /** Lock the credential to a specific customer (e.g. from Customer-first view or board modal). */
+  lockedCustomerId?: string | null;
+  lockedCustomerName?: string | null;
+  /** Pre-select a customer when creating without locking it. */
+  defaultCustomerId?: string | null;
+  /** Optional customer list override to avoid refetching when parent already has customers. */
+  customers?: CustomerLite[];
+  /** Allow choosing the credential type (portal) inside the dialog when creating. */
+  allowTypeSelection?: boolean;
+  types?: CredentialType[];
 }
 
 type FormDataState = {
@@ -43,12 +73,36 @@ type FormDataState = {
   customValues: Record<string, string>;
 };
 
+function applyCustomerDefaults(
+  prev: FormDataState,
+  customer: CustomerLite | undefined,
+  typeSlug?: string | null
+): FormDataState {
+  if (!customer) return prev;
+  const next = { ...prev };
+  if (!next.companyName.trim()) {
+    next.companyName = customer.companyName?.trim() || customer.customerName;
+  }
+  if (!next.phoneNumber.trim() && customer.phoneNumber?.trim()) {
+    next.phoneNumber = customer.phoneNumber.trim();
+  }
+  if (!next.mailId.trim() && customer.email?.trim()) {
+    next.mailId = customer.email.trim();
+  }
+  if (typeSlug === "gst" && !next.applicationRefNo.trim() && customer.gstin?.trim()) {
+    next.applicationRefNo = customer.gstin.trim();
+  }
+  return next;
+}
+
 function buildInitialFormData(
   credential: CredentialEntry | null,
-  typeColumns: CredentialTypeColumn[]
+  typeColumns: CredentialTypeColumn[],
+  defaultCustomer: CustomerLite | undefined,
+  typeSlug?: string | null
 ): FormDataState {
   if (!credential) {
-    return {
+    const empty: FormDataState = {
       companyName: "",
       userIdValue: "",
       password: "",
@@ -59,6 +113,7 @@ function buildInitialFormData(
       notes: "",
       customValues: {},
     };
+    return applyCustomerDefaults(empty, defaultCustomer, typeSlug);
   }
   const customVals: Record<string, string> = {};
   for (const col of typeColumns) {
@@ -101,6 +156,12 @@ interface CredentialFormFieldsProps {
   credentialTypeId?: string | null;
   typeColumns: CredentialTypeColumn[];
   customColumns: CustomColumn[];
+  lockedCustomerId?: string | null;
+  lockedCustomerName?: string | null;
+  defaultCustomerId?: string | null;
+  customers: CustomerLite[];
+  allowTypeSelection: boolean;
+  types: CredentialType[];
   onClose: () => void;
 }
 
@@ -110,18 +171,61 @@ function CredentialFormFields({
   credentialTypeId,
   typeColumns,
   customColumns,
+  lockedCustomerId,
+  lockedCustomerName,
+  defaultCustomerId,
+  customers,
+  allowTypeSelection,
+  types,
   onClose,
 }: CredentialFormFieldsProps) {
   const isEditing = !!credential;
   const createCredential = useCreateCredential();
   const updateCredential = useUpdateCredential(credential?.id || "", orgId);
 
+  const initialCustomerId =
+    lockedCustomerId ?? credential?.customerId ?? defaultCustomerId ?? null;
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(initialCustomerId);
+
+  const initialTypeId =
+    credential?.credentialTypeId ??
+    credentialTypeId ??
+    (allowTypeSelection ? types[0]?.id ?? null : null);
+  const [selectedTypeId, setSelectedTypeId] = useState<string | null>(initialTypeId);
+
+  const activeType = useMemo(
+    () => types.find((t) => t.id === selectedTypeId) ?? null,
+    [types, selectedTypeId]
+  );
+
+  const activeTypeColumns = useMemo(() => {
+    if (allowTypeSelection && activeType) {
+      return activeType.columns;
+    }
+    return activeType?.columns ?? typeColumns;
+  }, [allowTypeSelection, activeType, typeColumns]);
+
+  const initialCustomerObj = useMemo(
+    () => customers.find((c) => c.id === initialCustomerId),
+    [customers, initialCustomerId]
+  );
+
   const [formData, setFormData] = useState<FormDataState>(() =>
-    buildInitialFormData(credential, typeColumns)
+    buildInitialFormData(credential, activeTypeColumns, initialCustomerObj, activeType?.slug)
   );
   const [changePassword, setChangePassword] = useState(false);
-  const [errors, setErrors] = useState<{ phoneNumber?: string }>({});
+  const [errors, setErrors] = useState<{
+    phoneNumber?: string;
+    customerId?: string;
+    companyName?: string;
+  }>({});
   const [touched, setTouched] = useState<{ phoneNumber?: boolean }>({});
+
+  const effectiveLockedCustomerName =
+    lockedCustomerName ||
+    initialCustomerObj?.customerName ||
+    credential?.customer?.customerName ||
+    null;
 
   const validatePhoneNumber = (value: string): string | undefined => {
     if (value && !phoneNumberRegex.test(value)) {
@@ -130,21 +234,58 @@ function CredentialFormFields({
     return undefined;
   };
 
+  const handleCustomerChange = (nextCustomerId: string | null) => {
+    setSelectedCustomerId(nextCustomerId);
+    if (nextCustomerId) {
+      setErrors((prev) => ({ ...prev, customerId: undefined }));
+      if (!isEditing) {
+        const picked = customers.find((c) => c.id === nextCustomerId);
+        setFormData((prev) => applyCustomerDefaults(prev, picked, activeType?.slug));
+      }
+    }
+  };
+
+  const handleTypeChange = (nextTypeId: string) => {
+    setSelectedTypeId(nextTypeId);
+    if (!isEditing && selectedCustomerId) {
+      const nextType = types.find((t) => t.id === nextTypeId);
+      const picked = customers.find((c) => c.id === selectedCustomerId);
+      if (nextType?.slug === "gst" && picked?.gstin) {
+        setFormData((prev) =>
+          prev.applicationRefNo.trim()
+            ? prev
+            : { ...prev, applicationRefNo: picked.gstin ?? "" }
+        );
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!selectedCustomerId) {
+      setErrors((prev) => ({ ...prev, customerId: "Please select a customer." }));
+      return;
+    }
+
+    if (hasCompanyNameColumn && !formData.companyName.trim()) {
+      setErrors((prev) => ({ ...prev, companyName: "This field is required." }));
+      return;
+    }
+
     const phoneError = validatePhoneNumber(formData.phoneNumber);
     if (phoneError) {
-      setErrors({ phoneNumber: phoneError });
+      setErrors((prev) => ({ ...prev, phoneNumber: phoneError }));
       setTouched({ phoneNumber: true });
       return;
     }
 
     try {
-      const effectiveCompanyName = formData.companyName || "-";
+      const effectiveCompanyName = formData.companyName.trim();
 
       if (isEditing) {
         const updateData: UpdateCredentialInput = {
+          customerId: selectedCustomerId,
           companyName: effectiveCompanyName,
           userIdValue: formData.userIdValue || null,
           applicationRefNo: formData.applicationRefNo || null,
@@ -161,7 +302,8 @@ function CredentialFormFields({
       } else {
         const createData: CreateCredentialInput = {
           orgId,
-          credentialTypeId: credentialTypeId || null,
+          customerId: selectedCustomerId,
+          credentialTypeId: selectedTypeId || null,
           companyName: effectiveCompanyName,
           userIdValue: formData.userIdValue || null,
           password: formData.password || null,
@@ -183,10 +325,16 @@ function CredentialFormFields({
   const isLoading = createCredential.isPending || updateCredential.isPending;
   const hasValidationErrors = !!errors.phoneNumber;
   const hasCompanyNameColumn =
-    typeColumns.length === 0 || typeColumns.some((col) => col.columnKey === "companyName");
+    activeTypeColumns.length === 0 ||
+    activeTypeColumns.some((col) => col.columnKey === "companyName");
+  const missingCustomer = !selectedCustomerId;
 
   const updateField = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
+
+    if (field === "companyName" && value.trim()) {
+      setErrors((prev) => ({ ...prev, companyName: undefined }));
+    }
 
     if (field === "phoneNumber") {
       const error = validatePhoneNumber(value);
@@ -214,13 +362,73 @@ function CredentialFormFields({
         <DialogDescription>
           {isEditing
             ? "Update the credential information below."
-            : "Enter the credential details below. All sensitive data is encrypted."}
+            : "Save portal login details against a customer. Passwords are encrypted at rest."}
         </DialogDescription>
       </DialogHeader>
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid gap-4 rounded-md border bg-muted/30 p-3 sm:grid-cols-2">
+          <div className={cn("space-y-1.5", !(allowTypeSelection && !isEditing && types.length > 0) && "sm:col-span-2")}>
+            <Label htmlFor="credential-customer">
+              Customer *
+            </Label>
+            {lockedCustomerId ? (
+              <div className="flex items-center gap-2 rounded-md border bg-background px-3 py-2 text-sm">
+                <Building2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate font-medium">
+                  {effectiveLockedCustomerName ?? "Selected customer"}
+                </span>
+                {initialCustomerObj?.gstin ? (
+                  <Badge variant="outline" className="ml-auto shrink-0 font-mono text-[10px]">
+                    {initialCustomerObj.gstin}
+                  </Badge>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                <CustomerPicker
+                  id="credential-customer"
+                  value={selectedCustomerId}
+                  onChange={handleCustomerChange}
+                  customers={customers}
+                  allowClear={false}
+                  placeholder="Select a customer..."
+                />
+                {errors.customerId ? (
+                  <p className="text-xs text-destructive">{errors.customerId}</p>
+                ) : !selectedCustomerId ? (
+                  <p className="text-xs text-muted-foreground">
+                    Each credential must be linked to a customer record.
+                  </p>
+                ) : null}
+              </>
+            )}
+          </div>
+
+          {allowTypeSelection && !isEditing && types.length > 0 ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="credential-type">Portal / Credential Type</Label>
+              <Select
+                value={selectedTypeId ?? ""}
+                onValueChange={handleTypeChange}
+              >
+                <SelectTrigger id="credential-type" className="bg-background">
+                  <SelectValue placeholder="Select portal type..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {types.map((t) => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
+        </div>
+
         <div className="grid gap-4 sm:grid-cols-2">
-          {typeColumns.length > 0 ? (
-            typeColumns.map((col) => {
+          {activeTypeColumns.length > 0 ? (
+            activeTypeColumns.map((col) => {
               const isPassword = col.columnKey === "password" || col.isPasswordColumn;
               const val =
                 col.columnKey === "companyName"
@@ -286,7 +494,11 @@ function CredentialFormFields({
                 >
                   <Label
                     htmlFor={col.id}
-                    className={col.columnKey === "phoneNumber" && errors.phoneNumber ? "text-destructive" : ""}
+                    className={
+                      col.columnKey === "phoneNumber" && errors.phoneNumber
+                        ? "text-destructive"
+                        : ""
+                    }
                   >
                     {col.columnName} {isCompanyName && "*"}
                   </Label>
@@ -378,13 +590,23 @@ function CredentialFormFields({
                       required={isCompanyName}
                     />
                   ) : (
-                    <Input
-                      id={col.id}
-                      value={val}
-                      onChange={(e) => onChange(e.target.value)}
-                      placeholder={col.columnName}
-                      required={isCompanyName}
-                    />
+                    <>
+                      <Input
+                        id={col.id}
+                        value={val}
+                        onChange={(e) => onChange(e.target.value)}
+                        placeholder={col.columnName}
+                        required={isCompanyName}
+                        className={cn(
+                          isCompanyName &&
+                            errors.companyName &&
+                            "border-destructive focus-visible:ring-destructive"
+                        )}
+                      />
+                      {isCompanyName && errors.companyName && (
+                        <p className="text-sm text-destructive">{errors.companyName}</p>
+                      )}
+                    </>
                   )}
                 </div>
               );
@@ -509,7 +731,7 @@ function CredentialFormFields({
             </>
           )}
 
-          {customColumns.length > 0 && !credentialTypeId && !credential?.credentialTypeId && (
+          {customColumns.length > 0 && !selectedTypeId && !credential?.credentialTypeId && (
             <>
               <div className="sm:col-span-2">
                 <div className="mb-3 mt-2 border-t pt-3">
@@ -583,7 +805,12 @@ function CredentialFormFields({
             type="submit"
             loading={isLoading}
             loadingText={isEditing ? "Saving credential..." : "Creating credential..."}
-            disabled={isLoading || (hasCompanyNameColumn && !formData.companyName.trim()) || hasValidationErrors}
+            disabled={
+              isLoading ||
+              missingCustomer ||
+              (hasCompanyNameColumn && !formData.companyName.trim()) ||
+              hasValidationErrors
+            }
           >
             {isEditing ? "Save Changes" : "Create Credential"}
           </Button>
@@ -601,19 +828,42 @@ export function CredentialFormDialog({
   credentialTypeId,
   typeColumns = [],
   customColumns,
+  lockedCustomerId = null,
+  lockedCustomerName = null,
+  defaultCustomerId = null,
+  customers: customersProp,
+  allowTypeSelection = false,
+  types = [],
 }: CredentialFormDialogProps) {
+  const shouldFetchCustomers = open && !lockedCustomerId && !customersProp;
+  const { data: fetchedCustomers = [] } = useCustomers({
+    isActive: true,
+    enabled: shouldFetchCustomers,
+  });
+
+  const resolvedCustomers = useMemo(() => {
+    if (customersProp) return customersProp;
+    return sortCustomersByName(fetchedCustomers.map(toCustomerLite));
+  }, [customersProp, fetchedCustomers]);
+
   const typeColumnIds = typeColumns.map((c) => c.id).join("-");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         {open && (
           <CredentialFormFields
-            key={`${credential?.id ?? "new"}-${credentialTypeId ?? ""}-${typeColumnIds}`}
+            key={`${credential?.id ?? "new"}-${credentialTypeId ?? ""}-${lockedCustomerId ?? ""}-${defaultCustomerId ?? ""}-${typeColumnIds}`}
             orgId={orgId}
             credential={credential}
             credentialTypeId={credentialTypeId}
             typeColumns={typeColumns}
             customColumns={customColumns}
+            lockedCustomerId={lockedCustomerId}
+            lockedCustomerName={lockedCustomerName}
+            defaultCustomerId={defaultCustomerId}
+            customers={resolvedCustomers}
+            allowTypeSelection={allowTypeSelection}
+            types={types}
             onClose={() => onOpenChange(false)}
           />
         )}

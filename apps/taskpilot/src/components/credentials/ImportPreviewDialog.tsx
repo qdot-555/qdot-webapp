@@ -1,18 +1,38 @@
 "use client";
 
 import { useState } from "react";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AlertCircle, CheckCircle2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { credentialKeys, type CustomColumn, type CredentialTypeColumn } from "@/lib/hooks/useCredentials";
+import {
+  credentialKeys,
+  type CustomColumn,
+  type CredentialTypeColumn,
+} from "@/lib/hooks/useCredentials";
 
 export interface ImportRow {
   rowIndex: number;
+  customerId?: string | null;
+  matchedCustomerName?: string | null;
   companyName: string;
   userIdValue?: string | null;
   password?: string | null;
@@ -31,14 +51,26 @@ interface ImportPreviewDialogProps {
   onOpenChange: (open: boolean) => void;
   orgId: string;
   credentialTypeId?: string;
+  customerId?: string | null;
   rows: ImportRow[];
   typeColumns?: CredentialTypeColumn[];
   customColumns: CustomColumn[];
 }
 
-export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeId, rows, typeColumns = [], customColumns }: ImportPreviewDialogProps) {
+export function ImportPreviewDialog({
+  open,
+  onOpenChange,
+  orgId,
+  credentialTypeId,
+  customerId,
+  rows,
+  typeColumns = [],
+  customColumns,
+}: ImportPreviewDialogProps) {
   const [isImporting, setIsImporting] = useState(false);
-  const [importResults, setImportResults] = useState<{ success: number; failed: number } | null>(null);
+  const [importResults, setImportResults] = useState<{ success: number; failed: number } | null>(
+    null
+  );
   const queryClient = useQueryClient();
 
   const validRows = rows.filter((r) => r.isValid);
@@ -53,6 +85,7 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
     setIsImporting(true);
     try {
       const credentials = validRows.map((r) => ({
+        customerId: r.customerId ?? customerId!,
         companyName: r.companyName,
         userIdValue: r.userIdValue || null,
         password: r.password || null,
@@ -67,7 +100,12 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
       const res = await fetch("/api/credentials/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orgId, credentialTypeId: credentialTypeId || undefined, credentials }),
+        body: JSON.stringify({
+          orgId,
+          credentialTypeId: credentialTypeId || undefined,
+          customerId: customerId || undefined,
+          credentials,
+        }),
       });
 
       const data = await res.json();
@@ -77,12 +115,14 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
 
       setImportResults({ success: data.summary.success, failed: data.summary.failed });
       queryClient.invalidateQueries({ queryKey: credentialKeys.lists() });
-      
+
       if (data.summary.failed === 0) {
         toast.success(`Successfully imported ${data.summary.success} credentials`);
         onOpenChange(false);
       } else {
-        toast.warning(`Imported ${data.summary.success} credentials, ${data.summary.failed} failed`);
+        toast.warning(
+          `Imported ${data.summary.success} credentials, ${data.summary.failed} failed`
+        );
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Import failed";
@@ -99,22 +139,24 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-4xl max-h-[90vh]">
+      <DialogContent className="max-h-[90vh] max-w-4xl">
         <DialogHeader>
           <DialogTitle>Import Preview</DialogTitle>
           <DialogDescription>
-            Review the data before importing. {validRows.length} valid row{validRows.length !== 1 ? "s" : ""} will be imported.
+            Review the data before importing. {validRows.length} valid row
+            {validRows.length !== 1 ? "s" : ""} will be imported.
             {invalidRows.length > 0 && (
-              <span className="text-destructive ml-1">
-                {invalidRows.length} row{invalidRows.length !== 1 ? "s" : ""} with errors will be skipped.
+              <span className="ml-1 text-destructive">
+                {invalidRows.length} row{invalidRows.length !== 1 ? "s" : ""} with errors will be
+                skipped.
               </span>
             )}
           </DialogDescription>
         </DialogHeader>
 
         {importResults ? (
-          <div className="py-8 text-center space-y-4">
-            <CheckCircle2 className="h-16 w-16 mx-auto text-green-500" />
+          <div className="space-y-4 py-8 text-center">
+            <CheckCircle2 className="mx-auto h-16 w-16 text-green-500" />
             <div>
               <p className="text-lg font-semibold">Import Complete</p>
               <p className="text-muted-foreground">
@@ -132,6 +174,7 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
                   <TableRow>
                     <TableHead className="w-12">Status</TableHead>
                     <TableHead className="w-12">#</TableHead>
+                    <TableHead>Customer</TableHead>
                     <TableHead>Company Name</TableHead>
                     <TableHead>User ID</TableHead>
                     <TableHead>Password</TableHead>
@@ -157,6 +200,15 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
                         )}
                       </TableCell>
                       <TableCell className="text-muted-foreground">{row.rowIndex}</TableCell>
+                      <TableCell>
+                        {row.matchedCustomerName ? (
+                          <span className="text-sm font-medium">{row.matchedCustomerName}</span>
+                        ) : (
+                          <Badge variant="outline" className="text-xs text-destructive">
+                            Not matched
+                          </Badge>
+                        )}
+                      </TableCell>
                       <TableCell className="font-medium">{row.companyName || "-"}</TableCell>
                       <TableCell>{row.userIdValue || "-"}</TableCell>
                       <TableCell>{row.password ? "••••••••" : "-"}</TableCell>
@@ -170,7 +222,9 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
                       ))}
                       <TableCell>
                         {row.validationError && (
-                          <Badge variant="destructive" className="text-xs">{row.validationError}</Badge>
+                          <Badge variant="destructive" className="text-xs">
+                            {row.validationError}
+                          </Badge>
                         )}
                       </TableCell>
                     </TableRow>
@@ -180,10 +234,11 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
             </ScrollArea>
 
             {invalidRows.length > 0 && (
-              <div className="flex items-center gap-2 p-3 rounded-md bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900">
+              <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 dark:border-amber-900 dark:bg-amber-950/20">
                 <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                 <span className="text-sm text-amber-800 dark:text-amber-200">
-                  {invalidRows.length} row{invalidRows.length !== 1 ? "s" : ""} will be skipped due to validation errors.
+                  {invalidRows.length} row{invalidRows.length !== 1 ? "s" : ""} will be skipped due
+                  to validation errors.
                 </span>
               </div>
             )}
@@ -207,4 +262,3 @@ export function ImportPreviewDialog({ open, onOpenChange, orgId, credentialTypeI
     </Dialog>
   );
 }
-

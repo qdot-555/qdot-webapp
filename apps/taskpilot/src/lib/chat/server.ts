@@ -628,7 +628,7 @@ export async function createCustomerThread(
       ]);
       return thread;
     });
-  } catch {
+  } catch (error) {
     const [again] = await db
       .select({
         id: orgChatThreads.id,
@@ -655,6 +655,7 @@ export async function createCustomerThread(
       await restoreVisibleForUser(db, again.id, creatorUserId);
       return again;
     }
+    console.error("[chat] createCustomerThread transaction failed:", error);
     throw new ChatError("Could not start customer chat", 500);
   }
 }

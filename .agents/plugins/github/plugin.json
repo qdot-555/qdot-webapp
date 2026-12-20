@@ -1,0 +1,10 @@
+{
+  "name": "github",
+  "displayName": "GitHub",
+  "description": "GitHub MCP connector for repository issues, pull requests, branches, and code search via @modelcontextprotocol/server-github.",
+  "suggestedPrompts": [
+    "List open pull requests and issues in this repository",
+    "Search GitHub code or commits in qdot-555/qdot-webapp",
+    "Inspect a pull request diff and review comments"
+  ]
+}

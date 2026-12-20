@@ -1,10 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/data/store";
-import { credentialEntries, credentialCustomValues, credentialCustomColumns, credentialTypeValues, credentialTypeColumns, memberships } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import {
+  credentialEntries,
+  credentialCustomValues,
+  credentialCustomColumns,
+  credentialTypeValues,
+  credentialTypeColumns,
+} from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { encryptPassword, decryptPassword } from "@/lib/credential-crypto";
 import { logAuditEvent } from "@/lib/audit/log";
+import { findOrgCustomer, getOrgCredentialAccess } from "@/lib/credentials/access";
 import { z } from "zod";
 
 type RouteContext = { params: Promise<{ credentialId: string }> };
@@ -14,14 +21,19 @@ const phoneNumberRegex = /^[+]?[\d\s\-()]+$/;
 
 // Validation schema for updating credentials
 const UpdateCredentialSchema = z.object({
+  customerId: z.string().uuid().optional(),
   companyName: z.string().min(1).max(255).optional(),
   userIdValue: z.string().max(255).optional().nullable(),
   password: z.string().max(500).optional().nullable(),
   applicationRefNo: z.string().max(100).optional().nullable(),
   fssLicenseNo: z.string().max(100).optional().nullable(),
-  phoneNumber: z.string()
+  phoneNumber: z
+    .string()
     .max(20)
-    .regex(phoneNumberRegex, "Invalid phone number format. Use only digits, spaces, hyphens, parentheses, and optional + prefix.")
+    .regex(
+      phoneNumberRegex,
+      "Invalid phone number format. Use only digits, spaces, hyphens, parentheses, and optional + prefix."
+    )
     .optional()
     .nullable()
     .or(z.literal("")),
@@ -30,20 +42,10 @@ const UpdateCredentialSchema = z.object({
   customValues: z.record(z.string(), z.string().nullable()).optional(),
 });
 
-async function checkAdminAccess(userId: string, orgId: string) {
-  const membership = await db
-    .select({ role: memberships.role })
-    .from(memberships)
-    .where(and(eq(memberships.orgId, orgId), eq(memberships.userId, userId), eq(memberships.status, "active")))
-    .limit(1);
-  if (!membership[0]) return { hasAccess: false, role: null };
-  const role = membership[0].role;
-  return { hasAccess: role === "owner" || role === "admin", role };
-}
-
 /**
  * GET /api/credentials/[credentialId]?revealPassword=true
- * Get a single credential with optional password reveal
+ * Get a single credential with optional password reveal.
+ * Owners/admins can view and reveal passwords; members can view masked credentials only.
  */
 export async function GET(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();
@@ -53,34 +55,69 @@ export async function GET(req: NextRequest, context: RouteContext) {
   const revealPassword = req.nextUrl.searchParams.get("revealPassword") === "true";
 
   try {
-    const [entry] = await db.select().from(credentialEntries).where(eq(credentialEntries.id, credentialId)).limit(1);
+    const [entry] = await db
+      .select()
+      .from(credentialEntries)
+      .where(eq(credentialEntries.id, credentialId))
+      .limit(1);
     if (!entry) return NextResponse.json({ ok: false, error: "Credential not found" }, { status: 404 });
 
-    const { hasAccess } = await checkAdminAccess(user.id, entry.orgId);
-    if (!hasAccess) {
+    const { canView, canManage } = await getOrgCredentialAccess(user.id, entry.orgId);
+    if (!canView) {
       return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
     }
+    if (revealPassword && !canManage) {
+      return NextResponse.json(
+        { ok: false, error: "Access denied. Only owners and admins can reveal passwords." },
+        { status: 403 }
+      );
+    }
 
-    // Get custom values (legacy + type-specific) in parallel
-    const [customVals, typeVals] = await Promise.all([
+    // Get custom values (legacy + type-specific) and linked customer in parallel
+    const [customVals, typeVals, linkedCustomer] = await Promise.all([
       db.select().from(credentialCustomValues).where(eq(credentialCustomValues.entryId, credentialId)),
       db.select().from(credentialTypeValues).where(eq(credentialTypeValues.entryId, credentialId)),
+      entry.customerId ? findOrgCustomer(entry.orgId, entry.customerId) : Promise.resolve(null),
     ]);
     const customValuesMap: Record<string, string | null> = {};
-    customVals.forEach((v) => { customValuesMap[v.columnId] = v.value; });
-    typeVals.forEach((v) => { customValuesMap[v.columnId] = v.value; });
+    customVals.forEach((v) => {
+      customValuesMap[v.columnId] = v.value;
+    });
+    typeVals.forEach((v) => {
+      customValuesMap[v.columnId] = v.value;
+    });
 
     // Decrypt password if requested
     let decryptedPassword: string | null = null;
     if (revealPassword && entry.passwordEncrypted) {
       decryptedPassword = decryptPassword(entry.passwordEncrypted);
+      logAuditEvent({
+        orgId: entry.orgId,
+        actorUserId: user.id,
+        action: "credential.revealed",
+        entityType: "credential",
+        entityId: credentialId,
+        meta: { customerId: entry.customerId, companyName: entry.companyName },
+      }).catch(() => {});
     }
+
+    const customerSummary = linkedCustomer
+      ? {
+          id: linkedCustomer.id,
+          customerName: linkedCustomer.customerName,
+          companyName: linkedCustomer.companyName,
+          gstin: linkedCustomer.gstin,
+          email: linkedCustomer.email,
+          phoneNumber: linkedCustomer.phoneNumber,
+        }
+      : null;
 
     return NextResponse.json({
       ok: true,
       credential: {
         ...entry,
-        password: revealPassword ? decryptedPassword : (entry.passwordEncrypted ? "••••••••" : null),
+        customer: customerSummary,
+        password: revealPassword ? decryptedPassword : entry.passwordEncrypted ? "••••••••" : null,
         hasPassword: !!entry.passwordEncrypted,
         customValues: customValuesMap,
       },
@@ -93,7 +130,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
 /**
  * PATCH /api/credentials/[credentialId]
- * Update a credential entry
+ * Update a credential entry (owner/admin only)
  */
 export async function PATCH(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();
@@ -102,22 +139,44 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
   const { credentialId } = await context.params;
 
   let json: unknown;
-  try { json = await req.json(); } catch { return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 }); }
+  try {
+    json = await req.json();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+  }
 
   const parse = UpdateCredentialSchema.safeParse(json);
   if (!parse.success) {
-    return NextResponse.json({ ok: false, error: parse.error.issues[0]?.message || "Validation failed" }, { status: 400 });
+    return NextResponse.json(
+      { ok: false, error: parse.error.issues[0]?.message || "Validation failed" },
+      { status: 400 }
+    );
   }
 
   try {
-    const [entry] = await db.select().from(credentialEntries).where(eq(credentialEntries.id, credentialId)).limit(1);
+    const [entry] = await db
+      .select()
+      .from(credentialEntries)
+      .where(eq(credentialEntries.id, credentialId))
+      .limit(1);
     if (!entry) return NextResponse.json({ ok: false, error: "Credential not found" }, { status: 404 });
 
-    const { hasAccess } = await checkAdminAccess(user.id, entry.orgId);
-    if (!hasAccess) return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+    const { canManage } = await getOrgCredentialAccess(user.id, entry.orgId);
+    if (!canManage) return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
 
     const validated = parse.data;
     const updateData: Record<string, unknown> = { updatedAt: new Date() };
+
+    if (validated.customerId !== undefined) {
+      const linkedCustomer = await findOrgCustomer(entry.orgId, validated.customerId);
+      if (!linkedCustomer) {
+        return NextResponse.json(
+          { ok: false, error: "Selected customer does not belong to this organization." },
+          { status: 400 }
+        );
+      }
+      updateData.customerId = validated.customerId;
+    }
 
     if (validated.companyName !== undefined) updateData.companyName = validated.companyName;
     if (validated.userIdValue !== undefined) updateData.userIdValue = validated.userIdValue;
@@ -136,7 +195,11 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       }
     }
 
-    const [updated] = await db.update(credentialEntries).set(updateData).where(eq(credentialEntries.id, credentialId)).returning();
+    const [updated] = await db
+      .update(credentialEntries)
+      .set(updateData)
+      .where(eq(credentialEntries.id, credentialId))
+      .returning();
 
     // Handle custom values (legacy + type-specific) — batched (no 3N+1 loop)
     if (validated.customValues && Object.keys(validated.customValues).length > 0) {
@@ -177,11 +240,17 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
         if (legacyId) {
           updateOps.push(
-            db.update(credentialCustomValues).set({ value, updatedAt: now }).where(eq(credentialCustomValues.id, legacyId))
+            db
+              .update(credentialCustomValues)
+              .set({ value, updatedAt: now })
+              .where(eq(credentialCustomValues.id, legacyId))
           );
         } else if (typeId) {
           updateOps.push(
-            db.update(credentialTypeValues).set({ value, updatedAt: now }).where(eq(credentialTypeValues.id, typeId))
+            db
+              .update(credentialTypeValues)
+              .set({ value, updatedAt: now })
+              .where(eq(credentialTypeValues.id, typeId))
           );
         } else if (value !== null) {
           if (typeColumnIds.has(columnId)) {
@@ -189,7 +258,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
           } else if (legacyColumnIds.has(columnId)) {
             newLegacyValues.push({ entryId: credentialId, columnId, value });
           } else {
-            console.warn(`[PATCH credential] Ignoring unknown columnId ${columnId} for entry ${credentialId}`);
+            console.warn(
+              `[PATCH credential] Ignoring unknown columnId ${columnId} for entry ${credentialId}`
+            );
           }
         }
       }
@@ -211,10 +282,13 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       action: "credential.updated",
       entityType: "credential",
       entityId: credentialId,
-      meta: { companyName: updated.companyName },
+      meta: { customerId: updated.customerId, companyName: updated.companyName },
     }).catch(() => {});
 
-    return NextResponse.json({ ok: true, credential: { ...updated, hasPassword: !!updated.passwordEncrypted } });
+    return NextResponse.json({
+      ok: true,
+      credential: { ...updated, hasPassword: !!updated.passwordEncrypted },
+    });
   } catch (error) {
     console.error("Error updating credential:", error);
     return NextResponse.json({ ok: false, error: "Failed to update credential" }, { status: 500 });
@@ -223,7 +297,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
 
 /**
  * DELETE /api/credentials/[credentialId]
- * Delete a credential entry
+ * Delete a credential entry (owner/admin only)
  */
 export async function DELETE(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();
@@ -232,11 +306,15 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
   const { credentialId } = await context.params;
 
   try {
-    const [entry] = await db.select().from(credentialEntries).where(eq(credentialEntries.id, credentialId)).limit(1);
+    const [entry] = await db
+      .select()
+      .from(credentialEntries)
+      .where(eq(credentialEntries.id, credentialId))
+      .limit(1);
     if (!entry) return NextResponse.json({ ok: false, error: "Credential not found" }, { status: 404 });
 
-    const { hasAccess } = await checkAdminAccess(user.id, entry.orgId);
-    if (!hasAccess) return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+    const { canManage } = await getOrgCredentialAccess(user.id, entry.orgId);
+    if (!canManage) return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
 
     // Delete entry (custom values are cascade deleted via FK)
     await db.delete(credentialEntries).where(eq(credentialEntries.id, credentialId));
@@ -247,7 +325,7 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
       action: "credential.deleted",
       entityType: "credential",
       entityId: credentialId,
-      meta: { companyName: entry.companyName },
+      meta: { customerId: entry.customerId, companyName: entry.companyName },
     }).catch(() => {});
 
     return NextResponse.json({ ok: true, message: "Credential deleted successfully" });
@@ -256,4 +334,3 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: false, error: "Failed to delete credential" }, { status: 500 });
   }
 }
-

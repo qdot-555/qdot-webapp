@@ -422,20 +422,7 @@ export async function DELETE(
         .delete(boards)
         .where(eq(boards.orgId, orgId));
 
-      // 3.5: Delete customer dependencies & customers
-      await tx
-        .delete(customerPortalInvites)
-        .where(
-          sql`${customerPortalInvites.customerId} IN (
-            SELECT id FROM ${customers} WHERE ${customers.orgId} = ${orgId}
-          )`
-        );
-
-      await tx
-        .delete(customers)
-        .where(eq(customers.orgId, orgId));
-
-      // 3.6: Delete credential values and entries
+      // 3.5: Delete credential values and entries (before customers due to NOT NULL FK)
       await tx
         .delete(credentialCustomValues)
         .where(
@@ -459,6 +446,19 @@ export async function DELETE(
       await tx
         .delete(credentialCustomColumns)
         .where(eq(credentialCustomColumns.orgId, orgId));
+
+      // 3.6: Delete customer dependencies & customers
+      await tx
+        .delete(customerPortalInvites)
+        .where(
+          sql`${customerPortalInvites.customerId} IN (
+            SELECT id FROM ${customers} WHERE ${customers.orgId} = ${orgId}
+          )`
+        );
+
+      await tx
+        .delete(customers)
+        .where(eq(customers.orgId, orgId));
 
       // 3.7: Delete storage connections and folder maps
       await tx

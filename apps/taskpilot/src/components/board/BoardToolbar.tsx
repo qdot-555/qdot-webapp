@@ -14,6 +14,7 @@ import BoardSwitcher from "@/components/board/BoardSwitcher";
 import { CardDensityToggle } from "@/components/board/CardDensityToggle";
 import { BoardMenu } from "@/components/board/BoardMenu";
 import { BoardFilterPopover } from "@/components/board/BoardFilterPopover";
+import { GovernmentPortalsMenu } from "@/components/credentials";
 import type { Member } from "@/components/board/board-types";
 import type { CustomerLite } from "@/lib/customer-lite";
 import type { BoardDueFilter } from "@/lib/board-filters";
@@ -60,6 +61,8 @@ export function BoardToolbar({
   showAssigneeFilter = true,
   cardDensity,
   onCardDensityChange,
+  showPortalsMenu = false,
+  canManagePortals = false,
 }: {
   readonly boardId: string;
   readonly boardName: string;
@@ -96,6 +99,10 @@ export function BoardToolbar({
   readonly showKeyboardHints?: boolean;
   readonly cardDensity?: CardDensity;
   readonly onCardDensityChange?: (density: CardDensity) => void;
+  /** Shows the quick-launch Indian government portals menu on the toolbar. */
+  readonly showPortalsMenu?: boolean;
+  /** Owners/admins can edit or configure portal URLs directly from the menu. */
+  readonly canManagePortals?: boolean;
 }) {
   const internalSearchRef = useRef<HTMLInputElement>(null);
   const searchRef = searchInputRef ?? internalSearchRef;
@@ -174,6 +181,9 @@ export function BoardToolbar({
             showAssigneeFilter={showAssigneeFilter && !readOnly}
             activeFilterCount={activeFilterCount}
           />
+          {showPortalsMenu ? (
+            <GovernmentPortalsMenu canManagePortals={canManagePortals} />
+          ) : null}
           {cardDensity && onCardDensityChange ? (
             <CardDensityToggle cardDensity={cardDensity} onCardDensityChange={onCardDensityChange} />
           ) : null}

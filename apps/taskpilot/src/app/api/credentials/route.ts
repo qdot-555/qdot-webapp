@@ -6,12 +6,17 @@ import {
   credentialCustomColumns,
   credentialTypeValues,
   credentialTypeColumns,
-  memberships,
+  customers,
 } from "@/db/schema";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, inArray, type SQL } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { encryptPassword } from "@/lib/credential-crypto";
 import { logAuditEvent } from "@/lib/audit/log";
+import {
+  findOrgCustomer,
+  getOrgCredentialAccess,
+  isValidUuid,
+} from "@/lib/credentials/access";
 import { z } from "zod";
 
 // Phone number validation regex - allows digits, spaces, hyphens, parentheses, and optional leading +
@@ -19,15 +24,20 @@ const phoneNumberRegex = /^[+]?[\d\s\-()]+$/;
 
 // Validation schema for creating/updating credentials
 const CredentialSchema = z.object({
+  customerId: z.string().uuid("Customer is required"),
   credentialTypeId: z.string().uuid().optional().nullable(),
   companyName: z.string().max(255).default("-"),
   userIdValue: z.string().max(255).optional().nullable(),
   password: z.string().max(500).optional().nullable(),
   applicationRefNo: z.string().max(100).optional().nullable(),
   fssLicenseNo: z.string().max(100).optional().nullable(),
-  phoneNumber: z.string()
+  phoneNumber: z
+    .string()
     .max(20)
-    .regex(phoneNumberRegex, "Invalid phone number format. Use only digits, spaces, hyphens, parentheses, and optional + prefix.")
+    .regex(
+      phoneNumberRegex,
+      "Invalid phone number format. Use only digits, spaces, hyphens, parentheses, and optional + prefix."
+    )
     .optional()
     .nullable()
     .or(z.literal("")),
@@ -36,31 +46,11 @@ const CredentialSchema = z.object({
   customValues: z.record(z.string(), z.string().nullable()).optional(),
 });
 
-// Helper to check if user has admin/owner role in org
-async function checkAdminAccess(userId: string, orgId: string) {
-  const membership = await db
-    .select({ role: memberships.role })
-    .from(memberships)
-    .where(
-      and(
-        eq(memberships.orgId, orgId),
-        eq(memberships.userId, userId),
-        eq(memberships.status, "active")
-      )
-    )
-    .limit(1);
-
-  if (!membership[0]) return { hasAccess: false, role: null };
-  
-  const role = membership[0].role;
-  const hasAccess = role === "owner" || role === "admin";
-  return { hasAccess, role };
-}
-
-
 /**
- * GET /api/credentials?orgId=xxx
- * List all credentials for an organization (admin/owner only)
+ * GET /api/credentials?orgId=xxx&typeId=xxx&customerId=xxx
+ * List credentials for an organization:
+ * - owners/admins may list all or filter by typeId/customerId
+ * - members must provide a valid customerId belonging to the org
  */
 export async function GET(req: NextRequest) {
   const user = await getServerUser();
@@ -73,62 +63,102 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Organization ID is required" }, { status: 400 });
   }
 
-  // Check admin access
-  const { hasAccess } = await checkAdminAccess(user.id, orgId);
-  if (!hasAccess) {
+  const { canView, canManage } = await getOrgCredentialAccess(user.id, orgId);
+  if (!canView) {
     return NextResponse.json(
-      { ok: false, error: "Access denied. Only admins and owners can view credentials." },
+      { ok: false, error: "Access denied. You do not have permission to view credentials." },
       { status: 403 }
     );
   }
 
   const typeId = req.nextUrl.searchParams.get("typeId");
+  const customerId = req.nextUrl.searchParams.get("customerId");
 
   try {
-    // Build where clause - filter by type when provided
-    const whereClause = typeId
-      ? and(eq(credentialEntries.orgId, orgId), eq(credentialEntries.credentialTypeId, typeId))
-      : eq(credentialEntries.orgId, orgId);
-
-    const entries = await db
-      .select()
-      .from(credentialEntries)
-      .where(whereClause)
-      .orderBy(desc(credentialEntries.serialNumber));
-
-    const entryIds = entries.map((e) => e.id);
-    let customValuesMap: Record<string, Record<string, string | null>> = {};
-
-    if (entryIds.length > 0) {
-      // Legacy: credential_custom_values (org-level columns)
-      for (const entry of entries) {
-        const legacyVals = await db
-          .select({ columnId: credentialCustomValues.columnId, value: credentialCustomValues.value })
-          .from(credentialCustomValues)
-          .where(eq(credentialCustomValues.entryId, entry.id));
-        customValuesMap[entry.id] = {};
-        legacyVals.forEach((v) => { customValuesMap[entry.id][v.columnId] = v.value; });
+    if (!canManage) {
+      if (!customerId || !isValidUuid(customerId)) {
+        return NextResponse.json(
+          { ok: false, error: "Access denied. Members can only view credentials for a specific customer." },
+          { status: 403 }
+        );
       }
-
-      // Type-specific: credential_type_values
-      for (const entry of entries) {
-        const vals = await db
-          .select({ columnId: credentialTypeValues.columnId, value: credentialTypeValues.value })
-          .from(credentialTypeValues)
-          .where(eq(credentialTypeValues.entryId, entry.id));
-        if (!customValuesMap[entry.id]) customValuesMap[entry.id] = {};
-        vals.forEach((v) => { customValuesMap[entry.id][v.columnId] = v.value; });
+      const customerRecord = await findOrgCustomer(orgId, customerId);
+      if (!customerRecord) {
+        return NextResponse.json({ ok: false, error: "Customer not found" }, { status: 404 });
       }
     }
 
-    const customCols = await db
-      .select()
-      .from(credentialCustomColumns)
-      .where(eq(credentialCustomColumns.orgId, orgId))
-      .orderBy(credentialCustomColumns.position);
+    const conditions: SQL[] = [eq(credentialEntries.orgId, orgId)];
+    if (typeId) {
+      conditions.push(eq(credentialEntries.credentialTypeId, typeId));
+    }
+    if (customerId) {
+      if (!isValidUuid(customerId)) {
+        return NextResponse.json({ ok: false, error: "Invalid customer ID" }, { status: 400 });
+      }
+      conditions.push(eq(credentialEntries.customerId, customerId));
+    }
 
-    const formattedEntries = entries.map((entry) => ({
+    const [rows, customCols] = await Promise.all([
+      db
+        .select({
+          entry: credentialEntries,
+          customer: {
+            id: customers.id,
+            customerName: customers.customerName,
+            companyName: customers.companyName,
+            gstin: customers.gstin,
+            email: customers.email,
+            phoneNumber: customers.phoneNumber,
+          },
+        })
+        .from(credentialEntries)
+        .leftJoin(customers, eq(credentialEntries.customerId, customers.id))
+        .where(and(...conditions))
+        .orderBy(desc(credentialEntries.serialNumber)),
+      db
+        .select()
+        .from(credentialCustomColumns)
+        .where(eq(credentialCustomColumns.orgId, orgId))
+        .orderBy(credentialCustomColumns.position),
+    ]);
+
+    const entryIds = rows.map((r) => r.entry.id);
+    const customValuesMap: Record<string, Record<string, string | null>> = {};
+
+    if (entryIds.length > 0) {
+      const [legacyVals, typeVals] = await Promise.all([
+        db
+          .select({
+            entryId: credentialCustomValues.entryId,
+            columnId: credentialCustomValues.columnId,
+            value: credentialCustomValues.value,
+          })
+          .from(credentialCustomValues)
+          .where(inArray(credentialCustomValues.entryId, entryIds)),
+        db
+          .select({
+            entryId: credentialTypeValues.entryId,
+            columnId: credentialTypeValues.columnId,
+            value: credentialTypeValues.value,
+          })
+          .from(credentialTypeValues)
+          .where(inArray(credentialTypeValues.entryId, entryIds)),
+      ]);
+
+      for (const v of legacyVals) {
+        if (!customValuesMap[v.entryId]) customValuesMap[v.entryId] = {};
+        customValuesMap[v.entryId][v.columnId] = v.value;
+      }
+      for (const v of typeVals) {
+        if (!customValuesMap[v.entryId]) customValuesMap[v.entryId] = {};
+        customValuesMap[v.entryId][v.columnId] = v.value;
+      }
+    }
+
+    const formattedEntries = rows.map(({ entry, customer }) => ({
       ...entry,
+      customer: customer?.id ? customer : null,
       password: entry.passwordEncrypted ? "••••••••" : null,
       hasPassword: !!entry.passwordEncrypted,
       customValues: customValuesMap[entry.id] || {},
@@ -163,14 +193,13 @@ export async function POST(req: NextRequest) {
   }
 
   const { orgId, ...data } = json as { orgId: string } & z.infer<typeof CredentialSchema>;
-  
+
   if (!orgId) {
     return NextResponse.json({ ok: false, error: "Organization ID is required" }, { status: 400 });
   }
 
-  // Check admin access
-  const { hasAccess } = await checkAdminAccess(user.id, orgId);
-  if (!hasAccess) {
+  const { canManage } = await getOrgCredentialAccess(user.id, orgId);
+  if (!canManage) {
     return NextResponse.json(
       { ok: false, error: "Access denied. Only admins and owners can create credentials." },
       { status: 403 }
@@ -188,6 +217,20 @@ export async function POST(req: NextRequest) {
   const validated = parse.data;
 
   try {
+    const linkedCustomer = await findOrgCustomer(orgId, validated.customerId);
+    if (!linkedCustomer) {
+      return NextResponse.json(
+        { ok: false, error: "Selected customer does not belong to this organization." },
+        { status: 400 }
+      );
+    }
+
+    const rawCompanyName = validated.companyName?.trim();
+    const effectiveCompanyName =
+      rawCompanyName && rawCompanyName !== "-"
+        ? rawCompanyName
+        : linkedCustomer.companyName || linkedCustomer.customerName || "-";
+
     // Encrypt password if provided
     let encryptedPassword: string | null = null;
     if (validated.password) {
@@ -199,9 +242,10 @@ export async function POST(req: NextRequest) {
       .insert(credentialEntries)
       .values({
         orgId,
+        customerId: validated.customerId,
         credentialTypeId: validated.credentialTypeId || null,
         serialNumber: 0,
-        companyName: validated.companyName,
+        companyName: effectiveCompanyName,
         userIdValue: validated.userIdValue || null,
         passwordEncrypted: encryptedPassword,
         applicationRefNo: validated.applicationRefNo || null,
@@ -219,7 +263,12 @@ export async function POST(req: NextRequest) {
       const legacyInserts: { entryId: string; columnId: string; value: string }[] = [];
 
       const typeColumnIds = validated.credentialTypeId
-        ? (await db.select({ id: credentialTypeColumns.id }).from(credentialTypeColumns).where(eq(credentialTypeColumns.typeId, validated.credentialTypeId))).map((c) => c.id)
+        ? (
+            await db
+              .select({ id: credentialTypeColumns.id })
+              .from(credentialTypeColumns)
+              .where(eq(credentialTypeColumns.typeId, validated.credentialTypeId))
+          ).map((c) => c.id)
         : [];
       const typeColumnIdSet = new Set(typeColumnIds);
 
@@ -245,13 +294,26 @@ export async function POST(req: NextRequest) {
       action: "credential.created",
       entityType: "credential",
       entityId: newEntry.id,
-      meta: { companyName: newEntry.companyName },
+      meta: {
+        customerId: newEntry.customerId,
+        companyName: newEntry.companyName,
+      },
     }).catch(() => {});
+
+    const customerSummary = {
+      id: linkedCustomer.id,
+      customerName: linkedCustomer.customerName,
+      companyName: linkedCustomer.companyName,
+      gstin: linkedCustomer.gstin,
+      email: linkedCustomer.email,
+      phoneNumber: linkedCustomer.phoneNumber,
+    };
 
     return NextResponse.json({
       ok: true,
       credential: {
         ...newEntry,
+        customer: customerSummary,
         password: newEntry.passwordEncrypted ? "••••••••" : null,
         hasPassword: !!newEntry.passwordEncrypted,
         customValues: validated.customValues || {},
