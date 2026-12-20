@@ -79,6 +79,17 @@ const defaultOptions: RequestInit = {
   credentials: "same-origin",
 };
 
+/** Warnings an export sent with its file: a URI-encoded JSON list of messages. */
+function warningsOf(header: string | null): string[] {
+  if (!header) return [];
+  try {
+    const v: unknown = JSON.parse(decodeURIComponent(header));
+    return Array.isArray(v) ? v.filter((m): m is string => typeof m === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 export const apiClient = {
   async get<T = ApiResponseBody>(
     path: string,
@@ -155,7 +166,7 @@ export const apiClient = {
     path: string,
     body?: unknown,
     errorMessage: string = API_ERRORS.FAILED_TO_FETCH
-  ): Promise<{ blob: Blob; fileName: string | null }> {
+  ): Promise<{ blob: Blob; fileName: string | null; warnings: string[] }> {
     const res = await fetch(path, {
       ...withDefaultHeaders(),
       method: body === undefined ? "GET" : "POST",
@@ -166,6 +177,10 @@ export const apiClient = {
       const data = await parseResponse(res);
       throw new ApiError(data?.error ?? errorMessage, res.status, data);
     }
-    return { blob: await res.blob(), fileName: fileNameOf(res.headers.get("content-disposition")) };
+    return {
+      blob: await res.blob(),
+      fileName: fileNameOf(res.headers.get("content-disposition")),
+      warnings: warningsOf(res.headers.get("x-export-warnings")),
+    };
   },
 };

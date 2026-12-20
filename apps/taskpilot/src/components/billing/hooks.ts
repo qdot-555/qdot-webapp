@@ -362,10 +362,12 @@ export async function triggerDocumentDownload({
   const toastId = toast.loading(loadingMsg);
 
   try {
-    const file = await apiClient.blob(downloadUrl, `Could not download ${format.toUpperCase()}`);
-    saveBlob(file, fileName);
+    const { blob, warnings } = await apiClient.file(downloadUrl, undefined, `Could not download ${format.toUpperCase()}`);
+    saveBlob(blob, fileName);
 
     toast.success(successMsg, { id: toastId });
+    // e.g. a non-GST item on an e-invoice: the file is made, but check before uploading.
+    for (const w of warnings) toast.warning(w, { duration: 12000 });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : `Failed to download ${format.toUpperCase()}`;
     toast.error(msg, { id: toastId });

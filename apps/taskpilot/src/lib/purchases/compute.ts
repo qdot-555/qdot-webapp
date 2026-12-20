@@ -78,7 +78,8 @@ function computeIsd(input: ComputeInput): ComputedPurchase {
     };
   });
   return {
-    isInterstate: sum.igst > 0,
+    // IGST only: from another State. A document with CGST/SGST too is local.
+    isInterstate: sum.igst > 0 && sum.cgst === 0 && sum.sgst === 0,
     lines,
     totals: {
       taxableTotal: "0.00",

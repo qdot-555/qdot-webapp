@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, isNull, ne, or } from "drizzle-orm";
 import { getServerUser, getUserContext, canManageWorkspace } from "@/lib/auth";
 import { db } from "@/data/store";
 import { companyGstRegistrations, companyProfiles } from "@/db/schema";
@@ -282,7 +282,16 @@ export async function DELETE(
         await db
           .select(gstSelect)
           .from(companyGstRegistrations)
-          .where(eq(companyGstRegistrations.companyProfileId, profile.id))
+          // A Tax Deductor (GST TDS) GSTIN is never primary: invoices are not issued under it.
+          .where(
+            and(
+              eq(companyGstRegistrations.companyProfileId, profile.id),
+              or(
+                isNull(companyGstRegistrations.registrationType),
+                ne(companyGstRegistrations.registrationType, "Tax Deductor")
+              )
+            )
+          )
           .limit(1)
       )[0] as GstRow | undefined;
 

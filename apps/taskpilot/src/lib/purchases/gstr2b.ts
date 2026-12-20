@@ -502,22 +502,35 @@ function isdToPurchase(
     adjustsBillId: null,
     roundOff: false,
     notes: `ISD credit imported from GSTR-2B ${options.period.slice(0, 2)}/${options.period.slice(2)}.`,
-    lines: [
-      {
-        name: "Input tax credit distributed by the ISD",
-        hsn: null,
-        unit: null,
-        quantity: "1",
-        unitPrice: "0",
-        priceIncludesTax: false,
-        discountPercent: "0",
-        taxRate: "0",
-        cessRate: "0",
-        igst: r(e.igst),
-        cgst: r(e.cgst),
-        sgst: r(e.sgst),
-        cess: r(e.cess),
-      },
-    ],
+    lines: isdLines(e, r),
   };
+}
+
+/**
+ * One line per kind of tax: a line is either IGST, or CGST and SGST, so an ISD
+ * document distributing both comes in as two lines. Cess goes with the first.
+ */
+function isdLines(e: Gstr2Entry, r: (p: number) => string): PurchaseInputRaw["lines"] {
+  const base = {
+    hsn: null,
+    unit: null,
+    quantity: "1",
+    unitPrice: "0",
+    priceIncludesTax: false,
+    discountPercent: "0",
+    taxRate: "0",
+    cessRate: "0",
+  };
+  const name = "Input tax credit distributed by the ISD";
+  const local = e.cgst !== 0 || e.sgst !== 0;
+  const inter = e.igst !== 0 || !local;
+  const lines: PurchaseInputRaw["lines"] = [];
+  if (inter) {
+    lines.push({ ...base, name: local ? `${name} (IGST)` : name, igst: r(e.igst), cgst: "0", sgst: "0", cess: r(e.cess) });
+  }
+  if (local) {
+    const cess = inter ? "0" : r(e.cess);
+    lines.push({ ...base, name: inter ? `${name} (CGST and SGST)` : name, igst: "0", cgst: r(e.cgst), sgst: r(e.sgst), cess });
+  }
+  return lines;
 }

@@ -54,6 +54,7 @@ export async function GET(req: NextRequest) {
       const cookies = req.cookies.getAll();
       const { fileName, zip } = await buildPeriodZip({
         register,
+        gstr3b: await gstr3bWithPurchases(ctx.workspaceId, loaded),
         period,
         months,
         documents: ofGstin,

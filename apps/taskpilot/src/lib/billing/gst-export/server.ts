@@ -109,6 +109,7 @@ export function billingDocToExportDoc(
       igst: l.igst,
       cess: l.cess ?? "0",
       total: l.total,
+      gstTreatment: l.gstTreatment ?? null,
     })),
     adjusts,
   };

@@ -23,6 +23,12 @@ type RouteContext = { params: Promise<{ id: string }> };
  * - excel (official GST Returns Offline Tool compatible workbook)
  * - xml (standard FORM GST INV-01 XML)
  */
+/** The builder's warnings, for the download to show: the file is still made. */
+function warningHeader(issues: { level: string; message: string }[]): Record<string, string> {
+  const warnings = issues.filter((i) => i.level === "warning").map((i) => i.message);
+  return warnings.length ? { "X-Export-Warnings": encodeURIComponent(JSON.stringify(warnings)) } : {};
+}
+
 export async function GET(req: NextRequest, context: RouteContext) {
   const { id } = await context.params;
   if (!isUuid(id)) return billingError("Document not found.", 404);
@@ -72,9 +78,10 @@ export async function GET(req: NextRequest, context: RouteContext) {
       }
 
       // Default: e-Invoice INV-01 JSON
-      const { json } = buildEInvoiceJson(doc);
+      const { json, issues } = buildEInvoiceJson(doc);
       return new Response(json, {
         headers: {
+          ...warningHeader(issues),
           "Content-Type": "application/json",
           "Content-Disposition": `attachment; filename="${baseFileName}-einvoice.json"`,
           "Cache-Control": "private, no-store",
@@ -101,9 +108,10 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
     // 3. XML Export (FORM GST INV-01 XML)
     if (format === "xml") {
-      const { xml } = buildEInvoiceXml(doc);
+      const { xml, issues } = buildEInvoiceXml(doc);
       return new Response(xml, {
         headers: {
+          ...warningHeader(issues),
           "Content-Type": "application/xml; charset=utf-8",
           "Content-Disposition": `attachment; filename="${baseFileName}-gst.xml"`,
           "Cache-Control": "private, no-store",

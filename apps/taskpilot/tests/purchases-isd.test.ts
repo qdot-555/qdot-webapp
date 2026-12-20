@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computePurchase } from "@/lib/purchases/compute";
-import { entryToPurchase, parseGstr2 } from "@/lib/purchases/gstr2b";
+import { entryToPurchase, parseGstr2, type Gstr2Entry } from "@/lib/purchases/gstr2b";
 import { buildGstr3bInward, type PurchaseForReturn } from "@/lib/purchases/itc";
 import { purchaseInputSchema } from "@/lib/purchases/validation";
 
@@ -115,5 +115,20 @@ describe("GSTR-3B table 5: exempt, nil-rated and non-GST purchases", () => {
     expect(parsed.lines[0]).toMatchObject({ taxRate: "0", cessRate: "0", gstTreatment: "non_gst" });
     const c = computePurchase(parsed);
     expect(c.lines[0]).toMatchObject({ taxableValue: "920.00", igst: "0.00", cgst: "0.00", gstTreatment: "non_gst" });
+  });
+});
+
+describe("GSTR-2B ISD document with IGST and CGST/SGST", () => {
+  it("comes in as two lines, one per kind of tax, and is local", () => {
+    const e = {
+      section: "isd", kind: "bill", supplierGstin: ISD, supplierName: "Head office", number: "ISD/99", date: "2026-11-30",
+      taxable: 0, igst: 100000, cgst: 50000, sgst: 50000, cess: 0, itcAvailable: true, reverseCharge: false,
+    } as unknown as Gstr2Entry;
+    const raw = entryToPurchase(e, { ourGstin: OURS, period: "112026", vendorId: null });
+    expect(raw.lines).toHaveLength(2);
+    const parsed = purchaseInputSchema.parse(raw);
+    const c = computePurchase(parsed);
+    expect(c.totals).toMatchObject({ igstTotal: "1000.00", cgstTotal: "500.00", sgstTotal: "500.00" });
+    expect(c.isInterstate).toBe(false);
   });
 });

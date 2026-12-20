@@ -170,10 +170,9 @@ export function PurchaseEditor({
           discountPercent: l.discountPercent,
           taxRate: l.taxRate,
           cessRate: l.cessRate,
+          // "" is nil-rated in the picker.
           gstTreatment:
-            l.gstTreatment === "nil" ||
-            l.gstTreatment === "exempt" ||
-            l.gstTreatment === "non_gst"
+            l.gstTreatment === "exempt" || l.gstTreatment === "non_gst"
               ? l.gstTreatment
               : "",
           igst: existing.supplyType === "isd" ? l.igst : "",

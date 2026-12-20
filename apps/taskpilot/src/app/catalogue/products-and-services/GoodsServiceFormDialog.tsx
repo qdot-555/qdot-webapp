@@ -246,9 +246,11 @@ export default function GoodsServiceFormDialog({
                     id="taxRate"
                     labelId="taxRate-label"
                     value={taxRate}
-                    onChange={(rate) =>
-                      setValue("taxRate", rate, { shouldDirty: true })
-                    }
+                    onChange={(rate) => {
+                      setValue("taxRate", rate, { shouldDirty: true });
+                      // Only a 0% item has a GST treatment.
+                      if (rate !== "0") setValue("gstTreatment", "", { shouldDirty: true });
+                    }}
                   />
                   {taxRate === "0" ? (
                     <div className="space-y-1">
