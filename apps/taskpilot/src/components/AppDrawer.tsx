@@ -98,7 +98,7 @@ function AppTile({ app, onClick, isShortcut, onToggleShortcut }: AppTileProps) {
         <Icon className="h-6 w-6" aria-hidden="true" />
       </div>
       {/* App Name */}
-      <span className="text-xs font-medium text-center leading-tight max-w-[72px] truncate">
+      <span className="line-clamp-2 max-w-[92px] text-center text-xs font-medium leading-tight">
         {app.name}
       </span>
     </div>

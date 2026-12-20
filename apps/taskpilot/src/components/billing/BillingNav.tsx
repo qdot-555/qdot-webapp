@@ -23,7 +23,7 @@ export function BillingNav() {
   return (
     <nav
       aria-label="Billing"
-      className="billing-no-print -mx-1 flex gap-1 overflow-x-auto border-b px-1 pb-px"
+      className="billing-no-print -mx-1 flex flex-wrap gap-x-1 gap-y-0 border-b px-1 pb-px"
     >
       {LINKS.map(({ href, label, icon: Icon, exact }) => {
         const active = exact ? pathname === href : pathname.startsWith(href);
@@ -33,7 +33,7 @@ export function BillingNav() {
             href={href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "flex items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition-colors",
+              "flex items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-2.5 text-sm font-medium transition-colors",
               active
                 ? "border-primary text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground"

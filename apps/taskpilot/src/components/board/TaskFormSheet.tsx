@@ -118,10 +118,13 @@ import { CollaborationUpdateNotice } from "@/components/collaborators/Collaborat
 import { InviteCollaboratorDialog } from "@/components/collaborators/InviteCollaboratorDialog";
 import {
   canManageCollaborators,
+  canManageCredentials,
+  canViewCredentials,
   isCollaboratorRole,
   type OrgMembershipRole,
 } from "@/lib/auth/roles";
 import { CustomerDetailDialog } from "@/components/customers/CustomerDetailDialog";
+import { CustomerCredentialsDialog } from "@/components/credentials";
 import CustomerFormDialog from "@/app/settings/(organization)/customers/CustomerFormDialog";
 import {
   formatDurationShort,
@@ -664,6 +667,7 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
   });
   const [browseCustomerPickerOpen, setBrowseCustomerPickerOpen] = useState(false);
   const [browseFilesBusy, setBrowseFilesBusy] = useState(false);
+  const [credentialsCustomerId, setCredentialsCustomerId] = useState<string | null>(null);
 
   const titleId = useId();
   const descId = useId();
@@ -1782,11 +1786,20 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
           }))
         : [];
 
+  const canViewSheetCredentials =
+    !isCollaborator &&
+    !(props.mode === "edit" && Boolean(props.collaboratorView)) &&
+    Boolean(props.boardOrgId) &&
+    canViewCredentials(props.currentUserRole);
+  const canEditSheetCredentials =
+    canViewSheetCredentials && canManageCredentials(props.currentUserRole);
+
   const customerSection = (
     <TaskCustomersSection
       customers={displayCustomers}
       upstreamOrganization={props.mode === "edit" ? props.upstreamCustomer ?? null : null}
       onViewCustomer={isCollaborator ? undefined : setViewCustomerId}
+      onOpenCredentials={canViewSheetCredentials ? setCredentialsCustomerId : undefined}
       picker={
         fieldReadOnly("customerIds") ? undefined : (
           <MultiCustomerPicker
@@ -2542,10 +2555,10 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
               "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:duration-0 motion-reduce:transition-none",
               "[transition-property:max-width,width]",
               isCreate
-                ? "lg:max-w-3xl"
+                ? "max-w-[100vw] sm:max-w-3xl lg:max-w-[min(48rem,calc(100vw-2rem))]"
                 : fullWindow
                   ? "max-w-[100vw] sm:max-w-[100vw] lg:max-w-[100vw]"
-                  : "lg:max-w-4xl",
+                  : "max-w-[100vw] sm:max-w-4xl lg:max-w-[min(56rem,calc(100vw-2rem))]",
               "[&>button]:top-3.5"
             )}
           >
@@ -2761,7 +2774,24 @@ export function TaskFormSheet(props: TaskFormSheetProps) {
         }}
         currentTaskId={editTask?.id}
         canBrowseFiles={props.mode === "edit" && Boolean(props.canAccessFileExplorer)}
+        canViewCredentials={canViewSheetCredentials}
+        onOpenCredentials={canViewSheetCredentials ? setCredentialsCustomerId : undefined}
       />
+
+      {canViewSheetCredentials && props.boardOrgId ? (
+        <CustomerCredentialsDialog
+          open={Boolean(credentialsCustomerId)}
+          onOpenChange={(next) => {
+            if (!next) setCredentialsCustomerId(null);
+          }}
+          orgId={props.boardOrgId}
+          workspaceId={props.boardWorkspaceId}
+          customers={displayCustomers}
+          initialCustomerId={credentialsCustomerId}
+          taskTitle={editTask?.title ?? null}
+          canEdit={canEditSheetCredentials}
+        />
+      ) : null}
 
       {isEdit && props.mode === "edit" && props.canAccessFileExplorer && props.boardOrgId ? (
         <Dialog open={browseCustomerPickerOpen} onOpenChange={setBrowseCustomerPickerOpen}>

@@ -35,21 +35,25 @@ function slugify(name: string): string {
  */
 export async function GET() {
   try {
-    const types = await db
-      .select()
-      .from(credentialTypes)
-      .orderBy(asc(credentialTypes.position));
+    const [types, allColumns] = await Promise.all([
+      db.select().from(credentialTypes).orderBy(asc(credentialTypes.position)),
+      db.select().from(credentialTypeColumns).orderBy(asc(credentialTypeColumns.position)),
+    ]);
 
-    const typesWithColumns = await Promise.all(
-      types.map(async (type) => {
-        const columns = await db
-          .select()
-          .from(credentialTypeColumns)
-          .where(eq(credentialTypeColumns.typeId, type.id))
-          .orderBy(asc(credentialTypeColumns.position));
-        return { ...type, columns };
-      })
-    );
+    const columnsByTypeId = new Map<string, typeof allColumns>();
+    for (const col of allColumns) {
+      const list = columnsByTypeId.get(col.typeId);
+      if (list) {
+        list.push(col);
+      } else {
+        columnsByTypeId.set(col.typeId, [col]);
+      }
+    }
+
+    const typesWithColumns = types.map((type) => ({
+      ...type,
+      columns: columnsByTypeId.get(type.id) ?? [],
+    }));
 
     return NextResponse.json({ ok: true, types: typesWithColumns });
   } catch (error) {

@@ -29,9 +29,20 @@ export interface CredentialType {
   columns: CredentialTypeColumn[];
 }
 
+export interface CredentialCustomerSummary {
+  id: string;
+  customerName: string;
+  companyName: string | null;
+  gstin: string | null;
+  email: string | null;
+  phoneNumber: string | null;
+}
+
 export interface CredentialEntry {
   id: string;
   orgId: string;
+  customerId: string;
+  customer?: CredentialCustomerSummary | null;
   credentialTypeId?: string | null;
   serialNumber: number;
   companyName: string;
@@ -61,6 +72,7 @@ export interface CustomColumn {
 
 export interface CreateCredentialInput {
   orgId: string;
+  customerId: string;
   credentialTypeId?: string | null;
   companyName: string;
   userIdValue?: string | null;
@@ -74,6 +86,7 @@ export interface CreateCredentialInput {
 }
 
 export interface UpdateCredentialInput {
+  customerId?: string;
   companyName?: string;
   userIdValue?: string | null;
   password?: string | null;
@@ -118,7 +131,8 @@ export interface CreateCredentialTypeInput {
 export const credentialKeys = {
   all: ["credentials"] as const,
   lists: () => [...credentialKeys.all, "list"] as const,
-  list: (orgId: string, typeId?: string | null) => [...credentialKeys.lists(), orgId, typeId ?? "all"] as const,
+  list: (orgId: string, typeId?: string | null, customerId?: string | null) =>
+    [...credentialKeys.lists(), orgId, typeId ?? "all", customerId ?? "all"] as const,
   types: () => [...credentialKeys.all, "types"] as const,
   details: () => [...credentialKeys.all, "detail"] as const,
   detail: (credentialId: string) => [...credentialKeys.details(), credentialId] as const,
@@ -183,47 +197,88 @@ export function useCreateCredentialType() {
   });
 }
 
+const CREDENTIAL_REQUEST_TIMEOUT_MS = 15_000;
+
+async function parseJsonSafe(res: Response): Promise<Record<string, unknown> | null> {
+  try {
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function combineSignals(querySignal?: AbortSignal): AbortSignal | undefined {
+  if (typeof AbortSignal === "undefined") return querySignal;
+  const timeoutSignal =
+    typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(CREDENTIAL_REQUEST_TIMEOUT_MS)
+      : undefined;
+  if (querySignal && timeoutSignal && typeof AbortSignal.any === "function") {
+    return AbortSignal.any([querySignal, timeoutSignal]);
+  }
+  return timeoutSignal ?? querySignal;
+}
+
 /**
  * Fetch credential types with columns
  */
-export function useCredentialTypes() {
+export function useCredentialTypes(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: credentialKeys.types(),
-    queryFn: async () => {
-      const res = await fetch("/api/credentials/types");
+    queryFn: async ({ signal }) => {
+      const res = await fetch("/api/credentials/types", {
+        credentials: "include",
+        signal: combineSignals(signal),
+      });
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to fetch credential types");
+        const message =
+          typeof data?.error === "string" ? data.error : "Failed to fetch credential types";
+        throw new Error(message);
       }
-      const data = await res.json();
-      return data.types as CredentialType[];
+      return (data?.types ?? []) as CredentialType[];
     },
+    enabled: options?.enabled !== false,
+    retry: 1,
     staleTime: 1000 * 60 * 5,
   });
 }
 
 /**
- * Fetch credentials for an organization, optionally filtered by type
- * @param typeId - specific type ID to filter, or undefined for all
+ * Fetch credentials for an organization, optionally filtered by type and/or customer
+ * @param typeId - specific type ID to filter, or undefined/"all" for all types
+ * @param options.customerId - specific customer ID, or undefined for all
  */
-export function useCredentials(orgId: string | null, typeId?: string | null, options?: { enabled?: boolean }) {
+export function useCredentials(
+  orgId: string | null,
+  typeId?: string | null,
+  options?: { enabled?: boolean; customerId?: string | null }
+) {
+  const customerId = options?.customerId;
   return useQuery({
-    queryKey: credentialKeys.list(orgId || "", typeId),
-    queryFn: async () => {
+    queryKey: credentialKeys.list(orgId || "", typeId, customerId),
+    queryFn: async ({ signal }) => {
       if (!orgId) throw new Error("Organization ID is required");
-      const url = typeId && typeId !== "all" ? `/api/credentials?orgId=${orgId}&typeId=${typeId}` : `/api/credentials?orgId=${orgId}`;
-      const res = await fetch(url);
+      const params = new URLSearchParams({ orgId });
+      if (typeId && typeId !== "all") params.set("typeId", typeId);
+      if (customerId) params.set("customerId", customerId);
+      const res = await fetch(`/api/credentials?${params.toString()}`, {
+        credentials: "include",
+        signal: combineSignals(signal),
+      });
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.error || "Failed to fetch credentials");
+        const message =
+          typeof data?.error === "string" ? data.error : "Failed to fetch credentials";
+        throw new Error(message);
       }
-      const data = await res.json();
       return {
-        credentials: data.credentials as CredentialEntry[],
-        customColumns: data.customColumns as CustomColumn[],
+        credentials: (data?.credentials ?? []) as CredentialEntry[],
+        customColumns: (data?.customColumns ?? []) as CustomColumn[],
       };
     },
     enabled: options?.enabled !== false && !!orgId,
+    retry: 1,
     staleTime: 1000 * 60 * 2,
   });
 }
@@ -267,8 +322,8 @@ export function useCreateCredential() {
       }
       return (await res.json()).credential as CredentialEntry;
     },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: credentialKeys.list(variables.orgId, variables.credentialTypeId) });
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: credentialKeys.lists() });
       toast.success("Credential created successfully");
     },
     onError: (error: Error) => toast.error(error.message),

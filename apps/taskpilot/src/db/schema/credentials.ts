@@ -1,6 +1,7 @@
-import { pgTable, uuid, text, timestamp, integer, boolean, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, integer, boolean, index } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { credentialColumnTypeEnum } from "./enums";
+import { customers } from "./customers";
 
 export const credentialTypes = pgTable(
   "credential_types",
@@ -74,6 +75,9 @@ export const credentialEntries = pgTable(
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     orgId: uuid("org_id").notNull(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
     credentialTypeId: uuid("credential_type_id"),
     serialNumber: integer("serial_number").notNull(),
     companyName: text("company_name").notNull(),
@@ -90,6 +94,8 @@ export const credentialEntries = pgTable(
   },
   (t) => [
     index("idx_credential_entries_org").on(t.orgId),
+    index("idx_credential_entries_customer").on(t.customerId),
+    index("idx_credential_entries_org_customer").on(t.orgId, t.customerId),
     index("idx_credential_entries_type").on(t.credentialTypeId),
     index("idx_credential_entries_serial").on(t.orgId, t.serialNumber),
     index("idx_credential_entries_company").on(t.orgId, t.companyName),

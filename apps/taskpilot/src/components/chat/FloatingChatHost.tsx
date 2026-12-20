@@ -23,6 +23,10 @@ import ChatFab from "@/components/chat/ChatFab";
 import ChatHubPanel from "@/components/chat/ChatHubPanel";
 import { cn } from "@/lib/utils";
 import { API } from "@/lib/api-paths";
+import {
+  OPEN_CHAT_THREAD_EVENT,
+  type OpenChatThreadDetail,
+} from "@/lib/chat/open-chat-event";
 import type { InboxThread } from "@/lib/chat/types";
 
 interface FloatingChatHostProps {
@@ -67,6 +71,9 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
   const [membersError, setMembersError] = useState<string | null>(null);
   const [bootstrappedThreads, setBootstrappedThreads] = useState<InboxThread[]>([]);
   const [showTip, setShowTip] = useState(false);
+  const [externalLaunch, setExternalLaunch] = useState<
+    (OpenChatThreadDetail & { nonce: number }) | null
+  >(null);
 
   const membersLoadedFor = useRef<string | null>(null);
   const openRef = useRef(open);
@@ -245,6 +252,26 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
     void loadMembers(false);
   }, [mode, effectiveOrgId, canCreate, loadMembers]);
 
+  useEffect(() => {
+    if (mode !== "staff") return;
+    function onOpenChatThread(e: Event) {
+      const detail = (e as CustomEvent<OpenChatThreadDetail>).detail;
+      if (!detail?.threadId) return;
+      setExternalLaunch({
+        threadId: detail.threadId,
+        draft: detail.draft,
+        nonce: Date.now(),
+      });
+      setOpen(true);
+      markChatTipSeen();
+      setShowTip(false);
+    }
+    window.addEventListener(OPEN_CHAT_THREAD_EVENT, onOpenChatThread);
+    return () => {
+      window.removeEventListener(OPEN_CHAT_THREAD_EVENT, onOpenChatThread);
+    };
+  }, [mode]);
+
   const handleOpen = useCallback(() => {
     setOpen(true);
     markChatTipSeen();
@@ -253,6 +280,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
 
   const handleClose = useCallback(() => {
     setOpen(false);
+    setExternalLaunch(null);
     if (searchParams.get("chat")) {
       const next = new URLSearchParams(searchParams.toString());
       next.delete("chat");
@@ -279,7 +307,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
       {showTip && !chromeHidden && !open && hasOrgContext && (
         <div
           className={cn(
-            "pointer-events-none fixed bottom-24 right-5 z-[100] max-w-[220px]",
+            "pointer-events-none fixed bottom-[152px] right-5 z-[100] max-w-[220px]",
             "rounded-xl border border-border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-[var(--elevation-2)]"
           )}
           role="status"
@@ -304,6 +332,7 @@ function FloatingChatHostInner({ mode, orgId, userId }: FloatingChatHostProps) {
         isPortal={mode === "portal"}
         currentUserId={userId}
         initialThreadId={initialThreadId}
+        externalLaunch={externalLaunch}
         members={members}
         onNeedMembers={loadMembers}
         membersError={membersError}

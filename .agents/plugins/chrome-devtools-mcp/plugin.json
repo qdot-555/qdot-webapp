@@ -1,0 +1,10 @@
+{
+  "name": "chrome-devtools-mcp",
+  "displayName": "Chrome DevTools MCP",
+  "description": "Chrome DevTools MCP server (chrome-devtools-mcp) for live browser debugging, console/network inspection, and Lighthouse/performance auditing.",
+  "suggestedPrompts": [
+    "List open Chrome pages and inspect console errors on http://localhost:3000",
+    "Check failed network requests on http://localhost:3000/dashboard",
+    "Run a Lighthouse audit on http://localhost:3000/dashboard"
+  ]
+}

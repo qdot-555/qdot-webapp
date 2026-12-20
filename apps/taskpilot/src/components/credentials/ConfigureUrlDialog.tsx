@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useUpdateCredentialType, type CredentialType } from "@/lib/hooks";
-import { normalizeUrl } from "./credentialRowActions";
+import { normalizeUrl, resolveLaunchUrl } from "./credentialRowActions";
 
 interface ConfigureUrlDialogProps {
   open: boolean;
@@ -39,7 +39,7 @@ export function ConfigureUrlDialog({
   if (!shownFor || shownFor.open !== open || shownFor.type !== type) {
     setShownFor({ open, type });
     if (open) {
-      setValue(type?.siteUrl ?? "");
+      setValue(type?.siteUrl ?? resolveLaunchUrl(type) ?? "");
       setError(null);
       setSubmittingMode(null);
     }
