@@ -288,7 +288,7 @@ export default async function DashboardPage() {
           <div className="home-rise mb-5 flex justify-center" style={{ "--i": 0 } as React.CSSProperties}>
             <AssistantMascot name={fullName} />
           </div>
-          <h1 className="font-display text-balance text-[28px] font-normal leading-[1.15] tracking-[-0.02em] text-foreground sm:text-[36px] lg:text-[42px]">
+          <h1 className="font-display text-balance text-[28px] font-semibold leading-[1.15] tracking-[-0.02em] text-foreground sm:text-[36px] lg:text-[42px]">
             <span className="home-rise inline-block" style={{ "--i": 1 } as React.CSSProperties}>
               {firstName ? `Hey ${firstName},` : `${greeting},`}
             </span>{" "}

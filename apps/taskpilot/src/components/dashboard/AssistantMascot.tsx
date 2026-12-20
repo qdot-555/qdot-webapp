@@ -32,6 +32,11 @@ export function AssistantMascot({ name, className }: { name?: string; className?
   const [index, setIndex] = useState(0);
   const hideTimer = useRef<number | undefined>(undefined);
   const happyTimer = useRef<number | undefined>(undefined);
+  // Whether the pointer is near, kept where the cheer's timeout can read it.
+  const nearRef = useRef(false);
+  // The offer stays put while the pointer or focus is on it, so it cannot
+  // change under a click.
+  const [held, setHeld] = useState(false);
 
   const offers = useMemo(() => askableStarters(), []);
   const offer = offers[index % Math.max(offers.length, 1)];
@@ -60,7 +65,6 @@ export function AssistantMascot({ name, className }: { name?: string; className?
     if (!el) return;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let frame = 0;
-    let wasNear = false;
     const onMove = (e: PointerEvent) => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -74,8 +78,8 @@ export function AssistantMascot({ name, className }: { name?: string; className?
           el.style.setProperty("--look-y", `${((dy / len) * reach).toFixed(2)}px`);
         }
         const near = len < WAKE_DISTANCE;
-        if (near !== wasNear) {
-          wasNear = near;
+        if (near !== nearRef.current) {
+          nearRef.current = near;
           setMood((m) => (m === "happy" ? m : near ? "near" : "idle"));
           if (near) show();
           else hideSoon();
@@ -113,10 +117,10 @@ export function AssistantMascot({ name, className }: { name?: string; className?
 
   // A new offer every few seconds while one is showing.
   useEffect(() => {
-    if (!offerOpen || offers.length < 2) return;
+    if (!offerOpen || held || offers.length < 2) return;
     const t = window.setInterval(() => setIndex((i) => i + 1), OFFER_MS);
     return () => window.clearInterval(t);
-  }, [offerOpen, offers.length]);
+  }, [offerOpen, held, offers.length]);
 
   useEffect(
     () => () => {
@@ -129,7 +133,8 @@ export function AssistantMascot({ name, className }: { name?: string; className?
   const cheer = () => {
     setMood("happy");
     window.clearTimeout(happyTimer.current);
-    happyTimer.current = window.setTimeout(() => setMood("near"), 900);
+    // Back to however close the pointer is now, not always "near".
+    happyTimer.current = window.setTimeout(() => setMood(nearRef.current ? "near" : "idle"), 900);
   };
 
   const askOffer = () => {
@@ -208,21 +213,33 @@ export function AssistantMascot({ name, className }: { name?: string; className?
           "mascot-offer absolute bottom-[62%] left-[78%] z-20 w-max max-w-[min(250px,42vw)] origin-bottom-left text-left",
           offerOpen && offer ? "is-open" : "pointer-events-none"
         )}
+        aria-hidden={!offerOpen || undefined}
       >
         {offer && (
+          // The button stays mounted as offers change, so keyboard focus
+          // stays on it; only its inside is re-keyed, to replay the entrance.
           <button
-            key={offer.text}
             type="button"
             onClick={askOffer}
-            onFocus={show}
-            onBlur={hideSoon}
+            onMouseEnter={() => setHeld(true)}
+            onMouseLeave={() => setHeld(false)}
+            onFocus={() => {
+              setHeld(true);
+              show();
+            }}
+            onBlur={() => {
+              setHeld(false);
+              hideSoon();
+            }}
             tabIndex={offerOpen ? 0 : -1}
-            className="mascot-offer-card group block rounded-2xl rounded-bl-md border border-border/70 bg-card/95 px-3.5 py-2.5 shadow-[0_16px_40px_-16px_rgba(0,0,0,0.45)] backdrop-blur-md transition-colors hover:border-primary/50"
+            className="group block rounded-2xl rounded-bl-md border border-border/70 bg-card/95 px-3.5 py-2.5 shadow-[0_16px_40px_-16px_rgba(0,0,0,0.45)] backdrop-blur-md transition-colors hover:border-primary/50"
           >
-            <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">Ask me</span>
-            <span className="mt-0.5 block text-sm font-medium leading-snug text-foreground">{offer.label}</span>
-            <span className="mt-1 block text-[11px] text-muted-foreground group-hover:text-foreground">
-              Click to ask →
+            <span key={offer.text} className="mascot-offer-card block">
+              <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">Ask me</span>
+              <span className="mt-0.5 block text-sm font-medium leading-snug text-foreground">{offer.label}</span>
+              <span className="mt-1 block text-[11px] text-muted-foreground group-hover:text-foreground">
+                Click to ask →
+              </span>
             </span>
           </button>
         )}
