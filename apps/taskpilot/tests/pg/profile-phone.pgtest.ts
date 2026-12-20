@@ -9,7 +9,7 @@ vi.mock("@/lib/auth/sync-phone-to-supabase", () => ({ syncPhoneToSupabaseAuth: a
 
 const db = openTestDb();
 afterAll(() => db.end());
-const req = (body: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api/profile"), url: "http://x/api/profile", headers: new Headers() }) as never;
+const req = (body: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api/profile"), url: "http://x/api/profile", headers: new Headers() }) as never;
 
 async function newUser() {
   const id = crypto.randomUUID();

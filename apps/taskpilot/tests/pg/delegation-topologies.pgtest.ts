@@ -37,7 +37,7 @@ let orgs: Awaited<ReturnType<typeof seedOrgs>>;
 const boards: Record<string, Awaited<ReturnType<typeof seedBoard>>> = {};
 const COL: Record<string, { todo: string; doing: string; done: string }> = {};
 
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 const as = (org: string) => { h.user = { id: orgs[org].adminUserId, email: `${org}@example.test` }; };
 
 /** A board owned by `owner` with Todo / In Progress / Done. */

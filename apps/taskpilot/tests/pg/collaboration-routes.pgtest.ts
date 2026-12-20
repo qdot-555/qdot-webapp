@@ -48,7 +48,7 @@ function as(orgKey: string, userId = orgs[orgKey].adminUserId, role = "admin") {
     activeWorkspace: { id: W[orgKey], type: "organization", name: `Org ${orgKey}`, slug: null, role, orgId: orgs[orgKey].orgId },
   };
 }
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 const ok = async (res: Response) => ({ status: res.status, body: await res.json() });
 
 async function collaborate(parentTaskId: string, by: string, to: string, extra: Record<string, unknown> = {}) {

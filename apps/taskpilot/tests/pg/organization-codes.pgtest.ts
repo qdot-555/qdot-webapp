@@ -23,7 +23,7 @@ vi.mock("@/lib/notifications/create", () => ({ createNotification: async () => {
 vi.mock("@/lib/workspace-middleware", async (orig) => ({ ...(await orig<Record<string, unknown>>()), setWorkspaceCookie: async () => {} }));
 
 const db = openTestDb();
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 
 async function newUser(country: string | null = null) {
   const id = crypto.randomUUID();

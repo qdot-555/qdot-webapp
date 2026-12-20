@@ -47,7 +47,7 @@ function as(label: string) {
   h.user = { id: U[label], email: `${label}@example.test` };
   h.ctx = { id: U[label], email: `${label}@example.test`, activeWorkspace: { id: W[orgKey], type: "organization", name: orgKey, slug: null, role, orgId: orgs[orgKey].orgId } };
 }
-const req = (body?: unknown, url = "http://x/api/tasks/t") => ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+const req = (body?: unknown, url = "http://x/api/tasks/t") => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 const params = (taskId: string) => ({ params: Promise.resolve({ taskId }) });
 
 /**

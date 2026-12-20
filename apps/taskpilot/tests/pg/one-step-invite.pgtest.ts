@@ -30,7 +30,7 @@ const [{ n: taskColumns }] = await db.raw`
   where table_name = 'invitations' and column_name in ('task_id', 'parent_delegation_id')`;
 const migrated = taskColumns === 2;
 
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 let who: Record<string, { id: string; email: string }> = {};
 // "adminX" acts as org X.
 const as = (label: string) => {

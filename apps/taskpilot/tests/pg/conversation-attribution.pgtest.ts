@@ -36,7 +36,7 @@ const U: Record<string, string> = {};
 const E: Record<string, string> = {};
 let taskId = "";
 
-const req = (body?: unknown, url = "http://x/api?limit=100") => ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+const req = (body?: unknown, url = "http://x/api?limit=100") => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 const as = (label: string) => { h.user = { id: U[label], email: `${label}@example.test` }; };
 async function post(label: string, targetAudience: string, extra: Record<string, unknown> = {}) {
   as(label);

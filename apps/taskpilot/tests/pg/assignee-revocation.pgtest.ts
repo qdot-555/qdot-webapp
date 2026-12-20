@@ -81,7 +81,7 @@ async function fixtureTask(title = "Revocation fixture task") {
 }
 const assigneesOf = async (taskId: string) =>
   (await db.raw`select user_id from task_assignees where task_id = ${taskId}`).map((r) => r.user_id as string).sort();
-const req = (body?: unknown, url = "http://x/api") => ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+const req = (body?: unknown, url = "http://x/api") => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 const settledWithin = (p: Promise<unknown>, ms: number) =>
   Promise.race([p.then(() => true, () => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
 

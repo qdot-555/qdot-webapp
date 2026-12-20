@@ -18,7 +18,7 @@ vi.mock("@/lib/auth", async (orig) => ({ ...(await orig<Record<string, unknown>>
 vi.mock("@/lib/notifications/create", () => ({ createNotification: async () => {}, createNotifications: async () => {} }));
 
 const db = openTestDb();
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 
 type Orgs = Awaited<ReturnType<typeof seedOrgs>>;
 const linkId = async (s: string, t: string) =>

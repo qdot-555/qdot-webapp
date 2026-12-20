@@ -23,7 +23,7 @@ vi.mock("@/lib/workspace-middleware", async (orig) => ({ ...(await orig<Record<s
 
 const db = openTestDb();
 const req = (body?: unknown, url = "http://x/api") =>
-  ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+  ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 
 let o: Awaited<ReturnType<typeof seedOrgs>>;
 const who: Record<string, { id: string; email: string }> = {};

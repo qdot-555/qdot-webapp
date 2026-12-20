@@ -39,7 +39,7 @@ let taskId = "";
 let customerId = "";
 
 const req = (body?: unknown, url = "http://x/api") =>
-  ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+  ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 const as = (label: string) => { h.user = { id: U[label], email: `${label}@example.test` }; };
 const mention = (id: string, type = "member") => `<span data-mention data-type="${type}" data-id="${id}">@x</span>`;
 

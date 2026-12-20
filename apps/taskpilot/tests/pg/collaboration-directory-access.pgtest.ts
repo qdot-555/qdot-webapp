@@ -36,7 +36,7 @@ vi.mock("@/lib/workspace-middleware", async (orig) => ({ ...(await orig<Record<s
 const db = openTestDb();
 // The test database keeps earlier runs' organizations: names are unique to this run.
 const RUN = `q${crypto.randomUUID().replace(/-/g, "").slice(0, 7)}`;
-const req = (body?: unknown, url = "http://x/api") => ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+const req = (body?: unknown, url = "http://x/api") => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 
 let o: Awaited<ReturnType<typeof seedOrgs>>;
 const who: Record<string, { id: string; email: string; org: string; role: string }> = {};

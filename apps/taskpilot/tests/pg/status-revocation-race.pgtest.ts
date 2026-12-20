@@ -44,7 +44,7 @@ let orgs: Awaited<ReturnType<typeof seedOrgs>>;
 let board: Awaited<ReturnType<typeof seedBoard>>;
 const COL: Record<string, string> = {};
 
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 const as = (userId: string) => { h.user = { id: userId, email: "x@example.test" }; h.calls = 0; };
 const settledWithin = (p: Promise<unknown>, ms: number) =>
   Promise.race([p.then(() => true, () => true), new Promise<boolean>((r) => setTimeout(() => r(false), ms))]);
