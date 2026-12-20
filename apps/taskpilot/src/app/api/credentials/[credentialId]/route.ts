@@ -45,7 +45,7 @@ const UpdateCredentialSchema = z.object({
 /**
  * GET /api/credentials/[credentialId]?revealPassword=true
  * Get a single credential with optional password reveal.
- * Owners/admins can access any org credential; members can access customer-linked credentials only.
+ * Owners/admins can view and reveal passwords; members can view masked credentials only.
  */
 export async function GET(req: NextRequest, context: RouteContext) {
   const user = await getServerUser();
@@ -62,9 +62,15 @@ export async function GET(req: NextRequest, context: RouteContext) {
       .limit(1);
     if (!entry) return NextResponse.json({ ok: false, error: "Credential not found" }, { status: 404 });
 
-    const { canView } = await getOrgCredentialAccess(user.id, entry.orgId);
+    const { canView, canManage } = await getOrgCredentialAccess(user.id, entry.orgId);
     if (!canView) {
       return NextResponse.json({ ok: false, error: "Access denied" }, { status: 403 });
+    }
+    if (revealPassword && !canManage) {
+      return NextResponse.json(
+        { ok: false, error: "Access denied. Only owners and admins can reveal passwords." },
+        { status: 403 }
+      );
     }
 
     // Get custom values (legacy + type-specific) and linked customer in parallel

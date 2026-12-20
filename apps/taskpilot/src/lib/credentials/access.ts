@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
 import { customers, memberships } from "@/db/schema";
 import {
@@ -70,7 +70,9 @@ export async function findOrgCustomer(
       removedAt: customers.removedAt,
     })
     .from(customers)
-    .where(and(eq(customers.id, customerId), eq(customers.orgId, orgId)))
+    .where(
+      and(eq(customers.id, customerId), eq(customers.orgId, orgId), isNull(customers.removedAt))
+    )
     .limit(1);
 
   return row ?? null;

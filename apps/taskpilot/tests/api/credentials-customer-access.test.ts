@@ -292,11 +292,11 @@ describe("credentials customer access API", () => {
     expect(nullRes.status).toBe(400);
   });
 
-  it("allows member to reveal password and denies viewer", async () => {
+  it("allows owner/admin to reveal password and denies member and viewer", async () => {
     const { GET } = await import("@/app/api/credentials/[credentialId]/route");
-    mockGetOrgCredentialAccess.mockResolvedValue({ role: "member", canView: true, canManage: false });
+    mockGetOrgCredentialAccess.mockResolvedValue({ role: "admin", canView: true, canManage: true });
 
-    // Customer-linked entry -> 200 and decrypted password
+    // Owner/admin -> 200 and decrypted password
     mockSelectResults.push(
       [
         {
@@ -330,6 +330,23 @@ describe("credentials customer access API", () => {
     expect(mockLogAuditEvent).toHaveBeenCalledWith(
       expect.objectContaining({ action: "credential.revealed" })
     );
+
+    // Member -> 403 when revealPassword=true
+    mockGetOrgCredentialAccess.mockResolvedValue({ role: "member", canView: true, canManage: false });
+    mockSelectResults.push([
+      {
+        id: CRED_ID,
+        orgId: ORG_ID,
+        customerId: CUSTOMER_ID,
+        companyName: "Acme",
+        passwordEncrypted: "enc:topsecret",
+      },
+    ]);
+    const memberDeniedRes = await GET(
+      new NextRequest(`http://localhost/api/credentials/${CRED_ID}?revealPassword=true`),
+      { params: Promise.resolve({ credentialId: CRED_ID }) }
+    );
+    expect(memberDeniedRes.status).toBe(403);
 
     // Viewer -> 403
     mockGetOrgCredentialAccess.mockResolvedValue({ role: "viewer", canView: false, canManage: false });

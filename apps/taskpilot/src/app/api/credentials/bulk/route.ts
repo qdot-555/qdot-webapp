@@ -8,7 +8,7 @@ import {
   credentialTypeColumns,
   customers,
 } from "@/db/schema";
-import { eq, and, inArray } from "drizzle-orm";
+import { eq, and, inArray, isNull } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { encryptPassword } from "@/lib/credential-crypto";
 import { getOrgCredentialAccess, isValidUuid } from "@/lib/credentials/access";
@@ -104,7 +104,13 @@ export async function POST(req: NextRequest) {
     const existingCustomers = await db
       .select({ id: customers.id })
       .from(customers)
-      .where(and(eq(customers.orgId, orgId), inArray(customers.id, candidateCustomerIds)));
+      .where(
+        and(
+          eq(customers.orgId, orgId),
+          inArray(customers.id, candidateCustomerIds),
+          isNull(customers.removedAt)
+        )
+      );
     for (const c of existingCustomers) validCustomerIds.add(c.id);
   }
 
@@ -150,6 +156,7 @@ export async function POST(req: NextRequest) {
     }
 
     const validated = parse.data;
+    // Row-level customerId intentionally overrides the request-level default.
     const effectiveCustomerId = validated.customerId ?? customerId ?? null;
     if (!effectiveCustomerId) {
       results.push({
@@ -179,35 +186,39 @@ export async function POST(req: NextRequest) {
         encryptedPassword = encryptPassword(validated.password);
       }
 
-      const [newEntry] = await db
-        .insert(credentialEntries)
-        .values({
-          orgId,
-          customerId: effectiveCustomerId,
-          credentialTypeId: credentialTypeId || null,
-          serialNumber: 0,
-          companyName: validated.companyName,
-          userIdValue: validated.userIdValue || null,
-          passwordEncrypted: encryptedPassword,
-          applicationRefNo: validated.applicationRefNo || null,
-          fssLicenseNo: validated.fssLicenseNo || null,
-          phoneNumber: validated.phoneNumber || null,
-          mailId: validated.mailId || null,
-          notes: validated.notes || null,
-          createdByUserId: user.id,
-        })
-        .returning();
+      const newEntry = await db.transaction(async (tx) => {
+        const [inserted] = await tx
+          .insert(credentialEntries)
+          .values({
+            orgId,
+            customerId: effectiveCustomerId,
+            credentialTypeId: credentialTypeId || null,
+            serialNumber: 0,
+            companyName: validated.companyName,
+            userIdValue: validated.userIdValue || null,
+            passwordEncrypted: encryptedPassword,
+            applicationRefNo: validated.applicationRefNo || null,
+            fssLicenseNo: validated.fssLicenseNo || null,
+            phoneNumber: validated.phoneNumber || null,
+            mailId: validated.mailId || null,
+            notes: validated.notes || null,
+            createdByUserId: user.id,
+          })
+          .returning();
 
-      if (validated.customValues) {
-        const legacyInserts = Object.entries(validated.customValues)
-          .filter(([colId, val]) => customColIds.has(colId) && val != null)
-          .map(([columnId, value]) => ({ entryId: newEntry.id, columnId, value: value as string }));
-        const typeInserts = Object.entries(validated.customValues)
-          .filter(([colId, val]) => typeColumnIds.has(colId) && val != null)
-          .map(([columnId, value]) => ({ entryId: newEntry.id, columnId, value: value as string }));
-        if (legacyInserts.length > 0) await db.insert(credentialCustomValues).values(legacyInserts);
-        if (typeInserts.length > 0) await db.insert(credentialTypeValues).values(typeInserts);
-      }
+        if (validated.customValues) {
+          const legacyInserts = Object.entries(validated.customValues)
+            .filter(([colId, val]) => customColIds.has(colId) && val != null)
+            .map(([columnId, value]) => ({ entryId: inserted.id, columnId, value: value as string }));
+          const typeInserts = Object.entries(validated.customValues)
+            .filter(([colId, val]) => typeColumnIds.has(colId) && val != null)
+            .map(([columnId, value]) => ({ entryId: inserted.id, columnId, value: value as string }));
+          if (legacyInserts.length > 0) await tx.insert(credentialCustomValues).values(legacyInserts);
+          if (typeInserts.length > 0) await tx.insert(credentialTypeValues).values(typeInserts);
+        }
+
+        return inserted;
+      });
 
       results.push({
         success: true,
