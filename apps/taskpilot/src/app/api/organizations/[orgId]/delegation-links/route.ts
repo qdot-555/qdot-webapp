@@ -364,9 +364,19 @@ export async function POST(req: NextRequest, context: RouteContext) {
       // still open re-sends that one with a fresh 14 days instead of adding a duplicate.
       const open = await findOpenCollaboratorInvitation(db, { orgId, email: targetEmail, taskId: travellingTask?.taskId ?? null });
 
-      const [invitation] = open
-        ? await db.update(invitations).set({ expiresAt, invitedByUserId: user.id }).where(eq(invitations.id, open.id)).returning()
-        : await db
+      // Only while it is still pending: if it was accepted, declined or deleted in the meantime,
+      // nothing is updated and a new invitation is created instead.
+      const [reused] = open
+        ? await db
+            .update(invitations)
+            .set({ expiresAt, invitedByUserId: user.id })
+            .where(and(eq(invitations.id, open.id), eq(invitations.status, "pending")))
+            .returning()
+        : [];
+      const invitation =
+        reused ??
+        (
+          await db
             .insert(invitations)
             .values({
               orgId,
@@ -377,7 +387,8 @@ export async function POST(req: NextRequest, context: RouteContext) {
               invitedByUserId: user.id,
               expiresAt,
             })
-            .returning();
+            .returning()
+        )[0];
       const token = invitation.token;
 
       const taskRecorded = travellingTask ? await recordInvitationTask(db, invitation.id, travellingTask) : false;

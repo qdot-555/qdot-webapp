@@ -57,6 +57,7 @@ async function addPerson(label: string, org: string, role: string) {
 async function search(label: string, q: string) {
   as(label);
   _resetRateLimitForTests();
+  await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
   const { GET } = await import("@/app/api/organizations/[orgId]/collaboration-directory/route");
   const res = (await GET(req(undefined, `http://x/api?q=${encodeURIComponent(q)}`), { params: Promise.resolve({ orgId: h.orgId! }) })) as Response;
   const body = await res.json();
@@ -70,6 +71,7 @@ async function setDiscoverable(label: string, discoverable: boolean) {
 async function invite(label: string, body: Record<string, unknown>) {
   as(label);
   _resetRateLimitForTests();
+  await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
   const { POST } = await import("@/app/api/organizations/[orgId]/delegation-links/route");
   const res = (await POST(req(body), { params: Promise.resolve({ orgId: h.orgId! }) })) as Response;
   return { status: res.status, body: await res.json() };

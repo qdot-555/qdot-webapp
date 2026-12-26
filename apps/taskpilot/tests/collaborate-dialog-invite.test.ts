@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CollaborateDialog } from "@/components/collaborators/CollaborateDialog";
 
@@ -83,6 +83,32 @@ describe("Collaborate dialog: find an organization", () => {
     await userEvent.type(screen.getByLabelText(/organization name or code/i), "ze");
     expect(screen.getByText(/at least 3 characters/i)).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("a name that looks like a code (\"HR 360\") is still searched and found, with no code hint", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, organizations: [{ id: "org-h", name: "HR 360 Consulting", organizationCode: "IN4821773091526" }] }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(CollaborateDialog, { ...base, candidateOrgs: [], onInvite: async () => {}, inviterOrgId: "org-a" }));
+    await userEvent.type(screen.getByLabelText(/organization name or code/i), "HR 360");
+    expect(await screen.findByRole("option", { name: /hr 360 consulting/i })).toBeTruthy();
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain("collaboration-directory?q=HR%20360");
+    expect(screen.queryByText(/enter the full 15-character code/i)).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("part of a code that finds nothing explains that the full code is needed", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, organizations: [] }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(CollaborateDialog, { ...base, candidateOrgs: [], onInvite: async () => {}, inviterOrgId: "org-a" }));
+    await userEvent.type(screen.getByLabelText(/organization name or code/i), "IN 4821");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain("collaboration-directory?q=IN%204821");
+    expect(await screen.findByText(/enter the full 15-character code/i)).toBeTruthy();
+    expect(await screen.findByText(/no organization found/i)).toBeTruthy();
     vi.unstubAllGlobals();
   });
 });

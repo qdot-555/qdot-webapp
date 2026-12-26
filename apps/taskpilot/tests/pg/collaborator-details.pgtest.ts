@@ -37,6 +37,7 @@ const emailOf = async (userId: string) => (await db.raw`select email from profil
 async function inviteByEmail(label: string, orgId: string, email: string) {
   as(label);
   _resetRateLimitForTests();
+  await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
   const { POST } = await import("@/app/api/organizations/[orgId]/delegation-links/route");
   const res = (await POST(req({ email }), { params: Promise.resolve({ orgId }) })) as Response;
   return { status: res.status, body: await res.json() };

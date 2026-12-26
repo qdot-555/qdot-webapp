@@ -19,7 +19,7 @@ const MIN = 3;
 /**
  * Finds another organization by name or by its full code to invite for collaboration (owners and
  * admins). Shows only the name and code; organizations that opted out are never listed. Part of a
- * code finds nothing (codes are matched whole).
+ * code finds no organization by code (codes are matched whole), but is still searched as a name.
  */
 export function OrganizationSearch({
   orgId,
@@ -38,7 +38,8 @@ export function OrganizationSearch({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmed = query.trim();
-  // Typing a code: search only once it is complete and its check digit is right.
+  // Something that looks like a code (e.g. "IN 4821") still searches by name, since names like
+  // "HR 360" look the same; the hint about the full code shows only when nothing is found.
   const code = normalizeOrganizationCode(trimmed);
   const typingCode = looksLikeOrganizationCode(trimmed);
   const codeProblem = !typingCode || isValidOrganizationCode(code)
@@ -46,7 +47,7 @@ export function OrganizationSearch({
     : code.length < ORG_CODE_LENGTH
       ? `Enter the full ${ORG_CODE_LENGTH}-character code, e.g. IN 4821 7730 9152 6.`
       : "This code is not valid. Check it for typos.";
-  const searchable = trimmed.length >= MIN && !codeProblem;
+  const searchable = trimmed.length >= MIN;
 
   useEffect(() => {
     if (!searchable) return;
@@ -95,7 +96,9 @@ export function OrganizationSearch({
       {trimmed.length > 0 && trimmed.length < MIN && !typingCode ? (
         <p className="text-[11px] text-muted-foreground">Type at least {MIN} characters.</p>
       ) : null}
-      {codeProblem ? <p className="text-[11px] text-muted-foreground">{codeProblem}</p> : null}
+      {codeProblem && !(searchable && (loading || results.length > 0)) ? (
+        <p className="text-[11px] text-muted-foreground">{codeProblem}</p>
+      ) : null}
       {error && searchable ? <p className="text-[11px] text-destructive">{error}</p> : null}
       {searchable && !loading && !error && results.length === 0 ? (
         <p className="rounded-md border border-dashed border-border/70 p-3 text-center text-xs text-muted-foreground">

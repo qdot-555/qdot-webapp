@@ -8,20 +8,12 @@ import { collaboratorInvitationsAwaitingOrg, connectCollaboratorInvitation } fro
 import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
 import { generateOrganizationCode } from "@/lib/organization-code";
+import { isUniqueViolation } from "@/lib/api-error";
 import { DEFAULT_ORG_COUNTRY, countryCodeFromName, isIsoCountryCode } from "@/lib/location/iso-countries";
 
 // Generate a URL-safe unique identifier for deep links
 function generateOrgIdentifier(): string {
   return nanoid(10); // 10 characters, URL-safe
-}
-
-/** A unique-violation on the organization code (postgres-js error, possibly wrapped by Drizzle). */
-function isOrganizationCodeConflict(err: unknown): boolean {
-  for (let e: unknown = err, depth = 0; e && depth < 3; e = (e as { cause?: unknown }).cause, depth++) {
-    const pg = e as { code?: string; constraint_name?: string; constraint?: string };
-    if (pg.code === "23505" && (pg.constraint_name ?? pg.constraint) === "organizations_organization_code_key") return true;
-  }
-  return false;
 }
 
 // Schema for creating organization
@@ -160,7 +152,7 @@ export async function POST(req: NextRequest) {
           })
           .returning();
       } catch (err) {
-        if (attempt < 4 && isOrganizationCodeConflict(err)) continue;
+        if (attempt < 4 && isUniqueViolation(err, "organizations_organization_code_key")) continue;
         throw err;
       }
     }
