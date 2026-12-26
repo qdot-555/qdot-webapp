@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { openTestDb } from "./race-db";
 import { isValidOrganizationCode } from "@/lib/organization-code";
 
-// System-generated organization codes on real PostgreSQL (migration 0085), through the real routes:
+// System-generated organization codes on real PostgreSQL (migration 0093), through the real routes:
 // * creating an organization generates country + 13 digits from the chosen country (or the owner's
 //   profile country, else India); a code sent by the client is ignored;
 // * the code never changes: updating the organization can change its country, not its code;

@@ -1,4 +1,4 @@
--- Rollback of 0091_organization_codes.sql. The generated codes stay (the old typed codes are
+-- Rollback of 0093_organization_codes.sql. The generated codes stay (the old typed codes are
 -- gone); only the rules, functions and country column are removed.
 ALTER TABLE "organizations" DROP CONSTRAINT IF EXISTS "organizations_organization_code_format";
 DROP INDEX IF EXISTS "organizations_organization_code_key";

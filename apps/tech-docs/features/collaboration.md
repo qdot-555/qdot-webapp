@@ -93,7 +93,7 @@ Shared fields: title, description, due date, priority, description files. Only t
 | `0079_collaboration_updates` | Update passing |
 | `0080_partnership_boards` | `boards.collaboration_partner_org_id`, merges one-card boards per direction |
 | `0084_org_link_invited_email` | `org_delegation_links.invited_email` |
-| `0085_organization_codes` | Generated, unique organization codes; `organizations.country_code` |
+| `0093_organization_codes` | Generated, unique organization codes; `organizations.country_code` |
 
 ## Tests
 

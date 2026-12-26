@@ -9,7 +9,7 @@ export const organizations = pgTable(
     name: text("name").notNull(),
     /**
      * System-generated, unique, never edited: country + 12 random digits + check digit
-     * (src/lib/organization-code.ts, migration 0085).
+     * (src/lib/organization-code.ts, migration 0093).
      */
     organizationCode: text("organization_code").notNull(),
     /** ISO 3166-1 alpha-2. Changing it does not change organizationCode. */

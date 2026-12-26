@@ -1,4 +1,4 @@
--- Migration 0091: system-generated organization codes.
+-- Migration 0093: system-generated organization codes.
 --
 -- An organization code is now generated when the organization is created: its country
 -- (ISO 3166-1 alpha-2) + 13 digits (12 random + a Luhn check digit), e.g. IN4821773091526.
@@ -9,7 +9,7 @@
 -- * generate_organization_code(country) is the same algorithm as src/lib/organization-code.ts
 --   (kept for seeds and backfills; the app generates codes itself).
 --
--- Re-runnable. Rollback: see 0091_organization_codes.down.sql (the old codes cannot be restored).
+-- Re-runnable. Rollback: see 0093_organization_codes.down.sql (the old codes cannot be restored).
 
 ALTER TABLE "organizations" ADD COLUMN IF NOT EXISTS "country_code" text;
 UPDATE "organizations" SET "country_code" = 'IN' WHERE "country_code" IS NULL;
