@@ -150,7 +150,12 @@ export function CollaborationPanel({ task, columns, partnerName, currentUserId, 
         <Brief task={task} partnerName={partnerName} canEdit={may("title") || may("description")} canEditTitle={may("title")} onSave={save} busy={busy} />
 
         <section aria-label="Conversation">
-          <TaskConversationPanel taskId={task.id} currentUserId={currentUserId} readOnly={!open} />
+          <TaskConversationPanel
+            taskId={task.id}
+            currentUserId={currentUserId}
+            readOnly={!open}
+            audienceHint={`Visible to your team and ${partnerName}`}
+          />
         </section>
 
         {/* Labels itself, and shows nothing until there is a file. */}

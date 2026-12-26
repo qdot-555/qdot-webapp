@@ -23,7 +23,7 @@ vi.mock("@/lib/workspace-middleware", async (orig) => ({ ...(await orig<Record<s
 
 const db = openTestDb();
 const req = (body?: unknown, url = "http://x/api") =>
-  ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+  ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 
 let o: Awaited<ReturnType<typeof seedOrgs>>;
 const who: Record<string, { id: string; email: string }> = {};
@@ -37,6 +37,7 @@ const emailOf = async (userId: string) => (await db.raw`select email from profil
 async function inviteByEmail(label: string, orgId: string, email: string) {
   as(label);
   _resetRateLimitForTests();
+  await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
   const { POST } = await import("@/app/api/organizations/[orgId]/delegation-links/route");
   const res = (await POST(req({ email }), { params: Promise.resolve({ orgId }) })) as Response;
   return { status: res.status, body: await res.json() };
@@ -219,7 +220,7 @@ describe("accepting a plain collaborator invitation before having an organizatio
 
     // Creating the organization connects it.
     const { POST: createOrg } = await import("@/app/api/organizations/route");
-    const created = await ((await createOrg(req({ name: "Solo Co", organizationCode: `SC-${userId.slice(0, 6).toUpperCase()}` }) as never)) as Response).json();
+    const created = await ((await createOrg(req({ name: "Solo Co", countryCode: "IN" }) as never)) as Response).json();
     expect(created.ok, JSON.stringify(created)).toBe(true);
     const l = (await link(o.C.orgId, created.organization.id))!;
     expect(l.status).toBe("approved");

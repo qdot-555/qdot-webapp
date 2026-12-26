@@ -36,7 +36,7 @@ vi.mock("@/lib/workspace-middleware", async (orig) => ({ ...(await orig<Record<s
 const db = openTestDb();
 // The test database keeps earlier runs' organizations: names are unique to this run.
 const RUN = `q${crypto.randomUUID().replace(/-/g, "").slice(0, 7)}`;
-const req = (body?: unknown, url = "http://x/api") => ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+const req = (body?: unknown, url = "http://x/api") => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 
 let o: Awaited<ReturnType<typeof seedOrgs>>;
 const who: Record<string, { id: string; email: string; org: string; role: string }> = {};
@@ -57,6 +57,7 @@ async function addPerson(label: string, org: string, role: string) {
 async function search(label: string, q: string) {
   as(label);
   _resetRateLimitForTests();
+  await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
   const { GET } = await import("@/app/api/organizations/[orgId]/collaboration-directory/route");
   const res = (await GET(req(undefined, `http://x/api?q=${encodeURIComponent(q)}`), { params: Promise.resolve({ orgId: h.orgId! }) })) as Response;
   const body = await res.json();
@@ -70,6 +71,7 @@ async function setDiscoverable(label: string, discoverable: boolean) {
 async function invite(label: string, body: Record<string, unknown>) {
   as(label);
   _resetRateLimitForTests();
+  await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
   const { POST } = await import("@/app/api/organizations/[orgId]/delegation-links/route");
   const res = (await POST(req(body), { params: Promise.resolve({ orgId: h.orgId! }) })) as Response;
   return { status: res.status, body: await res.json() };
@@ -104,14 +106,22 @@ beforeAll(async () => {
 afterAll(() => db.end());
 
 describe("the collaboration directory", () => {
-  it("finds organizations by name or code: name and code only, 3+ characters, never its own", async () => {
+  it("finds organizations by name or full code: name and code only, 3+ characters, never its own", async () => {
     expect((await search("adminAlpha", "q1")).names).toEqual([]);
     const r = await search("adminAlpha", RUN);
     expect(r.status).toBe(200);
     expect(r.names).toEqual([`Zephyr Build Co ${RUN}`, `Zephyr Hidden Works ${RUN}`, `Zephyr Stone Ltd ${RUN}`]);
     expect(Object.keys(r.body.organizations[0]).sort()).toEqual(["id", "name", "organizationCode"]);
     const code = (await db.raw`select organization_code from organizations where id = ${o.Zephyrstone.orgId}`)[0].organization_code as string;
+    // The full code finds it — also typed with spaces, hyphens or in lowercase.
     expect((await search("adminAlpha", code)).names).toEqual([`Zephyr Stone Ltd ${RUN}`]);
+    const spaced = `${code.slice(0, 2)} ${code.slice(2, 6)}-${code.slice(6, 10)} ${code.slice(10)}`.toLowerCase();
+    expect((await search("adminAlpha", spaced)).names).toEqual([`Zephyr Stone Ltd ${RUN}`]);
+    // Part of a code, or a code with a wrong check digit, finds nothing (no listing by prefix).
+    expect((await search("adminAlpha", code.slice(0, 8))).names).toEqual([]);
+    expect((await search("adminAlpha", code.slice(0, 2))).names).toEqual([]);
+    const wrong = code.slice(0, 14) + String((Number(code[14]) + 1) % 10);
+    expect((await search("adminAlpha", wrong)).names).toEqual([]);
     expect((await search("adminZephyrbuild", RUN)).names).not.toContain(`Zephyr Build Co ${RUN}`);
   });
 

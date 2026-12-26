@@ -23,7 +23,7 @@ const U: Record<string, string> = {};
 const E: Record<string, string> = {};
 let taskId = "";
 
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 const as = (label: string) => { h.user = { id: U[label], email: `${label}@example.test` }; };
 async function recipients(label: string) {
   as(label);

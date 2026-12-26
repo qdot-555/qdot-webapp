@@ -67,7 +67,7 @@ async function fixtureTask() {
 const rowsOf = async (taskId: string) =>
   (await db.raw`select user_id, delegation_id, source_org_id from task_assignees where task_id = ${taskId} order by user_id`)
     .map((r) => `${r.user_id}|${r.delegation_id ?? "-"}|${r.source_org_id}`);
-const req = (body?: unknown, url = "http://x/api/tasks/t") => ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+const req = (body?: unknown, url = "http://x/api/tasks/t") => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 const params = (taskId: string) => ({ params: Promise.resolve({ taskId }) });
 
 beforeAll(async () => {

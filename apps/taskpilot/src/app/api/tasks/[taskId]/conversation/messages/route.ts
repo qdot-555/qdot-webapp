@@ -137,7 +137,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       );
     }
     // Only the audiences the sender is offered; a direct recipient must be able to read it.
-    if (sender && !canPostWithAudience(sender, parsed.targetAudience, Boolean(parsed.targetUserId))) {
+    if (sender && !canPostWithAudience(sender, parsed.targetAudience, Boolean(parsed.targetUserId), audience?.taskContext)) {
       return NextResponse.json({ ok: false, error: "This audience is not available to you" }, { status: 400 });
     }
     if (

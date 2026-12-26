@@ -3,7 +3,7 @@ import { z } from "zod";
 import { and, eq, or, inArray, isNull } from "drizzle-orm";
 import { db } from "@/data/store";
 import { memberships, organizations, orgDelegationLinks, profiles, taskDelegations, tasks, invitations } from "@/db/schema";
-import { recordInvitationTask } from "@/lib/invitations/task-invitation";
+import { findOpenCollaboratorInvitation, recordInvitationTask } from "@/lib/invitations/task-invitation";
 import { delegableTaskFor, sendPartnershipRequest } from "@/lib/invitations/partnership-request";
 import { isOrganizationDiscoverable } from "@/lib/collaborators/directory";
 import { rateLimit, rateLimitHeaders, type RateLimitOptions } from "@/lib/auth/rate-limit";
@@ -12,7 +12,7 @@ import { canManageOrgCollaborators, type OrgMembershipRole } from "@/lib/auth/ro
 import { liveDelegationEdgeCondition } from "@/lib/tasks/visibility";
 import { createNotifications } from "@/lib/notifications/create";
 import { generateInvitationToken, calculateExpirationDate, generateInvitationUrl } from "@/lib/invitation-tokens";
-import { sendInvitationEmail } from "@/lib/email";
+import { sendInvitationEmailAfterResponse } from "@/lib/email";
 
 type RouteContext = {
   params: Promise<{ orgId: string }>;
@@ -355,35 +355,53 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
     // No organization, or several to choose from: a collaborator invitation bound to the person.
     if (!resolvedTargetOrgId) {
-      const token = generateInvitationToken();
       const expiresAt = calculateExpirationDate(14);
-
-      const [invitation] = await db
-        .insert(invitations)
-        .values({
-          orgId,
-          email: targetEmail,
-          role: "collaborator",
-          token,
-          status: "pending",
-          invitedByUserId: user.id,
-          expiresAt,
-        })
-        .returning();
 
       // From a task the caller's organization may delegate: the task travels with the invitation.
       const travellingTask = fromTaskId ? await delegableTaskFor(db, fromTaskId, orgId, user.id) : null;
+
+      // Inviting the same address again (for the same task, or with none) while its invitation is
+      // still open re-sends that one with a fresh 14 days instead of adding a duplicate.
+      const open = await findOpenCollaboratorInvitation(db, { orgId, email: targetEmail, taskId: travellingTask?.taskId ?? null });
+
+      // Only while it is still pending: if it was accepted, declined or deleted in the meantime,
+      // nothing is updated and a new invitation is created instead.
+      const [reused] = open
+        ? await db
+            .update(invitations)
+            .set({ expiresAt, invitedByUserId: user.id })
+            .where(and(eq(invitations.id, open.id), eq(invitations.status, "pending")))
+            .returning()
+        : [];
+      const invitation =
+        reused ??
+        (
+          await db
+            .insert(invitations)
+            .values({
+              orgId,
+              email: targetEmail,
+              role: "collaborator",
+              token: generateInvitationToken(),
+              status: "pending",
+              invitedByUserId: user.id,
+              expiresAt,
+            })
+            .returning()
+        )[0];
+      const token = invitation.token;
+
       const taskRecorded = travellingTask ? await recordInvitationTask(db, invitation.id, travellingTask) : false;
 
       // Send email
-      sendInvitationEmail({
+      sendInvitationEmailAfterResponse({
         recipientEmail: targetEmail,
         inviterName: callerName,
         organizationName: callerOrgName,
         role: "collaborator",
         token,
         expiresAt,
-      }).catch((err) => console.error("Failed to send collaborator invitation email:", err));
+      }, "collaborator invitation");
 
       if (resolvedRecipientUserId) {
         await createNotifications([

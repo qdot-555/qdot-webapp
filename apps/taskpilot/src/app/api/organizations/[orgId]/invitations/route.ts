@@ -12,7 +12,7 @@ import {
   generateInvitationUrl,
   MAX_INVITATIONS_PER_ORG_PER_HOUR,
 } from "@/lib/invitation-tokens";
-import { sendInvitationEmail } from "@/lib/email";
+import { sendInvitationEmailAfterResponse } from "@/lib/email";
 import { logAuditEvent } from "@/lib/audit/log";
 
 type RouteContext = {
@@ -454,17 +454,14 @@ export async function POST(
     const invitationUrl = generateInvitationUrl(token);
 
     // Send invitation email (non-blocking)
-    sendInvitationEmail({
+    sendInvitationEmailAfterResponse({
       recipientEmail: email,
       inviterName,
       organizationName,
       role,
       token,
       expiresAt,
-    }).catch((err) => {
-      // Log but don't fail the request if email fails
-      console.error("Failed to send invitation email:", err);
-    });
+    }, "member invitation");
 
     // In-app notification when invitee already has an account
     const inviteeProfile = await db

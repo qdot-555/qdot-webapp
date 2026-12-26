@@ -13,7 +13,23 @@ import { _resetRateLimitForTests } from "@/lib/auth/rate-limit";
 // * No organization yet (migration 0076): the invitation remembers the task, and the
 //   collaboration starts and is accepted once the invitee has an organization.
 
-const h = vi.hoisted(() => ({ user: null as null | { id: string; email: string }, orgId: null as null | string }));
+const h = vi.hoisted(() => ({
+  user: null as null | { id: string; email: string },
+  orgId: null as null | string,
+  // Runs right after the route looks up an open invitation (to race it with an accept).
+  afterFindOpen: null as null | ((found: { id: string } | null) => Promise<void>),
+}));
+vi.mock("@/lib/invitations/task-invitation", async (orig) => {
+  const actual = await orig<typeof import("@/lib/invitations/task-invitation")>();
+  return {
+    ...actual,
+    findOpenCollaboratorInvitation: async (...args: Parameters<typeof actual.findOpenCollaboratorInvitation>) => {
+      const found = await actual.findOpenCollaboratorInvitation(...args);
+      await h.afterFindOpen?.(found);
+      return found;
+    },
+  };
+});
 vi.mock("@/lib/auth", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   getServerUser: async () => h.user,
@@ -30,7 +46,7 @@ const [{ n: taskColumns }] = await db.raw`
   where table_name = 'invitations' and column_name in ('task_id', 'parent_delegation_id')`;
 const migrated = taskColumns === 2;
 
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 let who: Record<string, { id: string; email: string }> = {};
 // "adminX" acts as org X.
 const as = (label: string) => {
@@ -42,6 +58,7 @@ const emailOf = async (userId: string) => (await db.raw`select email from profil
 async function inviteByEmail(label: string, orgId: string, email: string, taskId: string) {
   as(label);
   _resetRateLimitForTests();
+  await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
   const { POST } = await import("@/app/api/organizations/[orgId]/delegation-links/route");
   const res = (await POST(req({ email, taskId }), { params: Promise.resolve({ orgId }) })) as Response;
   return { status: res.status, body: await res.json() };
@@ -163,6 +180,54 @@ describe("inviting an organization that is not a partner yet", () => {
     const sent = await inviteFromTask("adminA", o.A.orgId, who.adminB.email, t2);
     expect(sent.link.body.message).toBe(`Invitation sent to ${who.adminB.email}`);
     expect(sent.delegation?.status).toBe(201);
+  });
+});
+
+describe("inviting someone without an organization", () => {
+  const rowsFor = async (email: string) =>
+    await db.raw`select id, status, task_id from invitations where org_id = ${o.A.orgId} and email = ${email} order by created_at`;
+
+  it("inviting the same address again for the same task re-sends the open invitation", async () => {
+    const email = `nobody-${crypto.randomUUID().slice(0, 8)}@example.test`;
+    const taskId = await board.newTask("Invite twice");
+    expect((await inviteByEmail("adminA", o.A.orgId, email, taskId)).status).toBe(200);
+    expect((await inviteByEmail("adminA", o.A.orgId, email.toUpperCase(), taskId)).status).toBe(200);
+    expect((await rowsFor(email)).map((r) => r.task_id)).toEqual([taskId]);
+
+    // A different task needs its own invitation (one task per invitation).
+    const other = await board.newTask("Invite twice, other task");
+    await inviteByEmail("adminA", o.A.orgId, email, other);
+    expect((await rowsFor(email)).map((r) => r.task_id)).toEqual([taskId, other]);
+
+    // Once it has expired, inviting again makes a new one.
+    await db.raw`update invitations set expires_at = now() - interval '1 day' where org_id = ${o.A.orgId} and email = ${email}`;
+    await inviteByEmail("adminA", o.A.orgId, email, taskId);
+    expect((await rowsFor(email)).length).toBe(3);
+  });
+
+  it("from settings (no task), inviting the same address twice keeps one invitation", async () => {
+    const email = `nobody-${crypto.randomUUID().slice(0, 8)}@example.test`;
+    await inviteByEmail("adminA", o.A.orgId, email, undefined as unknown as string);
+    await inviteByEmail("adminA", o.A.orgId, email, undefined as unknown as string);
+    expect((await rowsFor(email)).map((r) => r.task_id)).toEqual([null]);
+  });
+
+  it("an invitation accepted while it is being re-sent is left alone, and a new one is sent", async () => {
+    const email = `nobody-${crypto.randomUUID().slice(0, 8)}@example.test`;
+    expect((await inviteByEmail("adminA", o.A.orgId, email, undefined as unknown as string)).status).toBe(200);
+    const [first] = await db.raw`select id, expires_at from invitations where org_id = ${o.A.orgId} and email = ${email}`;
+    h.afterFindOpen = async (found) => {
+      if (found) await db.raw`update invitations set status = 'accepted' where id = ${found.id}`;
+    };
+    try {
+      expect((await inviteByEmail("adminA", o.A.orgId, email, undefined as unknown as string)).status).toBe(200);
+    } finally {
+      h.afterFindOpen = null;
+    }
+    const rows = await db.raw`select id, status, expires_at from invitations where org_id = ${o.A.orgId} and email = ${email} order by created_at`;
+    expect(rows.map((r) => r.status)).toEqual(["accepted", "pending"]);
+    expect(rows[0].id).toBe(first.id);
+    expect(new Date(rows[0].expires_at).getTime()).toBe(new Date(first.expires_at).getTime());
   });
 });
 
@@ -351,7 +416,7 @@ describe("inviting an email with no organization yet", () => {
 
       h.user = { id: userId, email };
       const { POST } = await import("@/app/api/organizations/route");
-      const res = (await POST(req({ name: "Newcomer Co", organizationCode: `NC-${userId.slice(0, 6).toUpperCase()}` }) as never)) as Response;
+      const res = (await POST(req({ name: "Newcomer Co", countryCode: "IN" }) as never)) as Response;
       const created = await res.json();
       expect(created.ok, JSON.stringify(created)).toBe(true);
       const newOrgId = created.organization.id as string;
@@ -441,6 +506,7 @@ describe("an email never reveals which organization it belongs to", () => {
     const [k] = Object.values(await seedOrgs(db.raw, ["Known"]));
     as("adminA");
     _resetRateLimitForTests();
+    await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
     const { POST } = await import("@/app/api/organizations/[orgId]/delegation-links/route");
     const res = (await POST(req({ targetOrgId: k.orgId }), { params: Promise.resolve({ orgId: o.A.orgId }) })) as Response;
     const body = await res.json();
@@ -451,6 +517,7 @@ describe("an email never reveals which organization it belongs to", () => {
   it("invitations are rate limited", async () => {
     as("adminA");
     _resetRateLimitForTests();
+    await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
     const { POST } = await import("@/app/api/organizations/[orgId]/delegation-links/route");
     let last = 0;
     for (let i = 0; i < 31; i++) {
@@ -459,5 +526,6 @@ describe("an email never reveals which organization it belongs to", () => {
     }
     expect(last).toBe(429);
     _resetRateLimitForTests();
+    await db.raw`delete from api_rate_limit_buckets`; // the limits are counted in the database now
   });
 });

@@ -43,7 +43,7 @@ function as(label: string) {
   h.user = { id: U[label], email: `${label}@example.test` };
   h.ctx = { id: U[label], email: `${label}@example.test`, activeWorkspace: { id: W[orgKey], type: "organization", name: `Org ${orgKey}`, slug: null, role, orgId: orgs[orgKey].orgId } };
 }
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 const nameOf = (id: string) => Object.keys(T).find((k) => T[k] === id) ?? id;
 
 async function projection(label: string, boardId = board.boardId) {

@@ -39,7 +39,7 @@ let taskId = "";
 let customerId = "";
 
 const req = (body?: unknown, url = "http://x/api") =>
-  ({ json: async () => body, nextUrl: new URL(url), url, headers: new Headers() }) as never;
+  ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL(url), url, headers: new Headers() }) as never;
 const as = (label: string) => { h.user = { id: U[label], email: `${label}@example.test` }; };
 const mention = (id: string, type = "member") => `<span data-mention data-type="${type}" data-id="${id}">@x</span>`;
 
@@ -139,10 +139,11 @@ describe("posting: each audience reaches exactly its readers", () => {
     });
   }
 
-  it("owner staff get the four owner options; collaborators the three collaborator options", async () => {
+  it("owner staff get the four owner options; collaborators get To Assigned Collaborators only when they have some", async () => {
     expect((await list("adminA")).options).toEqual(["all", "internal", "customer", "downstream"]);
-    expect((await list("legacyA")).options).toEqual(["all", "upstream", "downstream"]);
-    expect((await list("staffD")).options).toEqual(["all", "upstream", "downstream"]);
+    expect((await list("adminB")).options).toEqual(["all", "upstream", "downstream"]);
+    expect((await list("legacyA")).options).toEqual(["all", "upstream"]);
+    expect((await list("staffD")).options).toEqual(["all", "upstream"]);
   });
 
   it("an audience the sender is not offered is refused", async () => {

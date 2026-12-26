@@ -26,7 +26,7 @@ const U: Record<string, string> = {};
 let taskId = "";
 
 const as = (label: string) => { h.user = { id: U[label], email: `${label}@example.test` }; };
-const req = (body?: unknown) => ({ json: async () => body, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
+const req = (body?: unknown) => ({ json: async () => body, get body() { return body === undefined ? null : new Response(JSON.stringify(body)).body; }, nextUrl: new URL("http://x/api"), url: "http://x/api", headers: new Headers() }) as never;
 
 beforeAll(async () => {
   orgs = await seedOrgs(db.raw, ["A", "B", "Y"]);

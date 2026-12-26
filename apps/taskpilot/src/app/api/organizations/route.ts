@@ -7,6 +7,9 @@ import { acceptedTaskInvitationsAwaitingOrg, completeTaskInvitation } from "@/li
 import { collaboratorInvitationsAwaitingOrg, connectCollaboratorInvitation } from "@/lib/invitations/collaborator-invitation";
 import { eq, and } from "drizzle-orm";
 import { getServerUser } from "@/lib/auth";
+import { generateOrganizationCode } from "@/lib/organization-code";
+import { isUniqueViolation } from "@/lib/api-error";
+import { DEFAULT_ORG_COUNTRY, countryCodeFromName, isIsoCountryCode } from "@/lib/location/iso-countries";
 
 // Generate a URL-safe unique identifier for deep links
 function generateOrgIdentifier(): string {
@@ -16,12 +19,12 @@ function generateOrgIdentifier(): string {
 // Schema for creating organization
 const CreateOrgSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters").max(100),
-  organizationCode: z
+  // The organization code is generated from the country; it is never sent by the client.
+  countryCode: z
     .string()
-    .min(1, "Organization code is required")
-    .max(10, "Organization code must be 10 characters or less")
-    .regex(/^[A-Z0-9-]+$/, "Organization code must contain only uppercase letters, numbers, and hyphens")
-    .transform((val) => val.toUpperCase()),
+    .transform((v) => v.trim().toUpperCase())
+    .refine(isIsoCountryCode, "Choose a valid country")
+    .optional(),
   slug: z.string().min(2).max(50).regex(/^[a-z0-9-]+$/, "Slug must be lowercase alphanumeric with hyphens").optional(),
   description: z.string().max(500).optional(),
   logoUrl: z.string().url().optional(),
@@ -106,9 +109,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { name, organizationCode, slug, description, logoUrl } = parse.data;
+  const { name, slug, description, logoUrl } = parse.data;
 
   try {
+    // No country chosen: the owner's profile country, else India.
+    let countryCode: string = parse.data.countryCode ?? DEFAULT_ORG_COUNTRY;
+    if (!parse.data.countryCode) {
+      const [profile] = await db
+        .select({ country: profiles.country })
+        .from(profiles)
+        .where(eq(profiles.userId, user.id))
+        .limit(1);
+      countryCode = countryCodeFromName(profile?.country) ?? DEFAULT_ORG_COUNTRY;
+    }
+
     // Generate slug if not provided
     const orgSlug = slug || `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now()}`;
 
@@ -118,21 +132,30 @@ export async function POST(req: NextRequest) {
     // Create organization, workspace, and membership in a transaction-like sequence
     const now = new Date();
 
-    // 1. Create organization
-    const [newOrg] = await db
-      .insert(organizations)
-      .values({
-        name,
-        organizationCode,
-        orgIdentifier,
-        slug: orgSlug,
-        description,
-        logoUrl,
-        ownerUserId: user.id,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
+    // 1. Create organization (a new code if, against all odds, the generated one is taken)
+    let newOrg: typeof organizations.$inferSelect | undefined;
+    for (let attempt = 0; !newOrg; attempt++) {
+      try {
+        [newOrg] = await db
+          .insert(organizations)
+          .values({
+            name,
+            organizationCode: generateOrganizationCode(countryCode),
+            countryCode,
+            orgIdentifier,
+            slug: orgSlug,
+            description,
+            logoUrl,
+            ownerUserId: user.id,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning();
+      } catch (err) {
+        if (attempt < 4 && isUniqueViolation(err, "organizations_organization_code_key")) continue;
+        throw err;
+      }
+    }
 
     // 2. Create organization workspace
     const [newWorkspace] = await db
@@ -211,6 +234,7 @@ export async function POST(req: NextRequest) {
         id: newOrg.id,
         name: newOrg.name,
         organizationCode: newOrg.organizationCode,
+        countryCode: newOrg.countryCode,
         orgIdentifier: newOrg.orgIdentifier,
         slug: newOrg.slug,
         description: newOrg.description,
